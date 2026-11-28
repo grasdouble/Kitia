@@ -3,14 +3,25 @@ name: Release to npm
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing npmjs.org version to mirror (without a v prefix)
+        required: true
+        type: string
 
-permissions:
-  actions: write
-  contents: write
-  id-token: write
-  pull-requests: write
+permissions: {}
 jobs:
   release:
+    if: github.event_name == 'push'
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+      pull-requests: write
+    outputs:
+      published: ${{ steps.release.outputs.published }}
+      published-packages: ${{ steps.release.outputs.published-packages }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,3 +55,68 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run pages.yml --ref main
+
+  mirror:
+    name: Mirror Kitia to GitHub Packages
+    needs: release
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'workflow_dispatch' || needs.release.outputs.published == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    concurrency:
+      group: kitia-github-packages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Publish the npmjs.org tarball
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          PUBLISHED_PACKAGES: ${{ needs.release.outputs.published-packages }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          package=@grasdouble/kitia
+          source_registry=https://registry.npmjs.org
+          mirror_registry=https://npm.pkg.github.com
+          version=$REQUESTED_VERSION
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            version=$(jq -er --arg package "$package" '.[] | select(.name == $package) | .version' <<< "$PUBLISHED_PACKAGES")
+          fi
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Expected a stable Kitia version such as 4.0.1.'
+            exit 1
+          fi
+
+          work=$(mktemp -d "$RUNNER_TEMP/kitia-mirror.XXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          export NPM_CONFIG_USERCONFIG="$work/npmrc"
+          printf '%s\n' '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          package_version="$package@$version"
+          packed=$(npm pack "$package_version" --registry="$source_registry" --ignore-scripts --json)
+          tarball=$(jq -er '.[0].filename' <<< "$packed")
+          checksum=$(jq -er '.[0].shasum' <<< "$packed")
+          if metadata=$(npm view "$package_version" dist.shasum --registry="$mirror_registry" --json 2> "$work/npm-view.log"); then
+            if [[ "$(jq -er . <<< "$metadata")" != "$checksum" ]]; then
+              echo "::error::$package_version already exists on GitHub Packages with a different checksum."
+              exit 1
+            fi
+            echo "$package_version is already mirrored."
+            exit 0
+          elif ! jq -e '.error.code == "E404"' >/dev/null <<< "$metadata"; then
+            printf '%s\n' "$metadata" >&2
+            cat "$work/npm-view.log" >&2
+            exit 1
+          fi
+
+          latest=$(npm view "$package" dist-tags.latest --registry="$source_registry" --json | jq -er .)
+          tag=backfill
+          if [[ "$version" == "$latest" ]]; then
+            tag=latest
+          fi
+          npm publish "./$tarball" --registry="$mirror_registry" --ignore-scripts --provenance=false --tag="$tag"

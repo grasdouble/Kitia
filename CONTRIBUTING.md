@@ -108,3 +108,32 @@ After the package exists, configure its npm **Trusted Publisher** under **Settin
 - Allowed action: enable direct `npm publish`
 
 The workflow publishes through GitHub Actions OIDC; no npm token is stored in GitHub. It installs npm CLI 11.5.1 or newer, which is required for npm trusted publishing.
+
+### GitHub Packages mirror
+
+After Changesets publishes `@grasdouble/kitia` to npmjs.org, the release workflow
+mirrors that exact tarball to `https://npm.pkg.github.com` using its GitHub token.
+npmjs.org remains the public distribution channel and the source of provenance.
+A mirror failure does not undo the npmjs.org release.
+
+To mirror an already-published version or retry a failed mirror, run **Release to
+npm** manually on `main` and provide the version without a `v` prefix:
+
+```sh
+gh workflow run npm-publish.yml --ref main -f version=4.1.0
+```
+
+The manual run does not publish to npmjs.org. Mirroring an older version does not
+move the GitHub Packages `latest` tag. After the first mirror, verify the package
+is linked to `grasdouble/Kitia` and that the intended users and repositories have
+read access in GitHub Packages settings.
+
+If your user `.npmrc` already routes `@grasdouble` to GitHub Packages, the usual
+`npm install --global @grasdouble/kitia` command uses the mirror. Otherwise,
+configure the scope and authenticate with a classic GitHub token with
+`read:packages` (even for public packages):
+
+```sh
+npm login --scope=@grasdouble --registry=https://npm.pkg.github.com --auth-type=legacy
+npm install --global @grasdouble/kitia
+```
