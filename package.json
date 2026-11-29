@@ -1,6 +1,7 @@
 {
   "name": "kitia-workspace",
   "private": true,
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "format": "oxfmt \"{scripts,docs/test,app/{src,test,scripts},web/{src,test,scripts}}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\" \"{app,web}/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\"",
     "format:check": "pnpm run format --check",
@@ -29,12 +30,15 @@
     "web:preview": "pnpm --filter @grasdouble/kitia-web run preview",
     "web:test": "pnpm --filter @grasdouble/kitia-web run test",
     "web:test:termless": "pnpm --filter @grasdouble/kitia-web run test:termless",
-    "web:screenshots:update:termless": "pnpm --filter @grasdouble/kitia-web run screenshots:update:termless"
+    "web:screenshots:update:termless": "pnpm --filter @grasdouble/kitia-web run screenshots:update:termless",
+    "deps:audit": "pnpm -r audit --fix",
+    "deps:outdated": "pnpm outdated -r",
+    "deps:upgrade": "pnpm update -r && pnpm dedupe"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.3",
+    "@changesets/cli": "^3.1.0",
     "husky": "^9.1.7",
-    "oxfmt": "0.79.0"
+    "oxfmt": "0.80.0"
   },
   "engines": {
     "node": ">=26"

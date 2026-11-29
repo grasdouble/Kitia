@@ -50,9 +50,6 @@ export function browserInkPlugins(): Plugin[] {
         },
         optimizeDeps: {
           include: ['ink'],
-          esbuildOptions: {
-            target: 'esnext',
-          },
         },
         build: { target: 'esnext' },
       }),
@@ -61,8 +58,8 @@ export function browserInkPlugins(): Plugin[] {
       name: 'kitia-browser-ink-globals',
       enforce: 'post',
       configResolved({ cacheDir }) {
-        // Inject actual references after prebundling. Esbuild's blanket injection
-        // makes the process shim and its dependencies initialize one another.
+        // Inject after prebundling so the process shim does not initialize
+        // before its dependencies.
         const plugin = inject({
           include: ['**/app/src/**', '**/node_modules/**', new RegExp(`^${RegExp.escape(normalizePath(cacheDir))}/`)],
           exclude: ['**/terminalRuntime/**'],

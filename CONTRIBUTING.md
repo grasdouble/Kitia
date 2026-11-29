@@ -4,7 +4,7 @@ Contributions improve Kitia's CLI, catalog integrations, documentation, and reso
 
 ## Development
 
-Kitia requires Node.js 26 or newer and pnpm 12.17.0. Install dependencies and run the standard checks:
+Kitia requires Node.js 26 or newer and pnpm 12.23.0. Install dependencies and run the standard checks:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -41,7 +41,7 @@ The private workspace root (`kitia-workspace`) owns orchestration scripts; the p
 
 Terminal TypeScript uses static `import` and `export`. NodeNext keeps the entry point and CLI modules as CommonJS `.js` output and emits ESM `.mjs` for `.mts` sources where needed. Use `import()` at intentional lazy boundaries, such as loading the command graph only when running the regular CLI.
 
-Client-side routes live in `web/src/router.tsx` and render through the persistent `App` layout. Use TanStack Router `Link` for internal page links; external URLs and screenshot links remain native anchors. The homepage section handler uses `router.navigate` with automatic hash scrolling disabled so its controlled animation owns the scroll. Route heads own titles and metadata; do not duplicate them in HTML entrypoints. Keep the four static HTML entrypoints and Vite output mapping for GitHub Pages direct visits and reloads. Verify route transitions, Back/Forward, deep links, terminal cleanup, and route page views without hash-only duplicates.
+Client-side routes live in `web/src/router.tsx` and render through the persistent `App` layout. Use TanStack Router `Link` for internal page links; external URLs and screenshot links remain native anchors. The homepage section handler uses `router.navigate` with automatic hash scrolling disabled so its controlled animation owns the scroll. Route heads own titles and metadata; do not duplicate them in HTML entrypoints. Keep the four static HTML entrypoints at their deployed paths for GitHub Pages direct visits and reloads. Verify route transitions, Back/Forward, deep links, terminal cleanup, and route page views without hash-only duplicates.
 
 `pnpm --filter @grasdouble/kitia-web run test` uses Node's `development` export condition so TanStack Router can distinguish client-side JSDOM fixtures from server-rendered tests.
 
@@ -49,7 +49,7 @@ Homepage section links live in `web/src/HomePage.tsx`: a sticky sidebar on wide 
 
 The website's `/demo` page mounts the shared Ink dashboard in a browser terminal, using the same screen components, layout, modals, and mouse and keyboard controls as the local TUI. Run `pnpm dev` to explore it; click dashboard controls inside the terminal or use the keyboard and on-page key buttons. The earlier web-style playground remains available at `/demo-keep`.
 
-The browser Ink plugin injects Node compatibility bindings into modules that reference them, after Vite's development prebundle. Keep this injection out of esbuild's prebundle so the process shim does not run before its own dependencies initialize. After changing the plugin, open `/demo` with a cold Vite cache (`pnpm dev --force`) as well as a production preview.
+The browser Ink plugin injects Node compatibility bindings into modules that reference them, after Vite's development prebundle. Keep this injection out of Rolldown's prebundle so the process shim does not run before its own dependencies initialize. After changing the plugin, open `/demo` with a cold Vite cache (`pnpm dev --force`) as well as a production preview.
 
 The TUI dashboard keeps global input priority and layout composition in `app/src/tui/dashboard.mts`. Shared business logic is organized by domain under `app/src/core`; operations and domain contracts belong there, while CLI/TUI modules own user interaction and presentation. Catalog index reading, validation, and unavailable-catalog policy live together in `catalogs/indexes.ts`. Inventory readers, discovery, checks, persisted inventory records, versioning, and the persisted inventory path live in `inventory/`; `diagnostics/doctor.ts` owns read-only environment checks. Inventory may use installation file-safety and atomic inventory-recording primitives, and resource revision reads; it does not call installation lifecycle/mutation or delegated skill-installation APIs. Installation lifecycle and file/resource mutations live in `installations/`. Callers hold the target operation lock across mutation preparation through recording, with no nested lock; this operation lock is distinct from the persisted inventory file path. Keep core modules used by the browser Node-free; import browser-safe types directly rather than through a native/global barrel. CLI adapters own command parsing and result formatting. `cli/commands.ts` intentionally uses `tui/terminal.ts` for CLI tables/selections and launching the Ink dashboard; keep renderer/bootstrap dependencies there rather than moving presentation into domain modules.
 
@@ -87,6 +87,32 @@ CI checks this writing format, validates Changesets metadata and package referen
 
 On pushes to `main`, the pinned Changesets release workflow opens or updates a version pull request. Merging it updates the package version and changelog, publishes to npm with provenance, pushes the matching version tag, and creates a GitHub Release. Use pnpm for repository dependencies and scripts; publishing remains through npm.
 
+### Dependabot
+
+The [central Lufa-CICD reviewer](https://github.com/grasdouble/Lufa-CICD/actions/workflows/dependabot-reviewer.yml)
+handles stable direct npm patches and minors at `1.0.0` and above, and only
+stable patches on `0.x`. GitHub Actions updates remain manual. Auto-merge
+requires the exact app-approved commit, successful workflow lint and CI
+on all three platforms, and the Changesets check.
+
+Enable the pilot only after the shared workflow and updated `dependabot-changeset-v1`
+are published. Make `LUFA_CI_SECRET_DEPENDABOT` available to Kitia as a
+Dependabot secret with contents write access to Kitia; do not copy the central
+reviewer app key. The generator bumps only `@grasdouble/kitia` and creates an
+empty no-bump Changeset when only a private workspace manifest changed.
+
+After CI passes on the onboarding changes, create the [main ruleset](https://github.com/grasdouble/Kitia/blob/main/.github/rulesets/main.yml):
+
+```sh
+ruby -rjson -ryaml -e 'puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))' .github/rulesets/main.yml \
+  | gh api --method POST repos/grasdouble/Kitia/rulesets --input -
+```
+
+Update the existing ruleset on later changes instead of creating another one.
+To pause auto-merge, disable `Global:Tools:Dependabot:merge`. A successful
+automatic squash explicitly starts `Release to npm` on `main` without a
+version, because a `GITHUB_TOKEN` push does not trigger the normal push run.
+
 ### First npm publication
 
 The first publication is a one-time manual bootstrap from a trusted checkout, not a local installation. Use an npm account authorized to publish for the `grasdouble` organization. Run this from the repository root; the first command changes to the published Kitia package so you do not publish the private workspace root. `app/package.json` configures public npm access:
@@ -112,3 +138,32 @@ After the package exists, configure its npm **Trusted Publisher** under **Settin
 - Allowed action: enable direct `npm publish`
 
 The workflow publishes through GitHub Actions OIDC; no npm token is stored in GitHub. It installs npm CLI 11.5.1 or newer, which is required for npm trusted publishing.
+
+### GitHub Packages mirror
+
+After Changesets publishes `@grasdouble/kitia` to npmjs.org, the release workflow
+mirrors that exact tarball to `https://npm.pkg.github.com` using its GitHub token.
+npmjs.org remains the public distribution channel and the source of provenance.
+A mirror failure does not undo the npmjs.org release.
+
+To mirror an already-published version or retry a failed mirror, run **Release to
+npm** manually on `main` and provide the version without a `v` prefix:
+
+```sh
+gh workflow run npm-publish.yml --ref main -f version=4.1.0
+```
+
+A manual run with a version does not publish to npmjs.org. Mirroring an older version does not
+move the GitHub Packages `latest` tag. After the first mirror, verify the package
+is linked to `grasdouble/Kitia` and that the intended users and repositories have
+read access in GitHub Packages settings.
+
+If your user `.npmrc` already routes `@grasdouble` to GitHub Packages, the usual
+`npm install --global @grasdouble/kitia` command uses the mirror. Otherwise,
+configure the scope and authenticate with a classic GitHub token with
+`read:packages` (even for public packages):
+
+```sh
+npm login --scope=@grasdouble --registry=https://npm.pkg.github.com --auth-type=legacy
+npm install --global @grasdouble/kitia
+```

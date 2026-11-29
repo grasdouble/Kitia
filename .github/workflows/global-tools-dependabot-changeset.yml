@@ -1,0 +1,46 @@
+name: Global:Tools:Dependabot:add-changeset
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  add-changeset:
+    if: >-
+      github.repository == 'grasdouble/Kitia' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
+    concurrency:
+      group: dependabot-changeset-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: grasdouble/Lufa-CICD/actions/setup-node-pnpm@setup-node-pnpm-v1
+        with:
+          node-version-file: .tool-versions
+          github-token: ${{ github.token }}
+      - uses: grasdouble/Lufa-CICD/actions/dependabot-changeset@dependabot-changeset-v1
+        with:
+          base-sha: ${{ github.event.pull_request.base.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha }}
+          head-branch: ${{ github.head_ref }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          github-token: ${{ secrets.LUFA_CI_SECRET_DEPENDABOT }}
+          release-packages: '@grasdouble/kitia'
+          changeset-description: |
+            Update dependencies.
+              - **Technical**
+                - Refresh workspace dependencies.
