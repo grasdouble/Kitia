@@ -9,6 +9,7 @@ Browse and manage resources in a local browser session
     - Show or hide unmanaged resources without changing inventory totals. They are hidden by default in both scopes.
     - Browse catalog resources, inspect pinned source files with audit results, and read their GitHub commit histories.
     - Navigate source previews with a collapsible file tree that shows folder and file-type icons.
+    - Browse installed files in a nested source tree in the terminal dashboard instead of seeing repeated full paths.
     - Click anywhere on a resource row in Inventory or Browse resources to open its details.
     - See a sleeping Kitia mascot and status text while Inventory, Browse resources, or Catalogs loads. The mascot stays still if reduced motion is enabled.
     - Open the terminal dashboard before the inventory and catalogs finish loading. The sleeping ASCII mascot indicates startup and other pending operations.

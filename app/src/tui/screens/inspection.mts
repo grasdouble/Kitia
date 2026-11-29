@@ -66,6 +66,21 @@ function wrapSourceLine(line: string, width: number): string[] {
   return lines;
 }
 
+function wrapTreeLine(line: string, width: number): string[] {
+  if (line.length <= width) return [line];
+  const branch = /^((?:│ {3}| {4})*)([├└]── )/u.exec(line);
+  if (!branch || width <= branch[2].length) return wrapSourceLine(line, width);
+  const [, ancestry, connector] = branch;
+  // Deep paths should still leave room for the name in the narrow tree pane.
+  const maxAncestryWidth = Math.max(0, Math.floor((width - 12) / 4) * 4);
+  const indent = ancestry.slice(Math.max(0, ancestry.length - maxAncestryWidth));
+  const name = line.slice(branch[0].length);
+  const parts = wrapSourceLine(name, width - indent.length - connector.length);
+  return parts.map(
+    (part, index) => `${indent}${index === 0 ? connector : connector === '├── ' ? '│   ' : '    '}${part}`,
+  );
+}
+
 type InspectionOptions = Pick<
   InspectionScreenState,
   'resource' | 'content' | 'focus' | 'localFiles' | 'localTreeLines' | 'localAuditLines'
@@ -87,7 +102,12 @@ function inspectionContent(
   if (localFiles?.length) {
     return {
       auditLines: localAuditLines?.length ? localAuditLines : ['Audit report unavailable; no result was returned.'],
-      treeLines: localTreeLines?.length ? localTreeLines : localFiles.map(({ path }) => path),
+      treeLines: localTreeLines?.length
+        ? localTreeLines
+        : formatPreviewTree(
+            resource.id,
+            localFiles.map(({ path }) => ({ path, type: 'file' })),
+          ),
       files: localFiles.map(({ path, content: source }) => {
         const lines = source ? source.split(/\r?\n/) : ['(empty file)'];
         return {
@@ -206,7 +226,7 @@ function inspectionLayout(
     ),
     tree: chunkInspectionLines(
       'SOURCE TREE',
-      treeLines.flatMap((line) => wrapSourceLine(line, sidebarContentWidth)),
+      treeLines.flatMap((line) => wrapTreeLine(line, sidebarContentWidth)),
       treeBodyRows,
     ),
   };

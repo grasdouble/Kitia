@@ -25,12 +25,9 @@ export function presentResourceAction(result: ResourceActionResult): DashboardAc
     output.failure = audit ? { ...details, auditLines: formatAuditLines(audit) } : details;
   }
   if (inspection) {
-    const { files, root, treeEntries, audit, origin } = inspection;
+    const { files, root, treeEntries, audit } = inspection;
     output.previewFiles = files;
-    output.previewTree =
-      origin === 'local'
-        ? [`${root}/`, ...treeEntries.map(({ path }, i) => `${i === treeEntries.length - 1 ? '└──' : '├──'} ${path}`)]
-        : formatPreviewTree(root, treeEntries);
+    output.previewTree = formatPreviewTree(root, treeEntries);
     if (audit) output.previewAuditLines = formatAuditLines(audit);
   }
   return output;

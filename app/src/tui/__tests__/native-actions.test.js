@@ -79,7 +79,12 @@ test('native local preview and unmanaged removal tolerate unavailable configured
     assert.equal(installedPreview.code, 0);
     assert.deepEqual(installedPreview.previewFiles, [{ path: trackedPath, content: trackedContent }]);
     assert.deepEqual(installedPreview.resources.find(({ id }) => id === tracked.id).paths, [trackedPath]);
-    assert.ok(installedPreview.previewTree.some((line) => line.includes(trackedPath)));
+    assert.deepEqual(installedPreview.previewTree, [
+      'local installations/',
+      '└── .github/',
+      '    └── agents/',
+      '        └── reviewer.agent.md',
+    ]);
     assert.match(installedPreview.previewAuditLines.join('\n'), /1\/1 files analyzed/);
     assert.match(installedPreview.previewAuditLines.join('\n'), /instruction-override/);
     assert.match(installedPreview.previewAuditLines.join('\n'), /prompt-secrecy/);

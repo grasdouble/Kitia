@@ -1,20 +1,36 @@
 import type { PreviewTreeEntry } from '../core/inspection/model.js';
 
+type Branch = Map<string, Branch | null>;
+
 export function formatPreviewTree(root: string, entries: PreviewTreeEntry[]): string[] {
-  const lastByParent = new Map<string, string>();
-  for (const { path } of entries) lastByParent.set(path.slice(0, Math.max(0, path.lastIndexOf('/'))), path);
-  const indentByParent = new Map([['', '']]);
-  return [
-    `${root}/`,
-    ...entries.map(({ path, type }) => {
-      const divider = path.lastIndexOf('/');
-      const parent = path.slice(0, Math.max(0, divider));
-      const indent = indentByParent.get(parent) ?? '';
-      const last = lastByParent.get(parent) === path;
-      if (type === 'directory') indentByParent.set(path, `${indent}${last ? '    ' : '│   '}`);
-      // Local inventories list full relative paths without synthetic directories.
-      const name = indentByParent.has(parent) ? path.slice(divider + 1) : path;
-      return `${indent}${last ? '└──' : '├──'} ${name}${type === 'directory' ? '/' : ''}`;
-    }),
-  ];
+  const tree: Branch = new Map();
+  for (const { path, type } of entries) {
+    let branch = tree;
+    const parts = path.split('/');
+    for (let index = 0; index < parts.length; index += 1) {
+      const name = parts[index];
+      if (index === parts.length - 1 && type === 'file') {
+        if (!branch.has(name)) branch.set(name, null);
+        break;
+      }
+      let children = branch.get(name);
+      if (!children) {
+        children = new Map();
+        branch.set(name, children);
+      }
+      branch = children;
+    }
+  }
+
+  const lines = [`${root}/`];
+  function append(branch: Branch, indent: string) {
+    let remaining = branch.size;
+    for (const [name, children] of branch) {
+      const last = --remaining === 0;
+      lines.push(`${indent}${last ? '└──' : '├──'} ${name}${children ? '/' : ''}`);
+      if (children?.size) append(children, `${indent}${last ? '    ' : '│   '}`);
+    }
+  }
+  append(tree, '');
+  return lines;
 }

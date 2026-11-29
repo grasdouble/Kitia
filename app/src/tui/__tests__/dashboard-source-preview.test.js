@@ -86,6 +86,81 @@ for (const [kind, sourcePath] of [
   });
 }
 
+test('installed previews render nested destinations for skills, agents and instructions in a narrow pane', async () => {
+  const { presentResourceAction } = require('../native-actions.ts');
+  const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
+  for (const [kind, paths, expected] of [
+    [
+      'skill',
+      [
+        '.agents/skills/create-presentation-video/SKILL.md',
+        '.agents/skills/create-presentation-video/assets/motion.js',
+      ],
+      [
+        'local installations/',
+        '└── .agents/',
+        '    └── skills/',
+        '        └── create-presentation-vid',
+        '            eo/',
+        '            ├── SKILL.md',
+        '            └── assets/',
+        '                └── motion.js',
+      ],
+    ],
+    [
+      'agent',
+      ['.claude/agents/reviewer.md', '.github/agents/reviewer.agent.md'],
+      [
+        'local installations/',
+        '├── .claude/',
+        '│   └── agents/',
+        '│       └── reviewer.md',
+        '└── .github/',
+        '    └── agents/',
+        '        └── reviewer.agent.md',
+      ],
+    ],
+    [
+      'instruction',
+      ['.github/instructions/review.instructions.md'],
+      ['local installations/', '└── .github/', '    └── instructions/', '        └── review.instructions.md'],
+    ],
+  ]) {
+    const resource = { catalog: 'test', kind, id: 'reviewer', scope: 'project' };
+    const files = paths.map((path) => ({ path, content: '# Preview' }));
+    const preview = presentResourceAction({
+      code: 0,
+      messages: [],
+      resources: [],
+      errors: [],
+      inspection: {
+        origin: 'local',
+        root: 'local installations',
+        treeEntries: paths.map((path) => ({ path, type: 'file' })),
+        files,
+      },
+    });
+    const options = {
+      resource,
+      content: '',
+      focus: 'tree',
+      columns: 41,
+      rows: 24,
+      localFiles: preview.previewFiles,
+      localTreeLines: preview.previewTree,
+    };
+    const pages = Array.from({ length: inspectionPageCount(options) }, (_, page) =>
+      inspectionPageView({ ...options, page }),
+    );
+    assert.deepEqual(
+      pages.flatMap(({ lines }) => lines),
+      expected,
+      kind,
+    );
+    assert.match(inspectionPageView({ ...options, focus: 'source', page: 0 }).title, /FILE /);
+  }
+});
+
 function rawSourcePreview(resource, lines) {
   return [
     `id: ${resource.id}`,
