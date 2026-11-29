@@ -29,6 +29,77 @@ function buildTree(inspection: Inspection): Map<string, TreeNode> {
   return root;
 }
 
+const treeIconPaths = {
+  folder: 'M2 5h5l2 2h9v10H2z',
+  file: 'M5 2h6l4 4v12H5zM11 2v4h4',
+  markdown: 'M2 5h16v10H2zM5 12V8l2 2 2-2v4m4-4v4m-2-2 2 2 2-2',
+  script: 'M5 2h6l4 4v12H5zM11 2v4h4M8 14l4-4m-2 4h2',
+  markup: 'm7 6-4 4 4 4m6-8 4 4-4 4m-2-9-2 10',
+  style: 'M3 5h14M5 10h10M7 15h6M7 3v4m6 1v4m-3 1v4',
+  data: 'M7 3H6a2 2 0 0 0-2 2v2a3 3 0 0 1-2 3 3 3 0 0 1 2 3v2a2 2 0 0 0 2 2h1m6-14h1a2 2 0 0 1 2 2v2a3 3 0 0 0 2 3 3 3 0 0 0-2 3v2a2 2 0 0 1-2 2h-1',
+  shell: 'M2 4h16v12H2z m3 4 2 2-2 2m5 0h4',
+  image: 'M2 3h16v14H2zM2 14l5-5 4 4 3-3 4 4M14 7h.01',
+} as const;
+
+type TreeIconKind = keyof typeof treeIconPaths;
+const fileIconKinds: Record<string, TreeIconKind> = {
+  md: 'markdown',
+  mdx: 'markdown',
+  js: 'script',
+  jsx: 'script',
+  mjs: 'script',
+  cjs: 'script',
+  ts: 'script',
+  tsx: 'script',
+  mts: 'script',
+  cts: 'script',
+  html: 'markup',
+  htm: 'markup',
+  xml: 'markup',
+  css: 'style',
+  scss: 'style',
+  less: 'style',
+  json: 'data',
+  jsonc: 'data',
+  yaml: 'data',
+  yml: 'data',
+  toml: 'data',
+  sh: 'shell',
+  bash: 'shell',
+  zsh: 'shell',
+  svg: 'image',
+  png: 'image',
+  jpg: 'image',
+  jpeg: 'image',
+  gif: 'image',
+  webp: 'image',
+};
+
+function TreeIcon({ kind }: { kind: TreeIconKind }) {
+  return (
+    <svg
+      className="source-tree-icon"
+      data-kind={kind}
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={treeIconPaths[kind]} />
+    </svg>
+  );
+}
+
+function fileIconKind(name: string): TreeIconKind {
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return 'file';
+  const extension = name.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(fileIconKinds, extension) ? fileIconKinds[extension] : 'file';
+}
+
 function SourceTree({
   nodes,
   selected,
@@ -46,15 +117,31 @@ function SourceTree({
         <li key={path}>
           {file ? (
             available.has(path) ? (
-              <button type="button" aria-pressed={selected === path} onClick={() => onSelect(path)}>
-                {name}
+              <button
+                className="source-tree-row source-tree-file"
+                type="button"
+                aria-pressed={selected === path}
+                onClick={() => onSelect(path)}
+              >
+                <TreeIcon kind={fileIconKind(name)} />
+                <span>{name}</span>
               </button>
             ) : (
-              <span>{name} (not included in preview)</span>
+              <span className="source-tree-row source-tree-file source-tree-unavailable">
+                <TreeIcon kind={fileIconKind(name)} />
+                <span>
+                  {name}
+                  <small>Not included in preview</small>
+                </span>
+              </span>
             )
           ) : (
             <details open>
-              <summary>{name}/</summary>
+              <summary className="source-tree-row">
+                <span className="source-tree-chevron" aria-hidden="true" />
+                <TreeIcon kind="folder" />
+                <span>{name}</span>
+              </summary>
               <SourceTree nodes={children} selected={selected} available={available} onSelect={onSelect} />
             </details>
           )}
@@ -125,7 +212,7 @@ export function InspectionDialog({
             )}
           </section>
           <div className="inspection-sidebar">
-            <section className="panel" aria-labelledby="tree-heading">
+            <section className="panel source-tree-panel" aria-labelledby="tree-heading">
               <h3 id="tree-heading">Source tree</h3>
               <SourceTree
                 nodes={result.tree}
