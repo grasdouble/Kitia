@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 export function validateChangesetContent(content, filename = '<changeset>') {
   const match = content.match(/^---\r?\n((?:[\s\S]*?\r?\n)?)---[ \t]*(?:\r?\n|$)([\s\S]*)$/);
   if (!match) return [`${filename}: expected YAML frontmatter delimited by --- lines`];
-  if (!match[1].trim()) return [];
+  const frontmatter = match[1].trim();
+  if (!frontmatter || frontmatter === '{}') return [];
 
   const body = match[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
   if (!body.trim()) {

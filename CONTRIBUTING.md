@@ -4,7 +4,7 @@ Contributions improve Kitia's CLI, catalog integrations, documentation, and reso
 
 ## Development
 
-Kitia requires Node.js 26 or newer and pnpm 12.17.0. Install dependencies and run the standard checks:
+Kitia requires Node.js 26 or newer and pnpm 12.23.0. Install dependencies and run the standard checks:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -39,7 +39,7 @@ The private workspace root (`kitia-workspace`) owns orchestration scripts; the p
 
 Terminal TypeScript uses static `import` and `export`. NodeNext keeps the entry point and CLI modules as CommonJS `.js` output and emits ESM `.mjs` for `.mts` sources where needed. Use `import()` at intentional lazy boundaries, such as loading the command graph only when running the regular CLI.
 
-Client-side routes live in `web/src/router.tsx` and render through the persistent `App` layout. Use TanStack Router `Link` for internal page links; external URLs and screenshot links remain native anchors. The homepage section handler uses `router.navigate` with automatic hash scrolling disabled so its controlled animation owns the scroll. Route heads own titles and metadata; do not duplicate them in HTML entrypoints. Keep the four static HTML entrypoints and Vite output mapping for GitHub Pages direct visits and reloads. Verify route transitions, Back/Forward, deep links, terminal cleanup, and route page views without hash-only duplicates.
+Client-side routes live in `web/src/router.tsx` and render through the persistent `App` layout. Use TanStack Router `Link` for internal page links; external URLs and screenshot links remain native anchors. The homepage section handler uses `router.navigate` with automatic hash scrolling disabled so its controlled animation owns the scroll. Route heads own titles and metadata; do not duplicate them in HTML entrypoints. Keep the four static HTML entrypoints at their deployed paths for GitHub Pages direct visits and reloads. Verify route transitions, Back/Forward, deep links, terminal cleanup, and route page views without hash-only duplicates.
 
 `pnpm --filter @grasdouble/kitia-web run test` uses Node's `development` export condition so TanStack Router can distinguish client-side JSDOM fixtures from server-rendered tests.
 
@@ -47,7 +47,7 @@ Homepage section links live in `web/src/HomePage.tsx`: a sticky sidebar on wide 
 
 The website's `/demo` page mounts the shared Ink dashboard in a browser terminal, using the same screen components, layout, modals, and mouse and keyboard controls as the local TUI. Run `pnpm dev` to explore it; click dashboard controls inside the terminal or use the keyboard and on-page key buttons. The earlier web-style playground remains available at `/demo-keep`.
 
-The browser Ink plugin injects Node compatibility bindings into modules that reference them, after Vite's development prebundle. Keep this injection out of esbuild's prebundle so the process shim does not run before its own dependencies initialize. After changing the plugin, open `/demo` with a cold Vite cache (`pnpm dev --force`) as well as a production preview.
+The browser Ink plugin injects Node compatibility bindings into modules that reference them, after Vite's development prebundle. Keep this injection out of Rolldown's prebundle so the process shim does not run before its own dependencies initialize. After changing the plugin, open `/demo` with a cold Vite cache (`pnpm dev --force`) as well as a production preview.
 
 The TUI dashboard keeps global input priority and layout composition in `terminal/src/tui/dashboard.mts`. Shared business logic is organized by domain under `terminal/src/core`; operations and domain contracts belong there, while CLI/TUI modules own user interaction and presentation. Catalog index reading, validation, and unavailable-catalog policy live together in `catalogs/indexes.ts`. Inventory readers, discovery, checks, persisted inventory records, versioning, and the persisted inventory path live in `inventory/`; `diagnostics/doctor.ts` owns read-only environment checks. Inventory may use installation file-safety and atomic inventory-recording primitives, and resource revision reads; it does not call installation lifecycle/mutation or delegated skill-installation APIs. Installation lifecycle and file/resource mutations live in `installations/`. Callers hold the target operation lock across mutation preparation through recording, with no nested lock; this operation lock is distinct from the persisted inventory file path. Keep core modules used by the browser Node-free; import browser-safe types directly rather than through a native/global barrel. CLI adapters own command parsing and result formatting. `cli/commands.ts` intentionally uses `tui/terminal.ts` for CLI tables/selections and launching the Ink dashboard; keep renderer/bootstrap dependencies there rather than moving presentation into domain modules.
 

@@ -37,17 +37,21 @@ test('discovers indexed Markdown resources and safely rejects escaping source pa
 test('source indexes distinguish SPDX expressions from unknown upstream license values', () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-spdx-catalog-'));
   const repository = path.join(root, 'repo');
+  const reference = 'LicenseRef-custom WITH GCC-exception-2.0';
   const resources = [
     { id: 'mit-only', license: 'MIT' },
     { id: 'dual-license', license: 'MIT OR Apache-2.0' },
     { id: 'custom-license', license: 'Acme  commercial license' },
     { id: 'no-license' },
+    { id: 'custom-skill', license: reference },
+    { id: 'custom-agent', license: reference, sourcePath: 'agents/custom-agent.agent.md' },
+    { id: 'custom-instruction', license: reference, sourcePath: 'instructions/custom-instruction.instructions.md' },
   ];
   for (const resource of resources) {
-    const directory = path.join(repository, 'skills', resource.id);
-    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(repository, resource.sourcePath ?? `skills/${resource.id}/SKILL.md`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(
-      path.join(directory, 'SKILL.md'),
+      file,
       [
         '---',
         `name: ${resource.id}`,
@@ -86,4 +90,9 @@ test('source indexes distinguish SPDX expressions from unknown upstream license 
   assert.equal(byId.get('custom-license').license_spdx, undefined);
   assert.equal(byId.get('no-license').license_status, 'not-declared');
   assert.equal(byId.get('no-license').license_spdx, undefined);
+  for (const kind of ['skill', 'agent', 'instruction']) {
+    const resource = byId.get(`custom-${kind}`);
+    assert.equal(resource.kind, kind);
+    assert.equal(resource.license_spdx, reference);
+  }
 });

@@ -23,9 +23,9 @@ test('accepts a Changeset with only user-facing details', () => {
   );
 });
 
-test('accepts empty no-bump frontmatter with adjacent delimiters or blank lines', () => {
+test('accepts empty no-bump frontmatter as adjacent delimiters, blank lines, or an empty mapping', () => {
   for (const newline of ['\n', '\r\n']) {
-    for (const yaml of ['', newline, ` \t${newline}`]) {
+    for (const yaml of ['', newline, ` \t${newline}`, `{}${newline}`]) {
       for (const body of ['', `${newline}${newline}Explain a repository-only change.${newline}`]) {
         assert.deepEqual(validateChangesetContent(`---${newline}${yaml}---${body}`), []);
       }
