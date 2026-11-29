@@ -22,22 +22,17 @@ export async function runDashboardCommand({
   const input = process.stdin;
   const output = process.stdout;
   const interactiveTerminal = input.isTTY && output.isTTY && typeof input.setRawMode === 'function';
-  const showOnboarding = interactiveTerminal && !hasSeenOnboarding();
-  if (showOnboarding) markOnboardingComplete();
 
   const targets = { project: target, user: os.homedir() };
-  const catalog = readCatalogSnapshot(sourceResources);
-  const { resources, errors } = readInventory(targets, catalog);
   if (nonInteractive || !interactiveTerminal) {
+    const catalog = readCatalogSnapshot(sourceResources);
+    const { resources, errors } = readInventory(targets, catalog);
     console.log(renderInstalledResources(resources, output, errors));
     return catalog.unavailable.length || errors.length ? 1 : 0;
   }
 
   let applySelfUpdate: (() => Promise<string>) | undefined;
   const actions: DashboardActions = {
-    showOnboarding,
-    catalogResources: catalog.resources,
-    userCatalogs: catalog.catalogs,
     prepareSelfUpdate: async () => {
       const update = await prepareSelfUpdate();
       if (!update) return null;
@@ -67,11 +62,25 @@ export async function runDashboardCommand({
   };
   // Keep Ink's ESM graph out of command startup unless rendering to a native terminal.
   const { runDashboard } = await import('./dashboard.mjs');
-  const completed = await runDashboard(resources, input, output, errors, actions);
+  let hasLoadIssues = false;
+  const completed = await runDashboard(
+    async (signal) => {
+      const workspace = await runOperation({ task: 'workspace-read', targets, sourceResources }, undefined, { signal });
+      signal.throwIfAborted();
+      hasLoadIssues = Boolean(workspace.catalog.unavailable.length || workspace.inventory.errors.length);
+      const showOnboarding = !hasSeenOnboarding();
+      if (showOnboarding) markOnboardingComplete();
+      return { ...workspace, showOnboarding };
+    },
+    input,
+    output,
+    [],
+    actions,
+  );
   if (completed && applySelfUpdate) {
     const entry = await applySelfUpdate();
     console.log('Kitia is up to date. Restarting the dashboard.');
     return restartKitia(entry, ['dashboard']);
   }
-  return catalog.unavailable.length || errors.length || !completed ? 1 : 0;
+  return hasLoadIssues || !completed ? 1 : 0;
 }

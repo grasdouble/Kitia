@@ -30,6 +30,7 @@ export type OperationTask =
       options?: ResourceActionOptions;
     }
   | { task: 'inventory-read'; targets: InstallationTargets }
+  | { task: 'workspace-read'; targets: InstallationTargets; sourceResources?: CatalogResource[] }
   | { task: 'inventory-preview'; targets: InstallationTargets; selector: InstalledResourceSelector }
   | {
       task: 'inventory-review';
@@ -69,6 +70,10 @@ async function execute(data: OperationTask) {
     case 'inventory-read': {
       const catalog = readCatalogSnapshot();
       return { inventory: readInventory(data.targets, catalog), catalogs: catalog.catalogs };
+    }
+    case 'workspace-read': {
+      const catalog = readCatalogSnapshot(data.sourceResources);
+      return { inventory: readInventory(data.targets, catalog), catalog };
     }
     case 'inventory-preview':
       return readInstalledPreview(data.targets, data.selector);

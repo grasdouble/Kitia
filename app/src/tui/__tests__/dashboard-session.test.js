@@ -12,6 +12,73 @@ const {
   assertSeparatedPanelHeader,
 } = require('./dashboard-frames.js');
 
+for (const outcome of ['loaded', 'failed', 'cancelled']) {
+  test(`dashboard renders before loading the workspace (${outcome})`, async () => {
+    const { PassThrough } = require('node:stream');
+    const { runDashboard } = await import('../dashboard.mts');
+    const input = Object.assign(new PassThrough(), {
+      isTTY: true,
+      setRawMode() {},
+      ref() {},
+      unref() {},
+    });
+    const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 40 });
+    let rendered = '';
+    output.on('data', (chunk) => {
+      rendered += chunk;
+    });
+    const workspace = Promise.withResolvers();
+    const loading = Promise.withResolvers();
+    const done = runDashboard(
+      (signal) => {
+        loading.resolve(signal);
+        return workspace.promise;
+      },
+      input,
+      output,
+    );
+    const wait = (predicate, description) => waitForDashboardFrame(output, () => rendered, predicate, description);
+    try {
+      const initial = await wait(
+        (frame) => frame.includes('Loading inventory and catalogs...') && frame.includes('(-.-  )___'),
+        'the sleeping mascot during startup',
+      );
+      assert.ok(initial.includes('INSTALLED RESOURCES'));
+      const signal = await loading.promise;
+      if (outcome === 'loaded') {
+        const resource = { kind: 'skill', id: 'startup-review', catalog: 'fixtures' };
+        workspace.resolve({
+          inventory: { resources: [{ ...resource, scope: 'user', managed: true, status: 'current' }], errors: [] },
+          catalog: { resources: [resource], catalogs: [], warnings: [], unavailable: [] },
+          showOnboarding: false,
+        });
+        await wait(
+          (frame) => inventoryFrameReady(frame) && frame.includes('startup-review') && !frame.includes('LOADING'),
+          'the loaded inventory',
+        );
+        input.write('b');
+        await wait(
+          (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('startup-review'),
+          'the loaded catalog',
+        );
+      } else if (outcome === 'failed') {
+        workspace.reject(new Error('Fixture workspace unavailable'));
+        await wait(
+          (frame) => frame.includes('COULD NOT LOAD WORKSPACE') && frame.includes('Fixture workspace unavailable'),
+          'the startup failure',
+        );
+      }
+      input.write('q');
+      assert.equal(await done, outcome !== 'failed');
+      if (outcome === 'cancelled') assert.equal(signal.aborted, true);
+    } finally {
+      input.destroy();
+      await done.catch(() => {});
+      output.destroy();
+    }
+  });
+}
+
 test('dashboard replaces an installed skill with the selected full revision through update confirmation', async (t) => {
   const { PassThrough } = require('node:stream');
   const { runDashboard } = await import('../dashboard.mts');

@@ -16,6 +16,7 @@ export type CatalogSnapshot = {
 
 export type InventorySnapshot = { resources: CatalogResource[]; errors: ScanError[] };
 export type InventoryWorkspace = { inventory: InventorySnapshot; catalogs: UserCatalog[] };
+export type WorkspaceSnapshot = { inventory: InventorySnapshot; catalog: CatalogSnapshot };
 export type ResourceRevision = { sha: string; prefix: string; date: string; subject: string };
 
 export function readCatalogSnapshot(sourceResources?: CatalogResource[]): CatalogSnapshot {

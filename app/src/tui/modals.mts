@@ -136,6 +136,10 @@ export function selectableOption(label: string, selected: boolean): SelectableOp
   };
 }
 
+function modalWidth(columns: number, maxWidth: number) {
+  return Math.max(20, Math.min(maxWidth, columns - 4));
+}
+
 export function modalFrame(
   title: string,
   content: ModalContentEntry[],
@@ -145,7 +149,7 @@ export function modalFrame(
   headerContent?: string[],
 ): ModalFrameResult {
   const separateHeader = headerContent !== undefined;
-  const width = Math.max(20, Math.min(maxWidth, columns - 4));
+  const width = modalWidth(columns, maxWidth);
   const innerWidth = width - 4;
   const lastContent = content.at(-1);
   const shortcutHint =
@@ -195,25 +199,35 @@ export function modalFrame(
   };
 }
 
+const sleepingCatDreams = [
+  ['', 'z'],
+  [' z', ''],
+  ['   Z', ''],
+  ['    z', ''],
+] as const;
+
 export function loadingModal({
   message,
   frame,
   columns,
 }: {
   message: string;
-  frame: string;
+  frame: number;
   columns: number;
 }): ModalFrameResult {
+  const maxWidth = 72;
+  const [upperDream, lowerDream] = sleepingCatDreams[frame % sleepingCatDreams.length];
+  const leftPad = ' '.repeat(Math.floor((modalWidth(columns, maxWidth) - 4 - 16) / 2));
+  const cat = [` /\\_/\\     ${upperDream}`, `(-.-  )___ ${lowerDream}`, ' (___/____)'];
   return modalFrame(
     'LOADING',
     [
-      { text: `${frame} ${message}`, color: semantic.selected, bold: true },
-      '',
-      'Please wait while Kitia completes this operation.',
+      { text: message, color: semantic.selected, bold: true },
+      ...cat.map((line) => ({ text: leftPad + line, color: semantic.accents.primary, preserveSpacing: true })),
     ],
     columns,
     semantic.selected,
-    72,
+    maxWidth,
   );
 }
 

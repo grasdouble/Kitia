@@ -2326,6 +2326,12 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
     assert.ok(!loading.includes('INSTALLED RESOURCES'));
     assert.equal(loading.split(/\r?\n/)[inventoryTab.row], tabRow);
     assert.match(loading, /›\s+candidate-two/);
+    assert.match(loading, /\(-\.- {2}\)___/);
+    const dreamRow = (frame) => frame.split(/\r?\n/).find((row) => row.includes('(-.-  )___'));
+    await dashboard.wait(
+      (frame) => Boolean(dreamRow(frame) && dreamRow(frame) !== dreamRow(loading)),
+      'the sleeping mascot moves its Z while installation is pending',
+    );
     installation.resolve();
     const completed = await dashboard.wait(
       (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('Inventory 2') && !frame.includes('LOADING'),

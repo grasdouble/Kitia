@@ -1,6 +1,7 @@
 import { render, useInput, useWindowSize } from 'ink';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import type { WorkspaceSnapshot } from '../application/snapshot.js';
 import { checkInstalledVersion, type VersionNotice } from '../application/version-check.js';
 import type { ScanError } from '../core/inventory/checks.js';
 import {
@@ -11,6 +12,7 @@ import {
 } from '../core/inventory/view.js';
 import { filterCatalogResources } from '../core/resources/catalog-view.js';
 import type { CatalogResource } from '../core/resources/model.js';
+import { DASHBOARD_THEME } from './colors.js';
 import { dashboardControlsLayout } from './components/controls/control-layout-plan.mjs';
 import type {
   DashboardControlButton,
@@ -39,11 +41,24 @@ import {
   type DashboardSection,
 } from './input-transport.mjs';
 import { createDashboardInputTransport } from './input-transport.mjs';
-import { ModalOverlay, loadingModal } from './modals.mjs';
+import { ModalOverlay, loadingModal, modalFrame } from './modals.mjs';
 import { CatalogManagementScreen, CatalogScreen, InspectionScreen, InventoryScreen, ScreenFrame } from './screens.mjs';
 import { DASHBOARD_HEADER_ROWS } from './sections/header.mjs';
 
 const h = React.createElement;
+
+type StartupOverlay = { status: 'loading' } | { status: 'failed'; message: string };
+type DashboardData = WorkspaceSnapshot & { showOnboarding: boolean };
+type DashboardLoader = (signal: AbortSignal) => Promise<DashboardData>;
+type DashboardProps = {
+  resources: CatalogResource[];
+  errors?: ScanError[];
+  actions?: DashboardActions;
+  versionLabel?: string;
+  onFinish: (success: boolean) => void;
+  mouse?: DashboardMouseRegions;
+  startup?: StartupOverlay;
+};
 
 export function Dashboard({
   resources,
@@ -52,14 +67,8 @@ export function Dashboard({
   versionLabel: suppliedVersion,
   onFinish,
   mouse,
-}: {
-  resources: CatalogResource[];
-  errors?: ScanError[];
-  actions?: DashboardActions;
-  versionLabel?: string;
-  onFinish: (success: boolean) => void;
-  mouse?: DashboardMouseRegions;
-}) {
+  startup,
+}: DashboardProps) {
   const { columns = 80, rows = 24 } = useWindowSize();
   const installedVersion = process.env.KITIA_INSTALLED_VERSION || 'unknown';
   const versionLabel = suppliedVersion ?? installedVersion;
@@ -68,7 +77,7 @@ export function Dashboard({
   const [selfUpdateChoice, setSelfUpdateChoice] = useState(0);
   const prepareSelfUpdate = actions.prepareSelfUpdate;
   useEffect(() => {
-    if (installedVersion === 'unknown') return;
+    if (startup || installedVersion === 'unknown') return;
     let active = true;
     void checkInstalledVersion(installedVersion)
       .then(async (notice) => {
@@ -85,7 +94,7 @@ export function Dashboard({
     return () => {
       active = false;
     };
-  }, [installedVersion, prepareSelfUpdate]);
+  }, [installedVersion, prepareSelfUpdate, startup]);
   const [screenMode, setScreenMode] = useState('inventory');
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState(false);
@@ -136,12 +145,12 @@ export function Dashboard({
     chooseConfirmation,
   } = operations;
   const [loadingFrame, setLoadingFrame] = useState(0);
-  const loadingFrames = ['|', '/', '-', '\\'];
+  const showLoader = startup?.status === 'loading' || actionPending;
   useEffect(() => {
-    if (!actionPending) return;
-    const timer = setInterval(() => setLoadingFrame((frame) => (frame + 1) % loadingFrames.length), 100);
+    if (!showLoader) return;
+    const timer = setInterval(() => setLoadingFrame((frame) => frame + 1), 450);
     return () => clearInterval(timer);
-  }, [actionPending]);
+  }, [showLoader]);
   const migrationScopes = [
     ...new Set(
       scanErrors
@@ -438,6 +447,7 @@ export function Dashboard({
     }
   };
   const handleMouseTarget = (target: DashboardMouseTarget) => {
+    if (startup) return;
     if (target.type === 'modal-choice') {
       if (versionNotice && selfUpdate) chooseVersionUpdate(target.index);
       else if (confirmation) chooseConfirmation(target.index);
@@ -512,6 +522,10 @@ export function Dashboard({
 
   useInput((input, key) => {
     const character = input.toLocaleLowerCase();
+    if (startup) {
+      if (character === 'q' || (key.ctrl && character === 'c')) onFinish(startup.status === 'loading');
+      return;
+    }
     if (actionPending) return;
     if (sourceVersionPicker) {
       operations.handleVersionInput(input, key);
@@ -810,7 +824,13 @@ export function Dashboard({
     modal = operations.modal(screenMode === 'install-options');
   }
   const screenModalActive = Boolean(
-    modal || versionNotice || tourStep !== null || actionPending || inspection || screenMode === 'install-options',
+    startup ||
+    modal ||
+    versionNotice ||
+    tourStep !== null ||
+    actionPending ||
+    inspection ||
+    screenMode === 'install-options',
   );
   useLayoutEffect(() => {
     if (!mouse || !inspection) return;
@@ -896,10 +916,17 @@ export function Dashboard({
       inventoryLabels,
     });
   }
-  if (actionPending) {
+  if (startup?.status === 'failed') {
+    modal = modalFrame(
+      'COULD NOT LOAD WORKSPACE',
+      [{ text: startup.message }, { text: 'Press Q or Ctrl+C to quit.' }],
+      columns,
+      DASHBOARD_THEME.semantic.accents.error,
+    );
+  } else if (showLoader) {
     modal = loadingModal({
-      message: actionMessage || 'Loading...',
-      frame: loadingFrames[loadingFrame],
+      message: startup ? 'Loading inventory and catalogs...' : actionMessage || 'Loading...',
+      frame: loadingFrame,
       columns,
     });
   } else if (versionNotice && !migrationScopes.length && !actionFailure) {
@@ -928,8 +955,40 @@ export function Dashboard({
   return h(ScreenFrame, { columns, rows }, baseScreen, overlay);
 }
 
+function DashboardStartup({
+  load,
+  actions,
+  ...props
+}: Pick<DashboardProps, 'actions' | 'onFinish' | 'mouse' | 'versionLabel'> & { load: DashboardLoader }) {
+  const [state, setState] = useState<StartupOverlay | { status: 'ready'; data: DashboardData }>({ status: 'loading' });
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal).then(
+      (data) => {
+        if (!controller.signal.aborted) setState({ status: 'ready', data });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          setState({ status: 'failed', message: error instanceof Error ? error.message : String(error) });
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [load]);
+
+  if (state.status !== 'ready') return h(Dashboard, { ...props, key: 'startup', resources: [], startup: state });
+  const { inventory, catalog, showOnboarding } = state.data;
+  return h(Dashboard, {
+    ...props,
+    key: 'ready',
+    resources: inventory.resources,
+    errors: inventory.errors,
+    actions: { ...actions, catalogResources: catalog.resources, userCatalogs: catalog.catalogs, showOnboarding },
+  });
+}
+
 export async function runDashboard(
-  resources: CatalogResource[],
+  resources: CatalogResource[] | DashboardLoader,
   input: NodeJS.ReadStream,
   output: NodeJS.WriteStream,
   errors: ScanError[] = [],
@@ -956,7 +1015,12 @@ export async function runDashboard(
     const onInputClose = () => onFinish(false);
     input.once('close', onInputClose);
     try {
-      app = render(h(Dashboard, { resources, errors, actions, onFinish, mouse: transport.mouse, versionLabel }), {
+      const props = { actions, onFinish, mouse: transport.mouse, versionLabel };
+      const dashboard =
+        typeof resources === 'function'
+          ? h(DashboardStartup, { ...props, load: resources })
+          : h(Dashboard, { ...props, resources, errors });
+      app = render(dashboard, {
         stdin: transport.stdin,
         stdout: output,
         exitOnCtrlC: false,

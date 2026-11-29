@@ -10,7 +10,8 @@ Browse and manage resources in a local browser session
     - Browse catalog resources, inspect pinned source files with audit results, and read their GitHub commit histories.
     - Navigate source previews with a collapsible file tree that shows folder and file-type icons.
     - Click anywhere on a resource row in Inventory or Browse resources to open its details.
-    - See a centered loading indicator while Inventory, Browse resources, or Catalogs loads.
+    - See a sleeping Kitia mascot and status text while Inventory, Browse resources, or Catalogs loads. The mascot stays still if reduced motion is enabled.
+    - Open the terminal dashboard before the inventory and catalogs finish loading. The sleeping ASCII mascot indicates startup and other pending operations.
     - See Kitia’s cat wink, lick its paw, and scratch in the sidebar, just like in the terminal dashboard. The browser tab icon stays still.
     - Install pinned skills, agents, and instructions after reviewing the scope and destinations, then see the updated inventory.
     - Update and uninstall tracked resources. Removing unmanaged files requires two confirmations.

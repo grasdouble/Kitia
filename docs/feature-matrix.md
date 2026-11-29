@@ -12,7 +12,7 @@ This matrix tracks what is implemented in this checkout, not what has shipped or
 | Feature | CLI | TUI | Web | Notes |
 | --- | --- | --- | --- | --- |
 | Responsive workspace navigation | N/A | N/A | Yes — sidebar on desktop, top navigation on narrow screens | Browser-specific presentation; commands and terminal navigation are unchanged. |
-| Loading indicator for Inventory, Browse resources, and Catalogs | N/A | N/A | Yes — centered spinner and status text | Browser-specific indicator for initial view loads; reduced-motion preferences are respected. |
+| Sleeping mascot and loading status | N/A | Yes — startup inventory and catalogs, and pending dashboard operations | Yes — centered on initial Inventory, Browse resources, and Catalogs loads | The terminal opens before local scans complete and uses ASCII in its progress dialog. The browser uses SVG and respects reduced-motion preferences. CLI commands keep their existing progress output. |
 | Project and User inventory, with installation status and issues | Yes — `check --scope` | Yes — Inventory | Yes — Inventory, User by default | CLI checks one scope per invocation. Interactive views show per-scope errors. The web scope switch and totals list User before Project. |
 | Interactive inventory search and kind, catalog, and license filters | Partial — `check --catalog` | Yes | Yes | CLI `list` and `search` operate on catalogs, not on installed artifacts. |
 | Select a resource to view its details | N/A | Yes — keyboard selection | Yes — click any cell in the row or activate the resource name with the keyboard | Applies to Inventory and Browse resources, for every artifact kind. |

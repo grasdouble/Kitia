@@ -11,12 +11,13 @@ import type { ResourceInspection } from '../core/inspection/model.js';
 import type { SourceInspection } from './catalog-preview.js';
 import type { InventoryMutationReview } from './inventory-mutation.js';
 import type { ResourceActionResult } from './resource-actions.js';
-import type { CatalogSnapshot, InventoryWorkspace, ResourceRevision } from './snapshot.js';
+import type { CatalogSnapshot, InventoryWorkspace, ResourceRevision, WorkspaceSnapshot } from './snapshot.js';
 import type { OperationTask } from './worker.js';
 
 type CatalogMutation = CatalogSnapshot & { catalog: string; count: number };
 type OperationResults = {
   'inventory-read': InventoryWorkspace;
+  'workspace-read': WorkspaceSnapshot;
   'inventory-preview': ResourceInspection | null;
   'inventory-review': InventoryMutationReview;
   'inventory-mutate': ResourceActionResult;
@@ -55,25 +56,36 @@ type WorkerMessage<Result> =
 export function runOperation<T extends OperationTask>(
   data: T,
   onProgress?: (message: string) => void,
-  { execArgv }: { execArgv?: string[] } = {},
+  { execArgv, signal }: { execArgv?: string[]; signal?: AbortSignal } = {},
 ): Promise<OperationResults[T['task']]> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const worker = new Worker(path.join(__dirname, 'worker.js'), { workerData: data, execArgv });
     let settled = false;
+    const settle = () => {
+      if (settled) return false;
+      settled = true;
+      signal?.removeEventListener('abort', abort);
+      return true;
+    };
+    const abort = () => {
+      if (!settle()) return;
+      void worker.terminate();
+      reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     worker.on('message', (message: WorkerMessage<OperationResults[T['task']]>) => {
       if (settled) return;
-      if (typeof message.progress !== 'string') settled = true;
+      if (typeof message.progress !== 'string') settle();
       if (typeof message.progress === 'string') onProgress?.(message.progress);
       else if (message.ok) resolve(message.result);
       else if ('error' in message) reject(Object.assign(new Error(message.error.message), message.error));
     });
     worker.once('error', (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
+      if (settle()) reject(error);
     });
     worker.once('exit', (code) => {
-      if (!settled) reject(new Error(`Operation worker exited before returning a result (exit ${code}).`));
+      if (settle()) reject(new Error(`Operation worker exited before returning a result (exit ${code}).`));
     });
   });
 }
