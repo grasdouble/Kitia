@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router';
 import React from 'react';
 
 import workspaceScreenshot from '../../../assets/workspace-inventory-termless.webp';
-import { repo } from '../core/siteConstants';
 
 import styles from './Hero.module.css';
 
@@ -12,36 +11,22 @@ export function Hero() {
       <div className={styles.copy}>
         <p className={styles.eyebrow}>
           <span className={styles.statusDot} aria-hidden="true" />
-          An open-source resource manager
+          Open-source package manager for AI resources
         </p>
         <h1 id="hero-title">
-          Manage your AI resources <em>from one terminal.</em>
+          Find and manage <em>skills, agents, and instructions.</em>
         </h1>
         <p className={styles.intro}>
-          Kitia is an interactive terminal UI (TUI) for browsing catalogs, reviewing installed resources, and managing
-          changes. Its CLI provides repeatable automation for scripts and CI.
+          Kitia lets you browse the repositories you trust, preview what they publish, and install the resources you
+          choose for tools like Claude Code and GitHub Copilot.
         </p>
         <div className={styles.actions}>
-          <Link
-            className={styles.primary}
-            to="/"
-            hash="dashboard"
-            aria-label="Explore the Kitia dashboard"
-            data-ga-event="hero_explore_dashboard"
-          >
-            Explore the dashboard <span aria-hidden="true">↓</span>
+          <Link className={styles.primary} to="/demo" data-ga-event="hero_try_demo">
+            Try the terminal demo <span aria-hidden="true">→</span>
           </Link>
-          <a
-            className={styles.textLink}
-            href={`${repo}#readme`}
-            aria-label="Read the Kitia README on GitHub"
-            data-ga-event="hero_readme"
-          >
-            Read the README <span aria-hidden="true">↗</span>
-          </a>
-        </div>
-        <div className={styles.note}>
-          <span aria-hidden="true">01</span>Metadata stays local. Resource bodies stay upstream.
+          <Link className={styles.textLink} to="/" hash="workflow" data-ga-event="hero_get_started">
+            Get started <span aria-hidden="true">↓</span>
+          </Link>
         </div>
       </div>
       <figure className={styles.preview}>
@@ -64,11 +49,11 @@ export function Hero() {
             src={workspaceScreenshot}
             width={1036}
             height={788}
-            alt="Termless xterm.js rendering of Kitia's actual Ink dashboard, showing project ask-matt selected beside the inventory rows for user grill-me and unmanaged herdr."
+            alt="Kitia's terminal dashboard showing installed resources and the details of a skill selected in the project inventory."
             fetchPriority="high"
           />
         </a>
-        <figcaption>Interactive local terminal interface · demo inventory</figcaption>
+        <figcaption>Terminal dashboard · sample inventory</figcaption>
       </figure>
     </section>
   );

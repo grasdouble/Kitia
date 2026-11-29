@@ -45,7 +45,7 @@ const homeRoute = createRoute({
       {
         name: 'description',
         content:
-          'Kitia connects external catalogs of skills, agents, and instructions to Claude Code and GitHub Copilot—while resource content stays in its upstream repository.',
+          'Browse catalogs of skills, agents, and instructions and manage your AI resources with Kitia’s local web interface, terminal dashboard, or CLI.',
       },
       { name: 'theme-color', content: '#f3f1eb' },
     ],
@@ -69,22 +69,6 @@ const demoRoute = createRoute({
   }),
 });
 
-const preservedDemoRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/demo-keep',
-  component: lazyRouteComponent(() => import('./components/demo/DashboardDemo'), 'DashboardDemo'),
-  head: () => ({
-    meta: [
-      { title: 'Kitia · Preserved Dashboard Playground' },
-      {
-        name: 'description',
-        content: 'The preserved web-style Kitia dashboard playground with browser-only sample actions.',
-      },
-      { name: 'theme-color', content: '#080e18' },
-    ],
-  }),
-});
-
 const changelogRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/changelog',
@@ -101,7 +85,23 @@ const changelogRoute = createRoute({
   }),
 });
 
-export const routeTree = rootRoute.addChildren([homeRoute, demoRoute, preservedDemoRoute, changelogRoute]);
+const docsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/docs',
+  component: lazyRouteComponent(() => import('./Documentation'), 'Documentation'),
+  head: () => ({
+    meta: [
+      { title: 'Kitia Documentation' },
+      {
+        name: 'description',
+        content: 'Install Kitia, connect your first catalog, and learn the CLI commands for projects, scripts, and CI.',
+      },
+      { name: 'theme-color', content: '#080e18' },
+    ],
+  }),
+});
+
+export const routeTree = rootRoute.addChildren([homeRoute, demoRoute, changelogRoute, docsRoute]);
 
 export function createAppRouter({ history }: { history?: RouterHistory } = {}) {
   return createRouter({

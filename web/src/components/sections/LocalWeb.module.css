@@ -1,0 +1,3 @@
+.launch { display: grid; gap: 8px; margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.launch span { color: var(--muted); font-size: 12px; }
+.launch code { color: var(--lime); font-size: 18px; }

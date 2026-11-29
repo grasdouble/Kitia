@@ -1496,8 +1496,8 @@ test(
             '---\nname: local-guide\ndescription: Local instruction preview.\n---\nLocal instruction body.\n',
           );
         },
-        actionHandlerOverride: (operation, resource, installOptions, { fixture, loaded, dashboardOptions }) =>
-          handler(operation, resource, dashboardOptions, { sourceResources: loaded.sourceResources }, installOptions),
+        actionHandlerOverride: (operation, resource, installOptions, targets) =>
+          handler(operation, resource, targets, installOptions),
       });
       session.output.columns = 68;
       session.output.rows = 32;
@@ -1559,11 +1559,9 @@ test(
       ]);
       await press('\x1b[C', 'Non-text/unsupported file');
       const localSkillTree = await press('t', 'SOURCE TREE');
-      assert.ok(localSkillTree.includes('.agents/skills/local-cards/SKILL.md'));
-      assert.ok(
-        localSkillTree.includes('.agents/skills/local-cards/z-diagram.png'),
-        'binary assets remain represented in the local tree',
-      );
+      assert.match(localSkillTree, /└── \.agents\/.*\n.* {4}└── skills\/.*\n.* {8}└── local-cards\//);
+      assert.match(localSkillTree, / {12}├── SKILL\.md/);
+      assert.match(localSkillTree, / {12}└── z-diagram\.png/, 'binary assets remain represented in the local tree');
       await press('s', 'SOURCE');
       await closeLocal('local-cards');
       const externalFile = path.join(directory, 'outside-skill-file.txt');
@@ -1603,9 +1601,10 @@ test(
         '[credential-exfiltration]',
       ]);
       const agentTree = await press('t', 'SOURCE TREE');
-      assert.ok(agentTree.includes('.agents/agents/local-review.agent.md'));
-      assert.ok(
-        agentTree.includes('.github/agents/local-review.agent.md'),
+      assert.match(agentTree, /├── \.agents\/.*\n.*│ {3}└── agents\/.*\n.*│ {7}└── local-review\.agent\.md/);
+      assert.match(
+        agentTree,
+        /└── \.github\/.*\n.* {4}└── agents\/.*\n.* {8}└── local-review\.agent\.md/,
         'all detected local agent installations appear in the tree',
       );
       await press('s', 'SOURCE');
@@ -1618,7 +1617,10 @@ test(
         'guarantee.',
       ]);
       const instructionTree = await press('t', 'SOURCE TREE');
-      assert.ok(instructionTree.includes('.agents/instructions/local-guide.instructions.md'));
+      assert.match(
+        instructionTree,
+        /└── \.agents\/.*\n.* {4}└── instructions\/.*\n.* {8}└── local-guide\.instructions\.md/,
+      );
       await closeLocal('local-guide');
       await press('f', 'TYPE to search');
       session.input.write('\x1b');

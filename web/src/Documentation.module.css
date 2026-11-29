@@ -1,0 +1,29 @@
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px); gap: 42px 64px; padding-block: 52px 80px; align-items: start; }
+.hero { grid-column: 1 / -1; padding-bottom: 28px; border-bottom: 1px solid var(--line); }
+.hero h1 { margin: 6px 0 12px; font-size: clamp(36px, 6vw, 62px); line-height: 1.05; letter-spacing: -.055em; }
+.hero p { margin: 0; color: var(--muted); }
+.hero p:first-child, .contents p { color: var(--green); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.contents { position: sticky; top: 104px; grid-column: 2; grid-row: 2; border-left: 1px solid var(--line); padding-left: 18px; }
+.contents p { margin: 0; }
+.contents ul { display: grid; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.contents a { color: var(--muted); font-size: 14px; }
+.contents a:hover, .contents a:focus-visible { color: var(--ink); }
+.body { grid-column: 1; grid-row: 2; min-width: 0; }
+.body > section + section { margin-top: 40px; padding-top: 30px; border-top: 1px solid var(--line); }
+.body h2 { margin: 0 0 12px; font-size: clamp(27px, 4vw, 38px); line-height: 1.1; letter-spacing: -.035em; }
+.body h3 { margin: 0 0 8px; font-size: 21px; line-height: 1.2; }
+.body p { max-width: 72ch; margin: 0 0 12px; color: var(--muted); }
+.body a { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+.body code { color: var(--lime); overflow-wrap: anywhere; }
+.body pre { margin: 16px 0; padding: 16px 18px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.group { margin-block: 24px 30px; }
+.group dl { margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.group dl > div { padding: 13px 17px; }
+.group dl > div + div { border-top: 1px solid var(--line); }
+.group dt { font-size: 14px; }
+.group dd { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+@media (max-width: 760px) {
+  .layout { display: block; padding-block: 34px 54px; }
+  .contents { position: static; margin-block: 20px 28px; }
+  .contents ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+}

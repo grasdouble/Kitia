@@ -5,7 +5,7 @@ export async function createComponentRouter(element, { initialEntries = ['/'] } 
   const rootRoute = createRootRoute({
     component: () => React.createElement(React.Fragment, null, element, React.createElement(Outlet)),
   });
-  const routes = ['/', '/demo', '/demo-keep', '/changelog'].map((path) =>
+  const routes = ['/', '/demo', '/docs', '/changelog'].map((path) =>
     createRoute({
       getParentRoute: () => rootRoute,
       path,

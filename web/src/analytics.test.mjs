@@ -9,7 +9,7 @@ import { createServer } from 'vite';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../');
 const vite = await createServer({
-  configFile: path.join(projectRoot, 'web/vite.config.ts'),
+  configFile: path.join(projectRoot, 'web/vite.config.mts'),
   logLevel: 'silent',
   server: { middlewareMode: true },
   appType: 'custom',
@@ -85,8 +85,8 @@ async function withAnalytics(run, { strict = false, initialEntries = ['/'] } = {
           ),
           React.createElement(
             Link,
-            { to: '/', hash: 'dashboard', 'data-ga-event': 'hero_explore_dashboard' },
-            React.createElement('span', null, 'Explore dashboard'),
+            { to: '/', hash: 'workflow', 'data-ga-event': 'hero_get_started' },
+            React.createElement('span', null, 'Get started'),
           ),
           React.createElement(
             'a',
@@ -104,7 +104,6 @@ async function withAnalytics(run, { strict = false, initialEntries = ['/'] } = {
     const routes = [
       ['/', 'Kitia home'],
       ['/demo', 'Kitia demo'],
-      ['/demo-keep', 'Kitia persistent demo'],
       ['/changelog', 'Kitia changelog'],
     ].map(([routePath, title]) =>
       createRoute({
@@ -228,23 +227,18 @@ test('resolved routes send one view with the committed title, ignoring hashes an
     await travel('forward');
     assert.equal(views().length, 6);
 
-    await navigate({ to: '/demo-keep' });
-    assert.deepEqual(views().at(-1), {
-      page_location: 'https://kitia.test/demo-keep',
-      page_title: 'Kitia persistent demo',
-    });
     await navigate({ to: '/changelog' });
     assert.deepEqual(views().at(-1), {
       page_location: 'https://kitia.test/changelog',
       page_title: 'Kitia changelog',
     });
-    assert.equal(views().length, 8);
+    assert.equal(views().length, 7);
   });
 });
 
 test('tagged section, SPA and external clicks retain their event names and link fields', async () => {
   await withAnalytics(async ({ commands, views, click }) => {
-    await click('[data-ga-event="hero_explore_dashboard"] span');
+    await click('[data-ga-event="hero_get_started"] span');
     assert.equal(views().length, 1);
     await click('[data-ga-event="footer_github"] span');
     await click('a[href="#untagged"]');
@@ -253,10 +247,10 @@ test('tagged section, SPA and external clicks retain their event names and link 
     assert.deepEqual(clicks, [
       [
         'event',
-        'hero_explore_dashboard',
+        'hero_get_started',
         {
-          link_text: 'Explore dashboard',
-          link_url: 'https://kitia.test/#dashboard',
+          link_text: 'Get started',
+          link_url: 'https://kitia.test/#workflow',
         },
       ],
       [

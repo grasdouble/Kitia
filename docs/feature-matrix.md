@@ -1,0 +1,70 @@
+# CLI, TUI, and local web feature matrix
+
+This matrix tracks what is implemented in this checkout, not what has shipped or passed platform acceptance. **CLI** means Kitia commands; **TUI** means `kitia dashboard`; **Web** means the packaged local browser interface started with `kitia web`. The public website and its simulated demos are not part of the matrix.
+
+- **Yes**: available in this interface. A cell may name the command or control.
+- **Partial**: available with the stated limitation or through an indirect workflow.
+- **Missing**: no equivalent is exposed; this is a gap to assess, not a commitment to implement it.
+- **N/A**: intentionally interface-specific. The reason belongs in the Notes column.
+
+## Inventory and discovery
+
+| Feature | CLI | TUI | Web | Notes |
+| --- | --- | --- | --- | --- |
+| Responsive workspace navigation | N/A | N/A | Yes — sidebar on desktop, top navigation on narrow screens | Browser-specific presentation; commands and terminal navigation are unchanged. |
+| Sleeping mascot and loading status | N/A | Yes — startup, previews, revision history, resource changes, catalog operations and visible checks | Yes — initial views, previews, revision history, resource changes, catalogs and maintenance | Background catalog checks do not block navigation. Web animations respect reduced motion. Package updates themselves run after the interactive session closes and report progress in the launch terminal. CLI commands keep their existing progress output. |
+| Project and User inventory, with installation status and issues | Yes — `check --scope` | Yes — Inventory | Yes — Inventory, User by default | CLI checks one scope per invocation. Interactive views show per-scope errors. The web scope switch and totals list User before Project. |
+| Interactive inventory search and kind, catalog, and license filters | Partial — `check --catalog` | Yes | Yes | CLI `list` and `search` operate on catalogs, not on installed artifacts. |
+| Select a resource to view its details | N/A | Yes — keyboard selection | Yes — click any cell in the row or activate the resource name with the keyboard | Applies to Inventory and Browse resources, for every artifact kind. |
+| Hide or show unmanaged artifacts without changing totals | N/A | Yes — Unmanaged filter or `H` | Yes — Show unmanaged resources | Hidden by default for all kinds and scopes in both interactive inventories. CLI `check` still reports unmanaged artifacts. |
+| Inspect installed files and local audit results | Missing | Yes — Inventory preview with a paged folder tree | Yes — Preview / audit with a collapsible tree and file-type icons | CLI `preview` reads the pinned source, not the installed copy. Both interactive interfaces group files by directory for every resource kind. |
+| Browse catalogs with search, kind, catalog, and license filters | Yes — `list`, `search` | Yes — Browse resources | Yes — Browse resources | Catalog discovery reads configured indexes. |
+| Filter catalog results by tag or status | Yes — `--tag`, `--status` | Missing | Missing | Interactive details can show metadata; there are no dedicated tag or status filter controls. |
+| Inspect pinned source and its audit report | Yes — `preview --audit` | Yes — Browse preview | Yes — Preview / audit | Audit checks are deterministic but do not guarantee resource safety. |
+| Browse the commit history of a resource's entry file | Yes — `versions` | Yes — Revisions | Yes — Revisions | Supports skills, agents, and instructions. For skills, history is for `SKILL.md`, not companion files. |
+
+## Installation and maintenance
+
+| Feature | CLI | TUI | Web | Notes |
+| --- | --- | --- | --- | --- |
+| Install the catalog pin with one or more destinations | Yes — `install --destination` | Yes — Install options | Yes — Install options | Skills and agents support Project and User; instructions are Project-only. CLI defaults to Project; TUI and Web default to User for skills and agents. |
+| Choose a revision for install or replacement | Yes — `install --ref`, `update --ref` | Yes — Revisions | Yes — Revisions | Interactive interfaces select listed commits. Replacing a tracked revision preserves its destinations and does not move the catalog pin. |
+| Audit the source before a new installation | Yes — `install --audit` | Yes — required | Yes — required | An audited install blocks on findings or incomplete coverage. Inventory updates are not new audited installs. |
+| Update one managed resource | Yes — `update <kind> <id>` | Yes — Inventory | Yes — Inventory | Updates act on tracked destinations in the selected scope. |
+| Update all managed resources in a scope in one operation | Yes — `update` | Missing | Missing | Interactive updates target the selected resource. |
+| Uninstall a managed resource | Yes — `uninstall` | Yes — Inventory | Yes — Inventory | Applies to tracked destinations; locally modified files are protected by default. |
+| Remove an unmanaged artifact | Missing | Yes — two confirmations | Yes — two confirmations | CLI `uninstall` requires a tracked resource; `--force` is not a standalone unmanaged removal command. |
+| Retry a recoverable local update conflict | Yes — `update --force` | Yes — confirm retry | Yes — confirm listed files | The web retry binds consent to the reviewed file contents and refuses provenance or ownership conflicts. |
+| Retry a GitHub CLI overwrite for one reported skill destination | Partial — `update --force` | Yes — confirm retry | Yes — confirm retry | CLI offers explicit force, not the interactive destination-specific retry. |
+| Dry-run a lifecycle operation and export a machine-readable plan | Yes — `--dry-run --json` | N/A | N/A | CLI automation; interactive review dialogs are not executable plans. |
+| Choose an arbitrary project directory for an operation | Yes — `--target` | N/A | N/A | Interactive sessions are fixed to the launch project and the user's home directory. |
+
+## Catalogs and sharing
+
+| Feature | CLI | TUI | Web | Notes |
+| --- | --- | --- | --- | --- |
+| List, add, or remove configured catalogs | Yes — `catalog list`, `add`, `remove` | Yes — Manage catalogs | Yes — Catalogs | Removing a definition does not uninstall its artifacts. |
+| Add from a catalog preset | Yes — `catalog add` preset commands | Yes — Presets | Yes — Presets | Presets supply repository and discovery defaults. |
+| Create a Custom catalog with path mappings | Partial — `catalog import` | Yes — Custom setup | Yes — Custom setup | CLI direct `catalog add <name> <url>` uses Basic setup; import accepts Custom definitions. |
+| Edit a configured catalog in place | Missing | Yes | Yes | There is no CLI `catalog edit` command. |
+| Inspect index freshness without refreshing | Missing | Yes | Yes | Interactive views compare the local pin with upstream HEAD and report unavailable results. |
+| Refresh one or all catalog indexes | Yes — `catalog refresh` | Yes | Yes | Refresh updates metadata; it does not update installed files. |
+| Import and export catalog configuration JSON | Yes — files | Yes — paste and clipboard | Yes — file or paste and download | TUI and Web allow selective import after review. CLI imports all non-conflicting definitions from the file. |
+| Import and export pinned resource collections, with optional signatures | Yes — `collection import`, `collection export` | N/A | N/A | Intentional CLI-only workflow with explicit paths and trust decisions. Catalog configuration JSON is a different format. |
+
+## Setup, diagnostics, and automation
+
+| Feature | CLI | TUI | Web | Notes |
+| --- | --- | --- | --- | --- |
+| Reopen the getting-started guide | N/A | Yes — `?` | Yes — Getting started | Interactive only. The TUI and Web share a first-run marker. |
+| Show the running version and announce a newer release | Missing | Yes | Yes | There is no standalone CLI `--version` flag; release notices are shown in the interactive interfaces. |
+| Update the Kitia package itself | Yes — `self-update` | Yes — reopens the dashboard after success | Yes — starts a new session after success | Eligible global npm or pnpm installs only. Interactive sessions close before updating; Web preserves `--no-open`. The CLI command does not open an interface. |
+| Apply an inventory format migration | Yes — `migrate` | Partial — guidance only | Partial — guidance only | Apply and dry run remain explicit CLI operations; there are no historical migrations currently shipped. |
+| Strict catalog validation and environment diagnostics | Yes — `validate`, `doctor` | N/A | N/A | Intentionally CLI-only. Interactive inventories still surface relevant errors. |
+| Stable machine-readable discovery and maintenance reports | Yes — `--json` | N/A | N/A | The local web API is not a public automation contract. |
+
+## Maintaining this matrix
+
+When adding, changing, or removing a capability, update its row in the same change. Review all three interfaces, record applicable scope and artifact-kind limits, and explain any **Partial**, **Missing**, or **N/A** entry. Keep feature availability separate from release and CI status.
+
+See the [CLI compatibility contract](cli-contract.md) for command syntax, destinations, and behavior; the [local web implementation plan](local-web-implementation-plan.md) tracks delivery and package acceptance.

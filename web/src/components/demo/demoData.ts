@@ -97,13 +97,6 @@ export function sourcePath(resource: DemoResource) {
   return `${resource.kind}s/${resource.id}.md`;
 }
 
-export function installedPath(resource: DemoResource, scope: Scope) {
-  const prefix = scope === 'user' ? '~/' : './';
-  if (resource.kind === 'skill') return `${prefix}.agents/skills/${resource.id}/SKILL.md`;
-  if (resource.kind === 'agent') return `${prefix}.copilot/agents/${resource.id}.agent.md`;
-  return `./.github/instructions/${resource.id}.instructions.md`;
-}
-
 export function initialInstallations(): Installation[] {
   return [
     { resource: resources[0], scope: 'project', revision: revisions[1].sha },

@@ -1,0 +1,86 @@
+import os from 'node:os';
+
+import { hasSeenOnboarding, markOnboardingComplete } from '../application/onboarding.js';
+import { prepareSelfUpdate, restartKitia } from '../application/self-update.js';
+import { listResourceRevisions, readCatalogSnapshot, readInventory } from '../application/snapshot.js';
+import { runOperation } from '../application/worker-client.js';
+import { checkCatalogFreshness } from '../core/catalogs/manage.js';
+import type { CatalogResource } from '../core/resources/model.js';
+import { renderInstalledResources } from '../presentation/resource-tables.js';
+import type { DashboardActions } from './contracts.js';
+import { copyTextToClipboard, presentResourceAction } from './native-actions.js';
+
+export async function runDashboardCommand({
+  target,
+  nonInteractive,
+  sourceResources,
+}: {
+  target: string;
+  nonInteractive?: boolean;
+  sourceResources?: CatalogResource[];
+}): Promise<number> {
+  const input = process.stdin;
+  const output = process.stdout;
+  const interactiveTerminal = input.isTTY && output.isTTY && typeof input.setRawMode === 'function';
+
+  const targets = { project: target, user: os.homedir() };
+  if (nonInteractive || !interactiveTerminal) {
+    const catalog = readCatalogSnapshot(sourceResources);
+    const { resources, errors } = readInventory(targets, catalog);
+    console.log(renderInstalledResources(resources, output, errors));
+    return catalog.unavailable.length || errors.length ? 1 : 0;
+  }
+
+  let applySelfUpdate: (() => Promise<string>) | undefined;
+  const actions: DashboardActions = {
+    prepareSelfUpdate: async () => {
+      const update = await prepareSelfUpdate();
+      if (!update) return null;
+      return {
+        manager: update.manager,
+        request: () => {
+          applySelfUpdate = update.apply;
+        },
+      };
+    },
+    addCatalog: (request) => runOperation({ task: 'catalog-add', request }),
+    updateCatalog: (originalName, request) => runOperation({ task: 'catalog-update', originalName, request }),
+    checkCatalogFreshness: (names) => checkCatalogFreshness(undefined, names),
+    removeCatalog: (name) => runOperation({ task: 'catalog-remove', name }),
+    refreshCatalog: (name) => runOperation({ task: 'catalog-refresh', name }),
+    transferCatalogs: async (action, content) => {
+      if (action === 'import') return runOperation({ task: 'catalog-import', content });
+      const document = await runOperation({ task: 'catalog-export' });
+      await copyTextToClipboard(JSON.stringify(document, null, 2));
+      return { catalogs: document.sources };
+    },
+    execute: async (action, resource, { onProgress, ...options }) =>
+      presentResourceAction(
+        await runOperation({ task: 'resource-action', action, resource, targets, options }, onProgress),
+      ),
+    listSourceVersions: listResourceRevisions,
+  };
+  // Keep Ink's ESM graph out of command startup unless rendering to a native terminal.
+  const { runDashboard } = await import('./dashboard.mjs');
+  let hasLoadIssues = false;
+  const completed = await runDashboard(
+    async (signal) => {
+      const workspace = await runOperation({ task: 'workspace-read', targets, sourceResources }, undefined, { signal });
+      signal.throwIfAborted();
+      hasLoadIssues = Boolean(workspace.catalog.unavailable.length || workspace.inventory.errors.length);
+      const showOnboarding = !hasSeenOnboarding();
+      if (showOnboarding) markOnboardingComplete();
+      return { ...workspace, showOnboarding };
+    },
+    input,
+    output,
+    [],
+    actions,
+  );
+  if (completed && applySelfUpdate) {
+    const entry = await applySelfUpdate();
+    console.log('Kitia is up to date. Restarting the dashboard.');
+    return restartKitia(entry, ['dashboard']);
+  }
+  return hasLoadIssues || !completed ? 1 : 0;
+}

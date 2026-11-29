@@ -7,7 +7,7 @@ import { createServer } from 'vite';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
 const vite = await createServer({
-  configFile: path.join(projectRoot, 'web/vite.config.ts'),
+  configFile: path.join(projectRoot, 'web/vite.config.mts'),
   logLevel: 'silent',
   server: { middlewareMode: true },
   appType: 'custom',
@@ -168,7 +168,17 @@ test('preview uses the installed revision and bundled content without claiming a
   assert.match(preview.previewFiles[0].content, new RegExp(versions[1].sha));
   assert.notEqual(preview.previewFiles[0].content, before.previewFiles[0].content);
   assert.match(preview.previewAuditLines.join('\n'), /no security audit was run/i);
-  assert.ok(preview.previewTree.some((line) => line.includes(row.paths[0])));
+  assert.deepEqual(preview.previewTree, [
+    'demo user installation/',
+    '├── .agents/',
+    '│   └── skills/',
+    '│       └── testing/',
+    '│           └── SKILL.md',
+    '└── .claude/',
+    '    └── skills/',
+    '        └── testing/',
+    '            └── SKILL.md',
+  ]);
   assert.equal(
     fixture(session, 'skill', 'testing').source_ref,
     versions[0].sha,

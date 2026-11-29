@@ -3,26 +3,27 @@ import React from 'react';
 
 import catalogScreenshot from '../../../assets/catalog-browser-termless.webp';
 
-import styles from './DashboardPreview.module.css';
+import styles from './InterfacePreview.module.css';
 
 export function DashboardPreview() {
   return (
     <section className={`shell ${styles.section}`} id="dashboard" aria-labelledby="screens-title">
       <div className={styles.heading}>
-        <p className={styles.eyebrow}>The Kitia dashboard · Demo data</p>
-        <h2 id="screens-title">Your resources, at a glance.</h2>
+        <p className={styles.eyebrow}>01 · Interactive terminal (TUI)</p>
+        <h2 id="screens-title">Start in the terminal.</h2>
         <p>
-          Browse connected catalogs, inspect installed resources, and manage your workspace in Kitia's interactive local
-          dashboard.
+          Run <code>kitia</code> in your project to open the keyboard-driven dashboard. Press <kbd>B</kbd> to browse
+          resources, then switch back to Inventory to see what is installed. Try it here with sample data and no
+          install.
         </p>
         <Link className={styles.demoLink} to="/demo" data-ga-event="dashboard_try_demo">
-          Try the interactive demo <span aria-hidden="true">→</span>
+          Try the terminal demo <span aria-hidden="true">→</span>
         </Link>
       </div>
       <figure className={styles.figure}>
         <div className={styles.captureLabel}>
-          <span>Real Ink dashboard · Termless · Demo data</span>
-          <span>02 / 02 · Catalog</span>
+          <span>Kitia terminal dashboard</span>
+          <span>Sample catalog</span>
         </div>
         <a
           className={styles.imageLink}
@@ -36,12 +37,12 @@ export function DashboardPreview() {
             src={catalogScreenshot}
             width={1036}
             height={788}
-            alt="Termless xterm.js rendering of Kitia's actual CATALOG RESOURCES screen with deterministic mock skills, an agent, and an instruction."
+            alt="Catalog browser in Kitia's terminal dashboard, with search filters, resource results, and details for the selected skill."
+            loading="lazy"
           />
         </a>
         <figcaption>
-          <span>Catalog browser · demo index</span>
-          <span>Termless xterm.js rendering of the isolated metadata-only mock catalog.</span>
+          <span>Browse resources · demo data</span>
         </figcaption>
       </figure>
     </section>

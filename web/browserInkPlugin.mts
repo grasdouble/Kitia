@@ -1,0 +1,79 @@
+import { builtinModules, createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+import inject from '@rollup/plugin-inject';
+import { normalizePath, type Plugin } from 'vite';
+
+const require = createRequire(import.meta.url);
+const adapter = (name: string) =>
+  fileURLToPath(new URL(`./src/components/demo/terminalRuntime/${name}`, import.meta.url));
+const globals = adapter('globals.js');
+
+/** Keep Node compatibility local to the terminal module graph, never window globals. */
+export function browserInkPlugins(): Plugin[] {
+  const packages: Record<string, string> = {
+    buffer: require.resolve('buffer/'),
+    events: require.resolve('events/'),
+    stream: require.resolve('readable-stream/lib/ours/browser.js'),
+    string_decoder: require.resolve('string_decoder/'),
+    path: require.resolve('path-browserify'),
+    util: adapter('util.js'),
+    process: adapter('process.js'),
+    url: adapter('url.js'),
+    fs: adapter('filesystem.js'),
+    module: adapter('module.js'),
+    tty: adapter('tty.js'),
+    os: adapter('os.js'),
+  };
+  let injectGlobals: Plugin['transform'];
+  return [
+    {
+      name: 'kitia-browser-ink',
+      enforce: 'pre',
+      config: () => ({
+        resolve: {
+          alias: [
+            ...Object.entries(packages).map(([name, replacement]) => ({
+              find: new RegExp(`^(?:node:)?${name}$`),
+              replacement,
+            })),
+            { find: /^cli-cursor$/, replacement: adapter('cursor.js') },
+            { find: /^signal-exit$/, replacement: adapter('signalExit.js') },
+            { find: /^(?:#)?supports-color$/, replacement: adapter('supportsColor.js') },
+            { find: /^terminal-size$/, replacement: adapter('terminalSize.js') },
+          ],
+        },
+        define: {
+          'process.env.KITIA_INSTALLED_VERSION': JSON.stringify('unknown'),
+          'process.env.DEV': JSON.stringify('false'),
+          __KITIA_NODE_BUILTINS__: JSON.stringify(builtinModules),
+        },
+        optimizeDeps: {
+          include: ['ink'],
+        },
+        build: { target: 'esnext' },
+      }),
+    },
+    {
+      name: 'kitia-browser-ink-globals',
+      enforce: 'post',
+      configResolved({ cacheDir }) {
+        // Inject after prebundling so the process shim does not initialize
+        // before its dependencies.
+        const plugin = inject({
+          include: ['**/app/src/**', '**/node_modules/**', new RegExp(`^${RegExp.escape(normalizePath(cacheDir))}/`)],
+          exclude: ['**/terminalRuntime/**'],
+          process: [globals, 'process'],
+          Buffer: [globals, 'Buffer'],
+          setImmediate: [globals, 'setImmediate'],
+          clearImmediate: [globals, 'clearImmediate'],
+        }) as Plugin;
+        injectGlobals = plugin.transform;
+      },
+      transform(code, id, options) {
+        const transform = typeof injectGlobals === 'function' ? injectGlobals : injectGlobals?.handler;
+        return transform?.call(this, code, id, options);
+      },
+    },
+  ];
+}

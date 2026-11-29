@@ -9,6 +9,7 @@ import styles from './Header.module.css';
 const links = [
   ['Home', '/', 'nav_home', 'Go to the home page'],
   ['Try demo', '/demo', 'nav_demo', 'Try the interactive dashboard demo'],
+  ['Docs', '/docs', 'nav_docs', 'Read the Kitia documentation'],
   ['Changelog', '/changelog', 'nav_changelog', 'Read the Kitia changelog'],
 ] as const;
 
@@ -28,9 +29,7 @@ export function Header() {
               to={href}
               activeOptions={{ exact: true }}
               aria-label={description}
-              aria-current={
-                href === currentPath || (href === '/demo' && currentPath === '/demo-keep') ? 'page' : undefined
-              }
+              aria-current={href === currentPath ? 'page' : undefined}
               data-ga-event={event}
               onClick={() => setMenuOpen(false)}
             >

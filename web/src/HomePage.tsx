@@ -6,17 +6,17 @@ import { Automation } from './components/sections/Automation';
 import { Closing } from './components/sections/Closing';
 import { DashboardPreview } from './components/sections/DashboardPreview';
 import { Hero } from './components/sections/Hero';
-import { TrustStrip } from './components/sections/TrustStrip';
-import { Workflow } from './components/sections/Workflow';
+import { LocalWeb } from './components/sections/LocalWeb';
 import { scrollToSection } from './sectionScrolling';
 
 import styles from './HomePage.module.css';
 
 const sections = [
-  ['approach', 'Approach', 'nav_approach'],
-  ['dashboard', 'Dashboard', 'nav_dashboard'],
-  ['workflow', 'Workflow', 'nav_workflow'],
-  ['commands', 'Automation', 'nav_automation'],
+  ['approach', 'How it works', 'nav_approach'],
+  ['dashboard', 'Terminal', 'nav_dashboard'],
+  ['local-web', 'Local web', 'nav_local_web'],
+  ['commands', 'CLI', 'nav_automation'],
+  ['workflow', 'Get started', 'nav_workflow'],
 ] as const;
 
 export function HomePage() {
@@ -125,10 +125,9 @@ export function HomePage() {
       </nav>
       <div ref={content} className={styles.content}>
         <Hero />
-        <TrustStrip />
         <Approach />
         <DashboardPreview />
-        <Workflow />
+        <LocalWeb />
         <Automation />
         <Closing />
       </div>

@@ -1,14 +1,14 @@
 import React from 'react';
 
-import { contract } from '../core/siteConstants';
-
 import styles from './Approach.module.css';
 
 const points = [
-  ['Local metadata', 'Catalog definitions and metadata-only indexes live in your user configuration.'],
-  ['Upstream content', 'Skill, agent, and instruction bodies stay in their source repositories.'],
-  ['Explicit choices', 'You choose the catalogs and resources to add, preview, install, and manage.'],
-  ['Conflict-aware', 'Managed-file tracking helps avoid overwriting content Kitia does not own.'],
+  ['Find it', 'Add a GitHub repository as a catalog and search what it publishes.'],
+  ['Review it', 'Open the source files before installing. Catalog entries point to a specific commit.'],
+  [
+    'Keep track of it',
+    'Install to the right project or user scope where supported, then see what is installed and manage it from your inventory.',
+  ],
 ];
 
 export function Approach() {
@@ -18,25 +18,15 @@ export function Approach() {
         <div className={styles.copy}>
           <p className={styles.eyebrow}>
             <span aria-hidden="true" />
-            The Kitia approach
+            How Kitia works
           </p>
           <h2 id="approach-title">
-            Catalog metadata stays local.
-            <br />
-            <em>Resources stay upstream.</em>
+            From a GitHub repo <em>to your project.</em>
           </h2>
           <p className={styles.lede}>
-            Kitia brings catalog metadata into your local configuration. The resource bodies remain in the repositories
-            that publish them.
+            Say you find a skill that helps review pull requests. Instead of copying files by hand, use Kitia to check
+            what the skill does, install it, and find it again when you need to update it.
           </p>
-          <a
-            className={styles.link}
-            href={contract}
-            aria-label="Read the Kitia CLI contract"
-            data-ga-event="approach_cli_contract"
-          >
-            Read the CLI contract <span aria-hidden="true">↗</span>
-          </a>
         </div>
         <dl className={styles.details}>
           {points.map(([term, detail]) => (

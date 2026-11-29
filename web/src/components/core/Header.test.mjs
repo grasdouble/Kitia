@@ -10,7 +10,7 @@ import { createComponentRouter } from '../../../test/router-fixture.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
 const vite = await createServer({
-  configFile: path.join(projectRoot, 'web/vite.config.ts'),
+  configFile: path.join(projectRoot, 'web/vite.config.mts'),
   logLevel: 'silent',
   server: { middlewareMode: true },
   appType: 'custom',
@@ -78,6 +78,7 @@ test('mobile navigation follows router state, closes on selection, and preserves
     for (const [href, event] of [
       ['/', 'nav_home'],
       ['/demo', 'nav_demo'],
+      ['/docs', 'nav_docs'],
       ['/changelog', 'nav_changelog'],
     ]) {
       await click(button);
@@ -95,8 +96,6 @@ test('mobile navigation follows router state, closes on selection, and preserves
 
     await React.act(async () => router.navigate({ to: '/changelog/' }));
     assert.equal(currentLink(), '/changelog');
-    await React.act(async () => router.navigate({ to: '/demo-keep/' }));
-    assert.equal(currentLink(), '/demo');
 
     await click(container.querySelector('a[aria-label="Kitia home"]'));
     assert.equal(router.state.location.pathname, '/');

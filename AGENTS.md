@@ -2,8 +2,15 @@
 
 - Before creating a changeset, check whether this branch already contains one for the current work. If it does, update that file; create a new changeset only when none exists. Keep iterations on the same work in one changeset, not one changeset per iteration.
 - Never edit `CHANGELOG.md` manually. For every package change that should appear in release notes, add or update a `.changeset/<name>.md` file with the correct package and semver bump. Changesets generates the changelog during versioning.
-- For every feature, verify its applicability to both the CLI and TUI; implement it in every applicable interface and document any intentional interface-specific exception.
+- For every feature, verify its applicability to the CLI, TUI, and local web interface. Implement it in every applicable interface and document any intentional interface-specific exception.
+- Maintain [the feature matrix](docs/feature-matrix.md) in the same change whenever a user-facing capability is added, changed, or removed. Check all three interfaces, record partial or missing support, and explain intentional exceptions, including scope or artifact-kind limits.
 - For any change that can affect catalog artifact behavior, verify its applicability across all applicable combinations of skills, agents, and instructions; update all applicable code paths and regression tests, and document any intentional type-specific exception.
+
+## Interface boundaries
+
+- `app/src/cli/`, `app/src/tui/`, and `app/src/web/` MUST NOT depend on one another, including through type-only imports, dynamic imports, or re-exports.
+- Put shared domain rules in `app/src/core/`, shared use cases in `app/src/application/`, and shared formatting or rendering helpers in `app/src/presentation/`. These layers MUST NOT import interface code. Keep code used by only one interface in that interface.
+- Compose and dispatch interfaces at the package entry point (`app/src/kitia.ts`), not from inside another interface. This includes routing `kitia dashboard` to the TUI and `kitia web` to the local Web interface.
 
 ## Formatting
 
@@ -11,6 +18,6 @@
 
 ## Dashboard colors
 
-- Source dashboard colors from `terminal/src/tui/colors.ts`; screens and components MUST use theme tokens instead of defining color literals locally.
+- Source dashboard colors from `app/src/tui/colors.ts`; screens and components MUST use theme tokens instead of defining color literals locally.
 - Add or change semantic color roles in `DASHBOARD_THEME.semantic`, preserving their meaning; keep renderer-specific ANSI mappings in `terminalAnsi` and title-gradient stops in `titleGradientStops`.
 - Selected rows MUST use the theme's selected color, overriding the row's semantic or fallback color.
