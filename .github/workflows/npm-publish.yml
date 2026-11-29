@@ -6,14 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Existing npmjs.org version to mirror (without a v prefix)
-        required: true
+        description: Existing npmjs.org version to mirror (without a v prefix); omit for a normal release run
+        required: false
         type: string
 
 permissions: {}
 jobs:
   release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '')
     permissions:
       actions: write
       contents: write
@@ -61,7 +61,7 @@ jobs:
     needs: release
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' &&
-          (github.event_name == 'workflow_dispatch' || needs.release.outputs.published == 'true') }}
+          ((github.event_name == 'workflow_dispatch' && inputs.version != '') || needs.release.outputs.published == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

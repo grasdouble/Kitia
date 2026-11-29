@@ -1,0 +1,22 @@
+name: Global:Tools:Dependabot:review
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: >-
+      github.repository == 'grasdouble/Kitia' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/npm_and_yarn/') &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.review.state == 'approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Signal a submitted approval
+        run: echo 'Dependabot review submitted'

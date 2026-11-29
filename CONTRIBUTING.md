@@ -83,6 +83,32 @@ CI checks this writing format, validates Changesets metadata and package referen
 
 On pushes to `main`, the pinned Changesets release workflow opens or updates a version pull request. Merging it updates the package version and changelog, publishes to npm with provenance, pushes the matching version tag, and creates a GitHub Release. Use pnpm for repository dependencies and scripts; publishing remains through npm.
 
+### Dependabot
+
+The [central Lufa-CICD reviewer](https://github.com/grasdouble/Lufa-CICD/actions/workflows/dependabot-reviewer.yml)
+handles stable direct npm patches and minors at `1.0.0` and above, and only
+stable patches on `0.x`. GitHub Actions updates remain manual. Auto-merge
+requires the exact app-approved commit, successful workflow lint and CI
+on all three platforms, and the Changesets check.
+
+Enable the pilot only after the shared workflow and updated `dependabot-changeset-v1`
+are published. Make `LUFA_CI_SECRET_DEPENDABOT` available to Kitia as a
+Dependabot secret with contents write access to Kitia; do not copy the central
+reviewer app key. The generator bumps only `@grasdouble/kitia` and creates an
+empty no-bump Changeset when only a private workspace manifest changed.
+
+After merging the onboarding changes, create the [main ruleset](.github/rulesets/main.yml):
+
+```sh
+ruby -rjson -ryaml -e 'puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))' .github/rulesets/main.yml \
+  | gh api --method POST repos/grasdouble/Kitia/rulesets --input -
+```
+
+Update the existing ruleset on later changes instead of creating another one.
+To pause auto-merge, disable `Global:Tools:Dependabot:merge`. A successful
+automatic squash explicitly starts `Release to npm` on `main` without a
+version, because a `GITHUB_TOKEN` push does not trigger the normal push run.
+
 ### First npm publication
 
 The first publication is a one-time manual bootstrap from a trusted checkout, not a local installation. Use an npm account authorized to publish for the `grasdouble` organization. Run this from the repository root; the first command changes to the published CLI package so you do not publish the private workspace root. `terminal/package.json` configures public npm access:
@@ -123,7 +149,7 @@ npm** manually on `main` and provide the version without a `v` prefix:
 gh workflow run npm-publish.yml --ref main -f version=4.1.0
 ```
 
-The manual run does not publish to npmjs.org. Mirroring an older version does not
+A manual run with a version does not publish to npmjs.org. Mirroring an older version does not
 move the GitHub Packages `latest` tag. After the first mirror, verify the package
 is linked to `grasdouble/Kitia` and that the intended users and repositories have
 read access in GitHub Packages settings.
