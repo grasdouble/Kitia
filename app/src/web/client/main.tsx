@@ -96,7 +96,8 @@ function App() {
       <main className="page-content">
         <h1>Kitia web session closed</h1>
         <p>
-          Update requested. Follow the result in the launch terminal, then run <code>kitia web</code> again.
+          Kitia starts a new web session if the update succeeds. Check the launch terminal for the result and the new
+          private URL.
         </p>
       </main>
     );

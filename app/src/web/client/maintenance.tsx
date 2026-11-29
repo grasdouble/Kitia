@@ -173,7 +173,8 @@ export function VersionMaintenance({ token, onStopped }: { token: string; onStop
             This closes the browser session, then updates the global installation with <code>{status.manager}</code>.
           </p>
           <p>
-            Follow the result in the launch terminal, then run <code>kitia web</code> again.
+            A successful update starts a new web session. Check the launch terminal for the result and the new private
+            URL.
           </p>
           <button type="button" disabled={pending} onClick={() => void update()}>
             Confirm update and stop session

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import os from 'node:os';
 
+import { restartKitia } from '../../application/self-update.js';
 import { startWebSession } from './session.js';
 
 export async function runWebCommand(openBrowser: boolean): Promise<number> {
@@ -33,8 +34,10 @@ export async function runWebCommand(openBrowser: boolean): Promise<number> {
   }
   const apply = pendingUpdate();
   if (apply) {
-    console.log('Kitia web is closed. Updating Kitia; run kitia web again after the update.');
-    await apply();
+    console.log('Kitia web is closed. Updating Kitia.');
+    const entry = await apply();
+    console.log('Kitia is up to date. Starting a new web session.');
+    return restartKitia(entry, openBrowser ? ['web'] : ['web', '--no-open']);
   }
   return 0;
 }

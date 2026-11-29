@@ -121,7 +121,22 @@ export async function prepareSelfUpdate(entry = process.argv[1]) {
           'SELF_UPDATE_FAILED',
         );
       }
-      console.log('Kitia is up to date. Restart Kitia to use the installed version.');
+      return path.join(location, entryPath);
     },
   };
+}
+
+export async function restartKitia(entry: string, args: string[]): Promise<number> {
+  const child = spawn(process.execPath, [entry, ...args], { stdio: 'inherit' });
+  const interrupt = () => child.kill('SIGINT');
+  const terminate = () => child.kill('SIGTERM');
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', terminate);
+  try {
+    const [code] = await once(child, 'close');
+    return code ?? 1;
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', terminate);
+  }
 }

@@ -22,5 +22,6 @@ export async function runSelfUpdate(yes: boolean, nonInteractive: boolean) {
     }
   }
   await update.apply();
+  console.log('Kitia is up to date. Restart Kitia to use the installed version.');
   return 0;
 }

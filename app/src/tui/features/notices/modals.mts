@@ -98,7 +98,7 @@ export function versionAvailableModal(
       '',
       ...(selfUpdate
         ? [
-            `Update the global installation with ${selfUpdate.manager}, then restart Kitia.`,
+            `Update the global installation with ${selfUpdate.manager}. The dashboard reopens after a successful update.`,
             choiceGroup('', ['Later', 'Update'], selected),
             'U UPDATE | ENTER SELECT | ESC CLOSE',
           ]

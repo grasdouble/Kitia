@@ -24,7 +24,7 @@ Kitia installs into the current project by default. Skills default to `standard`
 
 ## Update Kitia
 
-If you installed Kitia globally with npm or pnpm, run `kitia self-update` and confirm, or use the update notification in the terminal dashboard or local browser session. Updating from the browser stops `kitia web` first and reports the result in the terminal. Restart Kitia after the update.
+If you installed Kitia globally with npm or pnpm, run `kitia self-update` and confirm, or use the update notification in the terminal dashboard or local browser session. Interactive updates close the current session and reopen the same interface after success. Check the launch terminal for errors or for the new private Web URL.
 
 For one-off runs, use `npx --yes @grasdouble/kitia@latest` or `pnpm dlx @grasdouble/kitia@latest` instead. For other installations, update Kitia with the tool you used to install it.
 

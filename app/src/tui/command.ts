@@ -1,7 +1,7 @@
 import os from 'node:os';
 
 import { hasSeenOnboarding, markOnboardingComplete } from '../application/onboarding.js';
-import { prepareSelfUpdate } from '../application/self-update.js';
+import { prepareSelfUpdate, restartKitia } from '../application/self-update.js';
 import { listResourceRevisions, readCatalogSnapshot, readInventory } from '../application/snapshot.js';
 import { runOperation } from '../application/worker-client.js';
 import { checkCatalogFreshness } from '../core/catalogs/manage.js';
@@ -33,7 +33,7 @@ export async function runDashboardCommand({
     return catalog.unavailable.length || errors.length ? 1 : 0;
   }
 
-  let applySelfUpdate: (() => Promise<void>) | undefined;
+  let applySelfUpdate: (() => Promise<string>) | undefined;
   const actions: DashboardActions = {
     showOnboarding,
     catalogResources: catalog.resources,
@@ -69,8 +69,9 @@ export async function runDashboardCommand({
   const { runDashboard } = await import('./dashboard.mjs');
   const completed = await runDashboard(resources, input, output, errors, actions);
   if (completed && applySelfUpdate) {
-    await applySelfUpdate();
-    return 0;
+    const entry = await applySelfUpdate();
+    console.log('Kitia is up to date. Restarting the dashboard.');
+    return restartKitia(entry, ['dashboard']);
   }
   return catalog.unavailable.length || errors.length || !completed ? 1 : 0;
 }

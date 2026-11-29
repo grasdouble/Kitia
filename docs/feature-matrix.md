@@ -58,7 +58,7 @@ This matrix tracks what is implemented in this checkout, not what has shipped or
 | --- | --- | --- | --- | --- |
 | Reopen the getting-started guide | N/A | Yes — `?` | Yes — Getting started | Interactive only. The TUI and Web share a first-run marker. |
 | Show the running version and announce a newer release | Missing | Yes | Yes | There is no standalone CLI `--version` flag; release notices are shown in the interactive interfaces. |
-| Update the Kitia package itself | Yes — `self-update` | Yes | Yes | Automatic update is limited to eligible global npm or pnpm installs; interactive sessions close first. |
+| Update the Kitia package itself | Yes — `self-update` | Yes — reopens the dashboard after success | Yes — starts a new session after success | Eligible global npm or pnpm installs only. Interactive sessions close before updating; Web preserves `--no-open`. The CLI command does not open an interface. |
 | Apply an inventory format migration | Yes — `migrate` | Partial — guidance only | Partial — guidance only | Apply and dry run remain explicit CLI operations; there are no historical migrations currently shipped. |
 | Strict catalog validation and environment diagnostics | Yes — `validate`, `doctor` | N/A | N/A | Intentionally CLI-only. Interactive inventories still surface relevant errors. |
 | Stable machine-readable discovery and maintenance reports | Yes — `--json` | N/A | N/A | The local web API is not a public automation contract. |

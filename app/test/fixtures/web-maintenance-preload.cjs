@@ -1,6 +1,7 @@
 'use strict';
 
 const childProcess = require('node:child_process');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { promisify } = require('node:util');
@@ -44,15 +45,41 @@ http.createServer = (...args) => {
 
 const spawn = childProcess.spawn;
 childProcess.spawn = (file, args, options) => {
-  if (managerArguments(file, args).join(' ') !== 'npm install --global @grasdouble/kitia@latest')
-    return spawn(file, args, options);
+  if (managerArguments(file, args).join(' ') !== 'npm install --global @grasdouble/kitia@latest') {
+    const child = spawn(file, args, options);
+    if (file === process.execPath && args[0] === path.join(dist, 'kitia.js')) {
+      fs.writeFileSync(`${process.env.KITIA_TEST_UPDATE_REPORT}.restart`, String(child.pid));
+    }
+    return child;
+  }
   const probe = `
     const fs = require('node:fs');
     const net = require('node:net');
-    const [port, report] = process.argv.slice(1);
+    const [port, report, manifest, fail] = process.argv.slice(1);
+    const install = () => {
+      if (fail) { process.exitCode = 1; return; }
+      const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      fs.writeFileSync(manifest, JSON.stringify({ ...pkg, version: '999.1.2' }));
+    };
+    if (port === 'undefined') { install(); return; }
     const socket = net.connect(Number(port), '127.0.0.1');
     socket.once('connect', () => { fs.writeFileSync(report, 'OPEN'); socket.destroy(); process.exitCode = 1; });
-    socket.once('error', (error) => { fs.writeFileSync(report, error.code); if (error.code !== 'ECONNREFUSED') process.exitCode = 1; });
+    socket.once('error', (error) => {
+      fs.writeFileSync(report, error.code);
+      if (error.code === 'ECONNREFUSED') install();
+      else process.exitCode = 1;
+    });
   `;
-  return spawn(process.execPath, ['-e', probe, String(port), process.env.KITIA_TEST_UPDATE_REPORT], options);
+  return spawn(
+    process.execPath,
+    [
+      '-e',
+      `(() => { ${probe} })()`,
+      String(port),
+      process.env.KITIA_TEST_UPDATE_REPORT,
+      path.join(dist, '..', 'package.json'),
+      process.env.KITIA_TEST_UPDATE_FAIL || '',
+    ],
+    options,
+  );
 };

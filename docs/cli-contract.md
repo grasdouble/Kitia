@@ -22,7 +22,8 @@ The dashboard header shows the Kitia mascot, wordmark, and installed version.
 Section names and counts remain in the dashboard tabs and workspaces. A newer
 release is announced in a separate modal; failed checks are silent. On matching
 global npm or pnpm installations, choose **Update** to close the dashboard and
-run the package manager. Choose **Later** to keep using the installed version.
+run the package manager. The dashboard reopens in the same terminal after a
+successful update. Choose **Later** to keep using the installed version.
 Other commands and non-interactive dashboard launches skip the notice.
 Press `?` in the dashboard to reopen the getting-started guide.
 
@@ -86,9 +87,11 @@ with the dashboard. When inventory migration is required, the browser names
 affected scopes and shows the command to run from the launch project; it
 does not migrate on its own. The update notice links to the release notes.
 For an eligible global installation, confirming an update closes the local
-session before invoking the owning package manager. Check the terminal for
-the outcome and run `kitia web` again. Other installations get manual update
-instructions.
+session before invoking the owning package manager. A successful update starts a
+new session in the same project with a fresh private URL. Kitia opens the new URL
+unless started with `--no-open`, in which case it only prints it. On failure,
+Kitia reports the error in the launch terminal without restarting. Other
+installations get manual update instructions.
 
 `kitia self-update` leaves local dependencies, one-off caches, linked
 checkouts, and installations of unknown or ambiguous origin untouched.

@@ -751,7 +751,7 @@ test(
 );
 
 test(
-  'web maintenance saves the guide explicitly and stops listening before an eligible update',
+  'web maintenance saves the guide, closes before updating, and relaunches only after success',
   { timeout: 10_000 },
   async () => {
     const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-web-maintenance-'));
@@ -763,6 +763,7 @@ test(
     const report = path.join(temporary, 'update-result');
     const lock = path.join(project, '.agents', 'kitia-lock.json');
     const preload = path.join(__dirname, 'fixtures', 'web-maintenance-preload.cjs');
+    const restartReport = `${report}.restart`;
     let child;
     let exited;
     let stdout;
@@ -771,18 +772,13 @@ test(
       await fs.mkdir(user);
       const legacy = JSON.stringify({ lock_version: 1, catalog: 'grasdouble/Kitia', sources: {} });
       await fs.writeFile(lock, legacy);
-      const originalGlobalRoot = path.dirname(path.dirname(originalPackage));
-      let globalRoot = originalGlobalRoot;
-      let entry = path.join(originalDist, 'kitia.js');
-      if (originalPackage !== path.join(originalGlobalRoot, '@grasdouble', 'kitia')) {
-        globalRoot = path.join(await fs.realpath(temporary), 'node_modules');
-        const location = path.join(globalRoot, '@grasdouble', 'kitia');
-        await fs.mkdir(location, { recursive: true });
-        await fs.cp(originalDist, path.join(location, 'dist'), { recursive: true });
-        await fs.copyFile(path.join(originalPackage, 'package.json'), path.join(location, 'package.json'));
-        entry = path.join(location, 'dist', 'kitia.js');
-      }
-      async function start(eligible) {
+      const globalRoot = path.join(await fs.realpath(temporary), 'node_modules');
+      const location = path.join(globalRoot, '@grasdouble', 'kitia');
+      await fs.mkdir(location, { recursive: true });
+      await fs.cp(originalDist, path.join(location, 'dist'), { recursive: true });
+      await fs.copyFile(path.join(originalPackage, 'package.json'), path.join(location, 'package.json'));
+      const entry = path.join(location, 'dist', 'kitia.js');
+      async function start(eligible, fail = false) {
         child = spawn(process.execPath, ['--require', preload, entry, 'web', '--no-open'], {
           cwd: project,
           env: {
@@ -790,12 +786,17 @@ test(
             HOME: user,
             USERPROFILE: user,
             KITIA_CONFIG_DIR: config,
-            NODE_PATH: [path.join(originalPackage, 'node_modules'), process.env.NODE_PATH]
+            NODE_PATH: [
+              path.join(originalPackage, 'node_modules'),
+              path.dirname(path.dirname(originalPackage)),
+              process.env.NODE_PATH,
+            ]
               .filter(Boolean)
               .join(path.delimiter),
             KITIA_TEST_UPDATE_DIST: path.dirname(entry),
             KITIA_TEST_UPDATE_ROOT: eligible ? globalRoot : '',
             KITIA_TEST_UPDATE_REPORT: report,
+            KITIA_TEST_UPDATE_FAIL: fail ? '1' : '',
             KITIA_TEST_MIGRATABLE: '1',
           },
           stdio: ['ignore', 'pipe', 'inherit'],
@@ -846,12 +847,44 @@ test(
         403,
       );
       await assert.rejects(fs.access(report), { code: 'ENOENT' });
+      const restarted = new Promise((resolve, reject) => {
+        stdout.on('line', (line) => {
+          if (line.startsWith('Kitia web: ')) resolve(new URL(line.slice('Kitia web: '.length)));
+        });
+        exited.then(([code]) => reject(new Error(`Kitia exited before restarting (${code})`)), reject);
+      });
       const accepted = await request(`${origin}/api/self-update`, post, 'POST');
       assert.equal(accepted.status, 202, accepted.body);
-      assert.deepEqual(await exited, [0, null]);
+      const next = await restarted;
+      const nextHeaders = { authorization: `Bearer ${next.hash.slice('#session='.length)}` };
+      assert.notEqual(next.hash, `#session=${headers.authorization.slice('Bearer '.length)}`);
+      assert.equal((await request(`${next.origin}/api/session`, headers)).status, 401);
+      const updated = JSON.parse((await request(`${next.origin}/api/session`, nextHeaders)).body);
+      assert.equal(updated.version, '999.1.2');
+      assert.equal(updated.showOnboarding, false);
+      const restartedInventory = JSON.parse((await request(`${next.origin}/api/inventory`, nextHeaders)).body);
+      assert.equal(restartedInventory.targets.project, await fs.realpath(project));
       assert.equal(await fs.readFile(report, 'utf8'), 'ECONNREFUSED');
+
+      process.kill(Number(await fs.readFile(restartReport, 'utf8')));
+      await exited;
+      stdout.close();
+      await fs.unlink(restartReport);
+      await fs.copyFile(path.join(originalPackage, 'package.json'), path.join(location, 'package.json'));
+      ({ origin, headers, post } = await start(true, true));
+      assert.equal((await request(`${origin}/api/self-update`, post, 'POST')).status, 202);
+      assert.deepEqual(await exited, [1, null]);
+      await assert.rejects(fs.access(restartReport), { code: 'ENOENT' });
     } finally {
       stdout?.close();
+      const restartedPid = await fs.readFile(restartReport, 'utf8').catch(() => undefined);
+      if (restartedPid) {
+        try {
+          process.kill(Number(restartedPid));
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error;
+        }
+      }
       child?.kill();
       await exited;
       await fs.rm(temporary, { recursive: true, force: true });

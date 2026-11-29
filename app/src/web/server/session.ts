@@ -108,7 +108,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
   let catalogWrite = false;
   const version = process.env.KITIA_INSTALLED_VERSION || 'unknown';
   let activeRequests = 0;
-  let applyUpdate: (() => Promise<void>) | undefined;
+  let applyUpdate: (() => Promise<string>) | undefined;
   type VersionCheck = { status: VersionStatus; update?: NonNullable<Awaited<ReturnType<typeof prepareSelfUpdate>>> };
   let versionCheck: Promise<VersionCheck> | undefined;
 
