@@ -61,7 +61,7 @@ jobs:
       ${{ !cancelled() && github.ref == 'refs/heads/main' &&
           ((github.event_name == 'workflow_dispatch' && inputs.version != '') || needs.release.outputs.published == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       packages: write
     concurrency:
@@ -96,7 +96,24 @@ jobs:
           export NPM_CONFIG_USERCONFIG="$work/npmrc"
           printf '%s\n' "//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}" > "$NPM_CONFIG_USERCONFIG"
           package_version="$package@$version"
-          packed=$(npm pack "$package_version" --registry="$source_registry" --ignore-scripts --json)
+          # npm can accept the publish before the version is available for download.
+          max_attempts=30
+          for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+            if packed=$(npm pack "$package_version" --registry="$source_registry" --ignore-scripts --json 2> "$work/npm-pack.log"); then
+              break
+            fi
+            if ! jq -e '.error.code == "ETARGET" or .error.code == "E404"' >/dev/null <<< "$packed"; then
+              cat "$work/npm-pack.log" >&2
+              exit 1
+            fi
+            if (( attempt == max_attempts )); then
+              cat "$work/npm-pack.log" >&2
+              echo "::error::$package_version is still unavailable on npmjs.org after $attempt attempts."
+              exit 1
+            fi
+            echo "Waiting for $package_version on npmjs.org (attempt $attempt/$max_attempts)."
+            sleep 30
+          done
           tarball=$(jq -er '.[0].filename' <<< "$packed")
           checksum=$(jq -er '.[0].shasum' <<< "$packed")
           if metadata=$(npm view "$package_version" dist.shasum --registry="$mirror_registry" --json 2> "$work/npm-view.log"); then
