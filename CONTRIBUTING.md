@@ -97,7 +97,7 @@ Dependabot secret with contents write access to Kitia; do not copy the central
 reviewer app key. The generator bumps only `@grasdouble/kitia` and creates an
 empty no-bump Changeset when only a private workspace manifest changed.
 
-After merging the onboarding changes, create the [main ruleset](.github/rulesets/main.yml):
+After CI passes on the onboarding changes, create the [main ruleset](https://github.com/grasdouble/Kitia/blob/main/.github/rulesets/main.yml):
 
 ```sh
 ruby -rjson -ryaml -e 'puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))' .github/rulesets/main.yml \
