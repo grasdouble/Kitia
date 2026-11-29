@@ -14,7 +14,7 @@ Browse and manage resources in a local browser session
     - See the sleeping mascot during loading and operations in both interactive interfaces, including source previews, commit history, installs, updates and removals. The local Web mascot stays still if reduced motion is enabled.
     - Open the terminal dashboard before the inventory and catalogs finish loading.
     - See Kitia’s cat wink, lick its paw, and scratch in the sidebar, just like in the terminal dashboard. The browser tab icon stays still.
-    - Install pinned skills, agents, and instructions after reviewing the scope and destinations, then see the updated inventory.
+    - Install pinned skills, agents, and instructions after reviewing the scope and destinations, then see the updated inventory. Instructions can only be installed in Project scope.
     - Update and uninstall tracked resources. Removing unmanaged files requires two confirmations.
     - Review local conflicts before retrying an update, and see live progress for installs and inventory actions.
     - Choose a listed commit for a new installation or replace the revision of an installed resource without changing its destinations.
