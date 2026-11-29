@@ -257,10 +257,6 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
     if (action === 'add' && name && repository) return { command, action, name, repository };
     throw new CatalogError(usage);
   }
-  if (command === 'onboarding') {
-    if (remaining.length) throw new CatalogError('Usage: kitia onboarding');
-    return { command, target: '.' };
-  }
   if (command === 'self-update') {
     if (remaining.length === 0) return { command };
     if (remaining.length === 1 && remaining[0] === '--yes') return { command, yes: true };
@@ -414,7 +410,6 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
 
 function printHelp() {
   console.log(`Usage:
-  Kitia onboarding                 Show the getting-started guide again
   Kitia [dashboard] [--non-interactive] (dashboard is the default command)
   Kitia web [--no-open]             Open local inventories and browse catalogs in a browser
   Kitia self-update [--yes]         Update the current global npm or pnpm installation

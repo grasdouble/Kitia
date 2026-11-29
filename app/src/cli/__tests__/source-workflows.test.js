@@ -77,12 +77,12 @@ test('source skills can be uninstalled from inventory after their catalog is rem
   assert.equal(fs.existsSync(path.dirname(skillFile)), false);
 });
 
-test('onboarding defaults its project scan to the current directory', () => {
-  const temporary = makeTemporaryDirectory('kitia-onboarding-target-');
+test('the dashboard defaults its project scan to the current directory', () => {
+  const temporary = makeTemporaryDirectory('kitia-dashboard-target-');
   const previousCwd = process.cwd();
   try {
     process.chdir(temporary);
-    const options = parseArguments(['onboarding']);
+    const options = parseArguments(['dashboard']);
     assert.equal(options.target, '.');
     assert.deepEqual(collectInstalledScopes({ project: options.target, user: temporary }, []).errors, []);
   } finally {

@@ -24,6 +24,7 @@ release is announced in a separate modal; failed checks are silent. On matching
 global npm or pnpm installations, choose **Update** to close the dashboard and
 run the package manager. Choose **Later** to keep using the installed version.
 Other commands and non-interactive dashboard launches skip the notice.
+Press `?` in the dashboard to reopen the getting-started guide.
 
 | Command family | Contract |
 |---|---|

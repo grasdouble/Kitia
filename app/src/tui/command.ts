@@ -13,19 +13,17 @@ import { copyTextToClipboard, presentResourceAction } from './native-actions.js'
 export async function runDashboardCommand({
   target,
   nonInteractive,
-  onboarding,
   sourceResources,
 }: {
   target: string;
   nonInteractive?: boolean;
-  onboarding: boolean;
   sourceResources?: CatalogResource[];
 }): Promise<number> {
   const input = process.stdin;
   const output = process.stdout;
-  const showOnboarding = onboarding || (input.isTTY && output.isTTY && !hasSeenOnboarding());
   const interactiveTerminal = input.isTTY && output.isTTY && typeof input.setRawMode === 'function';
-  if (showOnboarding && interactiveTerminal) markOnboardingComplete();
+  const showOnboarding = interactiveTerminal && !hasSeenOnboarding();
+  if (showOnboarding) markOnboardingComplete();
 
   const targets = { project: target, user: os.homedir() };
   const catalog = readCatalogSnapshot(sourceResources);

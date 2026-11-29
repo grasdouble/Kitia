@@ -32,11 +32,10 @@ async function main(args: string[] = process.argv.slice(2)): Promise<number> {
   try {
     const options = parseArguments(args);
     if (options.command === 'web') return await runWebCommand(!options.noOpen);
-    if (options.command === 'dashboard' || options.command === 'onboarding') {
+    if (options.command === 'dashboard') {
       return await runDashboardCommand({
         target: options.target!,
         nonInteractive: options.nonInteractive,
-        onboarding: options.command === 'onboarding',
         sourceResources: options.sourceResources,
       });
     }

@@ -328,6 +328,11 @@ test('top-level help and doctor network probes use the executable argument contr
   assert.match(help.stdout, /Kitia web \[--no-open\]/);
   assert.match(help.stdout, /--destination <[^>]+\bmistral\b>.*repeat/);
   assert.doesNotMatch(help.stdout, /--tool\b/);
+  assert.doesNotMatch(help.stdout, /\bonboarding\b/i);
+
+  const removedGuideCommand = invoke(['onboarding'], { parseJson: false });
+  assert.equal(removedGuideCommand.status, 1);
+  assert.match(removedGuideCommand.stderr, /Unknown command: onboarding/);
 
   writeCatalog('Fixture', 'example/catalog', [fixtureResource]);
   const ghScript = path.join(temporary, 'gh-fixture.cjs');

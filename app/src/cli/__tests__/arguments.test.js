@@ -63,16 +63,7 @@ test('catalog presets resolve to their repositories', () => {
   }
 });
 
-test('onboarding and no-argument invocations select their default targets', () => {
-  const previousCwd = process.cwd();
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-onboarding-args-'));
-  try {
-    process.chdir(temporary);
-    assert.equal(parseArguments(['onboarding']).target, '.');
-  } finally {
-    process.chdir(previousCwd);
-    fs.rmSync(temporary, { recursive: true, force: true });
-  }
+test('no arguments open the dashboard in the current directory', () => {
   assert.deepEqual(parseArguments([]), { command: 'dashboard', target: '.' });
 });
 
