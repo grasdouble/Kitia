@@ -46,7 +46,7 @@
     "test": "pnpm run typecheck:tests && pnpm run test:contract && node --test \"test/*.test.js\" && pnpm run test:source && pnpm run test:tui:source",
     "test:contract": "pnpm run build && node --test test/contract/cli-contract.test.js",
     "test:core:source": "tsx --test \"src/core/**/__tests__/*.test.js\"",
-    "test:source": "tsx --test \"src/cli/**/__tests__/*.test.js\" && pnpm run test:core:source",
+    "test:source": "tsx --test \"src/cli/**/__tests__/*.test.js\" \"src/presentation/**/__tests__/*.test.js\" && pnpm run test:core:source",
     "test:tui:source": "tsx --test \"src/tui/**/__tests__/*.test.js\"",
     "test:package-smoke": "node scripts/package-smoke.js",
     "validate": "pnpm run build && node dist/kitia.js validate"

@@ -1,4 +1,3 @@
-import { availableInstallationDestinations } from '../installations/destinations.js';
 import type { InstallationScope } from '../installations/model.js';
 import { matchesLicense } from '../resources/license.js';
 import type { CatalogResource } from '../resources/model.js';
@@ -68,11 +67,6 @@ export function dashboardStatus(resource: CatalogResource): string | undefined {
     resource.issues.every((issue) => issue.code === 'UPDATE_AVAILABLE')
     ? 'update'
     : resource.status;
-}
-
-export function issueLine(issue: { code: string; paths?: string[] }): string {
-  const label = issue.code === 'UPDATE_AVAILABLE' ? 'Update available' : issue.code;
-  return `${label}${issue.paths?.length ? `: ${issue.paths.join(', ')}` : ''}`;
 }
 
 export function catalogLabel(resource: CatalogResource): string {
@@ -161,17 +155,6 @@ export function filterInventory(
       ...(resource.issues || []).flatMap((issue) => [issue.code, ...(issue.paths || [])]),
     ]);
   });
-}
-
-export function installedDestinationLabels(resource: CatalogResource): string {
-  if (!resource.paths?.length) return '';
-  const paths = resource.paths.map((path) => (path.startsWith('./') ? path.slice(2) : path));
-  const labels = new Set<string>();
-  for (const { directory, label } of availableInstallationDestinations(resource.kind)) {
-    const prefix = `${directory}/`;
-    if (paths.some((path) => path.startsWith(prefix))) labels.add(label);
-  }
-  return [...labels].join(' · ');
 }
 
 export function canPreviewInstalledResource(

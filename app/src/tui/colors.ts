@@ -1,5 +1,8 @@
 'use strict';
 
+import { SOURCE_SYNTAX_COLORS } from '../presentation/source-preview-colors.js';
+import { TERMINAL_ANSI_CODES, TERMINAL_RESOURCE_COLORS } from '../presentation/terminal-colors.js';
+
 export const DASHBOARD_THEME = {
   semantic: {
     kind: {
@@ -7,34 +10,13 @@ export const DASHBOARD_THEME = {
       agent: 'cyan',
       instruction: 'green',
     },
-    selected: 'blue',
+    ...TERMINAL_RESOURCE_COLORS,
     selectedForeground: 'whiteBright',
-    inventoryStatus: {
-      unmanaged: 'gray',
-      attention: 'yellow',
-      update: 'blue',
-      current: 'green',
-    },
     catalogFreshness: {
       checking: 'cyan',
       current: 'green',
       outdated: 'yellow',
       unknown: 'gray',
-    },
-    catalogStatus: {
-      experimental: 'yellow',
-      stable: 'green',
-      deprecated: 'red',
-      unknown: 'gray',
-    },
-    catalogRepository: {
-      connected: 'cyan',
-      missing: 'gray',
-    },
-    terminalKind: 'magenta',
-    terminalScope: {
-      user: 'cyan',
-      project: 'blue',
     },
     accents: {
       primary: 'cyan',
@@ -48,39 +30,14 @@ export const DASHBOARD_THEME = {
       error: 'redBright',
       danger: 'redBright',
     },
-    syntax: {
-      comment: '#9ca3af',
-      keyword: '#c084fc',
-      string: '#86efac',
-      number: '#fbbf24',
-      function: '#67e8f9',
-      type: '#fde68a',
-      property: '#a5b4fc',
-      operator: '#f0abfc',
-      punctuation: '#9ca3af',
-      heading: '#60a5fa',
-      emphasis: '#fcd34d',
-      link: '#22d3ee',
-      code: '#6ee7b7',
-    },
+    syntax: SOURCE_SYNTAX_COLORS,
     modal: {
       background: '#111827',
       foreground: '#f9fafb',
     },
   },
   terminalAnsi: {
-    bold: '1',
-    gray: '90',
-    red: '31',
-    green: '32',
-    yellow: '33',
-    blue: '34',
-    magenta: '35',
-    cyan: '36',
-    white: '37',
-    redBright: '91',
-    whiteOnBlue: '97;44',
-    whiteOnGray: '97;100',
+    ...TERMINAL_ANSI_CODES,
     palette: [
       '#282c34',
       '#e06c75',

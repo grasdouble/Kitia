@@ -19,8 +19,8 @@ export function InventorySummary({ inventory }: { inventory: InventorySnapshot }
     <dl className="summary" aria-label="Inventory totals">
       {(
         [
-          ['project', 'Project resources', project],
           ['user', 'User resources', user],
+          ['project', 'Project resources', project],
         ] as const
       ).map(([scope, label, counts]) => (
         <div className="panel" key={scope}>
@@ -152,18 +152,19 @@ export function Inventory({
                 </thead>
                 <tbody>
                   {visible.map((resource) => (
-                    <tr key={resourceKey(resource)} data-selected={selected === resource}>
+                    <tr
+                      key={resourceKey(resource)}
+                      data-selected={selected === resource}
+                      onClick={() => setSelection(resourceKey(resource))}
+                    >
                       <th scope="row">
-                        <button
-                          className="row-button"
-                          type="button"
-                          aria-pressed={selected === resource}
-                          onClick={() => setSelection(resourceKey(resource))}
-                        >
+                        <button className="row-button" type="button" aria-pressed={selected === resource}>
                           {resource.id}
                         </button>
                       </th>
-                      <td>{resource.kind}</td>
+                      <td>
+                        <span className="resource-kind">{resource.kind}</span>
+                      </td>
                       <td>{labels.get(resource) || '—'}</td>
                       <td>{installationStatus(resource)}</td>
                     </tr>

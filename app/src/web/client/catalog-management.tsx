@@ -6,6 +6,7 @@ import type { UserCatalog } from '../../core/catalogs/model.js';
 import type { CatalogCommand, CatalogCommandResult } from '../catalog-contract.js';
 import { CatalogEditor } from './catalog-editor.js';
 import { CatalogExport, CatalogImport } from './catalog-transfer.js';
+import { PageLoader } from './page-loader.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
@@ -82,7 +83,7 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
     }
   }
 
-  if (!snapshot) return loadError ? <p role="alert">{loadError}</p> : <p role="status">Loading catalogs…</p>;
+  if (!snapshot) return loadError ? <p role="alert">{loadError}</p> : <PageLoader label="Loading catalogs…" />;
   const counts = new Map<string | undefined, number>();
   for (const { catalog } of snapshot.resources) counts.set(catalog, (counts.get(catalog) ?? 0) + 1);
   const statuses = new Map(
@@ -97,20 +98,22 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
 
   return (
     <section className="panel" aria-label="Manage catalogs">
-      <p>Catalog definitions and indexes apply to both the project and user scopes.</p>
-      <div className="resource-actions">
-        <button type="button" onClick={() => open({ kind: 'add' })}>
-          Add catalog…
-        </button>
-        <button type="button" disabled={!snapshot.catalogs.length} onClick={() => open({ kind: 'refresh' })}>
-          Refresh all…
-        </button>
-        <button type="button" onClick={() => open({ kind: 'import' })}>
-          Import JSON…
-        </button>
-        <button type="button" onClick={() => open({ kind: 'export' })}>
-          Export JSON…
-        </button>
+      <div className="catalog-toolbar">
+        <p>Catalog definitions and indexes apply to both the project and user scopes.</p>
+        <div className="resource-actions">
+          <button className="primary-action" type="button" onClick={() => open({ kind: 'add' })}>
+            Add catalog
+          </button>
+          <button type="button" disabled={!snapshot.catalogs.length} onClick={() => open({ kind: 'refresh' })}>
+            Refresh all
+          </button>
+          <button type="button" onClick={() => open({ kind: 'import' })}>
+            Import JSON
+          </button>
+          <button type="button" onClick={() => open({ kind: 'export' })}>
+            Export JSON
+          </button>
+        </div>
       </div>
       {result?.messages.length ? (
         <ul role="status">
@@ -163,21 +166,21 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
                         aria-label={`Edit ${catalog.name}`}
                         onClick={() => open({ kind: 'edit', catalog })}
                       >
-                        Edit…
+                        Edit
                       </button>
                       <button
                         type="button"
                         aria-label={`Refresh ${catalog.name}`}
                         onClick={() => open({ kind: 'refresh', name: catalog.name })}
                       >
-                        Refresh…
+                        Refresh
                       </button>
                       <button
                         type="button"
                         aria-label={`Remove ${catalog.name}`}
                         onClick={() => open({ kind: 'remove', catalog })}
                       >
-                        Remove…
+                        Remove
                       </button>
                     </div>
                   </td>

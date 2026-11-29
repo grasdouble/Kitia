@@ -1,14 +1,10 @@
-import readline from 'node:readline';
-
 import type { ScanError } from '../core/inventory/checks.js';
+import { dashboardStatus } from '../core/inventory/view.js';
 import { CatalogError, type CatalogResource } from '../core/resources/model.js';
-import { matchesSearchText } from '../core/resources/search.js';
-import { resolveCatalogResource } from '../core/resources/selection.js';
-import { adaptiveColumnWidths, type ColumnWidthRule } from '../table-layout.js';
-import { DASHBOARD_THEME } from './colors.js';
-import type { DashboardActions } from './contracts.js';
+import { adaptiveColumnWidths, type ColumnWidthRule } from './table-layout.js';
+import { TERMINAL_ANSI_CODES, TERMINAL_RESOURCE_COLORS } from './terminal-colors.js';
 
-type TerminalColor = Exclude<keyof typeof DASHBOARD_THEME.terminalAnsi, 'palette'>;
+type TerminalColor = keyof typeof TERMINAL_ANSI_CODES;
 type InstalledColumnWidths = {
   scope: number;
   catalog: number;
@@ -28,14 +24,6 @@ function fitColumn(value: unknown, width: number): string {
   return fitted.padEnd(width);
 }
 
-interface Keypress {
-  name?: string;
-  ctrl?: boolean;
-  meta?: boolean;
-  shift?: boolean;
-}
-
-type TerminalInput = NodeJS.ReadStream & { isRaw?: boolean };
 type TerminalOutput = NodeJS.WriteStream;
 
 function catalogColumnWidths(resources: CatalogResource[], width: number | undefined, markerWidth = 0): number[] {
@@ -80,23 +68,23 @@ function formatCatalogHeader(columns: number[], markerWidth = 0, color = support
 function formatCatalogRow(resource: CatalogResource, columns: number[], marker = '', color = supportsColor()): string {
   const statusColor =
     resource.status === 'experimental'
-      ? DASHBOARD_THEME.semantic.catalogStatus.experimental
+      ? TERMINAL_RESOURCE_COLORS.catalogStatus.experimental
       : resource.status === 'stable'
-        ? DASHBOARD_THEME.semantic.catalogStatus.stable
+        ? TERMINAL_RESOURCE_COLORS.catalogStatus.stable
         : resource.status === 'deprecated'
-          ? DASHBOARD_THEME.semantic.catalogStatus.deprecated
-          : DASHBOARD_THEME.semantic.catalogStatus.unknown;
+          ? TERMINAL_RESOURCE_COLORS.catalogStatus.deprecated
+          : TERMINAL_RESOURCE_COLORS.catalogStatus.unknown;
   const catalogColor = resource.source_repository
-    ? DASHBOARD_THEME.semantic.catalogRepository.connected
-    : DASHBOARD_THEME.semantic.catalogRepository.missing;
+    ? TERMINAL_RESOURCE_COLORS.catalogRepository.connected
+    : TERMINAL_RESOURCE_COLORS.catalogRepository.missing;
   const values = [
     colorize(fitColumn(resource.catalog, columns[0]), catalogColor, color),
-    colorize(fitColumn(resource.kind, columns[1]), DASHBOARD_THEME.semantic.terminalKind, color),
+    colorize(fitColumn(resource.kind, columns[1]), TERMINAL_RESOURCE_COLORS.terminalKind, color),
     fitColumn(resource.id, columns[2]),
     colorize(fitColumn(resource.status || '-', columns[3]), statusColor, color),
     fitColumn(resource.description, columns[4]),
   ];
-  const prefix = marker ? colorize(marker, DASHBOARD_THEME.semantic.selected, color) : '';
+  const prefix = marker ? colorize(marker, TERMINAL_RESOURCE_COLORS.selected, color) : '';
   return `${prefix}${values.join(' ')}`;
 }
 
@@ -108,98 +96,6 @@ function formatCatalogTable(resources: CatalogResource[], output: TerminalOutput
     formatCatalogHeader(columns, 0, color),
     ...resources.map((resource) => formatCatalogRow(resource, columns, '', color)),
   ].join('\n');
-}
-
-function selectCatalogResource(
-  resources: CatalogResource[],
-  input: TerminalInput = process.stdin,
-  output: TerminalOutput = process.stdout,
-): Promise<CatalogResource | null> {
-  if (!input.isTTY || !output.isTTY || typeof input.setRawMode !== 'function') {
-    const choices = resources.map((resource) => `${resource.kind}:${resource.id} [${resource.catalog}]`).join(', ');
-    return Promise.reject(
-      new CatalogError(`Resource id '${resources[0]?.id || ''}' is ambiguous; specify a kind (${choices})`),
-    );
-  }
-  const previousRawMode = Boolean(input.isRaw);
-  readline.emitKeypressEvents(input);
-  input.setRawMode(true);
-  input.resume();
-
-  return new Promise((resolve) => {
-    let query = '';
-    let selectedIndex = 0;
-    let finished = false;
-    const matches = () => {
-      return resources.filter((resource) => {
-        return matchesSearchText(query, [
-          resource.catalog,
-          resource.kind,
-          resource.id,
-          resource.status || '',
-          resource.description,
-        ]);
-      });
-    };
-    const render = () => {
-      const visible = matches();
-      selectedIndex = visible.length ? Math.min(selectedIndex, visible.length - 1) : 0;
-      const viewport = Math.max(1, (output.rows || 24) - 5);
-      const first = Math.max(0, Math.min(selectedIndex - viewport + 1, visible.length - viewport));
-      const page = visible.slice(first, first + viewport);
-      const columns = catalogColumnWidths(visible, output.columns || 100, 2);
-      const color = supportsColor(output);
-      const lines = [
-        'Select a catalog entry (Esc to cancel):',
-        `Filter: ${query}`,
-        formatCatalogHeader(columns, 2, color),
-        ...(page.length
-          ? page.map((resource, index) =>
-              formatCatalogRow(resource, columns, first + index === selectedIndex ? '> ' : '  ', color),
-            )
-          : ['No matching resources.']),
-        `${visible.length ? `${first + 1}-${first + page.length} of ${visible.length}` : '0 results'} | Enter: select`,
-      ];
-      output.write(`\u001b[H\u001b[2J${lines.join('\n')}`);
-    };
-    const finish = (selected: CatalogResource | null) => {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      input.removeListener('keypress', onKeypress);
-      input.setRawMode(previousRawMode);
-      input.pause();
-      output.write('\u001b[?25h\u001b[?1049l');
-      resolve(selected);
-    };
-    const onKeypress = (character: string, key: Keypress = {}) => {
-      if (key.name === 'escape' || (key.ctrl && key.name === 'c')) {
-        finish(null);
-        return;
-      }
-      const visible = matches();
-      if (key.name === 'up') {
-        selectedIndex = visible.length ? (selectedIndex - 1 + visible.length) % visible.length : 0;
-      } else if (key.name === 'down') {
-        selectedIndex = visible.length ? (selectedIndex + 1) % visible.length : 0;
-      } else if (key.name === 'return' || key.name === 'enter') {
-        finish(visible[selectedIndex] || null);
-        return;
-      } else if (key.name === 'backspace') {
-        query = Array.from(query).slice(0, -1).join('');
-        selectedIndex = 0;
-      } else if (character && !key.ctrl && !key.meta && character >= ' ') {
-        query += character;
-        selectedIndex = 0;
-      }
-      render();
-    };
-
-    input.on('keypress', onKeypress);
-    output.write('\u001b[?1049h\u001b[?25l');
-    render();
-  });
 }
 
 function installedColumnWidths(resources: CatalogResource[], width: number | undefined): InstalledColumnWidths {
@@ -265,14 +161,6 @@ function formatInstalledHeader(columns: InstalledColumnWidths): string {
     .join(' ');
 }
 
-function dashboardStatus(resource: CatalogResource): string | undefined {
-  return resource.status === 'attention' &&
-    resource.issues?.length &&
-    resource.issues.every((issue) => issue.code === 'UPDATE_AVAILABLE')
-    ? 'update'
-    : resource.status;
-}
-
 function formatInstalledRow(
   resource: CatalogResource,
   columns: InstalledColumnWidths,
@@ -282,23 +170,23 @@ function formatInstalledRow(
   const status = dashboardStatus(resource);
   const statusColor =
     status === 'unmanaged'
-      ? DASHBOARD_THEME.semantic.inventoryStatus.unmanaged
+      ? TERMINAL_RESOURCE_COLORS.inventoryStatus.unmanaged
       : status === 'attention'
-        ? DASHBOARD_THEME.semantic.inventoryStatus.attention
+        ? TERMINAL_RESOURCE_COLORS.inventoryStatus.attention
         : status === 'update'
-          ? DASHBOARD_THEME.semantic.selected
-          : DASHBOARD_THEME.semantic.inventoryStatus.current;
+          ? TERMINAL_RESOURCE_COLORS.selected
+          : TERMINAL_RESOURCE_COLORS.inventoryStatus.current;
   const scopeColor =
     resource.scope === 'user'
-      ? DASHBOARD_THEME.semantic.terminalScope.user
-      : DASHBOARD_THEME.semantic.terminalScope.project;
+      ? TERMINAL_RESOURCE_COLORS.terminalScope.user
+      : TERMINAL_RESOURCE_COLORS.terminalScope.project;
   const catalogColor = resource.source_repository
-    ? DASHBOARD_THEME.semantic.catalogRepository.connected
-    : DASHBOARD_THEME.semantic.catalogRepository.missing;
+    ? TERMINAL_RESOURCE_COLORS.catalogRepository.connected
+    : TERMINAL_RESOURCE_COLORS.catalogRepository.missing;
   const fields: Array<[string, number]> = [
     [colorize(fitColumn(`${marker}${resource.scope || 'project'}`, columns.scope), scopeColor, color), columns.scope],
     [colorize(fitColumn(resource.catalog, columns.catalog), catalogColor, color), columns.catalog],
-    [colorize(fitColumn(resource.kind, columns.kind), DASHBOARD_THEME.semantic.terminalKind, color), columns.kind],
+    [colorize(fitColumn(resource.kind, columns.kind), TERMINAL_RESOURCE_COLORS.terminalKind, color), columns.kind],
     [fitColumn(resource.id, columns.id), columns.id],
     [colorize(fitColumn(status, columns.status), statusColor, color), columns.status],
     [fitColumn(resource.description, columns.description), columns.description],
@@ -333,17 +221,6 @@ function renderInstalledResources(
   return lines.join('\n');
 }
 
-async function browseInstalledResources(
-  resources: CatalogResource[],
-  input: TerminalInput = process.stdin,
-  output: TerminalOutput = process.stdout,
-  errors: ScanError[] = [],
-  actions: DashboardActions = {},
-): Promise<boolean> {
-  const { runDashboard } = await import('./dashboard.mjs');
-  return runDashboard(resources, input, output, errors, actions);
-}
-
 function truncateDescription(description: string, maxLength = 80): string {
   const characters = Array.from(description);
   if (characters.length <= maxLength) {
@@ -363,7 +240,7 @@ function colorize(value: string, color: TerminalColor, enabled = supportsColor()
   if (!enabled) {
     return value;
   }
-  const code = DASHBOARD_THEME.terminalAnsi[color];
+  const code = TERMINAL_ANSI_CODES[color];
   if (typeof code !== 'string' || !code) {
     throw new CatalogError(`Unknown terminal color: ${color}`);
   }
@@ -371,13 +248,10 @@ function colorize(value: string, color: TerminalColor, enabled = supportsColor()
 }
 
 export {
+  catalogColumnWidths,
+  formatCatalogHeader,
+  formatCatalogRow,
   formatCatalogTable,
-  selectCatalogResource,
-  formatInstalledHeader,
-  formatInstalledRow,
   renderInstalledResources,
-  browseInstalledResources,
-  truncateDescription,
   supportsColor,
-  colorize,
 };

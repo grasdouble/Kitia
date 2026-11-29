@@ -2,8 +2,8 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { DASHBOARD_THEME } = require('../colors.ts');
 const { highlightSource } = require('../source-highlighting.mts');
+const { SOURCE_SYNTAX_COLORS } = require('../source-preview-colors.ts');
 
 function highlightExact(filename, input) {
   const lines = Object.freeze([...input]);
@@ -19,7 +19,7 @@ function highlightExact(filename, input) {
     for (const span of line) {
       assert.equal(typeof span.text, 'string');
       if (span.role !== undefined) {
-        assert.ok(Object.hasOwn(DASHBOARD_THEME.semantic.syntax, span.role), `${span.role} is a semantic syntax role`);
+        assert.ok(Object.hasOwn(SOURCE_SYNTAX_COLORS, span.role), `${span.role} is a semantic syntax role`);
       }
       assert.doesNotMatch(span.text, /\u001b|\u009b/, 'tokens do not inject terminal control sequences');
     }

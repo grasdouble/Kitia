@@ -7,8 +7,8 @@ import {
   type ResourceActionResult,
 } from '../application/resource-actions.js';
 import type { InstallationTargets } from '../application/snapshot.js';
-import { formatAuditLines } from '../cli/inspection-format.js';
 import type { CatalogResource } from '../core/resources/model.js';
+import { formatAuditLines } from '../presentation/inspection-format.js';
 import type { DashboardActionResult } from './action-result.js';
 import { formatPreviewTree } from './preview-tree.js';
 

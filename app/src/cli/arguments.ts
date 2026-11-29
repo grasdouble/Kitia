@@ -56,7 +56,6 @@ export interface CliOptions {
   onResource?: (resource: { catalog: string; kind: string; id: string; status?: string; source?: boolean }) => void;
   onProgress?: (message: string) => void;
   spawnProcess?: typeof spawn;
-  showOnboarding?: boolean;
   yes?: boolean;
   noOpen?: boolean;
   output?: CliOutput;

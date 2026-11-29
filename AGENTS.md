@@ -6,6 +6,12 @@
 - Maintain [the feature matrix](docs/feature-matrix.md) in the same change whenever a user-facing capability is added, changed, or removed. Check all three interfaces, record partial or missing support, and explain intentional exceptions, including scope or artifact-kind limits.
 - For any change that can affect catalog artifact behavior, verify its applicability across all applicable combinations of skills, agents, and instructions; update all applicable code paths and regression tests, and document any intentional type-specific exception.
 
+## Interface boundaries
+
+- `app/src/cli/`, `app/src/tui/`, and `app/src/web/` MUST NOT depend on one another, including through type-only imports, dynamic imports, or re-exports.
+- Put shared domain rules in `app/src/core/`, shared use cases in `app/src/application/`, and shared formatting or rendering helpers in `app/src/presentation/`. These layers MUST NOT import interface code. Keep code used by only one interface in that interface.
+- Compose and dispatch interfaces at the package entry point (`app/src/kitia.ts`), not from inside another interface. This includes routing `kitia dashboard` to the TUI and `kitia web` to the local Web interface.
+
 ## Formatting
 
 - After editing files, run `pnpm exec oxfmt <file>...` before handing off or committing. Pass only the files you modified that are covered by the repository's `format` script; do not run the workspace-wide formatter.

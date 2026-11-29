@@ -9,6 +9,8 @@ import type { CliReport } from './cli/report.js';
 import { CLI_REPORT_SCHEMA_VERSION } from './cli/schema-versions.js';
 import { acquireOperationLock } from './core/installations/lock.js';
 import { readInstallState } from './core/inventory/inventory.js';
+import { runDashboardCommand } from './tui/command.js';
+import { runWebCommand } from './web/server/command.js';
 
 function createReport(command: string, dryRun = false): CliReport {
   return {
@@ -25,13 +27,20 @@ function createReport(command: string, dryRun = false): CliReport {
 }
 
 async function main(args: string[] = process.argv.slice(2)): Promise<number> {
-  // Keep the command graph out of migration startup and import-only callers.
-  const { executeCommand } = await import('./cli/commands.js');
-
   let release: (() => void) | undefined;
   let report: CliReport | undefined;
   try {
     const options = parseArguments(args);
+    if (options.command === 'web') return await runWebCommand(!options.noOpen);
+    if (options.command === 'dashboard' || options.command === 'onboarding') {
+      return await runDashboardCommand({
+        target: options.target!,
+        nonInteractive: options.nonInteractive,
+        onboarding: options.command === 'onboarding',
+        sourceResources: options.sourceResources,
+      });
+    }
+
     const action = options.action || options.command;
     if (options.json && ['check', 'doctor', 'install', 'update', 'uninstall'].includes(action)) {
       const cliReport = createReport(action, Boolean(options.dryRun));
@@ -67,6 +76,7 @@ async function main(args: string[] = process.argv.slice(2)): Promise<number> {
       release = acquireOperationLock(options.target!);
       readInstallState(fs.realpathSync(options.target!));
     }
+    const { executeCommand } = await import('./cli/commands.js');
     const code = await executeCommand(options, report);
     if (release) {
       const unlock = release;

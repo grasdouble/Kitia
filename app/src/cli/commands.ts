@@ -1,14 +1,8 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
-import { hasSeenOnboarding, markOnboardingComplete } from '../application/onboarding.js';
-import { prepareSelfUpdate } from '../application/self-update.js';
-import { listResourceRevisions, readCatalogSnapshot, readInventory } from '../application/snapshot.js';
-import { runOperation } from '../application/worker-client.js';
 import { loadUserSourceConfiguration } from '../core/catalogs/config.js';
 import type { CatalogLoadWarning } from '../core/catalogs/indexes.js';
-import { checkCatalogFreshness } from '../core/catalogs/manage.js';
 import { importCollectionText } from '../core/collections/import.js';
 import { collectionData } from '../core/collections/manifest.js';
 import { signCollectionManifest } from '../core/collections/signatures.js';
@@ -20,19 +14,12 @@ import { listSourceVersions, uniqueSourceVersionPrefixes } from '../core/resourc
 import { CatalogError, type CatalogResource } from '../core/resources/model.js';
 import { catalogEntries, listCatalogResources } from '../core/resources/queries.js';
 import { resolveCatalogResource } from '../core/resources/selection.js';
-import type { DashboardActions } from '../tui/contracts.js';
-import { copyTextToClipboard, presentResourceAction } from '../tui/native-actions.js';
-import {
-  browseInstalledResources,
-  formatCatalogTable,
-  renderInstalledResources,
-  selectCatalogResource,
-} from '../tui/terminal.js';
-import { runWebCommand } from '../web/server/command.js';
+import { formatAuditLines } from '../presentation/inspection-format.js';
+import { formatCatalogTable } from '../presentation/resource-tables.js';
 import { parseArguments, printHelp, webHelp, type ParsedCliOptions } from './arguments.js';
 import { manageCatalogCommand } from './catalog-command.js';
+import { selectCatalogResource } from './catalog-picker.js';
 import { formatSourceVersionTable } from './history.js';
-import { formatAuditLines } from './inspection-format.js';
 import { loadCommandCatalogs } from './loading.js';
 import type { CliReport } from './report.js';
 import { formatSourceResource } from './resource-format.js';
@@ -58,25 +45,8 @@ function selectedSourceResource(
   );
 }
 
-function shouldShowOnboarding() {
-  return process.stdin.isTTY && process.stdout.isTTY && !hasSeenOnboarding();
-}
-
 async function executeCommand(options: ParsedCliOptions, report?: CliReport): Promise<number> {
   const output = options.output || console;
-  if (options.command === 'onboarding') {
-    options.command = 'dashboard';
-    options.showOnboarding = true;
-  } else if (options.command === 'dashboard') {
-    options.showOnboarding = shouldShowOnboarding();
-  }
-  if (
-    options.showOnboarding &&
-    process.stdin.isTTY &&
-    process.stdout.isTTY &&
-    typeof process.stdin.setRawMode === 'function'
-  )
-    markOnboardingComplete();
   if (options.scope === 'user') output.log(`User scope: ${options.target}`);
   if (options.command === 'help') {
     printHelp();
@@ -86,7 +56,6 @@ async function executeCommand(options: ParsedCliOptions, report?: CliReport): Pr
     output.log(webHelp);
     return 0;
   }
-  if (options.command === 'web') return runWebCommand(!options.noOpen);
   if (options.command === 'self-update') {
     return runSelfUpdate(Boolean(options.yes), Boolean(options.nonInteractive));
   }
@@ -151,59 +120,6 @@ async function executeCommand(options: ParsedCliOptions, report?: CliReport): Pr
       for (const check of result.checks) console.log(`${check.status.toUpperCase()} ${check.id}: ${check.message}`);
     }
     return result.attention ? (report ? 2 : 1) : 0;
-  }
-
-  if (options.command === 'dashboard') {
-    const targets = { project: options.target!, user: os.homedir() };
-    const catalog = readCatalogSnapshot(options.sourceResources);
-    const { resources: rows, errors } = readInventory(targets, catalog);
-    if (
-      !options.nonInteractive &&
-      process.stdin.isTTY &&
-      process.stdout.isTTY &&
-      typeof process.stdin.setRawMode === 'function'
-    ) {
-      let applySelfUpdate: (() => Promise<void>) | undefined;
-      const dashboardActions: DashboardActions = {
-        showOnboarding: options.showOnboarding,
-        catalogResources: catalog.resources,
-        userCatalogs: catalog.catalogs,
-        prepareSelfUpdate: async () => {
-          const update = await prepareSelfUpdate();
-          if (!update) return null;
-          return {
-            manager: update.manager,
-            request: () => {
-              applySelfUpdate = update.apply;
-            },
-          };
-        },
-        addCatalog: (request) => runOperation({ task: 'catalog-add', request }),
-        updateCatalog: (originalName, request) => runOperation({ task: 'catalog-update', originalName, request }),
-        checkCatalogFreshness: (names) => checkCatalogFreshness(undefined, names),
-        removeCatalog: (name) => runOperation({ task: 'catalog-remove', name }),
-        refreshCatalog: (name) => runOperation({ task: 'catalog-refresh', name }),
-        transferCatalogs: async (action, content) => {
-          if (action === 'import') return runOperation({ task: 'catalog-import', content });
-          const document = await runOperation({ task: 'catalog-export' });
-          await copyTextToClipboard(JSON.stringify(document, null, 2));
-          return { catalogs: document.sources };
-        },
-        execute: async (action, resource, { onProgress, ...options }) =>
-          presentResourceAction(
-            await runOperation({ task: 'resource-action', action, resource, targets, options }, onProgress),
-          ),
-        listSourceVersions: listResourceRevisions,
-      };
-      const completed = await browseInstalledResources(rows, process.stdin, process.stdout, errors, dashboardActions);
-      if (completed && applySelfUpdate) {
-        await applySelfUpdate();
-        return 0;
-      }
-      return catalog.unavailable.length || errors.length || !completed ? 1 : 0;
-    }
-    console.log(renderInstalledResources(rows, process.stdout, errors));
-    return catalog.unavailable.length || errors.length ? 1 : 0;
   }
 
   const { sourceResources, unavailable }: LoadedCatalogs = loadCommandCatalogs(

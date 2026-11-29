@@ -2,7 +2,7 @@ import { installationPath, resolveInstallationDestinations } from '../../../core
 import type { InstallationScope } from '../../../core/installations/model.js';
 import type { ScanError } from '../../../core/inventory/checks.js';
 import type { CatalogResource } from '../../../core/resources/model.js';
-import { adaptiveColumnWidths } from '../../../table-layout.js';
+import { adaptiveColumnWidths } from '../../../presentation/table-layout.js';
 import { DASHBOARD_THEME } from '../../colors.js';
 import { wrappedShortcutLines } from '../../components/shortcuts/shortcut-lines.mjs';
 import type { SourceVersionOption } from '../../contracts.js';

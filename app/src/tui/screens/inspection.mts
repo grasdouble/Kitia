@@ -5,6 +5,7 @@ import React, { useMemo } from 'react';
 
 import { decodeSourcePreview } from '../../core/inspection/source-preview.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { highlightSource, type SyntaxLine } from '../../presentation/source-highlighting.mjs';
 import { DASHBOARD_THEME } from '../colors.js';
 import { PanelHeader } from '../components/panel-header.mjs';
 import { Panel } from '../components/panel.mjs';
@@ -14,7 +15,6 @@ import { fitText, wrapText } from '../helpers.mjs';
 import { formatPreviewTree } from '../preview-tree.js';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
 import { DashboardHeader } from '../sections/header.mjs';
-import { highlightSource, type SyntaxLine } from '../source-highlighting.mjs';
 
 const h = React.createElement;
 export type InspectionFocus = 'source' | 'audit' | 'tree';

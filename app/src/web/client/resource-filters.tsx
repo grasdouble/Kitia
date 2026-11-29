@@ -36,6 +36,7 @@ export function ResourceFilters({
         Search
         <input
           type="search"
+          placeholder="Find a resource"
           value={filters.query}
           onChange={(event) => set({ ...filters, query: event.target.value })}
         />

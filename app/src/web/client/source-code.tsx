@@ -1,23 +1,20 @@
 import { Fragment, useMemo } from 'react';
 
 import type { PreviewFile } from '../../core/inspection/model.js';
-import { DASHBOARD_THEME } from '../../tui/colors.js';
-import { highlightSource } from '../../tui/source-highlighting.mjs';
-
-const { syntax, modal } = DASHBOARD_THEME.semantic;
-const codeStyle = { backgroundColor: modal.background, color: modal.foreground };
+import { highlightSource } from '../../presentation/source-highlighting.mjs';
+import { SOURCE_SYNTAX_COLORS } from '../../presentation/source-preview-colors.js';
 
 export function SourceCode({ path, content }: PreviewFile) {
   const lines = useMemo(() => highlightSource(path, content.split('\n')), [path, content]);
   return (
-    <pre className="highlighted-code" style={codeStyle}>
+    <pre className="highlighted-code">
       <code>
         {lines.map((line, index) => (
           <Fragment key={index}>
             {index > 0 ? '\n' : null}
             {line.map(({ text, role }, offset) =>
               role ? (
-                <span key={offset} style={{ color: syntax[role] }}>
+                <span key={offset} style={{ color: SOURCE_SYNTAX_COLORS[role] }}>
                   {text}
                 </span>
               ) : (

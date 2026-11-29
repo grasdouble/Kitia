@@ -11,8 +11,11 @@ This matrix tracks what is implemented in this checkout, not what has shipped or
 
 | Feature | CLI | TUI | Web | Notes |
 | --- | --- | --- | --- | --- |
-| Project and User inventory, with installation status and issues | Yes — `check --scope` | Yes — Inventory | Yes — Inventory | CLI checks one scope per invocation. Interactive views show per-scope errors. |
+| Responsive workspace navigation | N/A | N/A | Yes — sidebar on desktop, top navigation on narrow screens | Browser-specific presentation; commands and terminal navigation are unchanged. |
+| Loading indicator for Inventory, Browse resources, and Catalogs | N/A | N/A | Yes — centered spinner and status text | Browser-specific indicator for initial view loads; reduced-motion preferences are respected. |
+| Project and User inventory, with installation status and issues | Yes — `check --scope` | Yes — Inventory | Yes — Inventory, User by default | CLI checks one scope per invocation. Interactive views show per-scope errors. The web scope switch and totals list User before Project. |
 | Interactive inventory search and kind, catalog, and license filters | Partial — `check --catalog` | Yes | Yes | CLI `list` and `search` operate on catalogs, not on installed artifacts. |
+| Select a resource to view its details | N/A | Yes — keyboard selection | Yes — click any cell in the row or activate the resource name with the keyboard | Applies to Inventory and Browse resources, for every artifact kind. |
 | Hide or show unmanaged artifacts without changing totals | N/A | Yes — Unmanaged filter or `H` | Yes — Show unmanaged resources | Hidden by default for all kinds and scopes in both interactive inventories. CLI `check` still reports unmanaged artifacts. |
 | Inspect installed files and local audit results | Missing | Yes — Inventory preview | Yes — Preview / audit | CLI `preview` reads the pinned source, not the installed copy. |
 | Browse catalogs with search, kind, catalog, and license filters | Yes — `list`, `search` | Yes — Browse resources | Yes — Browse resources | Catalog discovery reads configured indexes. |

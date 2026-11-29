@@ -7,7 +7,7 @@ import {
 import { catalogCandidateLabel, filterCatalogResources } from '../core/resources/catalog-view.js';
 import { matchesLicense } from '../core/resources/license.js';
 import type { CatalogResource } from '../core/resources/model.js';
-import { adaptiveColumnWidths } from '../table-layout.js';
+import { adaptiveColumnWidths } from '../presentation/table-layout.js';
 import { DASHBOARD_THEME } from './colors.js';
 
 export function mergeRefreshedCatalogResources(

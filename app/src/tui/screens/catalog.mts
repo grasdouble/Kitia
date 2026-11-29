@@ -6,7 +6,7 @@ import React from 'react';
 import { inventoryCatalogLabels, type InventoryCatalogConfiguration } from '../../core/inventory/view.js';
 import { catalogCandidateLabel, filterCatalogResources } from '../../core/resources/catalog-view.js';
 import type { CatalogResource } from '../../core/resources/model.js';
-import { adaptiveColumnWidths } from '../../table-layout.js';
+import { adaptiveColumnWidths } from '../../presentation/table-layout.js';
 import { DASHBOARD_THEME, resolveRowColor } from '../colors.js';
 import { ActionButtons } from '../components/button/button-layout.mjs';
 import type { ControlsProps } from '../components/controls/control-layout-plan.mjs';

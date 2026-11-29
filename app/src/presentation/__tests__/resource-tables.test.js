@@ -2,8 +2,9 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-test('CLI catalog and installed-resource tables adapt to terminal width without truncating piped output', async () => {
-  const { formatCatalogTable, renderInstalledResources, selectCatalogResource } = require('../terminal.ts');
+const { formatCatalogTable, renderInstalledResources } = require('../resource-tables.ts');
+
+test('resource tables adapt to terminal width without truncating piped output', () => {
   const description = 'A complete description retained for piped terminal output.';
   const resources = [
     {
@@ -59,33 +60,4 @@ test('CLI catalog and installed-resource tables adapt to terminal width without 
   const nonInteractive = { isTTY: false };
   assert.ok(formatCatalogTable(resources.slice(0, 1), nonInteractive).includes(description));
   assert.ok(renderInstalledResources(resources.slice(0, 1), nonInteractive).includes(description));
-
-  const { PassThrough } = require('node:stream');
-  const input = new PassThrough();
-  input.isTTY = true;
-  input.setRawMode = () => {};
-  input.isRaw = false;
-  const output = new PassThrough();
-  output.isTTY = true;
-  output.columns = 120;
-  output.rows = 30;
-  let frame = '';
-  output.on('data', (chunk) => {
-    frame += chunk.toString();
-  });
-  const selected = selectCatalogResource(resources, input, output);
-  input.emit('keypress', '\r', { name: 'return' });
-  assert.equal(await selected, resources[0]);
-  const plain = frame.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
-  const [header, row] = plain
-    .split(/\r?\n/)
-    .filter((line) => line.includes('CATALOG') || line.includes(resources[0].catalog));
-  assert.ok(header && row);
-  assert.equal(header.indexOf('CATALOG'), row.indexOf(resources[0].catalog));
-  assert.equal(header.indexOf('KIND'), row.indexOf(resources[0].kind));
-  assert.equal(header.indexOf('ID'), row.indexOf(resources[0].id));
-  assert.equal(header.indexOf('STATUS'), row.indexOf(resources[0].status));
-  assert.equal(header.indexOf('DESCRIPTION'), row.indexOf(description.slice(0, 12)));
-  input.destroy();
-  output.destroy();
 });

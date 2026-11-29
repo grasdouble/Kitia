@@ -8,6 +8,7 @@ import type { CatalogResource } from '../../core/resources/model.js';
 import { InspectionDialog } from './inspection.js';
 import { InstallDialog } from './install.js';
 import { InventoryActionDialog } from './inventory-action.js';
+import { PageLoader } from './page-loader.js';
 import { ResourceFilters, resourceFilterOptions, useResourceFilters } from './resource-filters.js';
 import { RevisionHistory } from './revision-history.js';
 import { readSessionJson } from './session-api.js';
@@ -35,7 +36,7 @@ export function BrowseCatalog(session: CatalogSession) {
     );
     return () => controller.abort();
   }, [token]);
-  if (!snapshot) return error ? <p role="alert">{error}</p> : <p role="status">Loading catalog resources…</p>;
+  if (!snapshot) return error ? <p role="alert">{error}</p> : <PageLoader label="Loading catalog resources…" />;
   return <CatalogResources snapshot={snapshot} {...session} />;
 }
 
@@ -126,18 +127,19 @@ function CatalogResources({
                 </thead>
                 <tbody>
                   {visible.map((resource) => (
-                    <tr key={resourceKey(resource)} data-selected={selected === resource}>
+                    <tr
+                      key={resourceKey(resource)}
+                      data-selected={selected === resource}
+                      onClick={() => setSelection(resource)}
+                    >
                       <th scope="row">
-                        <button
-                          type="button"
-                          className="row-button"
-                          aria-pressed={selected === resource}
-                          onClick={() => setSelection(resource)}
-                        >
+                        <button type="button" className="row-button" aria-pressed={selected === resource}>
                           {resource.id}
                         </button>
                       </th>
-                      <td>{resource.kind}</td>
+                      <td>
+                        <span className="resource-kind">{resource.kind}</span>
+                      </td>
                       <td>{labels.get(resource)}</td>
                       <td>{installation(resource)}</td>
                     </tr>
@@ -162,8 +164,8 @@ function CatalogResources({
             <p>{selected.description || 'No description available.'}</p>
             {query ? (
               <div className="resource-actions">
-                <button type="button" onClick={() => setDialog({ kind: 'install' })}>
-                  Install…
+                <button className="primary-action" type="button" onClick={() => setDialog({ kind: 'install' })}>
+                  Install
                 </button>
                 <button type="button" onClick={() => setDialog({ kind: 'preview' })}>
                   Preview / audit

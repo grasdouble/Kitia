@@ -8,15 +8,22 @@ import { CatalogManagement } from './catalog-management.js';
 import { BrowseCatalog } from './catalog.js';
 import { Inventory, InventorySummary } from './inventory.js';
 import { GettingStarted, guideSteps, MigrationNotice, VersionMaintenance } from './maintenance.js';
+import { PageLoader } from './page-loader.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 
 import './style.css';
 
 type SessionInventory = InventoryWorkspace & { targets: InstallationTargets };
 
+const sections = {
+  inventory: { label: 'Inventory', description: 'Review resources installed for this project or your user account.' },
+  browse: { label: 'Browse resources', description: 'Discover skills, agents, and instructions from your catalogs.' },
+  catalogs: { label: 'Catalogs', description: 'Manage the sources that make resources available to Kitia.' },
+} as const;
+
 function App() {
-  const [section, setSection] = useState<'inventory' | 'browse' | 'catalogs'>('inventory');
-  const [scope, setScope] = useState<InstallationScope>('project');
+  const [section, setSection] = useState<keyof typeof sections>('inventory');
+  const [scope, setScope] = useState<InstallationScope>('user');
   const [showUnmanaged, setShowUnmanaged] = useState(false);
   const [data, setData] = useState<{ snapshot: SessionInventory; token: string; info: SessionInfo }>();
   const [guide, setGuide] = useState<number>();
@@ -86,7 +93,7 @@ function App() {
 
   if (stopped)
     return (
-      <main>
+      <main className="page-content">
         <h1>Kitia web session closed</h1>
         <p>
           Update requested. Follow the result in the launch terminal, then run <code>kitia web</code> again.
@@ -95,72 +102,91 @@ function App() {
     );
 
   return (
-    <main>
-      <header>
-        <p className="eyebrow">
-          Kitia{data && data.info.version !== 'unknown' ? ` ${data.info.version}` : ''} · Local session
-        </p>
-        <h1>{section === 'inventory' ? 'Inventory' : section === 'browse' ? 'Browse resources' : 'Catalogs'}</h1>
-      </header>
-      {data ? (
-        <>
-          <button type="button" onClick={() => showStep(0)}>
-            Getting started
-          </button>
-          {guideError ? <p role="alert">{guideError}</p> : null}
-          <VersionMaintenance token={data.token} onStopped={() => setStopped(true)} />
-          <MigrationNotice inventory={data.snapshot.inventory} targets={data.snapshot.targets} />
-        </>
-      ) : null}
-      <nav className="app-sections" aria-label="Kitia sections">
-        <button type="button" aria-pressed={section === 'inventory'} onClick={() => setSection('inventory')}>
-          Inventory
-        </button>
-        <button type="button" aria-pressed={section === 'browse'} onClick={() => setSection('browse')}>
-          Browse resources
-        </button>
-        <button type="button" aria-pressed={section === 'catalogs'} onClick={() => setSection('catalogs')}>
-          Catalogs
-        </button>
-      </nav>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !data ? (
-        <p role="status">Loading inventory…</p>
-      ) : section === 'catalogs' ? (
-        <CatalogManagement token={data.token} onChanged={reloadInventory} />
-      ) : section === 'browse' ? (
-        <BrowseCatalog
-          inventory={data.snapshot.inventory}
-          targets={data.snapshot.targets}
-          token={data.token}
-          onInstalled={refreshInventory}
-        />
-      ) : (
-        <>
-          <InventorySummary inventory={data.snapshot.inventory} />
-          <nav aria-label="Inventory scope">
-            <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>
-              Project
+    <div className="app-shell">
+      <aside className="sidebar" aria-label="Workspace navigation">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            K
+          </span>
+          <div>
+            <strong>Kitia</strong>
+            <p className="eyebrow">Local workspace</p>
+          </div>
+        </div>
+        <nav className="app-sections" aria-label="Kitia sections">
+          {(Object.keys(sections) as (keyof typeof sections)[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              aria-current={section === key ? 'page' : undefined}
+              onClick={() => setSection(key)}
+            >
+              {sections[key].label}
             </button>
-            <button type="button" aria-pressed={scope === 'user'} onClick={() => setScope('user')}>
-              User
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          {data ? (
+            <button type="button" onClick={() => showStep(0)}>
+              Getting started
             </button>
-          </nav>
-          <Inventory
-            key={scope}
-            data={data.snapshot}
-            scope={scope}
-            target={data.snapshot.targets[scope]}
+          ) : null}
+          {data && data.info.version !== 'unknown' ? <small>Kitia {data.info.version}</small> : null}
+        </div>
+      </aside>
+      <main className="page-content" id="workspace-content">
+        <header className="page-heading">
+          <h1>{sections[section].label}</h1>
+          <p>{sections[section].description}</p>
+        </header>
+        {data ? (
+          <>
+            {guideError ? <p role="alert">{guideError}</p> : null}
+            <VersionMaintenance token={data.token} onStopped={() => setStopped(true)} />
+            <MigrationNotice inventory={data.snapshot.inventory} targets={data.snapshot.targets} />
+          </>
+        ) : null}
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !data ? (
+          <PageLoader label="Loading inventory…" />
+        ) : section === 'catalogs' ? (
+          <CatalogManagement token={data.token} onChanged={reloadInventory} />
+        ) : section === 'browse' ? (
+          <BrowseCatalog
+            inventory={data.snapshot.inventory}
+            targets={data.snapshot.targets}
             token={data.token}
-            showUnmanaged={showUnmanaged}
-            onShowUnmanagedChange={setShowUnmanaged}
-            onChanged={refreshInventory}
+            onInstalled={refreshInventory}
           />
-        </>
-      )}
-      {guide !== undefined ? <GettingStarted step={guide} onStep={showStep} onClose={() => void closeGuide()} /> : null}
-    </main>
+        ) : (
+          <>
+            <InventorySummary inventory={data.snapshot.inventory} />
+            <nav className="scope-switch" aria-label="Inventory scope">
+              <button type="button" aria-pressed={scope === 'user'} onClick={() => setScope('user')}>
+                User
+              </button>
+              <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>
+                Project
+              </button>
+            </nav>
+            <Inventory
+              key={scope}
+              data={data.snapshot}
+              scope={scope}
+              target={data.snapshot.targets[scope]}
+              token={data.token}
+              showUnmanaged={showUnmanaged}
+              onShowUnmanagedChange={setShowUnmanaged}
+              onChanged={refreshInventory}
+            />
+          </>
+        )}
+        {guide !== undefined ? (
+          <GettingStarted step={guide} onStep={showStep} onClose={() => void closeGuide()} />
+        ) : null}
+      </main>
+    </div>
   );
 }
 

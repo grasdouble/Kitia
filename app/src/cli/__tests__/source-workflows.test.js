@@ -5,8 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { createSourceIndex } = require('../../core/catalogs/discovery.ts');
+const { installedFingerprint } = require('../../core/installations/files.ts');
 const { recordSourceInstallation, readInstallState } = require('../../core/inventory/inventory.ts');
 const { runSourceOperation } = require('../../core/installations/lifecycle.ts');
+const { uninstallSourceResource } = require('../../core/installations/mutations.ts');
 const { loadCommandCatalogs } = require('../loading.ts');
 const { collectInstalledScopes } = require('../../core/inventory/checks.ts');
 const { parseArguments } = require('../arguments.ts');
@@ -19,6 +21,61 @@ const {
 } = require('../../../test/fixtures/source-catalog-fixtures.js');
 
 const makeTemporaryDirectory = setupTemporaryDirectory();
+
+test('source skills can be uninstalled from inventory after their catalog is removed', () => {
+  const temporary = makeTemporaryDirectory('kitia-removed-source-');
+  const target = path.join(temporary, 'target');
+  const relativePath = '.agents/skills/retired-skill/SKILL.md';
+  const skillFile = path.join(target, relativePath);
+  fs.mkdirSync(path.dirname(skillFile), { recursive: true });
+  fs.writeFileSync(
+    skillFile,
+    [
+      '---',
+      'name: retired-skill',
+      'description: An installed skill from a removed source.',
+      'metadata:',
+      '  github-repo: "https://github.com/example/retired"',
+      '  github-path: "skills/retired-skill"',
+      `  github-ref: "${'a'.repeat(40)}"`,
+      '---',
+      '',
+      'Tracked skill body.',
+      '',
+    ].join('\n'),
+  );
+  const record = {
+    source_repository: 'example/retired',
+    source_path: 'skills/retired-skill',
+    source_ref: 'a'.repeat(40),
+    files: { [relativePath]: installedFingerprint(target, relativePath) },
+  };
+  fs.mkdirSync(path.join(target, '.agents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(target, '.agents/kitia-lock.json'),
+    JSON.stringify({
+      lock_version: 1,
+      catalog: 'grasdouble/Kitia',
+      sources: { retired: { skills: { 'retired-skill': record } } },
+    }),
+  );
+
+  const loaded = loadCommandCatalogs(
+    {
+      command: 'uninstall',
+      kind: 'skill',
+      target,
+    },
+    () => assert.fail('uninstall must not need source discovery'),
+  );
+  assert.deepEqual(
+    loaded.sourceResources.map(({ catalog, id }) => `${catalog}:${id}`),
+    ['retired:retired-skill'],
+  );
+  uninstallSourceResource(loaded.sourceResources[0], target);
+  assert.equal(fs.existsSync(skillFile), false);
+  assert.equal(fs.existsSync(path.dirname(skillFile)), false);
+});
 
 test('onboarding defaults its project scan to the current directory', () => {
   const temporary = makeTemporaryDirectory('kitia-onboarding-target-');

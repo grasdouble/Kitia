@@ -1,9 +1,9 @@
+import type { ResourceRevision } from '../application/snapshot.js';
 import { uniqueSourceVersionPrefixes } from '../core/resources/history.js';
-import { adaptiveColumnWidths } from '../table-layout.js';
-import type { SourceVersionOption } from '../tui/contracts.js';
+import { adaptiveColumnWidths } from '../presentation/table-layout.js';
 
 function formatSourceVersionTable(
-  versions: Pick<SourceVersionOption, 'sha' | 'date' | 'subject'>[],
+  versions: Pick<ResourceRevision, 'sha' | 'date' | 'subject'>[],
   terminalWidth?: number,
 ) {
   const prefixes: string[] = uniqueSourceVersionPrefixes(versions);

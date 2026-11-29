@@ -156,7 +156,7 @@ export function VersionMaintenance({ token, onStopped }: { token: string; onStop
             setReviewing(true);
           }}
         >
-          Update Kitia…
+          Update Kitia
         </button>
       ) : (
         <p>{status.manualUpdate}</p>

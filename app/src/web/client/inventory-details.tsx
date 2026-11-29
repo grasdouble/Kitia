@@ -1,11 +1,7 @@
 import type { InventoryMutation } from '../../application/inventory-mutation.js';
-import {
-  canPreviewInstalledResource,
-  dashboardStatus,
-  installedDestinationLabels,
-  issueLine,
-} from '../../core/inventory/view.js';
+import { canPreviewInstalledResource, dashboardStatus } from '../../core/inventory/view.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { installedDestinationLabels, issueLine } from '../../presentation/inventory-format.js';
 
 export function installationStatus(resource: CatalogResource) {
   const status = dashboardStatus(resource);
@@ -69,17 +65,17 @@ export function InventoryDetails({
         ) : null}
         {resource.managed === false ? (
           <button type="button" onClick={() => onAction('remove-unmanaged')}>
-            Remove unmanaged files…
+            Remove unmanaged files
           </button>
         ) : (
           <>
             {resource.source_repository && !resource.issues?.some(({ code }) => code === 'REMOVED_FROM_CATALOG') ? (
               <button type="button" onClick={() => onAction('update')}>
-                Update…
+                Update
               </button>
             ) : null}
             <button type="button" onClick={() => onAction('uninstall')}>
-              Uninstall…
+              Uninstall
             </button>
           </>
         )}

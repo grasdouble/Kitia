@@ -18,9 +18,9 @@ import 'prismjs/components/prism-rust.js';
 import 'prismjs/components/prism-sql.js';
 import 'prismjs/components/prism-markdown.js';
 
-import type { DASHBOARD_THEME } from './colors.js';
+import type { SOURCE_SYNTAX_COLORS } from './source-preview-colors.js';
 
-export type SyntaxRole = keyof typeof DASHBOARD_THEME.semantic.syntax;
+export type SyntaxRole = keyof typeof SOURCE_SYNTAX_COLORS;
 export type SyntaxSpan = { text: string; role?: SyntaxRole };
 export type SyntaxLine = SyntaxSpan[];
 
