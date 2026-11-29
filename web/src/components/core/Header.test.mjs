@@ -78,6 +78,7 @@ test('mobile navigation follows router state, closes on selection, and preserves
     for (const [href, event] of [
       ['/', 'nav_home'],
       ['/demo', 'nav_demo'],
+      ['/docs', 'nav_docs'],
       ['/changelog', 'nav_changelog'],
     ]) {
       await click(button);

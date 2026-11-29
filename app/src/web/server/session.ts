@@ -25,7 +25,7 @@ const host = '127.0.0.1';
 const headers = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
   'Cross-Origin-Resource-Policy': 'same-origin',
@@ -82,9 +82,13 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
   const assets = new Map<string, { type: string; body: Buffer }>();
   assets.set('/', { type: 'text/html; charset=utf-8', body: await readFile(path.join(client, 'index.html')) });
   for (const name of await readdir(path.join(client, 'assets'))) {
-    if (!/^[\w.-]+\.(?:js|css)$/.test(name)) continue;
+    if (!/^[\w.-]+\.(?:js|css|svg)$/.test(name)) continue;
     assets.set(`/assets/${name}`, {
-      type: name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
+      type: name.endsWith('.js')
+        ? 'text/javascript; charset=utf-8'
+        : name.endsWith('.css')
+          ? 'text/css; charset=utf-8'
+          : 'image/svg+xml',
       body: await readFile(path.join(client, 'assets', name)),
     });
   }

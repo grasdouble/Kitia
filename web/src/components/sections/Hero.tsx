@@ -11,25 +11,22 @@ export function Hero() {
       <div className={styles.copy}>
         <p className={styles.eyebrow}>
           <span className={styles.statusDot} aria-hidden="true" />
-          An open-source resource manager
+          Open-source package manager for AI resources
         </p>
         <h1 id="hero-title">
-          Manage your AI resources <em>in the browser or terminal.</em>
+          Find and manage <em>skills, agents, and instructions.</em>
         </h1>
         <p className={styles.intro}>
-          Browse catalogs, inspect skills, agents, and instructions, and manage what is installed. Choose Kitia's local
-          browser interface or terminal dashboard, and use the CLI for scripts and CI.
+          Kitia lets you browse the repositories you trust, preview what they publish, and install the resources you
+          choose for tools like Claude Code and GitHub Copilot.
         </p>
         <div className={styles.actions}>
-          <Link className={styles.primary} to="/" hash="local-web" data-ga-event="hero_explore_local_web">
-            Explore the local web UI <span aria-hidden="true">↓</span>
+          <Link className={styles.primary} to="/demo" data-ga-event="hero_try_demo">
+            Try the terminal demo <span aria-hidden="true">→</span>
           </Link>
-          <Link className={styles.textLink} to="/" hash="dashboard" data-ga-event="hero_explore_dashboard">
-            Terminal dashboard <span aria-hidden="true">↓</span>
+          <Link className={styles.textLink} to="/" hash="workflow" data-ga-event="hero_get_started">
+            Get started <span aria-hidden="true">↓</span>
           </Link>
-        </div>
-        <div className={styles.note}>
-          <span aria-hidden="true">01</span>Metadata stays local. Resource bodies stay upstream.
         </div>
       </div>
       <figure className={styles.preview}>
@@ -52,11 +49,11 @@ export function Hero() {
             src={workspaceScreenshot}
             width={1036}
             height={788}
-            alt="Termless xterm.js rendering of Kitia's actual Ink dashboard, showing project ask-matt selected beside the inventory rows for user grill-me and unmanaged herdr."
+            alt="Kitia's terminal dashboard showing installed resources and the details of a skill selected in the project inventory."
             fetchPriority="high"
           />
         </a>
-        <figcaption>Interactive local terminal interface · demo inventory</figcaption>
+        <figcaption>Terminal dashboard · sample inventory</figcaption>
       </figure>
     </section>
   );

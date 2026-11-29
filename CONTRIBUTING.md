@@ -35,13 +35,24 @@ If either capture is incomplete, it writes review-only drafts, leaves the existi
 images untouched, and exits with an error so deployment stops. A successful
 deployment bundles the regenerated images without committing them back to Git.
 
+The local web screenshot uses the real app in dark mode and the same synthetic showcase catalog.
+To regenerate it locally after installing workspace dependencies:
+
+```sh
+pnpm --filter @grasdouble/kitia run build
+pnpm --filter @grasdouble/kitia-web exec playwright install --only-shell chromium
+pnpm --filter @grasdouble/kitia-web run screenshots:update:local-web
+```
+
+GitHub Pages regenerates this image too, reusing the app build from the dashboard capture. The Chromium download is only needed for screenshot generation, not for the website build or the published Kitia package.
+
 The private workspace root (`kitia-workspace`) owns orchestration scripts; the published Kitia package is `app/` (`@grasdouble/kitia`), and the private website package is `web/` (`@grasdouble/kitia-web`). Use `pnpm build` for the workspace build, or target a package directly with `pnpm --filter @grasdouble/kitia run build` or `pnpm --filter @grasdouble/kitia-web run build`. Kitia output goes to `app/dist/` and website output to `web/dist/`. The website consumes the Kitia workspace's live source and changelog, so its build and development server do not require an app build first.
 
 `app/src/web` contains the local HTTP server and React client shipped with the Kitia package. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the client into `app/dist/web/client` at build time. The public site and its demos do not use the local server.
 
 Terminal TypeScript uses static `import` and `export`. NodeNext keeps the entry point and CLI modules as CommonJS `.js` output and emits ESM `.mjs` for `.mts` sources where needed. Use `import()` at intentional lazy boundaries, such as loading the command graph only when running the regular CLI.
 
-Client-side routes live in `web/src/router.tsx` and render through the persistent `App` layout. Use TanStack Router `Link` for internal page links; external URLs and screenshot links remain native anchors. The homepage section handler uses `router.navigate` with automatic hash scrolling disabled so its controlled animation owns the scroll. Route heads own titles and metadata; do not duplicate them in HTML entrypoints. Keep the static HTML entrypoints for `/`, `/demo`, and `/changelog` at their deployed paths for GitHub Pages direct visits and reloads. Verify route transitions, Back/Forward, deep links, terminal cleanup, and route page views without hash-only duplicates.
+Client-side routes live in `web/src/router.tsx` and render through the persistent `App` layout. Use TanStack Router `Link` for internal page links; external URLs and screenshot links remain native anchors. The homepage section handler uses `router.navigate` with automatic hash scrolling disabled so its controlled animation owns the scroll. Route heads own titles and metadata; do not duplicate them in HTML entrypoints. Keep the static HTML entrypoints for `/`, `/demo`, `/docs`, and `/changelog` at their deployed paths for GitHub Pages direct visits and reloads. Verify route transitions, Back/Forward, deep links, terminal cleanup, and route page views without hash-only duplicates.
 
 `pnpm --filter @grasdouble/kitia-web run test` uses Node's `development` export condition so TanStack Router can distinguish client-side JSDOM fixtures from server-rendered tests.
 

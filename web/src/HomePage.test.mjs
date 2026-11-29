@@ -97,7 +97,7 @@ test('the final section activates at the reachable scroll limit and updates afte
     root = createRoot(document.querySelector('#root'));
     await React.act(async () => root.render(React.createElement(RouterProvider, { router })));
     document.querySelector('header').getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 1200, 77);
-    const tops = { approach: 800, 'local-web': 1200, dashboard: 1800, workflow: 2500, commands: 3200 };
+    const tops = { approach: 800, dashboard: 1200, 'local-web': 1800, commands: 2500, workflow: 3200 };
     for (const [id, top] of Object.entries(tops)) {
       document.getElementById(id).getBoundingClientRect = () => new dom.window.DOMRect(0, top - scrollY, 1000, 500);
     }
@@ -119,32 +119,34 @@ test('the final section activates at the reachable scroll limit and updates afte
     await move(900);
     assert.equal(active(), '#approach');
     await move(1300);
+    assert.equal(active(), '#dashboard');
+    await move(1900);
     assert.equal(active(), '#local-web');
     await move(2800);
-    assert.equal(active(), '#workflow');
+    assert.equal(active(), '#commands');
     await move(2898);
-    assert.equal(active(), '#workflow', 'do not activate the final section before its reachable boundary');
+    assert.equal(active(), '#commands', 'do not activate the final section before its reachable boundary');
     await move(2899.5);
-    assert.equal(active(), '#commands', 'fractional scroll rounding must not make the final section unreachable');
+    assert.equal(active(), '#workflow', 'fractional scroll rounding must not make the final section unreachable');
     await move(2900);
     assert.equal(
       active(),
-      '#commands',
-      'Automation is active even though its heading remains 300px below the viewport top',
+      '#workflow',
+      'Get started is active even though its heading remains 300px below the viewport top',
     );
     assert.equal(document.querySelectorAll('nav[aria-label="On this page"] a[aria-current]').length, 1);
     await move(2800);
-    assert.equal(active(), '#workflow', 'scrolling back up must clear the end-of-page selection');
+    assert.equal(active(), '#commands', 'scrolling back up must clear the end-of-page selection');
 
     viewportHeight = 1400;
     scrollY = 2600;
     window.dispatchEvent(new dom.window.Event('resize'));
     await flush();
-    assert.equal(active(), '#commands', 'a taller viewport must use its new reachable boundary');
+    assert.equal(active(), '#workflow', 'a taller viewport must use its new reachable boundary');
     pageHeight = 4600;
     notifyResize();
     await flush();
-    assert.equal(active(), '#workflow', 'content growth must not leave the old end-of-page selection stuck');
+    assert.equal(active(), '#commands', 'content growth must not leave the old end-of-page selection stuck');
   } finally {
     if (root) await React.act(async () => root.unmount());
     dom.window.close();

@@ -3,18 +3,12 @@
 import { Box, Text } from 'ink';
 import React, { useEffect, useState } from 'react';
 
+import { idleMascotPose, scheduleMascotAnimation, sittingCat, type MascotActivity } from '../../presentation/mascot.js';
 import { DASHBOARD_THEME } from '../colors.js';
 import { fitText } from '../helpers.mjs';
 
 export const DASHBOARD_HEADER_ROWS = 5;
-export type DashboardCatActivity = 'idle' | 'lick' | 'scratch' | 'wink';
-const sittingCatFrame = [
-  '       /\\_/\\',
-  '      (=o.o=)',
-  '      /:>^<:\\    )',
-  '     / .| |. \\  /',
-  '     \\__|_|__/_/',
-];
+const sittingCatFrame = sittingCat.map((line) => `     ${line}`);
 const winkingCatFrame = [sittingCatFrame[0], '      (=o.-=)', ...sittingCatFrame.slice(2)];
 const lickingCatFrames = [
   ['       /\\_/\\', '      (=-.-=)', '      /: v( )   )', '     / .| . \\  /', '     \\__|_|__/_/'],
@@ -25,7 +19,7 @@ const scratchingCatFrames = [
   ['       /\\_/\\ ()', '      (=o.-=) /', '      /:>^< /   )', '     / .| ./ \\ /', '     \\__|_|__/_/'],
 ];
 
-export function dashboardCatArt(activity: DashboardCatActivity, frame: number): string[] {
+export function dashboardCatArt(activity: MascotActivity, frame: number): string[] {
   if (activity === 'lick') return lickingCatFrames[frame];
   if (activity === 'scratch') return scratchingCatFrames[frame];
   return activity === 'wink' ? winkingCatFrame : sittingCatFrame;
@@ -130,45 +124,11 @@ function AnimatedBrand({
 }
 
 export function DashboardHeader({ versionLabel, columns }: { versionLabel: string; columns: number }) {
-  const [grooming, setGrooming] = useState<{ activity: DashboardCatActivity; frame: number }>({
-    activity: 'idle',
-    frame: 0,
-  });
+  const [grooming, setGrooming] = useState(idleMascotPose);
   const availableWidth = Math.max(1, columns - 2);
   const catWidth = Math.min(18, Math.max(1, availableWidth - 3));
   const textWidth = Math.max(1, availableWidth - catWidth - brandGap);
-  useEffect(() => {
-    let activityTimer: ReturnType<typeof setTimeout>;
-    let frameTimer: ReturnType<typeof setInterval> | undefined;
-    const scheduleAnimation = () => {
-      activityTimer = setTimeout(
-        () => {
-          const activities = ['lick', 'scratch', 'wink'] as const;
-          const activity = activities[Math.floor(Math.random() * activities.length)];
-          setGrooming({ activity, frame: 0 });
-          if (activity !== 'wink') {
-            frameTimer = setInterval(() => {
-              setGrooming((current) => ({ activity, frame: (current.frame + 1) % 2 }));
-            }, 300);
-          }
-          activityTimer = setTimeout(
-            () => {
-              clearInterval(frameTimer);
-              setGrooming({ activity: 'idle', frame: 0 });
-              scheduleAnimation();
-            },
-            activity === 'wink' ? 180 : 2000 + Math.random() * 2000,
-          );
-        },
-        10000 + Math.random() * 10000,
-      );
-    };
-    scheduleAnimation();
-    return () => {
-      clearTimeout(activityTimer);
-      clearInterval(frameTimer);
-    };
-  }, []);
+  useEffect(() => scheduleMascotAnimation(setGrooming), []);
   const art = dashboardCatArt(grooming.activity, grooming.frame);
   return h(AnimatedBrand, { art, catWidth, textWidth, versionLabel });
 }

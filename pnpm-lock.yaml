@@ -313,6 +313,9 @@ importers:
       jsdom:
         specifier: ^31.0.1
         version: 31.0.1(@napi-rs/canvas@1.1.0)
+      playwright:
+        specifier: 1.64.1
+        version: 1.64.1
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@26.6.11)

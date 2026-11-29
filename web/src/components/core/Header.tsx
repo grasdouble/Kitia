@@ -9,6 +9,7 @@ import styles from './Header.module.css';
 const links = [
   ['Home', '/', 'nav_home', 'Go to the home page'],
   ['Try demo', '/demo', 'nav_demo', 'Try the interactive dashboard demo'],
+  ['Docs', '/docs', 'nav_docs', 'Read the Kitia documentation'],
   ['Changelog', '/changelog', 'nav_changelog', 'Read the Kitia changelog'],
 ] as const;
 

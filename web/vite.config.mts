@@ -13,6 +13,7 @@ const appPackage = dirname(require.resolve('@grasdouble/kitia/package.json'));
 export default defineConfig({
   root,
   base: '/',
+  publicDir: resolve(appPackage, 'src/presentation/assets'),
   plugins: browserInkPlugins(),
   resolve: {
     // The browser runs the live dashboard source, not a previous CLI build.
@@ -30,6 +31,7 @@ export default defineConfig({
         home: fileURLToPath(new URL('./index.html', import.meta.url)),
         changelog: fileURLToPath(new URL('./changelog/index.html', import.meta.url)),
         demo: fileURLToPath(new URL('./demo/index.html', import.meta.url)),
+        docs: fileURLToPath(new URL('./docs/index.html', import.meta.url)),
       },
     },
   },

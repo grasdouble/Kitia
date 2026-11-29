@@ -85,8 +85,8 @@ async function withAnalytics(run, { strict = false, initialEntries = ['/'] } = {
           ),
           React.createElement(
             Link,
-            { to: '/', hash: 'local-web', 'data-ga-event': 'hero_explore_local_web' },
-            React.createElement('span', null, 'Explore the local web UI'),
+            { to: '/', hash: 'workflow', 'data-ga-event': 'hero_get_started' },
+            React.createElement('span', null, 'Get started'),
           ),
           React.createElement(
             'a',
@@ -238,7 +238,7 @@ test('resolved routes send one view with the committed title, ignoring hashes an
 
 test('tagged section, SPA and external clicks retain their event names and link fields', async () => {
   await withAnalytics(async ({ commands, views, click }) => {
-    await click('[data-ga-event="hero_explore_local_web"] span');
+    await click('[data-ga-event="hero_get_started"] span');
     assert.equal(views().length, 1);
     await click('[data-ga-event="footer_github"] span');
     await click('a[href="#untagged"]');
@@ -247,10 +247,10 @@ test('tagged section, SPA and external clicks retain their event names and link 
     assert.deepEqual(clicks, [
       [
         'event',
-        'hero_explore_local_web',
+        'hero_get_started',
         {
-          link_text: 'Explore the local web UI',
-          link_url: 'https://kitia.test/#local-web',
+          link_text: 'Get started',
+          link_url: 'https://kitia.test/#workflow',
         },
       ],
       [

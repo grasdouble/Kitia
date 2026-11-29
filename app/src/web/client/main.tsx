@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 
 import type { InstallationTargets, InventorySnapshot, InventoryWorkspace } from '../../application/snapshot.js';
 import type { InstallationScope } from '../../core/installations/model.js';
+import { AnimatedMascot } from '../../presentation/animated-mascot.js';
+import mascotUrl from '../../presentation/assets/kitia-mascot.svg?no-inline';
 import type { SessionInfo } from '../maintenance-contract.js';
 import { CatalogManagement } from './catalog-management.js';
 import { BrowseCatalog } from './catalog.js';
@@ -106,13 +108,8 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar" aria-label="Workspace navigation">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            K
-          </span>
-          <div>
-            <strong>Kitia</strong>
-            <p className="eyebrow">Local workspace</p>
-          </div>
+          <AnimatedMascot src={mascotUrl} />
+          <strong>Kitia</strong>
         </div>
         <nav className="app-sections" aria-label="Kitia sections">
           {(Object.keys(sections) as (keyof typeof sections)[]).map((key) => (

@@ -85,7 +85,23 @@ const changelogRoute = createRoute({
   }),
 });
 
-export const routeTree = rootRoute.addChildren([homeRoute, demoRoute, changelogRoute]);
+const docsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/docs',
+  component: lazyRouteComponent(() => import('./Documentation'), 'Documentation'),
+  head: () => ({
+    meta: [
+      { title: 'Kitia Documentation' },
+      {
+        name: 'description',
+        content: 'Install Kitia, connect your first catalog, and learn the CLI commands for projects, scripts, and CI.',
+      },
+      { name: 'theme-color', content: '#080e18' },
+    ],
+  }),
+});
+
+export const routeTree = rootRoute.addChildren([homeRoute, demoRoute, changelogRoute, docsRoute]);
 
 export function createAppRouter({ history }: { history?: RouterHistory } = {}) {
   return createRouter({

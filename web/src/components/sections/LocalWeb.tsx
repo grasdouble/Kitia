@@ -1,46 +1,51 @@
 import React from 'react';
 
-import styles from './LocalWeb.module.css';
+import catalogScreenshot from '../../../assets/local-web-catalog.webp';
+
+import styles from './InterfacePreview.module.css';
+import localStyles from './LocalWeb.module.css';
 
 export function LocalWeb() {
   return (
     <section className={`shell ${styles.section}`} id="local-web" aria-labelledby="local-web-title">
       <div className={styles.heading}>
-        <div>
-          <p className={styles.eyebrow}>Local web interface</p>
-          <h2 id="local-web-title">Manage resources in your browser.</h2>
-          <p>
-            Run this command from your project directory. Kitia starts a private session on your machine and opens it in
-            your browser. If it doesn't open, use the URL printed in your terminal. Press <kbd>Ctrl+C</kbd> to stop.
-          </p>
-        </div>
-        <div className={styles.launch}>
+        <p className={styles.eyebrow}>02 · Local web</p>
+        <h2 id="local-web-title">Prefer a browser? Open the same workspace there.</h2>
+        <p>
+          Search the same catalogs, explore a skill's source tree, and manage your installed resources with a mouse.
+          This is Kitia running on your machine, not an account or a hosted service.
+        </p>
+        <div className={localStyles.launch}>
           <span>From your project directory</span>
           <code>kitia web</code>
+          <span>
+            Opens a private browser session. Press <kbd>Ctrl+C</kbd> in the terminal to stop it.
+          </span>
         </div>
       </div>
-      <div className={styles.features}>
-        <article>
-          <h3>Inventory</h3>
-          <p>
-            Start in User inventory or switch to Project. Search and filter installed resources, inspect their files and
-            audit results, and update or uninstall tracked resources.
-          </p>
-        </article>
-        <article>
-          <h3>Browse resources</h3>
-          <p>
-            Search configured catalogs, explore pinned source files in a collapsible tree, and review available
-            revisions before installing a skill, agent, or instruction.
-          </p>
-        </article>
-        <article>
-          <h3>Catalogs</h3>
-          <p>
-            Add a repository or preset, edit discovery rules, refresh indexes, and import or export catalog definitions.
-          </p>
-        </article>
-      </div>
+      <figure className={styles.figure}>
+        <div className={styles.captureLabel}>
+          <span>Kitia local web</span>
+          <span>Sample catalog</span>
+        </div>
+        <a
+          className={styles.imageLink}
+          href={catalogScreenshot}
+          target="_blank"
+          rel="noopener"
+          aria-label="Open full-size screenshot of Kitia’s local web interface"
+          data-ga-event="local_web_screenshot_open"
+        >
+          <img
+            src={catalogScreenshot}
+            width={1280}
+            height={900}
+            loading="lazy"
+            alt="Kitia's local web interface showing a catalog of skills, agents, and instructions, with details and actions for the selected plan-review skill."
+          />
+        </a>
+        <figcaption>Browse resources · demo data</figcaption>
+      </figure>
     </section>
   );
 }

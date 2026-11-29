@@ -75,6 +75,12 @@ test(
       const asset = root.body.match(/src="(\/assets\/[^" ]+\.js)"/)?.[1];
       assert.ok(asset, 'the HTML references its bundled client');
       assert.equal((await request(`${origin}${asset}`)).status, 200);
+      const icon = root.body.match(/<link rel="icon"[^>]+href="([^"]+)"/)?.[1];
+      assert.ok(icon, 'the HTML references its favicon');
+      const favicon = await request(new URL(icon, origin));
+      assert.equal(favicon.status, 200);
+      assert.equal(favicon.headers['content-type'], 'image/svg+xml');
+      assert.match(root.headers['content-security-policy'], /;\s*img-src 'self';/);
 
       assert.equal((await request(api)).status, 401);
       assert.equal((await request(api, { authorization: `Bearer ${'x'.repeat(token.length)}` })).status, 401);
