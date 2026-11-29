@@ -4,6 +4,8 @@
 
 `kitia web` is a native browser interface for people who do not want to use the terminal dashboard. A single command starts a private session; the first screen is the inventory for the project that launched it. Parity means the same supported actions, results, and safety guarantees as the TUI, not a recreation of its keyboard shortcuts or layout.
 
+Use the [feature matrix](feature-matrix.md) to compare current CLI, TUI, and local web capabilities. This plan tracks delivery and package acceptance.
+
 ## Lots and current status
 
 | Lot | Status | Scope |
@@ -36,4 +38,3 @@ Lot 9 verification: `pnpm app:test:package-smoke` (three passing session tests),
 - Check skills and agents in Project and User scope, and instructions in Project scope only. Test all applicable destinations and multi-destination operations: Standard, Copilot, Claude Code, and Mistral Vibe for skills; Copilot and Claude Code for agents and instructions. Keep the current TUI defaults: User for skills and agents, Project for instructions; Standard for skills, Copilot for agents and instructions.
 - Keep the pinned-source and installed-file inspections distinct. Check audit coverage, blocked installs, selected revisions, partial operations, tracked paths, unavailable catalogs/scopes, and failures that must leave existing files untouched. Keep CLI and TUI behavior intact.
 - Use `pnpm app:test:package-smoke` for the packaged server/client and add or run the narrow native tests for shared changes. Use `pnpm docs:test` and update [the existing Changeset](../.changeset/thin-pens-hear.md) for release notes. Do not edit the generated changelog.
-- Out of scope for TUI parity: `doctor`, `validate`, JSON automation output, and resource collection transfer. Catalog configuration JSON transfer is in scope and implemented.
