@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import type { ResourceRevision } from '../../application/snapshot.js';
+import { PageLoader } from './page-loader.js';
 import { readSessionJson } from './session-api.js';
 
 export function RevisionHistory({
@@ -28,7 +29,7 @@ export function RevisionHistory({
     return () => controller.abort();
   }, [endpoint, token]);
   if (error) return <p role="alert">{error}</p>;
-  if (!history) return <p role="status">Loading commit history…</p>;
+  if (!history) return <PageLoader label="Loading commit history…" variant="dialog" />;
   if (!history.length) return <p>No commits found for this resource path.</p>;
   return (
     <div className="table-scroll">

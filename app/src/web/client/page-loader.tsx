@@ -1,8 +1,8 @@
 import mascotUrl from '../../presentation/assets/kitia-mascot.svg?no-inline';
 
-export function PageLoader({ label }: { label: string }) {
+export function PageLoader({ label, variant = 'page' }: { label: string; variant?: 'page' | 'dialog' | 'inline' }) {
   return (
-    <div className="page-loader" role="status">
+    <div className={`page-loader page-loader--${variant}`} role="status">
       <svg className="page-loader-mascot" viewBox="0 0 72 70" width={90} height={88} aria-hidden="true">
         <use href={`${mascotUrl}#tile`} y={6} />
         <use className="page-loader-sleeping-cat" href={`${mascotUrl}#sleeping`} y={6} />

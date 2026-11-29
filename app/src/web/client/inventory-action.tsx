@@ -9,23 +9,36 @@ import type { InstalledResourceSelector } from '../../application/inventory-prev
 import type { ResourceActionResult } from '../../application/resource-actions.js';
 import type { InventorySnapshot } from '../../application/snapshot.js';
 import { MutationResult } from './mutation-result.js';
+import { PageLoader } from './page-loader.js';
 import { RevisionHistory } from './revision-history.js';
 import { postSessionJson, readSessionJson, runSessionMutation } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
 const copy = {
-  update: { label: 'Update', result: 'Update', description: 'Update the tracked installation at:' },
-  uninstall: { label: 'Uninstall', result: 'Uninstall', description: 'Remove the tracked files from:' },
+  update: {
+    label: 'Update',
+    result: 'Update',
+    description: 'Update the tracked installation at:',
+    pending: 'Updating the selected resource…',
+  },
+  uninstall: {
+    label: 'Uninstall',
+    result: 'Uninstall',
+    description: 'Remove the tracked files from:',
+    pending: 'Uninstalling the selected resource…',
+  },
   'remove-unmanaged': {
     label: 'Remove unmanaged files',
     result: 'Removal',
     description: 'Permanently remove these unmanaged paths from:',
+    pending: 'Removing unmanaged files…',
   },
 };
 
 type Response = ResourceActionResult & { retry?: InventoryMutationRetry };
 type State =
   | { step: 'loading' }
+  | { step: 'preparing-removal' }
   | { step: 'running'; progress?: string }
   | { step: 'review'; review: InventoryMutationReview; confirmation?: string }
   | { step: 'result'; result: Response }
@@ -87,7 +100,7 @@ export function InventoryActionDialog({
   }
 
   async function prepareRemoval(review: InventoryMutationReview) {
-    setState({ step: 'running' });
+    setState({ step: 'preparing-removal' });
     try {
       const query = new URLSearchParams({ stamp: review.stamp });
       const { confirmation } = await postSessionJson<{ confirmation: string }>(`${endpoint}&${query}`, token);
@@ -119,7 +132,7 @@ export function InventoryActionDialog({
       title={selector.id}
       subtitle={message.label}
       closeLabel="Close action"
-      busy={state.step === 'running'}
+      busy={state.step === 'running' || state.step === 'preparing-removal'}
       onClose={onClose}
     >
       {state.step === 'review' ? (
@@ -206,11 +219,16 @@ export function InventoryActionDialog({
       ) : state.step === 'error' ? (
         <p role="alert">{state.message}</p>
       ) : (
-        <p role="status">
-          {state.step === 'running'
-            ? (state.progress ?? 'Working on the selected resource…')
-            : 'Reviewing the selected paths…'}
-        </p>
+        <PageLoader
+          label={
+            state.step === 'running'
+              ? (state.progress ?? message.pending)
+              : state.step === 'preparing-removal'
+                ? 'Preparing removal confirmation…'
+                : 'Reviewing the selected paths…'
+          }
+          variant="dialog"
+        />
       )}
     </SessionDialog>
   );

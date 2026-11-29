@@ -146,11 +146,14 @@ export function Dashboard({
   } = operations;
   const [loadingFrame, setLoadingFrame] = useState(0);
   const showLoader = startup?.status === 'loading' || actionPending;
+  const checkingUpdate = Boolean(versionNotice && prepareSelfUpdate && selfUpdate === undefined);
+  const checkingCatalogs = screenMode === 'catalog-management' && Object.values(catalogFreshness).includes('checking');
+  const animateLoader = showLoader || checkingUpdate || checkingCatalogs;
   useEffect(() => {
-    if (!showLoader) return;
+    if (!animateLoader) return;
     const timer = setInterval(() => setLoadingFrame((frame) => frame + 1), 450);
     return () => clearInterval(timer);
-  }, [showLoader]);
+  }, [animateLoader]);
   const migrationScopes = [
     ...new Set(
       scanErrors
@@ -859,6 +862,7 @@ export function Dashboard({
       installedResources,
       selectedIndex: catalogManagementIndex,
       freshness: catalogFreshness,
+      loadingFrame,
       canAdd: typeof actions.addCatalog === 'function',
       canRemove: typeof actions.removeCatalog === 'function' && userCatalogs.length > 0,
       canEdit: typeof actions.updateCatalog === 'function' && userCatalogs.length > 0,
@@ -937,6 +941,7 @@ export function Dashboard({
       columns,
       prepareSelfUpdate ? selfUpdate : null,
       selfUpdateChoice,
+      loadingFrame,
     );
   } else if (tourStep !== null && !actionFailure) {
     modal = onboardingModal(tourStep);

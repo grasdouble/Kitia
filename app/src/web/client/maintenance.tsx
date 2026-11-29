@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { InstallationTargets, InventorySnapshot } from '../../application/snapshot.js';
 import type { VersionStatus } from '../maintenance-contract.js';
+import { PageLoader } from './page-loader.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
@@ -129,13 +130,11 @@ export function VersionMaintenance({ token, onStopped }: { token: string; onStop
     return (
       <details className="maintenance-notice">
         <summary>Kitia updates</summary>
-        <p>
-          {status?.status === 'current'
-            ? 'This is the current release.'
-            : status || error
-              ? 'Could not check for a new release.'
-              : 'Checking for a new release…'}
-        </p>
+        {!status && !error ? (
+          <PageLoader label="Checking for a new release…" variant="inline" />
+        ) : (
+          <p>{status?.status === 'current' ? 'This is the current release.' : 'Could not check for a new release.'}</p>
+        )}
         {status?.status === 'unavailable' ? <p>{status.manualUpdate}</p> : null}
         {error ? <p role="alert">{error}</p> : null}
       </details>
@@ -179,7 +178,7 @@ export function VersionMaintenance({ token, onStopped }: { token: string; onStop
           <button type="button" disabled={pending} onClick={() => void update()}>
             Confirm update and stop session
           </button>
-          {pending ? <p role="status">Closing the session…</p> : null}
+          {pending ? <PageLoader label="Closing the session…" variant="dialog" /> : null}
           {error ? <p role="alert">{error}</p> : null}
         </SessionDialog>
       ) : null}

@@ -215,6 +215,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
     'revision history loading popup',
   );
   assert.match(historyLoading, /Inventory 1\s+Browse resources 1\s+Manage Catalogs 0/);
+  assert.match(historyLoading, /\(-\.- {2}\)___/);
   resolveHistory([
     {
       sha: 'a'.repeat(40),
@@ -334,6 +335,7 @@ test('dashboard shows the loading popup for consecutive actions', async () => {
       require('node:util').stripVTControlCharacters(firstLoading),
       /Inventory 0\s+Browse resources 1\s+Manage Catalogs 0/,
     );
+    assert.match(require('node:util').stripVTControlCharacters(firstLoading), /\(-\.- {2}\)___/);
     await waitFor((frame) => frame.includes('Preview ready.'), 'finish the first preview');
     assert.equal(callCount, 1);
 

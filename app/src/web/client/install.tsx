@@ -12,6 +12,7 @@ import {
 import type { InstallationScope } from '../../core/installations/model.js';
 import type { CatalogResource } from '../../core/resources/model.js';
 import { MutationResult } from './mutation-result.js';
+import { PageLoader } from './page-loader.js';
 import { runSessionMutation } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
@@ -186,10 +187,8 @@ export function InstallDialog({
               to use it.
             </p>
           ) : null}
-          {busy ? (
-            <p role="status">
-              {state.step === 'installing' && (state.progress ?? 'Installing and auditing the pinned resource…')}
-            </p>
+          {state.step === 'installing' ? (
+            <PageLoader label={state.progress ?? 'Installing and auditing the pinned resource…'} variant="dialog" />
           ) : (
             <div className="resource-actions">
               <button type="button" onClick={() => setState({ step: 'options' })}>

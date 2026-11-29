@@ -117,6 +117,7 @@ export function useResourceWorkflow(
     setActionMessage(`Loading commit history for ${resource.id}...`);
     setActionFailure(null);
     try {
+      await yieldToRenderer();
       const versions = await actions.listSourceVersions(resource);
       if (!versions.length) {
         setActionFailure({

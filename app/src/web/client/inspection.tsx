@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { SourceInspection } from '../../application/catalog-preview.js';
 import type { ResourceInspection } from '../../core/inspection/model.js';
+import { PageLoader } from './page-loader.js';
 import { readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 import { SourceCode } from './source-code.js';
@@ -195,7 +196,7 @@ export function InspectionDialog({
       {error ? (
         <p role="alert">{error}</p>
       ) : !result ? (
-        <p role="status">Reading source files…</p>
+        <PageLoader label="Reading source files…" variant="dialog" />
       ) : (
         <div className="inspection-layout">
           <section className="panel source-file" aria-labelledby="source-heading">

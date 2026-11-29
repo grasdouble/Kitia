@@ -1,7 +1,7 @@
 import { DASHBOARD_THEME } from '../../colors.js';
 import { sectionNavigationHints } from '../../components/shortcuts/shortcut-lines.mjs';
 import type { DashboardSelfUpdate } from '../../contracts.js';
-import { choiceGroup, modalFrame } from '../../modals.mjs';
+import { choiceGroup, compactSleepingCat, modalFrame } from '../../modals.mjs';
 const { semantic } = DASHBOARD_THEME;
 const MODAL_FOREGROUND = semantic.modal.foreground;
 
@@ -84,6 +84,7 @@ export function versionAvailableModal(
   columns: number,
   selfUpdate: DashboardSelfUpdate | null | undefined,
   selected: number,
+  loadingFrame: number,
 ) {
   return modalFrame(
     'NEW VERSION AVAILABLE',
@@ -104,7 +105,7 @@ export function versionAvailableModal(
           ]
         : [
             selfUpdate === undefined
-              ? 'Checking the global installation…'
+              ? { text: `${compactSleepingCat(loadingFrame)}  Checking the global installation…` }
               : 'If self-update is unavailable, use your original installer or rerun npx or pnpm dlx with @grasdouble/kitia@latest.',
             'ENTER / ESC CLOSE',
           ]),

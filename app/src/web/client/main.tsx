@@ -30,6 +30,7 @@ function App() {
   const [data, setData] = useState<{ snapshot: SessionInventory; token: string; info: SessionInfo }>();
   const [guide, setGuide] = useState<number>();
   const [guideError, setGuideError] = useState<string>();
+  const [savingGuide, setSavingGuide] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -79,8 +80,9 @@ function App() {
 
   async function closeGuide() {
     setGuide(undefined);
-    if (!data?.info.showOnboarding) return;
+    if (!data?.info.showOnboarding || savingGuide) return;
     setGuideError(undefined);
+    setSavingGuide(true);
     try {
       await postSessionJson('/api/onboarding/complete', data.token);
       setData((current) => current && { ...current, info: { ...current.info, showOnboarding: false } });
@@ -90,6 +92,8 @@ function App() {
           ? `Could not save guide completion: ${failure.message}`
           : 'Could not save guide completion.',
       );
+    } finally {
+      setSavingGuide(false);
     }
   }
 
@@ -139,6 +143,7 @@ function App() {
         </header>
         {data ? (
           <>
+            {savingGuide ? <PageLoader label="Saving guide completion…" variant="inline" /> : null}
             {guideError ? <p role="alert">{guideError}</p> : null}
             <VersionMaintenance token={data.token} onStopped={() => setStopped(true)} />
             <MigrationNotice inventory={data.snapshot.inventory} targets={data.snapshot.targets} />

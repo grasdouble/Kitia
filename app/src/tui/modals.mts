@@ -206,6 +206,12 @@ const sleepingCatDreams = [
   ['    z', ''],
 ] as const;
 
+export function compactSleepingCat(frame: number): string {
+  const phase = frame % sleepingCatDreams.length;
+  const [upper, lower] = sleepingCatDreams[phase];
+  return `(-.-) ${' '.repeat(phase)}${(upper || lower).trimStart()}`;
+}
+
 export function loadingModal({
   message,
   frame,

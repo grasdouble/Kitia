@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { CatalogConfigurationDocument } from '../../core/catalogs/manage.js';
 import { isReservedCatalogName, validateSourceConfiguration, type UserCatalog } from '../../core/catalogs/model.js';
 import { CATALOG_BODY_LIMIT, type CatalogCommand } from '../catalog-contract.js';
+import { PageLoader } from './page-loader.js';
 import { readSessionJson } from './session-api.js';
 
 export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (command: CatalogCommand) => void }) {
@@ -10,6 +11,7 @@ export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (co
   const [review, setReview] = useState<UserCatalog[]>();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [error, setError] = useState<string>();
+  const [reading, setReading] = useState(false);
 
   function preview() {
     try {
@@ -37,12 +39,15 @@ export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (co
 
   async function load(file?: File) {
     if (!file) return;
+    setReading(true);
     try {
       if (file.size > CATALOG_BODY_LIMIT) throw new Error('Catalog files are limited to 1 MiB.');
       setText(await file.text());
       setError(undefined);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not read the selected file.');
+    } finally {
+      setReading(false);
     }
   }
 
@@ -86,7 +91,7 @@ export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (co
           </div>
         </fieldset>
       ) : (
-        <fieldset className="catalog-form">
+        <fieldset className="catalog-form" disabled={reading}>
           <legend>Catalog configuration</legend>
           <label>
             JSON file
@@ -105,6 +110,7 @@ export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (co
           </button>
         </fieldset>
       )}
+      {reading ? <PageLoader label="Reading catalog file…" variant="inline" /> : null}
       {error ? <p role="alert">{error}</p> : null}
     </>
   );
@@ -114,6 +120,7 @@ export function CatalogExport({ token }: { token: string }) {
   const [data, setData] = useState<{ text: string; href: string }>();
   const [error, setError] = useState<string>();
   const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let url: string | undefined;
@@ -138,11 +145,14 @@ export function CatalogExport({ token }: { token: string }) {
   async function copy(text: string) {
     setCopied(false);
     setError(undefined);
+    setCopying(true);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
       setError('Clipboard unavailable. Download the file or copy the text manually.');
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -154,7 +164,7 @@ export function CatalogExport({ token }: { token: string }) {
             <a href={data.href} download="catalogSources.json">
               Download catalogSources.json
             </a>
-            <button type="button" onClick={() => void copy(data.text)}>
+            <button type="button" disabled={copying} onClick={() => void copy(data.text)}>
               Copy JSON
             </button>
           </div>
@@ -164,9 +174,10 @@ export function CatalogExport({ token }: { token: string }) {
           </label>
         </div>
       ) : !error ? (
-        <p role="status">Loading catalog configuration…</p>
+        <PageLoader label="Loading catalog configuration…" variant="dialog" />
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
+      {copying ? <PageLoader label="Copying catalog JSON…" variant="inline" /> : null}
       {copied ? <p role="status">Catalog JSON copied.</p> : null}
     </>
   );

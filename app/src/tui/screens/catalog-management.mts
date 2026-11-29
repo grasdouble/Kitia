@@ -19,6 +19,7 @@ import { ShortcutsPanel, shortcutsPanelRows } from '../components/shortcuts/shor
 import { useResourceTableWindow } from '../components/table/resource-table.mjs';
 import { Controls } from '../controls.mjs';
 import { fitText } from '../helpers.mjs';
+import { compactSleepingCat } from '../modals.mjs';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
 import { DashboardHeader } from '../sections/header.mjs';
 
@@ -30,6 +31,7 @@ export function CatalogManagementScreen({
   installedResources,
   selectedIndex,
   freshness,
+  loadingFrame = 0,
   canAdd,
   canRemove,
   canEdit,
@@ -48,6 +50,7 @@ export function CatalogManagementScreen({
   installedResources: CatalogResource[];
   selectedIndex: number;
   freshness: Record<string, CatalogFreshnessStatus>;
+  loadingFrame?: number;
   canAdd: boolean;
   canRemove: boolean;
   canEdit: boolean;
@@ -217,7 +220,9 @@ export function CatalogManagementScreen({
           bold: isSelected,
         },
         fitText(
-          `RESOURCES ${counts.resources} · INSTALLED ${counts.installed} · ${freshnessLabels[status]}`,
+          status === 'checking'
+            ? `${compactSleepingCat(loadingFrame)}  CHECKING · RESOURCES ${counts.resources} · INSTALLED ${counts.installed}`
+            : `RESOURCES ${counts.resources} · INSTALLED ${counts.installed} · ${freshnessLabels[status]}`,
           contentWidth,
         ),
       ),

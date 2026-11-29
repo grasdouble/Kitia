@@ -89,10 +89,12 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
   const statuses = new Map(
     freshness?.snapshot === snapshot ? freshness.statuses.map(({ name, status }) => [name, status]) : [],
   );
+  const checkingFreshness =
+    freshness?.snapshot !== snapshot && snapshot.catalogs.some(({ name }) => !snapshot.unavailable.includes(name));
   const progress = (name: string) =>
     snapshot.unavailable.includes(name)
       ? 'Unavailable'
-      : freshness?.snapshot !== snapshot
+      : checkingFreshness
         ? 'Checking…'
         : { current: 'Current', outdated: 'Update available', unknown: 'Unknown' }[statuses.get(name) ?? 'unknown'];
 
@@ -136,6 +138,7 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
           ))}
         </ul>
       ) : null}
+      {checkingFreshness ? <PageLoader label="Checking catalog freshness…" variant="inline" /> : null}
       {snapshot.catalogs.length ? (
         <div className="table-scroll">
           <table>
@@ -254,7 +257,21 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
               </button>
             </>
           ) : null}
-          {busy ? <p role="status">Updating catalog configuration or indexes…</p> : null}
+          {busy ? (
+            <PageLoader
+              label={
+                {
+                  add: 'Adding catalog…',
+                  edit: 'Saving catalog changes…',
+                  remove: 'Removing catalog…',
+                  refresh: 'Refreshing catalog indexes…',
+                  import: 'Importing catalogs…',
+                  export: 'Exporting catalogs…',
+                }[dialog.kind]
+              }
+              variant="dialog"
+            />
+          ) : null}
           {error ? <p role="alert">{error}</p> : null}
         </SessionDialog>
       ) : null}
