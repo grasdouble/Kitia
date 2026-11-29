@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router';
 import React from 'react';
 
 import workspaceScreenshot from '../../../assets/workspace-inventory-termless.webp';
-import { repo } from '../core/siteConstants';
 
 import styles from './Hero.module.css';
 
@@ -15,30 +14,19 @@ export function Hero() {
           An open-source resource manager
         </p>
         <h1 id="hero-title">
-          Manage your AI resources <em>from one terminal.</em>
+          Manage your AI resources <em>in the browser or terminal.</em>
         </h1>
         <p className={styles.intro}>
-          Kitia is an interactive terminal UI (TUI) for browsing catalogs, reviewing installed resources, and managing
-          changes. Its CLI provides repeatable automation for scripts and CI.
+          Browse catalogs, inspect skills, agents, and instructions, and manage what is installed. Choose Kitia's local
+          browser interface or terminal dashboard, and use the CLI for scripts and CI.
         </p>
         <div className={styles.actions}>
-          <Link
-            className={styles.primary}
-            to="/"
-            hash="dashboard"
-            aria-label="Explore the Kitia dashboard"
-            data-ga-event="hero_explore_dashboard"
-          >
-            Explore the dashboard <span aria-hidden="true">↓</span>
+          <Link className={styles.primary} to="/" hash="local-web" data-ga-event="hero_explore_local_web">
+            Explore the local web UI <span aria-hidden="true">↓</span>
           </Link>
-          <a
-            className={styles.textLink}
-            href={`${repo}#readme`}
-            aria-label="Read the Kitia README on GitHub"
-            data-ga-event="hero_readme"
-          >
-            Read the README <span aria-hidden="true">↗</span>
-          </a>
+          <Link className={styles.textLink} to="/" hash="dashboard" data-ga-event="hero_explore_dashboard">
+            Terminal dashboard <span aria-hidden="true">↓</span>
+          </Link>
         </div>
         <div className={styles.note}>
           <span aria-hidden="true">01</span>Metadata stays local. Resource bodies stay upstream.

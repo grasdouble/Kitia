@@ -28,9 +28,7 @@ export function Header() {
               to={href}
               activeOptions={{ exact: true }}
               aria-label={description}
-              aria-current={
-                href === currentPath || (href === '/demo' && currentPath === '/demo-keep') ? 'page' : undefined
-              }
+              aria-current={href === currentPath ? 'page' : undefined}
               data-ga-event={event}
               onClick={() => setMenuOpen(false)}
             >

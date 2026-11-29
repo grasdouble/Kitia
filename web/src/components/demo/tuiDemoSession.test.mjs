@@ -7,7 +7,7 @@ import { createServer } from 'vite';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
 const vite = await createServer({
-  configFile: path.join(projectRoot, 'web/vite.config.ts'),
+  configFile: path.join(projectRoot, 'web/vite.config.mts'),
   logLevel: 'silent',
   server: { middlewareMode: true },
   appType: 'custom',

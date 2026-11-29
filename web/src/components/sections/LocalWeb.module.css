@@ -1,0 +1,15 @@
+.section { padding-block: 36px 76px; border-top: 1px solid var(--line); }
+.heading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, .55fr); align-items: end; gap: 24px; }
+.eyebrow { margin: 0 0 9px; color: var(--green); font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.heading h2 { margin: 0 0 10px; font-size: clamp(30px, 3.8vw, 43px); line-height: 1.08; letter-spacing: -.04em; }
+.heading p:not(.eyebrow), .features p { margin: 0; color: var(--muted); font-size: 14px; }
+.launch { display: grid; gap: 8px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.launch span { color: var(--muted); font-size: 12px; }
+.launch code { color: var(--lime); font-size: 18px; }
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
+.features article { padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; }
+.features h3 { margin: 0 0 6px; font-size: 15px; }
+@media (max-width: 760px) {
+  .section { padding-bottom: 60px; }
+  .heading, .features { grid-template-columns: minmax(0, 1fr); }
+}

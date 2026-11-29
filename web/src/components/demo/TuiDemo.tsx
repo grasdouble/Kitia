@@ -233,15 +233,10 @@ export function TuiDemo() {
           </details>
         </div>
       </section>
-      <div className={styles.notes}>
-        <p>
-          This runs the shared TUI, not a video or a recreation of its screens. Only the operation handlers use sample
-          data. Real repositories, filesystem safety checks, and security audits require the installed CLI.
-        </p>
-        <p>
-          Prefer the earlier web-style playground? <Link to="/demo-keep">Open the preserved demo.</Link>
-        </p>
-      </div>
+      <p className={styles.notes}>
+        This runs the shared TUI, not a video or a recreation of its screens. Only the operation handlers use sample
+        data. Real repositories, filesystem safety checks, and security audits require the installed CLI.
+      </p>
     </main>
   );
 }

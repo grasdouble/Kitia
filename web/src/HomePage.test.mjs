@@ -10,7 +10,7 @@ import { createComponentRouter } from '../test/router-fixture.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const vite = await createServer({
-  configFile: path.join(projectRoot, 'web/vite.config.ts'),
+  configFile: path.join(projectRoot, 'web/vite.config.mts'),
   logLevel: 'silent',
   server: { middlewareMode: true },
   appType: 'custom',
@@ -97,7 +97,7 @@ test('the final section activates at the reachable scroll limit and updates afte
     root = createRoot(document.querySelector('#root'));
     await React.act(async () => root.render(React.createElement(RouterProvider, { router })));
     document.querySelector('header').getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 1200, 77);
-    const tops = { approach: 800, dashboard: 1500, workflow: 2500, commands: 3200 };
+    const tops = { approach: 800, 'local-web': 1200, dashboard: 1800, workflow: 2500, commands: 3200 };
     for (const [id, top] of Object.entries(tops)) {
       document.getElementById(id).getBoundingClientRect = () => new dom.window.DOMRect(0, top - scrollY, 1000, 500);
     }
@@ -118,6 +118,8 @@ test('the final section activates at the reachable scroll limit and updates afte
     assert.equal(active(), undefined);
     await move(900);
     assert.equal(active(), '#approach');
+    await move(1300);
+    assert.equal(active(), '#local-web');
     await move(2800);
     assert.equal(active(), '#workflow');
     await move(2898);

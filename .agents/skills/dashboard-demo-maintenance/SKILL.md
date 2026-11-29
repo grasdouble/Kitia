@@ -1,6 +1,6 @@
 ---
 name: dashboard-demo-maintenance
-description: Maintain Kitia's browser terminal demo at /demo and keep it aligned with the real Ink TUI. Use when updating the demo or changing dashboard screens, keyboard controls, action contracts, resource lifecycle, catalog management, previews, or terminal rendering that can affect it. Preserve the earlier web-style demo at /demo-keep.
+description: Maintain Kitia's browser terminal demo at /demo and keep it aligned with the real Ink TUI. Use when updating the demo or changing dashboard screens, keyboard controls, action contracts, resource lifecycle, catalog management, previews, or terminal rendering that can affect it.
 ---
 
 # Maintaining the dashboard demo
@@ -15,11 +15,10 @@ Inspect the relevant current files before editing; follow their imports if the s
 - `app/src/tui/screens/`, `modals.mts`, `helpers.mts`, and `source-highlighting.mts`: shared layout, panels, filters, and syntax highlighting. Do not copy these implementations into the website.
 - `app/src/tui/colors.ts`: shared TUI semantic roles and renderer-specific ANSI codes/palette under `terminalAnsi`. Do not add browser-specific semantic roles or component-local color literals; selected rows override kind/status colors.
 - `web/src/components/demo/TuiDemo.tsx` and its CSS module: page wrapper, terminal lifecycle, reset/quit states, and on-screen key buttons.
-- `web/src/components/demo/browserTerminal.ts`, `terminalRuntime/`, and `web/browserInkPlugin.ts`: xterm/Ink bridge and scoped browser compatibility.
+- `web/src/components/demo/browserTerminal.ts`, `terminalRuntime/`, and `web/browserInkPlugin.mts`: xterm/Ink bridge and scoped browser compatibility.
 - `web/src/components/demo/terminalTheme.ts`: ANSI-to-CSS resolution and xterm theme. Reuse the shared ANSI palette used by the TUI screenshots; page surfaces and borders use website CSS tokens, not another dashboard palette.
 - `web/src/components/demo/tuiDemoSession.ts`, `demoData.ts`, and `tuiDemoSession.test.mjs`: isolated operation handlers, sample content, and behavioral coverage.
-- `web/src/router.tsx`, `main.tsx`, `App.tsx`, `web/pages/demo/index.html`, and `web/vite.config.ts`: typed client-side routes, persistent layout, lazy demos, route metadata, and static deep-link entrypoints.
-- `web/src/components/demo/DashboardDemo.tsx` and its CSS module, plus `web/pages/demo-keep/index.html`: preserved web-style demo. Its fixture data is shared; changes to `demoData.ts` can affect both demos.
+- `web/src/router.tsx`, `main.tsx`, `App.tsx`, `web/demo/index.html`, and `web/vite.config.mts`: typed client-side routes, persistent layout, lazy demo, route metadata, and static deep-link entrypoints.
 
 ## Maintenance workflow
 
@@ -27,7 +26,7 @@ Inspect the relevant current files before editing; follow their imports if the s
 2. Reuse the shared renderer. A screen/layout/shortcut change should normally flow into `/demo` through the existing imports, not a second implementation. Keep the actual installed Ink renderer; do not replace it with screenshots, prerecorded output, HTML imitations, or a different Ink version.
 3. Update the in-memory handler when the operation contract changes. Return complete results in the shape consumed by Dashboard and apply real changes to the private fixture store. Do not report success for an unimplemented operation.
 4. Update the wrapper's on-screen keys and guidance when shortcuts change. Buttons send the same input sequences as a terminal; do not bypass the shared state machine or confirmation dialogs. Keep ordinary browser navigation usable outside the terminal.
-5. Check both routes. Preserve `/demo-keep` and its behavior unless explicitly asked to change it. Keep home/navigation links pointing to `/demo`; retain a discoverable link to the preserved version.
+5. Keep home and navigation links pointing to `/demo` for the terminal demo.
 6. Use TanStack Router links for internal navigation. Preserve static HTML entrypoints for direct visits, keep the terminal lazy, and verify that route exits dispose its renderer without reloading the document. Route titles and analytics page views must follow committed routes; section hash changes must not create extra page views.
 
 ## Fixture invariants
@@ -67,7 +66,7 @@ The first exercises fixture semantics; the second checks static routes and the b
 
 Launch `pnpm dev` and open the actual page. After a build, use `pnpm --filter @grasdouble/kitia-web run preview` to inspect the production output. Use the displayed URL/port.
 
-Exercise the affected native TUI paths, including search/filter, selection, install options and confirmation, revision replacement, preview panes, update/uninstall, catalog actions, and guide when applicable. Verify on-screen key buttons, keyboard focus, reset during initialization, quit/restart, desktop-to-mobile resizing, and `/demo-keep` preservation when the change can affect them.
+Exercise the affected native TUI paths, including search/filter, selection, install options and confirmation, revision replacement, preview panes, update/uninstall, catalog actions, and guide when applicable. Verify on-screen key buttons, keyboard focus, reset during initialization, quit/restart, and desktop-to-mobile resizing when the change can affect them.
 
 Wait for a complete destination frame and the dismissed modal's absence before sending another key. Background headings and increasing output length are not readiness signals. Standalone Escape needs decoding time; wait for its visible effect rather than sending the next key immediately or inserting fixed sleeps. Browser automation may read xterm's accessibility rows and capture screenshots, but must not alter application state to manufacture a passing scenario.
 

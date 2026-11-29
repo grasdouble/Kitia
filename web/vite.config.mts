@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from 'vite';
 
-import { browserInkPlugins } from './browserInkPlugin';
+import { browserInkPlugins } from './browserInkPlugin.mts';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -30,7 +30,6 @@ export default defineConfig({
         home: fileURLToPath(new URL('./index.html', import.meta.url)),
         changelog: fileURLToPath(new URL('./changelog/index.html', import.meta.url)),
         demo: fileURLToPath(new URL('./demo/index.html', import.meta.url)),
-        'demo-keep': fileURLToPath(new URL('./demo-keep/index.html', import.meta.url)),
       },
     },
   },

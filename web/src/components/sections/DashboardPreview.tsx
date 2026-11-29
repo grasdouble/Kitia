@@ -9,14 +9,14 @@ export function DashboardPreview() {
   return (
     <section className={`shell ${styles.section}`} id="dashboard" aria-labelledby="screens-title">
       <div className={styles.heading}>
-        <p className={styles.eyebrow}>The Kitia dashboard · Demo data</p>
+        <p className={styles.eyebrow}>Terminal dashboard · Demo data</p>
         <h2 id="screens-title">Your resources, at a glance.</h2>
         <p>
           Browse connected catalogs, inspect installed resources, and manage your workspace in Kitia's interactive local
           dashboard.
         </p>
         <Link className={styles.demoLink} to="/demo" data-ga-event="dashboard_try_demo">
-          Try the interactive demo <span aria-hidden="true">→</span>
+          Try the terminal demo <span aria-hidden="true">→</span>
         </Link>
       </div>
       <figure className={styles.figure}>

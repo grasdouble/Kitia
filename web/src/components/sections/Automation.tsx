@@ -37,10 +37,7 @@ export function Automation() {
             and CI.
           </h2>
         </div>
-        <p>
-          The dashboard is Kitia's interactive workspace. Use the CLI as a secondary interface for repeatable checks and
-          machine-readable reports in your scripts and CI pipelines.
-        </p>
+        <p>Use the CLI for repeatable checks and machine-readable reports in your scripts and CI pipelines.</p>
       </div>
       <div className={styles.cards}>
         {commands.map(([label, command, description]) => (

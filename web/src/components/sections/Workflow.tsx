@@ -5,7 +5,7 @@ import styles from './Workflow.module.css';
 const steps = [
   [
     'Install once',
-    'Install Kitia globally, then run kitia to open the dashboard. For one-off use, run commands with npx.',
+    'Install Kitia globally, then open the terminal dashboard with kitia or the local browser interface with kitia web.',
     'npm install --global @grasdouble/kitia',
   ],
   [
@@ -25,7 +25,7 @@ const steps = [
   ],
   [
     'Keep Kitia up to date',
-    'For global npm or pnpm installs, run this command and confirm, or choose Update when the dashboard announces a new version. Restart Kitia after updating.',
+    'For eligible global npm or pnpm installs, run this command or use the update notice in the dashboard or browser. After a successful interactive update, Kitia reopens the same interface.',
     'kitia self-update',
   ],
 ] as const;
@@ -34,7 +34,7 @@ export function Workflow() {
   return (
     <section className={`shell ${styles.section}`} id="workflow" aria-labelledby="workflow-title">
       <div className={styles.intro}>
-        <p className={styles.eyebrow}>Your workspace starts here</p>
+        <p className={styles.eyebrow}>Terminal workflow</p>
         <h2 id="workflow-title">
           A TUI for
           <br />

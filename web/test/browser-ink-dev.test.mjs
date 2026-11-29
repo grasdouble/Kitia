@@ -10,7 +10,8 @@ import { createServer } from 'vite';
 test('the browser EventEmitter works when initialized before Ink', async () => {
   await using cache = await mkdtempDisposable(join(tmpdir(), 'kitia-ink-vite-'));
   const vite = await createServer({
-    configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+    configFile: fileURLToPath(new URL('../vite.config.mts', import.meta.url)),
+    configLoader: 'native',
     cacheDir: cache.path,
     logLevel: 'silent',
     optimizeDeps: { noDiscovery: true, include: ['events'] },

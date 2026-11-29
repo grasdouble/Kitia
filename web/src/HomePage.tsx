@@ -6,6 +6,7 @@ import { Automation } from './components/sections/Automation';
 import { Closing } from './components/sections/Closing';
 import { DashboardPreview } from './components/sections/DashboardPreview';
 import { Hero } from './components/sections/Hero';
+import { LocalWeb } from './components/sections/LocalWeb';
 import { TrustStrip } from './components/sections/TrustStrip';
 import { Workflow } from './components/sections/Workflow';
 import { scrollToSection } from './sectionScrolling';
@@ -14,6 +15,7 @@ import styles from './HomePage.module.css';
 
 const sections = [
   ['approach', 'Approach', 'nav_approach'],
+  ['local-web', 'Local web', 'nav_local_web'],
   ['dashboard', 'Dashboard', 'nav_dashboard'],
   ['workflow', 'Workflow', 'nav_workflow'],
   ['commands', 'Automation', 'nav_automation'],
@@ -127,6 +129,7 @@ export function HomePage() {
         <Hero />
         <TrustStrip />
         <Approach />
+        <LocalWeb />
         <DashboardPreview />
         <Workflow />
         <Automation />
