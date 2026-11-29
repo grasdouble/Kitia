@@ -15,7 +15,7 @@ const executable = process.env.KITIA_TEST_WEB_EXECUTABLE || path.resolve(__dirna
 
 function request(url, headers, method = 'GET', body) {
   return new Promise((resolve, reject) => {
-    const client = http.request(url, { method, headers, agent: false }, (response) => {
+    const client = http.request(url, { method, headers, agent: false, timeout: 10_000 }, (response) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', (chunk) => {
@@ -24,6 +24,7 @@ function request(url, headers, method = 'GET', body) {
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body }));
       response.on('error', reject);
     });
+    client.on('timeout', () => client.destroy(new Error(`${method} ${new URL(url).pathname} timed out`)));
     client.on('error', reject);
     client.end(body);
   });
@@ -251,7 +252,8 @@ if (process.platform === 'win32') {
 
 test(
   'the browser session installs, updates, and removes only reviewed resources in their selected scopes',
-  { timeout: 25_000 },
+  // This matrix runs dozens of sequential operations, each with its own HTTP timeout.
+  { timeout: 60_000 },
   async () => {
     const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-web-catalog-'));
     const { project, user, config, env, ref, head, next, items } = seedWebCatalog(temporary);
@@ -632,7 +634,14 @@ test(
       assert.equal((await request(`${api}/manage`, headers)).status, 405);
       assert.equal((await request(`${api}/export`)).status, 401);
       assert.equal((await manage(add, { ...post, 'content-type': 'text/plain' })).status, 415);
-      assert.equal((await request(`${api}/manage`, post, 'POST', 'x'.repeat(1024 * 1024 + 1))).status, 413);
+      const oversized = 1024 * 1024 + 1;
+      // Check the declared-size rejection without racing the server's close against a large write.
+      assert.equal((await request(`${api}/manage`, { ...post, 'content-length': oversized }, 'POST')).status, 413);
+      assert.equal(
+        (await request(`${api}/manage`, { ...post, 'transfer-encoding': 'chunked' }, 'POST', 'x'.repeat(oversized)))
+          .status,
+        413,
+      );
       assert.equal(
         (await manage({ ...add, catalog: { ...catalog, repository: 'https://elsewhere.invalid/repo' } })).status,
         400,

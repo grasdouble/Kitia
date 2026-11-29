@@ -30,6 +30,7 @@ function seedWebCatalog(root) {
     return git('rev-parse', 'HEAD');
   };
   git('init', '--quiet');
+  fs.writeFileSync(path.join(repo, '.gitattributes'), '*.md text eol=lf\n');
   const items = [
     {
       kind: 'agent',
