@@ -1,6 +1,7 @@
 {
   "name": "kitia-workspace",
   "private": true,
+  "packageManager": "pnpm@12.17.0",
   "scripts": {
     "format": "oxfmt \"{scripts,docs/test,terminal/{src,test,scripts},web/{src,test,scripts}}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\" \"web/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\"",
     "format:check": "pnpm run format --check",

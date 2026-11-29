@@ -13,7 +13,7 @@ on:
 permissions: {}
 jobs:
   release:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.version == '')
     permissions:
       actions: write
       contents: write
@@ -28,8 +28,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12.17.0
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -84,7 +82,7 @@ jobs:
           source_registry=https://registry.npmjs.org
           mirror_registry=https://npm.pkg.github.com
           version=$REQUESTED_VERSION
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ -z "$version" ]]; then
             version=$(jq -er --arg package "$package" '.[] | select(.name == $package) | .version' <<< "$PUBLISHED_PACKAGES")
           fi
           if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -96,7 +94,7 @@ jobs:
           trap 'rm -rf -- "$work"' EXIT
           cd "$work"
           export NPM_CONFIG_USERCONFIG="$work/npmrc"
-          printf '%s\n' '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          printf '%s\n' "//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}" > "$NPM_CONFIG_USERCONFIG"
           package_version="$package@$version"
           packed=$(npm pack "$package_version" --registry="$source_registry" --ignore-scripts --json)
           tarball=$(jq -er '.[0].filename' <<< "$packed")
