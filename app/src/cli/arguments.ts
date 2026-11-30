@@ -503,8 +503,9 @@ Options:
   --target <dir>                Installation target (default: current directory)
   --scope <project|user>        Skills/agents: project or user home; instructions are project-scoped
                                 User scope cannot be combined with --target
-  --destination <path>          Contribution catalog directory; install uses destination IDs
+  --destination <standard|copilot|claude|mistral>  Install destination; repeat to install multiple copies
                                 Install defaults: standard for skills, copilot for agents and instructions
+  --destination <dir>           Catalog directory for contribute
   --copy <path>                 Contribution source copy; select an available copy
   --exclude <path>              Contribution source file to omit; repeatable
   --preview-only                Review contribution without submitting or creating remote state
