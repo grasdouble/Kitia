@@ -1,47 +1,52 @@
 'use strict';
 
-import { Box, Text } from 'ink';
-import React, { useMemo } from 'react';
+import { Box, Text, measureElement, type DOMElement } from 'ink';
+import React, { useLayoutEffect, useRef } from 'react';
 
+import type { PreviewTreeEntry } from '../../core/inspection/model.js';
 import { decodeSourcePreview } from '../../core/inspection/source-preview.js';
 import type { CatalogResource } from '../../core/resources/model.js';
 import { highlightSource, type SyntaxLine } from '../../presentation/source-highlighting.mjs';
+import type { DashboardActionResult } from '../action-result.js';
 import { DASHBOARD_THEME } from '../colors.js';
-import { PanelHeader } from '../components/panel-header.mjs';
+import { FileTreePane, type FileTreeRow } from '../components/file-tree-pane.mjs';
 import { Panel } from '../components/panel.mjs';
 import { categorizedShortcutLines, wrappedShortcutLines } from '../components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel } from '../components/shortcuts/shortcuts-panel.mjs';
+import { SourcePane, wrapSource } from '../components/source-pane.mjs';
 import { fitText, wrapText } from '../helpers.mjs';
-import { formatPreviewTree } from '../preview-tree.js';
+import type { DashboardMouseRegions } from '../input-transport.mjs';
+import { fileSearch, previewTreeRows, treeWindow } from '../preview-tree.js';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
 import { DashboardHeader } from '../sections/header.mjs';
 
 const h = React.createElement;
 export type InspectionFocus = 'source' | 'audit' | 'tree';
-type InspectionScreenState = {
+type InspectionOptions = {
   resource: CatalogResource;
   content: string;
-  page: number;
-  focus?: InspectionFocus;
-  localFiles?: Array<{ path: string; content: string }>;
-  localTreeLines?: string[];
+  focus?: Exclude<InspectionFocus, 'tree'>;
+  localFiles?: DashboardActionResult['previewFiles'];
+  localTree?: DashboardActionResult['previewTree'];
   localAuditLines?: string[];
-  auditPage?: number;
-  treePage?: number;
+  selectedPath?: string;
+  columns: number;
+  rows: number;
 };
 
 const inspectionShortcuts = categorizedShortcutLines({
-  Display: ['S source', 'A audit', 'T tree'],
-  Navigation: ['TAB panel', '←/→ PGUP/PGDN page', 'ENTER/ESC close'],
+  Display: ['S source', 'A audit', 'T tree', 'V tree/source'],
+  Navigation: ['/ find file', '↑/↓ move · ENTER open file', 'TAB panel', '←/→ PGUP/PGDN page', 'ESC close'],
 });
 
-type InspectionPage = { title: string; lines: string[]; syntax?: SyntaxLine[] };
+type InspectionPage = ReturnType<typeof wrapSource> & { title: string };
 
 function chunkInspectionLines(
   title: string,
   lines: string[],
   pageSize: number,
   syntax?: SyntaxLine[],
+  gutter?: InspectionPage['gutter'],
 ): InspectionPage[] {
   const chunks = [];
   for (let offset = 0; offset < lines.length; offset += pageSize) {
@@ -52,70 +57,35 @@ function chunkInspectionLines(
     title: chunks.length > 1 ? `${title} · PART ${index + 1}/${chunks.length}` : title,
     lines: chunk,
     ...(syntax ? { syntax: syntax.slice(index * pageSize, (index + 1) * pageSize) } : {}),
+    ...(gutter
+      ? { gutter: { digits: gutter.digits, numbers: gutter.numbers.slice(index * pageSize, (index + 1) * pageSize) } }
+      : {}),
   }));
 }
 
-function wrapSourceLine(line: string, width: number): string[] {
-  // Source indentation and table spacing are content, not prose whitespace.
-  if (line.length <= width) return [line];
-  const characters = Array.from(line);
-  const lines = [];
-  for (let offset = 0; offset < characters.length; offset += width) {
-    lines.push(characters.slice(offset, offset + width).join(''));
-  }
-  return lines;
+type InspectionFile = { path: string; content?: string };
+type InspectionContent = { auditLines: string[]; root: string; entries: PreviewTreeEntry[]; files: InspectionFile[] };
+
+function inspectionFiles(entries: PreviewTreeEntry[], files: InspectionFile[]) {
+  const known = new Set(files.map(({ path }) => path));
+  return [...files, ...entries.flatMap(({ path, type }) => (type === 'file' && !known.has(path) ? [{ path }] : []))];
 }
 
-function wrapTreeLine(line: string, width: number): string[] {
-  if (line.length <= width) return [line];
-  const branch = /^((?:│ {3}| {4})*)([├└]── )/u.exec(line);
-  if (!branch || width <= branch[2].length) return wrapSourceLine(line, width);
-  const [, ancestry, connector] = branch;
-  // Deep paths should still leave room for the name in the narrow tree pane.
-  const maxAncestryWidth = Math.max(0, Math.floor((width - 12) / 4) * 4);
-  const indent = ancestry.slice(Math.max(0, ancestry.length - maxAncestryWidth));
-  const name = line.slice(branch[0].length);
-  const parts = wrapSourceLine(name, width - indent.length - connector.length);
-  return parts.map(
-    (part, index) => `${indent}${index === 0 ? connector : connector === '├── ' ? '│   ' : '    '}${part}`,
-  );
-}
-
-type InspectionOptions = Pick<
-  InspectionScreenState,
-  'resource' | 'content' | 'focus' | 'localFiles' | 'localTreeLines' | 'localAuditLines'
-> & {
-  columns: number;
-  rows: number;
-};
-
-type InspectionFile = { path: string; lines: string[]; syntax?: SyntaxLine[] };
-type InspectionContent = { auditLines: string[]; treeLines: string[]; files: InspectionFile[] };
-function inspectionContent(
+export function inspectionContent(
   resource: CatalogResource,
   content: string,
-  highlight = false,
-  localFiles?: Array<{ path: string; content: string }>,
-  localTreeLines?: string[],
+  localFiles?: DashboardActionResult['previewFiles'],
+  localTree?: DashboardActionResult['previewTree'],
   localAuditLines?: string[],
 ): InspectionContent {
   if (localFiles?.length) {
+    const root = localTree?.root ?? resource.id;
+    const entries = localTree?.entries ?? localFiles.map(({ path }) => ({ path, type: 'file' as const }));
     return {
       auditLines: localAuditLines?.length ? localAuditLines : ['Audit report unavailable; no result was returned.'],
-      treeLines: localTreeLines?.length
-        ? localTreeLines
-        : formatPreviewTree(
-            resource.id,
-            localFiles.map(({ path }) => ({ path, type: 'file' })),
-          ),
-      files: localFiles.map(({ path, content: source }) => {
-        const lines = source ? source.split(/\r?\n/) : ['(empty file)'];
-        return {
-          path,
-          lines,
-          ...(highlight ? { syntax: highlightSource(path, lines) } : {}),
-        };
-      }),
+      root,
+      entries,
+      files: inspectionFiles(entries, localFiles),
     };
   }
   const lines = content.split(/\r?\n/);
@@ -132,63 +102,10 @@ function inspectionContent(
   }
   if (!auditLines.length) auditLines.push('Audit report unavailable; no result was returned.');
   const { root, treeEntries, files } = decodeSourcePreview(resource, previewContent);
-  const hasPreview = previewContent.trim().length > 0;
-  return {
-    auditLines,
-    treeLines: formatPreviewTree(root, treeEntries),
-    files: files.map(({ path, content: source }) => {
-      const lines = !hasPreview
-        ? ['Source content unavailable; no preview was returned.']
-        : source
-          ? source.split(/\r?\n/)
-          : ['(empty file)'];
-      return { path, lines, ...(highlight ? { syntax: highlightSource(path, lines) } : {}) };
-    }),
-  };
+  return { auditLines, root, entries: treeEntries, files: inspectionFiles(treeEntries, files) };
 }
 
-function wrapInspectionFile(file: InspectionFile, width: number) {
-  const lines: string[] = [];
-  const syntax: SyntaxLine[] | undefined = file.syntax ? [] : undefined;
-  for (let index = 0; index < file.lines.length; index += 1) {
-    const rows = wrapSourceLine(file.lines[index], width);
-    for (const row of rows) lines.push(row);
-    if (!syntax) continue;
-    const spans = file.syntax![index];
-    if (rows.length === 1) {
-      syntax.push(spans);
-      continue;
-    }
-    let spanIndex = 0;
-    let offset = 0;
-    for (const row of rows) {
-      const parts: SyntaxLine = [];
-      let remaining = row.length;
-      while (remaining > 0 && spanIndex < spans.length) {
-        const span = spans[spanIndex];
-        const length = Math.min(remaining, span.text.length - offset);
-        parts.push(
-          offset === 0 && length === span.text.length
-            ? span
-            : { ...span, text: span.text.slice(offset, offset + length) },
-        );
-        remaining -= length;
-        offset += length;
-        if (offset === span.text.length) {
-          spanIndex += 1;
-          offset = 0;
-        }
-      }
-      syntax.push(parts);
-    }
-  }
-  return { lines, syntax };
-}
-
-function inspectionLayout(
-  { resource, content, columns, rows, localFiles, localTreeLines, localAuditLines }: InspectionOptions,
-  model = inspectionContent(resource, content, false, localFiles, localTreeLines, localAuditLines),
-) {
+export function inspectionLayout(model: InspectionContent, columns: number, rows: number, selectedFile: number) {
   const width = Math.max(1, columns - 2);
   const shortcutOnly = rows < 12;
   const compact = rows < 24;
@@ -202,7 +119,7 @@ function inspectionLayout(
   const split = columns >= 100 && bodyRows >= 12;
   const sidebarWidth = split ? Math.min(48, Math.floor(width * 0.38)) : width;
   const sourceWidth = split ? width - sidebarWidth - 1 : width;
-  const auditRows = split ? Math.min(Math.ceil((bodyRows - 1) * 0.6), bodyRows - 6) : bodyRows;
+  const auditRows = split ? Math.max(5, Math.floor((bodyRows - 1) * 0.4)) : bodyRows;
   const treeRows = split ? bodyRows - auditRows - 1 : bodyRows;
   const sourceBorder = bodyRows >= 6;
   // Title, filename and divider form a header; none consume source-body rows.
@@ -213,25 +130,34 @@ function inspectionLayout(
   const treeBodyRows = Math.max(1, treeRows - (treeBorder ? 2 : 0) - 2);
   const sourceContentWidth = Math.max(1, sourceWidth - 4);
   const sidebarContentWidth = Math.max(1, sidebarWidth - 4);
-  const { auditLines, treeLines, files } = model;
+  const file = model.files[selectedFile];
+  const lines =
+    file?.content === undefined
+      ? ['Source content unavailable; no preview was returned.']
+      : file.content
+        ? file.content.split(/\r?\n/)
+        : ['(empty file)'];
+  const wrapped = wrapSource(
+    { lines, syntax: file ? highlightSource(file.path, lines) : undefined },
+    sourceContentWidth,
+    file?.content !== undefined,
+  );
   const panels = {
-    source: files.flatMap((file) => {
-      const wrapped = wrapInspectionFile(file, sourceContentWidth);
-      return chunkInspectionLines(`FILE ${file.path}`, wrapped.lines, sourceBodyRows, wrapped.syntax);
-    }),
+    source: chunkInspectionLines(
+      `FILE ${file?.path ?? ''}`,
+      wrapped.lines,
+      sourceBodyRows,
+      wrapped.syntax,
+      wrapped.gutter,
+    ),
     audit: chunkInspectionLines(
       'AUDIT REPORT',
-      auditLines.flatMap((line) => wrapText(line, sidebarContentWidth)),
+      model.auditLines.flatMap((line) => wrapText(line, sidebarContentWidth)),
       auditBodyRows,
-    ),
-    tree: chunkInspectionLines(
-      'SOURCE TREE',
-      treeLines.flatMap((line) => wrapTreeLine(line, sidebarContentWidth)),
-      treeBodyRows,
     ),
   };
   return {
-    metadata: `${resource.catalog || 'source'} / ${resource.kind}:${resource.id}`,
+    treeTitle: `SOURCE TREE · ${model.root}/`,
     compact,
     shortcutOnly,
     shortcuts: inspectionShortcuts,
@@ -251,38 +177,113 @@ function inspectionLayout(
   };
 }
 
-export function inspectionPageCount(options: InspectionOptions) {
-  return inspectionLayout(options).panels[options.focus || 'source'].length;
-}
-
 export function inspectionPageView(options: InspectionOptions & { page: number }) {
-  const pages = inspectionLayout(options).panels[options.focus || 'source'];
+  const { resource, content, localFiles, localTree, localAuditLines, columns, rows, selectedPath } = options;
+  const model = inspectionContent(resource, content, localFiles, localTree, localAuditLines);
+  const index = Math.max(
+    0,
+    model.files.findIndex(({ path }) => path === selectedPath),
+  );
+  const pages = inspectionLayout(model, columns, rows, index).panels[options.focus ?? 'source'];
   const page = Math.max(0, Math.min(pages.length - 1, options.page));
   return { ...pages[page], page, pageCount: pages.length };
 }
 
+export function inspectionTree(model: InspectionContent, query: string): FileTreeRow[] {
+  const fileIndices = new Map(model.files.map(({ path }, index) => [path, index]));
+  const matches = fileSearch(query);
+  const entries = query.trim()
+    ? model.entries.filter(({ path, type }) => type === 'file' && matches(path))
+    : model.entries;
+  return previewTreeRows(entries, true).map(({ path, label, directory }) => ({
+    label: label.replace(/[\u0000-\u001f\u007f-\u009f]/g, '\uFFFD'),
+    directory,
+    index: directory ? undefined : fileIndices.get(path),
+  }));
+}
+
 export function InspectionScreen({
   resource,
-  content,
   page,
-  auditPage = 0,
-  treePage = 0,
-  focus = 'source',
-  localFiles,
-  localTreeLines,
-  localAuditLines,
+  auditPage,
+  focus,
+  selectedFile,
+  treeCursor,
+  treeOffset,
+  scrollTree,
+  scrollPane,
+  search,
+  tree,
+  layout,
   versionLabel,
   columns,
   rows,
-}: InspectionScreenState & { versionLabel: string; columns: number; rows: number }) {
-  const model = useMemo(
-    () => inspectionContent(resource, content, true, localFiles, localTreeLines, localAuditLines),
-    [resource, content, localFiles, localTreeLines, localAuditLines],
-  );
-  const layout = useMemo(
-    () => inspectionLayout({ resource, content, columns, rows, localFiles, localTreeLines, localAuditLines }, model),
-    [resource, content, columns, rows, localFiles, localTreeLines, localAuditLines, model],
-  );
+  mouse,
+}: {
+  resource: CatalogResource;
+  page: number;
+  auditPage: number;
+  focus: InspectionFocus;
+  selectedFile: number;
+  treeCursor: number;
+  treeOffset?: number;
+  scrollTree: (direction: -1 | 1) => void;
+  scrollPane: (direction: -1 | 1) => void;
+  search: { query: string; index: number } | null;
+  tree: FileTreeRow[];
+  layout: ReturnType<typeof inspectionLayout>;
+  versionLabel: string;
+  columns: number;
+  rows: number;
+  mouse?: DashboardMouseRegions;
+}) {
+  const sourceRef = useRef<DOMElement>(null);
+  const auditRef = useRef<DOMElement>(null);
+  const treeRef = useRef<DOMElement>(null);
+  useLayoutEffect(() => {
+    if (!mouse) return;
+    const node = treeRef.current;
+    const treeRegion = node ? measureElement(node) : undefined;
+    mouse.setScrollRegions([
+      ...(treeRegion
+        ? [
+            {
+              left: treeRegion.x + 1,
+              right: treeRegion.x + treeRegion.clientWidth,
+              top: treeRegion.y + 1,
+              bottom: treeRegion.y + treeRegion.clientHeight,
+              move: scrollTree,
+            },
+          ]
+        : []),
+      { left: 1, right: columns, top: 1, bottom: rows, move: scrollPane },
+    ]);
+    return () => mouse.setScrollRegions([]);
+  });
+  useLayoutEffect(() => {
+    if (!mouse || !layout.split) return;
+    const panes = [
+      ['source', sourceRef.current],
+      ['audit', auditRef.current],
+    ] as const;
+    mouse.replace(
+      'preview-panes',
+      panes.flatMap(([pane, node]) => {
+        if (!node) return [];
+        const { x, y, clientWidth, clientHeight } = measureElement(node);
+        return [
+          {
+            left: x + 1,
+            right: x + clientWidth,
+            top: y + 1,
+            bottom: y + clientHeight,
+            target: { type: 'preview-pane', pane },
+          },
+        ];
+      }),
+    );
+    return () => mouse.replace('preview-panes', []);
+  });
   if (layout.shortcutOnly) {
     return h(
       Box,
@@ -290,57 +291,29 @@ export function InspectionScreen({
       ShortcutsPanel({ lines: layout.shortcuts, width: columns - 2 }),
     );
   }
-  const panel = (name: InspectionFocus, selectedPage: number, width: number, bodyRows: number) => {
+  const panel = (name: Exclude<InspectionFocus, 'tree'>, selectedPage: number, width: number, bodyRows: number) => {
     const pages = layout.panels[name];
     const currentPage = Math.max(0, Math.min(pages.length - 1, selectedPage));
     const current = pages[currentPage];
     const contentWidth = Math.max(1, width - 4);
-    const label = name === 'source' ? 'SOURCE' : name === 'audit' ? 'AUDIT REPORT' : 'SOURCE TREE';
+    const label = name === 'source' ? 'SOURCE' : 'AUDIT REPORT';
     const pageLabel = `PAGE ${currentPage + 1}/${pages.length}`;
     const title = contentWidth < 28 ? `${pageLabel} · ${label}` : `${label} · ${pageLabel}`;
     const color = focus === name ? DASHBOARD_THEME.semantic.selected : DASHBOARD_THEME.semantic.accents.muted;
     if (name === 'source') {
-      const sourceTitle = fitText(`${focus === name ? '› ' : ''}${title}`, contentWidth);
+      const sourceTitle = `${focus === name ? '› ' : ''}${title}`;
       const compactHeader = layout.bodyRows <= 3;
-      const sourceHeader = compactHeader ? fitText(`${sourceTitle} · ${current.title}`, contentWidth) : sourceTitle;
-      return h(
-        Box,
-        {
-          flexDirection: 'column',
-          width,
-          flexShrink: 0,
-          borderStyle: layout.sourceBorder ? 'single' : undefined,
-          borderColor: color,
-          paddingX: layout.sourceBorder ? 1 : 2,
-        },
-        h(
-          PanelHeader,
-          { title: sourceHeader, color },
-          compactHeader
-            ? undefined
-            : h(
-                Text,
-                {
-                  color: DASHBOARD_THEME.semantic.accents.label,
-                  wrap: 'truncate-end',
-                },
-                fitText(current.title, contentWidth),
-              ),
-        ),
-        ...Array.from({ length: bodyRows }, (_, index) =>
-          h(
-            Text,
-            { key: `source-${currentPage}-${index}`, wrap: 'truncate-end' },
-            current.lines[index] && current.syntax?.[index]?.length
-              ? current.syntax[index].map((span, part) =>
-                  span.role
-                    ? h(Text, { key: part, color: DASHBOARD_THEME.semantic.syntax[span.role] }, span.text)
-                    : span.text,
-                )
-              : current.lines[index] || ' ',
-          ),
-        ),
-      );
+      return h(SourcePane, {
+        title: compactHeader ? `${sourceTitle} · ${current.title}` : sourceTitle,
+        filename: compactHeader ? undefined : current.title,
+        width,
+        bodyRows,
+        bordered: layout.sourceBorder,
+        color,
+        lines: current.lines,
+        syntax: current.syntax,
+        gutter: current.gutter,
+      });
     }
     return h(
       Panel,
@@ -349,7 +322,7 @@ export function InspectionScreen({
         width,
         color,
         separateHeader: true,
-        bordered: name === 'audit' ? layout.auditBorder : layout.treeBorder,
+        bordered: layout.auditBorder,
       },
       ...Array.from({ length: bodyRows }, (_, index) =>
         h(Text, { key: `${name}-${currentPage}-${index}`, wrap: 'truncate-end' }, current.lines[index] || ' '),
@@ -357,16 +330,42 @@ export function InspectionScreen({
     );
   };
   const sourcePanel =
-    layout.split || focus === 'source' ? panel('source', page, layout.sourceWidth, layout.sourceBodyRows) : null;
+    layout.split || focus === 'source'
+      ? h(Box, { ref: sourceRef, flexShrink: 0 }, panel('source', page, layout.sourceWidth, layout.sourceBodyRows))
+      : null;
   const auditPanel =
-    layout.split || focus === 'audit' ? panel('audit', auditPage, layout.sidebarWidth, layout.auditBodyRows) : null;
+    layout.split || focus === 'audit'
+      ? h(Box, { ref: auditRef, flexShrink: 0 }, panel('audit', auditPage, layout.sidebarWidth, layout.auditBodyRows))
+      : null;
+  const treeBodyRows = Math.max(1, layout.treeBodyRows - Number(Boolean(search)));
+  const treeSelection = search ? search.index : treeCursor;
   const treePanel =
-    layout.split || focus === 'tree' ? panel('tree', treePage, layout.sidebarWidth, layout.treeBodyRows) : null;
+    (layout.split || focus === 'tree') &&
+    h(
+      Box,
+      { ref: treeRef, flexShrink: 0 },
+      h(FileTreePane, {
+        title: fitText(`${focus === 'tree' ? '› ' : ''}${layout.treeTitle}`, Math.max(1, layout.sidebarWidth - 4)),
+        width: layout.sidebarWidth,
+        bodyRows: treeBodyRows,
+        bordered: layout.treeBorder,
+        color: focus === 'tree' ? DASHBOARD_THEME.semantic.selected : DASHBOARD_THEME.semantic.accents.muted,
+        rows: treeWindow(tree, treeSelection, treeBodyRows, treeOffset),
+        selectedIndex: treeSelection,
+        openIndex: selectedFile,
+        search: search ? `Find a file: ${search.query}▏` : undefined,
+        mouse,
+      }),
+    );
   return h(
     Box,
     { flexDirection: 'column', paddingX: 1, height: rows, flexShrink: 0 },
     layout.compact ? null : h(DashboardHeader, { versionLabel, columns }),
-    h(Text, { bold: true, wrap: 'truncate-end' }, fitText(`SOURCE PREVIEW · ${layout.metadata}`, columns - 2)),
+    h(
+      Text,
+      { bold: true, wrap: 'truncate-end' },
+      fitText(`SOURCE PREVIEW · ${resource.catalog || 'source'} / ${resource.kind}:${resource.id}`, columns - 2),
+    ),
     h(
       Box,
       { marginTop: layout.bodyMarginTop, height: layout.bodyRows, flexShrink: 0 },
@@ -374,8 +373,8 @@ export function InspectionScreen({
         ? h(
             React.Fragment,
             null,
+            h(Box, { flexDirection: 'column', marginRight: 1 }, treePanel, h(Box, { marginTop: 1 }, auditPanel)),
             sourcePanel,
-            h(Box, { flexDirection: 'column', marginLeft: 1 }, auditPanel, h(Box, { marginTop: 1 }, treePanel)),
           )
         : focus === 'source'
           ? sourcePanel

@@ -210,6 +210,7 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
 
   const request = { ...skill, exclude: [secret] };
   const review = await workflow.reviewContribution(targets, request);
+  assert.equal(review.title, 'feat(skill): add demo');
   assert.deepEqual(
     review.files.map((file) => file.path),
     ['skills/demo/SKILL.md', 'skills/demo/icon.bin', 'skills/demo/run.sh'],
@@ -217,7 +218,19 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
   assert.equal(review.files.find((file) => file.source === binary).text, null);
   assert.deepEqual(review.excluded, [secret, ignored]);
   assert.equal(review.createFork, true);
-  await assert.rejects(workflow.submitContribution(targets, submission(request, review)), /branch .* is available/i);
+  for (const title of ['Add demo skill', 'feat(): add demo', 'feat(skill):  add demo', 'feat(skill): ']) {
+    await assert.rejects(workflow.submitContribution(targets, { ...submission(request, review), title }), {
+      code: 'INVALID_ARGUMENT',
+      message: /Conventional Commit title/,
+    });
+  }
+  assert.deepEqual(writes, []);
+  const title = 'feat: add the demo skill';
+  await assert.rejects(
+    workflow.submitContribution(targets, { ...submission(request, review), title }),
+    /branch .* is available/i,
+  );
+  assert.equal(writes.find(([endpoint]) => endpoint.endsWith('/git/commits'))[1].message, title);
   assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/refs')).length, 1);
   assert.deepEqual(
     writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).map(([, body]) => body.content),
@@ -236,8 +249,12 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
   const retry = await workflow.reviewContribution(targets, request);
   assert.equal(retry.createFork, false);
   assert.notEqual(retry.baseCommit, review.baseCommit);
-  assert.equal(await workflow.submitContribution(targets, submission(request, retry)), PR_URL);
-  assert.equal(await workflow.submitContribution(targets, submission(request, retry)), PR_URL);
+  assert.equal(await workflow.submitContribution(targets, { ...submission(request, retry), title }), PR_URL);
+  assert.equal(await workflow.submitContribution(targets, { ...submission(request, retry), title }), PR_URL);
+  assert.deepEqual(
+    writes.filter(([endpoint]) => endpoint.endsWith('/pulls')).map(([, body]) => body.title),
+    [title, title],
+  );
   assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/refs')).length, 1);
   assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).length, 3);
   assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/pulls')).length, 2);
@@ -294,6 +311,7 @@ test('publishes a single Markdown file for user agents and project instructions 
   write(targets.user, agent.copy, '---\nname: Review Agent\n---\nCheck this.');
   const agentReview = await workflow.reviewContribution(targets, agent);
   assert.equal(agentReview.id, 'review-agent');
+  assert.equal(agentReview.title, 'feat(agent): add review-agent');
   assert.deepEqual(
     agentReview.files.map((file) => file.path),
     ['lib/agents/Review-Agent.md'],
@@ -307,6 +325,7 @@ test('publishes a single Markdown file for user agents and project instructions 
   };
   write(targets.project, instruction.copy, 'New policy.');
   const instructionReview = await workflow.reviewContribution(targets, instruction);
+  assert.equal(instructionReview.title, 'feat(instruction): add policy');
   assert.deepEqual(
     instructionReview.files.map((file) => file.path),
     ['lib/policy/policy.md'],

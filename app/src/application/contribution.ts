@@ -183,7 +183,7 @@ export function createContributionWorkflow(
         excluded: local.excluded,
         blocked,
         ...(problem ? { problem } : {}),
-        title: `Add ${kind}: ${id}`,
+        title: `feat(${kind}): add ${id}`,
         body: `Adds the \`${kind}:${id}\` artifact at \`${catalogRoot.replaceAll('`', '\\`')}\`.`,
       };
       const branch =
@@ -227,6 +227,12 @@ export function createContributionWorkflow(
     ) {
       throw new CatalogError(
         'The pull request needs a non-empty single-line title of at most 256 characters and a body of at most 65,536 characters.',
+      );
+    }
+    if (!/^[a-z][a-z0-9-]*(?:\([^()\s](?:[^()]*[^()\s])?\))?!?: \S/i.test(title)) {
+      throw new CatalogError(
+        'Use a Conventional Commit title (for example, feat(skill): add review). The title is also used as the commit subject.',
+        'INVALID_ARGUMENT',
       );
     }
     if (containsContributionSecret(title) || containsContributionSecret(body)) {

@@ -5,8 +5,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { waitForDashboardFrame, selectedListRow } = require('./dashboard-frames.js');
 
-test('preview starts with source files and keeps audit and tree pages separate', async () => {
-  const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
+test('preview paginates only the selected source file and keeps audit pages separate', async () => {
+  const { inspectionPageView } = await import('../screens.mts');
   const resource = { catalog: 'AI-Kit', kind: 'skill', id: 'sample' };
   const firstFile = Array.from({ length: 80 }, (_, index) => `First file line ${index}`);
   const secondFile = ['Second file line 0', 'Second file line 1'];
@@ -28,33 +28,28 @@ test('preview starts with source files and keeps audit and tree pages separate',
     ...audit,
   ].join('\n');
   const options = { action: 'preview', resource, content, columns: 90, rows: 40 };
-  const sourceCount = inspectionPageCount(options);
-  assert.equal(sourceCount, 5);
+  const sourceCount = inspectionPageView({ ...options, page: 0 }).pageCount;
+  assert.ok(sourceCount > 1);
   const sourcePages = Array.from({ length: sourceCount }, (_, page) => inspectionPageView({ ...options, page }));
   assert.match(sourcePages[0].title, /^FILE SKILL\.md/);
   assert.equal(sourcePages[0].lines[0], firstFile[0]);
   assert.deepEqual(
     sourcePages.flatMap(({ lines }) => lines),
-    [...firstFile, ...secondFile],
+    firstFile,
   );
-  assert.equal(sourcePages.at(-1).title, 'FILE references/second.md');
+  const second = inspectionPageView({ ...options, selectedPath: 'references/second.md', page: sourceCount });
+  assert.equal(second.title, 'FILE references/second.md');
+  assert.deepEqual(second.lines, secondFile);
+  assert.equal(second.pageCount, 1);
   assert.deepEqual(inspectionPageView({ ...options, focus: 'source', page: 0 }), sourcePages[0]);
   assert.deepEqual(inspectionPageView({ ...options, page: -1 }), sourcePages[0]);
   assert.deepEqual(inspectionPageView({ ...options, page: sourceCount }), sourcePages.at(-1));
-  for (const [focus, title, expected] of [
-    ['audit', 'AUDIT REPORT', audit.map((line) => line.trim())],
-    ['tree', 'SOURCE TREE', tree],
-  ]) {
-    const count = inspectionPageCount({ ...options, focus });
-    const pages = Array.from({ length: count }, (_, page) => inspectionPageView({ ...options, focus, page }));
-    assert.match(pages[0].title, new RegExp(`^${title}`));
-    assert.deepEqual(
-      pages.flatMap(({ lines }) => lines),
-      expected,
-    );
-    assert.equal(pages[0].pageCount, count);
-    assert.deepEqual(inspectionPageView({ ...options, focus, page: count }), pages.at(-1));
-  }
+  const auditPage = inspectionPageView({ ...options, focus: 'audit', page: 0 });
+  assert.match(auditPage.title, /^AUDIT REPORT/);
+  assert.deepEqual(
+    auditPage.lines,
+    audit.map((line) => line.trim()),
+  );
 });
 
 for (const [kind, sourcePath] of [
@@ -62,8 +57,8 @@ for (const [kind, sourcePath] of [
   ['agent', 'agents/sample.agent.md'],
   ['instruction', 'instructions/sample.instructions.md'],
 ]) {
-  test(`preview opens ${kind} content before its fallback tree and unavailable audit`, async () => {
-    const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
+  test(`preview opens ${kind} content before its unavailable audit`, async () => {
+    const { inspectionPageView } = await import('../screens.mts');
     const options = {
       action: 'preview',
       resource: { catalog: 'sample', kind, id: 'sample', source_path: sourcePath },
@@ -75,10 +70,7 @@ for (const [kind, sourcePath] of [
     const source = inspectionPageView(options);
     assert.equal(source.lines[0], '# Pinned source');
     assert.match(source.title, /^FILE /);
-    assert.equal(inspectionPageCount(options), 1);
-    const tree = inspectionPageView({ ...options, focus: 'tree' });
-    assert.equal(tree.title, 'SOURCE TREE');
-    assert.deepEqual(tree.lines, ['sample/', `└── ${kind === 'skill' ? 'SKILL.md' : path.basename(sourcePath)}`]);
+    assert.equal(source.pageCount, 1);
     const audit = inspectionPageView({ ...options, focus: 'audit' });
     assert.equal(audit.title, 'AUDIT REPORT');
     assert.equal(audit.lines.join(' '), 'Audit report unavailable; no result was returned.');
@@ -86,45 +78,13 @@ for (const [kind, sourcePath] of [
   });
 }
 
-test('installed previews render nested destinations for skills, agents and instructions in a narrow pane', async () => {
+test('installed file trees search nested destinations for skills, agents and instructions', async () => {
   const { presentResourceAction } = require('../native-actions.ts');
-  const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
-  for (const [kind, paths, expected] of [
-    [
-      'skill',
-      [
-        '.agents/skills/create-presentation-video/SKILL.md',
-        '.agents/skills/create-presentation-video/assets/motion.js',
-      ],
-      [
-        'local installations/',
-        '└── .agents/',
-        '    └── skills/',
-        '        └── create-presentation-vid',
-        '            eo/',
-        '            ├── SKILL.md',
-        '            └── assets/',
-        '                └── motion.js',
-      ],
-    ],
-    [
-      'agent',
-      ['.claude/agents/reviewer.md', '.github/agents/reviewer.agent.md'],
-      [
-        'local installations/',
-        '├── .claude/',
-        '│   └── agents/',
-        '│       └── reviewer.md',
-        '└── .github/',
-        '    └── agents/',
-        '        └── reviewer.agent.md',
-      ],
-    ],
-    [
-      'instruction',
-      ['.github/instructions/review.instructions.md'],
-      ['local installations/', '└── .github/', '    └── instructions/', '        └── review.instructions.md'],
-    ],
+  const { inspectionContent, inspectionTree } = await import('../screens/inspection.mts');
+  for (const [kind, paths] of [
+    ['skill', ['.agents/skills/video/SKILL.md', '.agents/skills/video/assets/motion.js']],
+    ['agent', ['.claude/agents/reviewer.md', '.github/agents/reviewer.agent.md']],
+    ['instruction', ['.github/instructions/review.instructions.md']],
   ]) {
     const resource = { catalog: 'test', kind, id: 'reviewer', scope: 'project' };
     const files = paths.map((path) => ({ path, content: '# Preview' }));
@@ -140,24 +100,12 @@ test('installed previews render nested destinations for skills, agents and instr
         files,
       },
     });
-    const options = {
-      resource,
-      content: '',
-      focus: 'tree',
-      columns: 41,
-      rows: 24,
-      localFiles: preview.previewFiles,
-      localTreeLines: preview.previewTree,
-    };
-    const pages = Array.from({ length: inspectionPageCount(options) }, (_, page) =>
-      inspectionPageView({ ...options, page }),
+    const model = inspectionContent(resource, '', preview.previewFiles, preview.previewTree);
+    const query = paths.at(-1).split('/').filter(Boolean).join(' ');
+    const matches = inspectionTree(model, query).flatMap(({ index }) =>
+      index === undefined ? [] : [model.files[index].path],
     );
-    assert.deepEqual(
-      pages.flatMap(({ lines }) => lines),
-      expected,
-      kind,
-    );
-    assert.match(inspectionPageView({ ...options, focus: 'source', page: 0 }).title, /FILE /);
+    assert.deepEqual(matches, [paths.at(-1)], kind);
   }
 });
 
@@ -239,7 +187,7 @@ for (const [kind, sourcePath] of [
   ['instruction', 'instructions/reviewer.instructions.md'],
 ]) {
   test(`preview preserves Markdown and exact source page counts for ${kind}`, async () => {
-    const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
+    const { inspectionPageView } = await import('../screens.mts');
     const resource = {
       catalog: 'sample',
       kind,
@@ -283,25 +231,17 @@ for (const [kind, sourcePath] of [
           ].join('\n')
         : files[0].lines.join('\n');
     const options = { resource, content, columns: 240, rows: 100 };
-    const count = inspectionPageCount(options);
-    assert.equal(count, files.length, 'only real source files contribute pages');
-    const pages = Array.from({ length: count }, (_, page) => inspectionPageView({ ...options, page }));
-    assert.deepEqual(
-      pages.map(({ title }) => title),
-      files.map((file) => `FILE ${file.path}`),
-    );
-    assert.deepEqual(
-      pages.map(({ lines }) => lines),
-      files.map((file) => file.lines),
-    );
-    assert.ok(pages.every(({ pageCount }) => pageCount === files.length));
-    const treePage = inspectionPageView({ ...options, focus: 'tree', page: 0 });
-    assert.deepEqual(treePage.lines, kind === 'skill' ? tree : ['reviewer/', `└── ${path.basename(sourcePath)}`]);
+    for (const file of files) {
+      const page = inspectionPageView({ ...options, selectedPath: file.path, page: 0 });
+      assert.equal(page.pageCount, 1);
+      assert.equal(page.title, `FILE ${file.path}`);
+      assert.deepEqual(page.lines, file.lines);
+    }
   });
 }
 
-test('preview independently paginates complete long source, audit and tree content at adaptive sizes', async () => {
-  const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
+test('preview independently paginates complete long source and audit content at adaptive sizes', async () => {
+  const { inspectionPageView } = await import('../screens.mts');
   const tree = [
     'sample/',
     '├── references/',
@@ -329,10 +269,9 @@ test('preview independently paginates complete long source, audit and tree conte
     for (const [focus, expected] of [
       ['source', source],
       ['audit', audit],
-      ['tree', tree],
     ]) {
       const viewport = { ...options, columns, rows, focus };
-      const count = inspectionPageCount(viewport);
+      const count = inspectionPageView({ ...viewport, page: 0 }).pageCount;
       assert.ok(count > 1, `${focus} has multiple pages at ${columns}x${rows}`);
       const pages = Array.from({ length: count }, (_, page) => inspectionPageView({ ...viewport, page }));
       assert.deepEqual(
@@ -351,14 +290,14 @@ test('preview independently paginates complete long source, audit and tree conte
     }
   }
   assert.ok(
-    inspectionPageCount({ ...options, columns: 72, rows: 30 }) >
-      inspectionPageCount({ ...options, columns: 72, rows: 45 }),
+    inspectionPageView({ ...options, columns: 72, rows: 30, page: 0 }).pageCount >
+      inspectionPageView({ ...options, columns: 72, rows: 45, page: 0 }).pageCount,
     'a shorter terminal uses more source pages',
   );
 });
 
 test('preview wraps highlighted source without changing whitespace, Unicode or logical-file state', async () => {
-  const { inspectionPageCount, inspectionPageView } = await import('../screens.mts');
+  const { inspectionPageView } = await import('../screens.mts');
   const source = [
     '# Exact source',
     '**Emphasis** and [link](https://example.com/?a=1&b=2) with `inline code`.',
@@ -383,7 +322,7 @@ test('preview wraps highlighted source without changing whitespace, Unicode or l
     [60, 24],
   ]) {
     const options = { resource, content, columns, rows };
-    const width = columns - 6;
+    const width = columns - 6 - (String(source.length).length + 3);
     const expected = source.flatMap((line) => {
       if (line.length <= width) return [line];
       const characters = Array.from(line);
@@ -391,7 +330,7 @@ test('preview wraps highlighted source without changing whitespace, Unicode or l
         characters.slice(index * width, (index + 1) * width).join(''),
       );
     });
-    const count = inspectionPageCount(options);
+    const count = inspectionPageView({ ...options, page: 0 }).pageCount;
     assert.ok(count > 2, 'multiline tokens cross source pages');
     const pages = Array.from({ length: count }, (_, page) => inspectionPageView({ ...options, page }));
     assert.deepEqual(
@@ -400,7 +339,6 @@ test('preview wraps highlighted source without changing whitespace, Unicode or l
       `source text and wrapping remain exact at ${columns}x${rows}`,
     );
     assert.ok(pages.every(({ lines }) => lines.every((line) => !line.includes('\u001b'))));
-    assert.deepEqual(inspectionPageView({ ...options, focus: 'tree', page: 0 }).lines, ['sample/', '└── SKILL.md']);
     assert.equal(
       inspectionPageView({ ...options, focus: 'audit', page: 0 }).lines.join(' '),
       'Audit report unavailable; no result was returned.',
@@ -486,7 +424,7 @@ for (const [kind, columns, rows, hasAudit] of [
     };
     const navigate = (key, focus, page) => {
       const view = inspectionPageView({ ...options, focus, page });
-      const label = { source: 'SOURCE', audit: 'AUDIT REPORT', tree: 'SOURCE TREE' }[focus];
+      const label = { source: 'SOURCE', audit: 'AUDIT REPORT' }[focus];
       const pageLabel = `PAGE ${page + 1}/${view.pageCount}`;
       const content = view.lines.find((line) => line.trim());
       return press(
@@ -523,15 +461,21 @@ for (const [kind, columns, rows, hasAudit] of [
         assert.match(audit.replace(/\s+/g, ' '), /Audit report unavailable; no result was returned\./);
         assert.doesNotMatch(audit, /No configured audit rules matched|no files skipped/);
       }
-      const treePages = kind === 'skill' ? 2 : 1;
-      await navigate('t', 'tree', 0);
-      if (treePages > 1) await navigate('\x1b[C', 'tree', 1);
+      const file = kind === 'skill' ? 'SKILL.md' : 'reviewer.md';
+      await press(
+        't',
+        (frame) => frame.includes('› SOURCE TREE') && frame.includes(file),
+        'file tree shows the selected entry',
+      );
       await navigate('s', 'source', 1);
       await navigate('\x1b[D', 'source', 0);
       await navigate('a', 'audit', hasAudit ? 1 : 0);
       if (hasAudit) await navigate('\x1b[D', 'audit', 0);
-      await navigate('t', 'tree', treePages - 1);
-      if (treePages > 1) await navigate('\x1b[D', 'tree', 0);
+      await press(
+        't',
+        (frame) => frame.includes('› SOURCE TREE') && frame.includes(file),
+        'file tree retains the selected entry',
+      );
       await navigate('\t', 'source', 0);
       assert.deepEqual(calls, ['preview']);
       await press('\r', (frame) => browseVisible(frame) && !frame.includes('SOURCE PREVIEW'), 'Browse after preview');

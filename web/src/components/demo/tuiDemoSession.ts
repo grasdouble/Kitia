@@ -13,7 +13,6 @@ import type {
   DashboardActions as Actions,
   CatalogActionResult as CatalogResult,
 } from '@grasdouble/kitia/src/tui/contracts.ts';
-import { formatPreviewTree } from '@grasdouble/kitia/src/tui/preview-tree.ts';
 
 import {
   initialCatalogs,
@@ -344,10 +343,10 @@ export function createTuiDemoSession(): { resources: CatalogResource[]; actions:
         return {
           ...result([`Demo preview at ${refs.join(', ')}. ${demoNotice}`]),
           previewFiles: files.map(({ path, content }) => ({ path, content })),
-          previewTree: formatPreviewTree(
-            resource.scope ? `demo ${scope} installation` : 'bundled demo source',
-            files.map(({ path }) => ({ path, type: 'file' })),
-          ),
+          previewTree: {
+            root: resource.scope ? `demo ${scope} installation` : 'bundled demo source',
+            entries: files.map(({ path }) => ({ path, type: 'file' as const })),
+          },
           previewAuditLines: [
             'Demo only: no security audit was run.',
             'Bundled sample text is shown, not a remote repository or local file.',

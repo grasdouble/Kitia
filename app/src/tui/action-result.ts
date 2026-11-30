@@ -1,3 +1,4 @@
+import type { PreviewTreeEntry } from '../core/inspection/model.js';
 import type { ScanError } from '../core/inventory/checks.js';
 import type { CatalogResource } from '../core/resources/model.js';
 export interface DashboardActionFailure {
@@ -16,6 +17,6 @@ export interface DashboardActionResult {
   errors: ScanError[];
   failure?: DashboardActionFailure;
   previewFiles?: Array<{ path: string; content: string }>;
-  previewTree?: string[];
+  previewTree?: { root: string; entries: PreviewTreeEntry[] };
   previewAuditLines?: string[];
 }

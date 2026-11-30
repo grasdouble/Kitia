@@ -10,7 +10,12 @@ import { Panel } from './components/panel.mjs';
 import { categorizedShortcutLines, wrappedShortcutLines } from './components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel } from './components/shortcuts/shortcuts-panel.mjs';
 import { fitColumn, fitText, wrapText } from './helpers.mjs';
-import { DashboardMouseRegions, type DashboardMouseRegion, type DashboardMouseTarget } from './input-transport.mjs';
+import {
+  DashboardMouseRegions,
+  type DashboardMouseRegion,
+  type DashboardMouseTarget,
+  type DashboardScrollRegion,
+} from './input-transport.mjs';
 
 type ModalOption = { label: string; color?: string; mouseTarget?: DashboardMouseTarget };
 type ModalContentLine = {
@@ -29,6 +34,12 @@ type ModalContentLine = {
   dimColor?: boolean;
   preserveSpacing?: boolean;
   mouseTarget?: DashboardMouseTarget;
+  block?: {
+    content: React.ReactNode;
+    height: number;
+    targets?: { row: number; width: number; target: DashboardMouseTarget }[];
+    scroll?: { width: number; move: DashboardScrollRegion['move'] };
+  };
 };
 type ModalContentEntry = string | ModalContentLine;
 type ModalRenderedLine = ModalContentLine & { bodyText?: string; component?: 'choice-group' | 'selectable-option' };
@@ -61,8 +72,9 @@ type ModalFrameResult = {
   lines: ModalRenderedLine[];
   shortcuts: string[];
   selectMenu?: {
-    group: 'scope' | 'destination';
+    group: Extract<DashboardMouseTarget, { type: 'modal-option' }>['group'];
     items: { title: string; detail?: string; color?: string }[];
+    emptyLabel?: string;
     index: number;
     move: NonNullable<DashboardMouseRegion['scroll']>;
   };
@@ -181,6 +193,7 @@ export function modalFrame(
       borderColor: accent,
       selectInput: row.selectInput,
       mouseTarget: row.mouseTarget,
+      block: row.block,
     }));
   });
   return {
@@ -373,6 +386,7 @@ function isSelectableOptionLine(line: ModalRenderedLine): line is SelectableOpti
 }
 
 function modalLineHeight(line: ModalRenderedLine): number {
+  if (line.block) return line.block.height;
   return isChoiceGroupLine(line) || (line.selectInput && !line.selectInput.compact) ? 3 : 1;
 }
 
@@ -404,6 +418,7 @@ function modalSelect(line: ModalRenderedLine, compact: boolean, rowRef?: ModalEl
   );
 }
 function ModalLine({ line, choiceRefs }: { line: ModalRenderedLine; choiceRefs?: ChoiceGroupRefs | null }) {
+  if (line.block) return h(Box, { ref: choiceRefs?.row, height: line.block.height, flexShrink: 0 }, line.block.content);
   const commonProps = {
     color: line.color || MODAL_FOREGROUND,
     backgroundColor: MODAL_BACKGROUND,
@@ -450,7 +465,8 @@ function selectPopover(modal: ModalFrameResult, left: number, top: number, rows:
   const width = modal.width - 4;
   const inner = width - 4;
   const needsDetailRow = menu.items.some(({ title, detail }) => detail && title.length + detail.length + 5 > inner);
-  const fullHeight = menu.items.length * (needsDetailRow ? 2 : 1) + 2;
+  const empty = !menu.items.length && menu.emptyLabel;
+  const fullHeight = (empty ? 1 : menu.items.length * (needsDetailRow ? 2 : 1)) + 2;
   const useAbove = rows - below < fullHeight && above > rows - below;
   const room = useAbove ? above : rows - below;
   const bordered = room >= 3;
@@ -458,7 +474,7 @@ function selectPopover(modal: ModalFrameResult, left: number, top: number, rows:
   const itemHeight = needsDetailRow && bodyRows >= 2 ? 2 : 1;
   const count = Math.min(menu.items.length, Math.floor(bodyRows / itemHeight));
   const first = Math.max(0, Math.min(menu.index - count + 1, menu.items.length - count));
-  const height = count * itemHeight + (bordered ? 2 : 0);
+  const height = (empty ? 1 : count * itemHeight) + (bordered ? 2 : 0);
   const x = left + 2;
   const y = useAbove ? above - height : below;
   const regions: DashboardMouseRegion[] = [];
@@ -470,6 +486,14 @@ function selectPopover(modal: ModalFrameResult, left: number, top: number, rows:
       `${start}${'─'.repeat(width - 2 - more.length)}${more}${end}`,
     );
   if (bordered) parts.push(frame('╭', '╮', first ? ' ↑ ' : ''));
+  if (empty)
+    parts.push(
+      h(
+        Text,
+        { key: 'empty', backgroundColor: MODAL_BACKGROUND, color: semantic.accents.muted },
+        `│ ${fitColumn(empty, inner)} │`,
+      ),
+    );
   for (let index = first; index < first + count; index += 1) {
     const { title, detail, color: itemColor } = menu.items[index];
     const active = menu.index === index;
@@ -524,25 +548,38 @@ export function ModalOverlay({
   rows,
   mouse,
   tabStripBottom,
+  fullScreen = false,
 }: {
   modal: ModalFrameResult;
   columns: number;
   rows: number;
   mouse?: DashboardMouseRegions;
   tabStripBottom: number;
+  fullScreen?: boolean;
 }) {
   const shortcutsRows = modal.shortcuts.length ? wrappedShortcutLines(modal.shortcuts, modal.width).length + 4 : 0;
   const contentRows = modal.lines.reduce((height, line) => height + modalLineHeight(line), 0);
   const modalHeight =
     contentRows + modal.headerLines.length + (modal.panelTitle ? 4 : 0) + (shortcutsRows ? shortcutsRows + 1 : 0);
   const centeredTop = Math.max(0, Math.floor((rows - modalHeight) / 2));
-  const top = tabStripBottom + modalHeight <= rows ? Math.max(tabStripBottom, centeredTop) : centeredTop;
+  const top = fullScreen
+    ? tabStripBottom
+    : tabStripBottom + modalHeight <= rows
+      ? Math.max(tabStripBottom, centeredTop)
+      : centeredTop;
+  const availableRows = rows - top;
   const left = Math.max(0, Math.floor((columns - modal.width) / 2));
   const popover = selectPopover(modal, left, top, rows);
   const choiceRefs = React.useRef<Array<ChoiceGroupRefs | null>>([]);
   choiceRefs.current.length = modal.lines.length;
   for (const [lineIndex, line] of modal.lines.entries()) {
-    if (!modal.panelTitle && (line.mouseTarget || (line.options?.length && typeof line.bodyText === 'string'))) {
+    if (
+      !modal.panelTitle &&
+      (line.mouseTarget ||
+        line.block?.targets?.length ||
+        line.block?.scroll ||
+        (line.options?.length && typeof line.bodyText === 'string'))
+    ) {
       const current = choiceRefs.current[lineIndex];
       choiceRefs.current[lineIndex] = {
         row: current?.row || React.createRef<DOMElement>(),
@@ -556,12 +593,36 @@ export function ModalOverlay({
   }
   React.useLayoutEffect(() => {
     const regions: DashboardMouseRegion[] = [];
+    const scrollRegions: DashboardScrollRegion[] = [];
     if (!modal.panelTitle) {
       for (const [lineIndex, line] of modal.lines.entries()) {
         const refs = choiceRefs.current[lineIndex];
         const row = refs?.row.current;
         if (!row) continue;
         const rowLayout = measureElement(row);
+        if (line.block?.scroll) {
+          scrollRegions.push({
+            left: rowLayout.x + 1,
+            right: Math.min(columns, rowLayout.x + line.block.scroll.width),
+            top: rowLayout.y + 1,
+            bottom: Math.min(rows, rowLayout.y + rowLayout.clientHeight),
+            move: line.block.scroll.move,
+          });
+        }
+        if (line.block?.targets) {
+          for (const { row, width, target } of line.block.targets) {
+            const y = rowLayout.y + row + 1;
+            if (y <= rows)
+              regions.push({
+                left: rowLayout.x + 1,
+                right: Math.min(columns, rowLayout.x + width),
+                top: y,
+                bottom: y,
+                target,
+              });
+          }
+          continue;
+        }
         if (line.mouseTarget) {
           const inset = line.selectInput ? 2 : 0;
           regions.push({
@@ -619,7 +680,7 @@ export function ModalOverlay({
       }
     }
     mouse?.replace(
-      'modal',
+      fullScreen ? 'contribution-screen' : 'modal',
       popover
         ? [
             ...popover.regions,
@@ -639,7 +700,18 @@ export function ModalOverlay({
           ]
         : regions,
     );
-    return () => mouse?.replace('modal', []);
+    if (fullScreen)
+      mouse?.setScrollRegions(
+        popover
+          ? popover.regions.flatMap(({ scroll, left, right, top, bottom }) =>
+              scroll ? [{ left, right, top, bottom, move: scroll }] : [],
+            )
+          : scrollRegions,
+      );
+    return () => {
+      mouse?.replace(fullScreen ? 'contribution-screen' : 'modal', []);
+      if (fullScreen) mouse?.setScrollRegions([]);
+    };
   });
   const frame = h(
     Box,
@@ -648,6 +720,7 @@ export function ModalOverlay({
       top,
       left,
       width: modal.width,
+      height: fullScreen ? availableRows : undefined,
       flexDirection: 'column',
     },
     modal.panelTitle
@@ -669,13 +742,21 @@ export function ModalOverlay({
             }),
           ),
         )
-      : modal.lines.map((line, index) =>
+      : modal.lines.flatMap((line, index) => [
+          ...(fullScreen && index === modal.lines.length - 1 && availableRows > modalHeight
+            ? Array.from({ length: availableRows - modalHeight }, (_, row) =>
+                h(ModalLine, {
+                  key: `screen-fill-${row}`,
+                  line: { text: `│${' '.repeat(modal.width - 2)}│`, borderColor: modal.accent },
+                }),
+              )
+            : []),
           h(ModalLine, {
             key: `modal-line-${index}`,
             line,
             choiceRefs: choiceRefs.current[index] || undefined,
           }),
-        ),
+        ]),
     ...(modal.shortcuts.length
       ? [
           h(Text, { key: 'modal-shortcuts-gap', backgroundColor: MODAL_BACKGROUND }, ' '.repeat(modal.width)),

@@ -168,17 +168,13 @@ test('preview uses the installed revision and bundled content without claiming a
   assert.match(preview.previewFiles[0].content, new RegExp(versions[1].sha));
   assert.notEqual(preview.previewFiles[0].content, before.previewFiles[0].content);
   assert.match(preview.previewAuditLines.join('\n'), /no security audit was run/i);
-  assert.deepEqual(preview.previewTree, [
-    'demo user installation/',
-    '├── .agents/',
-    '│   └── skills/',
-    '│       └── testing/',
-    '│           └── SKILL.md',
-    '└── .claude/',
-    '    └── skills/',
-    '        └── testing/',
-    '            └── SKILL.md',
-  ]);
+  assert.deepEqual(preview.previewTree, {
+    root: 'demo user installation',
+    entries: ['.agents/skills/testing/SKILL.md', '.claude/skills/testing/SKILL.md'].map((path) => ({
+      path,
+      type: 'file',
+    })),
+  });
   assert.equal(
     fixture(session, 'skill', 'testing').source_ref,
     versions[0].sha,

@@ -61,6 +61,9 @@ detected local entry file, and a catalog discovery directory. Repeat
 `--exclude <path>` to omit optional skill files. `--preview-only` can run without
 a terminal when these selections are supplied explicitly. `--title` and
 `--body` can set PR text; the CLI has no non-interactive submission option.
+The pull request title defaults to `feat(<kind>): add <id>`. It also serves as
+the commit subject. Custom titles must follow Conventional Commits, for example
+`feat(skill): add review`.
 
 Kitia proposes one new artifact at a time. An agent or instruction contributes
 one Markdown file; a skill includes its required `SKILL.md` and reviewed
