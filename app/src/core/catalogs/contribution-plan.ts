@@ -116,7 +116,7 @@ export function stagedContribution(
 
   const gitOptions = {
     cwd: checkout,
-    env: contributionGitEnvironment(),
+    env: contributionGitEnvironment(path.join(checkout, '.git')),
     encoding: 'utf8' as const,
     timeout: 15_000,
     stdio: 'pipe' as const,

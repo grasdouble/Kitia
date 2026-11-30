@@ -245,9 +245,17 @@ async function preparePushRepository(target: PushTarget, api: Api) {
   );
 }
 
-export function contributionGitEnvironment(): NodeJS.ProcessEnv {
-  const inherited = Object.fromEntries(Object.entries(gitHubEnvironment()).filter(([key]) => !key.startsWith('GIT_')));
-  return { ...inherited, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_TERMINAL_PROMPT: '0' };
+export function contributionGitEnvironment(privateDirectory: string): NodeJS.ProcessEnv {
+  const inherited = Object.fromEntries(
+    Object.entries(gitHubEnvironment()).filter(([key]) => !key.toUpperCase().startsWith('GIT_')),
+  );
+  // An absent config in a private directory avoids Windows device paths and bypasses user configuration.
+  return {
+    ...inherited,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: path.join(privateDirectory, 'kitia-global.gitconfig'),
+    GIT_TERMINAL_PROMPT: '0',
+  };
 }
 
 export async function withContributionCheckout<T>(
@@ -257,7 +265,7 @@ export async function withContributionCheckout<T>(
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-contribution-'));
   try {
     const checkout = path.join(directory, 'catalog');
-    const options = { encoding: 'utf8' as const, env: contributionGitEnvironment(), timeout: 90_000 };
+    const options = { encoding: 'utf8' as const, env: contributionGitEnvironment(directory), timeout: 90_000 };
     try {
       await exec(
         'git',

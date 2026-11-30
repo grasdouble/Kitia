@@ -277,7 +277,9 @@ test('refuses changed bytes, upstream base, unknown visibility, and symbolic lin
   state.visibility = 'private';
   await assert.rejects(workflow.submitContribution(targets, submission(skill, review)), { code: 'STALE_SOURCE' });
   state.visibility = 'public';
-  fs.symlinkSync('SKILL.md', path.join(targets.project, '.agents/skills/demo/link'));
+  const link = path.join(targets.project, '.agents/skills/demo/link');
+  if (process.platform === 'win32') fs.symlinkSync(targets.user, link, 'junction');
+  else fs.symlinkSync('SKILL.md', link);
   await assert.rejects(workflow.reviewContribution(targets, skill), /symbolic link/i);
   assert.deepEqual(writes, []);
 });
