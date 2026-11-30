@@ -196,7 +196,9 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
   write(targets.project, skillCopy, skillBody);
   write(targets.project, '.claude/skills/demo/SKILL.md', skillBody);
   write(targets.project, companion, '#!/bin/sh\necho demo\n');
-  fs.chmodSync(path.join(targets.project, companion), 0o755);
+  const executable = process.platform !== 'win32';
+  // Windows chmod cannot set the POSIX execute bits this workflow preserves.
+  if (executable) fs.chmodSync(path.join(targets.project, companion), 0o755);
   write(targets.project, binary, bytes);
   write(targets.project, secret, 'TOKEN=abcdefghijlmnopqrstuvwxyz');
   write(targets.project, '.gitignore', 'ignored.txt\n');
@@ -216,6 +218,7 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
     ['skills/demo/SKILL.md', 'skills/demo/icon.bin', 'skills/demo/run.sh'],
   );
   assert.equal(review.files.find((file) => file.source === binary).text, null);
+  assert.equal(review.files.find((file) => file.source === companion).executable, executable);
   assert.deepEqual(review.excluded, [secret, ignored]);
   assert.equal(review.createFork, true);
   for (const title of ['Add demo skill', 'feat(): add demo', 'feat(skill):  add demo', 'feat(skill): ']) {
@@ -243,7 +246,7 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
   assert.equal(
     writes.find(([endpoint]) => endpoint.endsWith('/git/trees'))[1].tree.find((entry) => entry.path.endsWith('run.sh'))
       .mode,
-    '100755',
+    executable ? '100755' : '100644',
   );
   advance();
   const retry = await workflow.reviewContribution(targets, request);
