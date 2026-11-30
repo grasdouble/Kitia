@@ -3345,7 +3345,11 @@ test('mouse preserves cancel and two-stage unmanaged removal confirmations', asy
       '│ REMOVE PERMANENT │',
     );
     await dashboard.wait(
-      (frame) => frame.includes('INSTALLED RESOURCES') && !frame.includes('CONFIRM PERMANENT REMOVAL'),
+      (frame) =>
+        frame.includes('INSTALLED RESOURCES') &&
+        !frame.includes('CONFIRM PERMANENT REMOVAL') &&
+        !frame.includes('LOADING') &&
+        !frame.includes('orphan'),
       'unmanaged removal completes after its second confirmation',
     );
     assert.deepEqual(calls, ['remove-unmanaged']);
