@@ -22,6 +22,7 @@ import type {
 import type { DashboardActions, DashboardSelfUpdate } from './contracts.js';
 import { useDashboardActivity } from './features/activity.mjs';
 import { useCatalogManagement } from './features/catalog-management/workflow.mjs';
+import { useContribution } from './features/contribution.mjs';
 import { useInspection } from './features/inspection/workflow.mjs';
 import { inventoryMigrationModal, onboardingModal, versionAvailableModal } from './features/notices/modals.mjs';
 import { useResourceWorkflow } from './features/resources/workflow.mjs';
@@ -133,6 +134,7 @@ export function Dashboard({
     columns,
     rows,
   });
+  const contribution = useContribution(actions, columns);
   const {
     installedResources,
     scanErrors,
@@ -273,6 +275,13 @@ export function Dashboard({
       options: catalogFilterOptions(candidates, 'license', catalogFilters, userCatalogs),
     },
   ];
+  const canContribute =
+    selectedResource?.managed === false &&
+    (selectedResource.scope === 'project' || selectedResource.scope === 'user') &&
+    typeof actions.contributionOptions === 'function' &&
+    typeof actions.contributionDestinations === 'function' &&
+    typeof actions.reviewContribution === 'function' &&
+    typeof actions.submitContribution === 'function';
   const controlActions: DashboardControlButton[] =
     controlSection === 'inventory'
       ? [
@@ -288,6 +297,7 @@ export function Dashboard({
           ...(actions.execute && canPreviewInstalledResource(selectedResource)
             ? [{ id: 'preview', label: 'Preview / audit' }]
             : []),
+          ...(canContribute ? [{ id: 'contribute', label: 'Contribute' }] : []),
           ...(selectedResource?.managed !== false &&
           selectedResource?.source_repository &&
           selectedResource?.source_path &&
@@ -429,7 +439,7 @@ export function Dashboard({
           action: selectedResource.managed === false ? 'remove-unmanaged' : 'uninstall',
           resource: selectedResource,
         });
-      }
+      } else if (action === 'contribute' && selectedResource && canContribute) void contribution.open(selectedResource);
       return;
     }
     if (controlSection === 'browse' && selectedCandidate) {
@@ -468,6 +478,7 @@ export function Dashboard({
       return;
     }
     if (
+      contribution.active ||
       actionPending ||
       inspection ||
       actionFailure ||
@@ -527,6 +538,10 @@ export function Dashboard({
     const character = input.toLocaleLowerCase();
     if (startup) {
       if (character === 'q' || (key.ctrl && character === 'c')) onFinish(startup.status === 'loading');
+      return;
+    }
+    if (contribution.active) {
+      contribution.handleInput(input, key);
       return;
     }
     if (actionPending) return;
@@ -823,6 +838,8 @@ export function Dashboard({
     modal = inventoryMigrationModal({ scopes: migrationScopes, columns });
   } else if (catalogs.active) {
     modal = catalogs.modal(columns);
+  } else if (contribution.active) {
+    modal = contribution.modal(columns);
   } else {
     modal = operations.modal(screenMode === 'install-options');
   }

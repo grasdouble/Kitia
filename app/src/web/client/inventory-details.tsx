@@ -16,11 +16,13 @@ export function InventoryDetails({
   catalog,
   onPreview,
   onAction,
+  onContribute,
 }: {
   resource: CatalogResource;
   catalog: string;
   onPreview: (resource: CatalogResource) => void;
   onAction: (action: InventoryMutation) => void;
+  onContribute: () => void;
 }) {
   const fields: [string, string | string[] | undefined | null][] = [
     ['Catalog', catalog],
@@ -64,9 +66,14 @@ export function InventoryDetails({
           </button>
         ) : null}
         {resource.managed === false ? (
-          <button type="button" onClick={() => onAction('remove-unmanaged')}>
-            Remove unmanaged files
-          </button>
+          <>
+            <button type="button" onClick={onContribute}>
+              Contribute to a catalog
+            </button>
+            <button type="button" onClick={() => onAction('remove-unmanaged')}>
+              Remove unmanaged files
+            </button>
+          </>
         ) : (
           <>
             {resource.source_repository && !resource.issues?.some(({ code }) => code === 'REMOVED_FROM_CATALOG') ? (

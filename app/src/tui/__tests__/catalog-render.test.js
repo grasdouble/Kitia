@@ -970,6 +970,119 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
   }
 });
 
+test('dashboard contribution requires a copy choice and blocks sending until flagged files are excluded', async () => {
+  const kind = 'skill';
+  const id = 'local-contribution';
+  const scope = 'project';
+  const first = `.agents/skills/${id}/SKILL.md`;
+  const second = `.claude/skills/${id}/SKILL.md`;
+  const blocked = `.agents/skills/${id}/.env`;
+  const repository = 'example/catalog';
+  const submissions = [];
+  const requests = [];
+  const dashboard = await startInteractiveDashboard(
+    [{ kind, id, scope, catalog: '-', managed: false, status: 'unmanaged', paths: [first, second] }],
+    {
+      contributionOptions: () => ({ copies: [first, second], catalogs: [{ name: 'Example', repository }] }),
+      contributionDestinations: async () => ['skills'],
+      reviewContribution: async (request) => {
+        requests.push(request);
+        const excluded = request.exclude.includes(blocked);
+        return {
+          stamp: (excluded ? 'b' : 'a').repeat(64),
+          id,
+          repository,
+          pushRepository: repository,
+          visibility: 'private',
+          createFork: false,
+          baseBranch: 'main',
+          baseCommit: '1'.repeat(40),
+          title: 'Add skill',
+          body: 'A local contribution.',
+          blocked: excluded ? [] : [blocked],
+          excluded: request.exclude,
+          files: [
+            {
+              source: first,
+              path: `skills/${id}/SKILL.md`,
+              size: 11,
+              sha256: 'c'.repeat(64),
+              text: 'Skill bytes',
+              executable: false,
+            },
+            ...(!excluded
+              ? [
+                  {
+                    source: blocked,
+                    path: `skills/${id}/.env`,
+                    size: 10,
+                    sha256: 'd'.repeat(64),
+                    text: null,
+                    executable: false,
+                  },
+                ]
+              : []),
+          ],
+        };
+      },
+      submitContribution: async (submission) => {
+        submissions.push(submission);
+        return `https://github.com/${repository}/pull/12`;
+      },
+    },
+  );
+  try {
+    dashboard.input.write('h');
+    await dashboard.wait(
+      (frame) => frame.includes(id) && frame.includes('Contribute'),
+      'contribution action is visible',
+    );
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'contribute',
+      'Contribute',
+    );
+    await dashboard.wait(
+      (frame) => frame.includes('select one local copy') && frame.includes('Destination: skills'),
+      'multiple copies require explicit selection',
+    );
+    dashboard.input.write('\r');
+    await dashboard.flush();
+    dashboard.input.write('\t');
+    await dashboard.wait((frame) => frame.includes('Copy ›:'), 'copy field is focused');
+    assert.equal(requests.length, 0);
+    dashboard.input.write('\u001b[C');
+    await dashboard.wait(
+      (frame) => frame.includes(first) && !frame.includes('select one local copy'),
+      'first copy is selected',
+    );
+    dashboard.input.write('\r');
+    await dashboard.wait(
+      (frame) => frame.includes('BLOCKED: detected secrets') && frame.includes('private'),
+      'blocked review shows visibility',
+    );
+    dashboard.input.write('s');
+    await dashboard.wait(
+      (frame) => frame.includes('Submission blocked: exclude'),
+      'the blocked review refuses to send',
+    );
+    assert.equal(submissions.length, 0);
+    dashboard.input.write(' ');
+    await dashboard.wait(
+      (frame) => frame.includes('S submit only after reviewing') && frame.includes('[excluded]'),
+      'exclusion is reviewed before sending',
+    );
+    dashboard.input.write('s');
+    await dashboard.wait((frame) => frame.includes('/pull/12'), 'created pull request is shown');
+    assert.deepEqual(
+      submissions.map(({ request, stamp }) => ({ copy: request.copy, exclude: request.exclude, stamp })),
+      [{ copy: first, exclude: [blocked], stamp: 'b'.repeat(64) }],
+    );
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test('filter popovers stay anchored, preserve the committed choice, and accept pointer selection', async () => {
   const resources = [
     {

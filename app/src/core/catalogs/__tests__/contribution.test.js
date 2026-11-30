@@ -1,0 +1,323 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const { contributionOptions, createContributionWorkflow } = require('../../../application/contribution.ts');
+const { GitHubContributionError } = require('../contribution-github.ts');
+
+const REPOSITORY = 'example/catalog';
+const PR_URL = `https://github.com/${REPOSITORY}/pull/42`;
+const REMOTE_COMMIT = 'f'.repeat(40);
+
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function write(root, file, content) {
+  const full = path.join(root, file);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content);
+}
+
+function fixture(t, options = {}) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-contribution-test-')));
+  const upstream = path.join(root, 'upstream');
+  const project = path.join(root, 'project');
+  const user = path.join(root, 'user');
+  const config = path.join(root, 'config');
+  const previous = process.env.KITIA_CONFIG_DIR;
+  process.env.KITIA_CONFIG_DIR = config;
+  t.after(() => {
+    if (previous === undefined) delete process.env.KITIA_CONFIG_DIR;
+    else process.env.KITIA_CONFIG_DIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const folder of [upstream, project, user]) fs.mkdirSync(folder);
+  git(project, 'init', '-q');
+  git(upstream, 'init', '-q', '-b', 'main');
+  write(upstream, 'skills/other/SKILL.md', '---\nname: other\ndescription: Other skill\n---\nOther.\n');
+  for (const [file, content] of Object.entries(options.files ?? {})) write(upstream, file, content);
+  git(upstream, 'add', '.');
+  git(upstream, '-c', 'user.name=Kitia Test', '-c', 'user.email=kitia@example.invalid', 'commit', '-qm', 'initial');
+  const base = git(upstream, 'rev-parse', 'HEAD');
+  write(
+    config,
+    'catalogSources.json',
+    JSON.stringify({
+      catalog_version: 1,
+      sources: [{ name: 'Catalog', repository: `https://github.com/${REPOSITORY}`, ...options.catalog }],
+    }),
+  );
+  let stagedTree;
+  const trees = new Map();
+  function cacheTree(directory, tree) {
+    if (trees.has(tree)) return;
+    const entries = git(directory, 'ls-tree', '-z', tree)
+      .split('\0')
+      .filter(Boolean)
+      .map((line) => {
+        const [, mode, type, sha, relative] = line.match(/^(\d+) (\w+) ([a-f0-9]+)\t(.+)$/s);
+        return { mode, type, sha, path: relative };
+      });
+    trees.set(tree, entries);
+    for (const entry of entries) if (entry.type === 'tree') cacheTree(directory, entry.sha);
+  }
+  let ref;
+  let remoteTree;
+  let pr;
+  let fork = false;
+  let rejected = false;
+  const writes = [];
+  const state = { base, visibility: 'public' };
+  const upstreamResponse = () => ({
+    full_name: REPOSITORY,
+    visibility: state.visibility,
+    default_branch: 'main',
+    permissions: { push: !options.fork },
+    allow_forking: true,
+  });
+  const forkResponse = () => ({
+    full_name: 'contributor/catalog',
+    visibility: state.visibility,
+    default_branch: 'main',
+    permissions: { push: true },
+    parent: { full_name: REPOSITORY },
+  });
+  async function api(endpoint, method = 'GET', body) {
+    if (endpoint === 'graphql')
+      return { data: { viewer: { repositories: { nodes: [], pageInfo: { hasNextPage: false } } } } };
+    if (method === 'POST') {
+      writes.push([endpoint, body]);
+      if (endpoint.endsWith('/forks')) {
+        fork = true;
+        return forkResponse();
+      }
+      if (endpoint.endsWith('/git/blobs')) {
+        const bytes = Buffer.from(body.content, 'base64');
+        return { sha: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') };
+      }
+      if (endpoint.endsWith('/git/trees')) {
+        remoteTree = stagedTree;
+        return { sha: remoteTree };
+      }
+      if (endpoint.endsWith('/git/commits')) return { sha: REMOTE_COMMIT };
+      if (endpoint.endsWith('/git/refs')) {
+        assert.equal(ref, undefined, 'branch must never be overwritten');
+        ref = body.ref;
+        return { object: { sha: REMOTE_COMMIT } };
+      }
+      if (endpoint === `repos/${REPOSITORY}/pulls`) {
+        if (options.failOnce && !rejected) {
+          rejected = true;
+          throw new GitHubContributionError(503, endpoint);
+        }
+        pr = {
+          html_url: PR_URL,
+          head: {
+            ref: ref.slice('refs/heads/'.length),
+            sha: REMOTE_COMMIT,
+            repo: { full_name: options.fork ? 'contributor/catalog' : REPOSITORY },
+          },
+          base: { ref: 'main' },
+        };
+        return pr;
+      }
+    } else {
+      if (endpoint === 'user') return { login: 'contributor' };
+      if (endpoint === `repos/${REPOSITORY}`) return upstreamResponse();
+      if (endpoint === `repos/${REPOSITORY}/branches/main`) return { commit: { sha: state.base } };
+      if (endpoint === 'repos/contributor/catalog' && fork) return forkResponse();
+      if (endpoint.includes('/git/ref/heads/') && ref) return { object: { sha: REMOTE_COMMIT } };
+      if (endpoint.endsWith(`/git/commits/${REMOTE_COMMIT}`) && remoteTree)
+        return { tree: { sha: remoteTree }, parents: [{ sha: base }] };
+      if (endpoint.endsWith(`/git/commits/${base}`))
+        return { tree: { sha: git(upstream, 'rev-parse', `${base}^{tree}`) }, parents: [] };
+      if (endpoint.includes('/git/trees/') && trees.has(endpoint.split('/').at(-1)))
+        return { tree: trees.get(endpoint.split('/').at(-1)) };
+      if (endpoint.startsWith(`repos/${REPOSITORY}/pulls?`)) return pr ? [pr] : [];
+      if (endpoint === 'repos/contributor/catalog' || endpoint.includes('/git/ref/heads/'))
+        throw new GitHubContributionError(404, endpoint);
+    }
+    throw new Error(`Unexpected ${method} ${endpoint}`);
+  }
+  const workflow = createContributionWorkflow(api, async (_target, callback) => {
+    const directory = fs.mkdtempSync(path.join(root, 'checkout-'));
+    git(directory, 'clone', '-q', upstream, '.');
+    try {
+      const result = callback(directory);
+      stagedTree = git(directory, 'write-tree', '--missing-ok');
+      cacheTree(directory, git(directory, 'rev-parse', 'HEAD^{tree}'));
+      cacheTree(directory, stagedTree);
+      return result;
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  const advance = () => {
+    write(upstream, 'README.md', 'Catalog notes.');
+    git(upstream, 'add', 'README.md');
+    git(
+      upstream,
+      '-c',
+      'user.name=Kitia Test',
+      '-c',
+      'user.email=kitia@example.invalid',
+      'commit',
+      '-qm',
+      'advance base',
+    );
+    state.base = git(upstream, 'rev-parse', 'HEAD');
+  };
+  return { targets: { project, user }, workflow, writes, state, advance };
+}
+
+const skillBody = '---\nname: demo\ndescription: Demo skill\n---\nInstructions.\n';
+const skillCopy = '.agents/skills/demo/SKILL.md';
+const skill = {
+  selector: { scope: 'project', kind: 'skill', id: 'demo' },
+  catalog: 'Catalog',
+  copy: skillCopy,
+  destination: 'skills',
+  exclude: [],
+};
+const submission = (request, review) => ({ request, stamp: review.stamp, title: review.title, body: review.body });
+
+test('reviews one skill copy, blocks secrets, and retries a branch without reposting bytes', async (t) => {
+  const { targets, workflow, writes, advance } = fixture(t, { fork: true, failOnce: true });
+  const companion = '.agents/skills/demo/run.sh';
+  const binary = '.agents/skills/demo/icon.bin';
+  const secret = '.agents/skills/demo/.env';
+  const ignored = '.agents/skills/demo/ignored.txt';
+  const bytes = Buffer.from([0, 255, 12]);
+  write(targets.project, skillCopy, skillBody);
+  write(targets.project, '.claude/skills/demo/SKILL.md', skillBody);
+  write(targets.project, companion, '#!/bin/sh\necho demo\n');
+  fs.chmodSync(path.join(targets.project, companion), 0o755);
+  write(targets.project, binary, bytes);
+  write(targets.project, secret, 'TOKEN=abcdefghijlmnopqrstuvwxyz');
+  write(targets.project, '.gitignore', 'ignored.txt\n');
+  write(targets.project, ignored, 'private data');
+  assert.deepEqual(contributionOptions(targets, skill.selector).copies, [skillCopy, '.claude/skills/demo/SKILL.md']);
+  const blocked = await workflow.reviewContribution(targets, skill);
+  assert.deepEqual(blocked.blocked, [secret]);
+  assert.equal(blocked.files.find((file) => file.source === secret).text, null);
+  await assert.rejects(workflow.submitContribution(targets, submission(skill, blocked)), /secrets/i);
+  assert.deepEqual(writes, []);
+
+  const request = { ...skill, exclude: [secret] };
+  const review = await workflow.reviewContribution(targets, request);
+  assert.deepEqual(
+    review.files.map((file) => file.path),
+    ['skills/demo/SKILL.md', 'skills/demo/icon.bin', 'skills/demo/run.sh'],
+  );
+  assert.equal(review.files.find((file) => file.source === binary).text, null);
+  assert.deepEqual(review.excluded, [secret, ignored]);
+  assert.equal(review.createFork, true);
+  await assert.rejects(workflow.submitContribution(targets, submission(request, review)), /branch .* is available/i);
+  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/refs')).length, 1);
+  assert.deepEqual(
+    writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).map(([, body]) => body.content),
+    [
+      Buffer.from(skillBody).toString('base64'),
+      bytes.toString('base64'),
+      Buffer.from('#!/bin/sh\necho demo\n').toString('base64'),
+    ],
+  );
+  assert.equal(
+    writes.find(([endpoint]) => endpoint.endsWith('/git/trees'))[1].tree.find((entry) => entry.path.endsWith('run.sh'))
+      .mode,
+    '100755',
+  );
+  advance();
+  const retry = await workflow.reviewContribution(targets, request);
+  assert.equal(retry.createFork, false);
+  assert.notEqual(retry.baseCommit, review.baseCommit);
+  assert.equal(await workflow.submitContribution(targets, submission(request, retry)), PR_URL);
+  assert.equal(await workflow.submitContribution(targets, submission(request, retry)), PR_URL);
+  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/refs')).length, 1);
+  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).length, 3);
+  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/pulls')).length, 2);
+  assert.equal(fs.readFileSync(path.join(targets.project, skillCopy), 'utf8'), skillBody);
+});
+
+test('refuses changed bytes, upstream base, unknown visibility, and symbolic links before all remote writes', async (t) => {
+  const { targets, workflow, writes, state } = fixture(t);
+  write(targets.project, skillCopy, skillBody);
+  const review = await workflow.reviewContribution(targets, skill);
+  write(targets.project, skillCopy, `${skillBody}Changed.`);
+  await assert.rejects(workflow.submitContribution(targets, submission(skill, review)), { code: 'STALE_SOURCE' });
+  write(targets.project, skillCopy, skillBody);
+  const base = state.base;
+  state.base = 'a'.repeat(40);
+  await assert.rejects(workflow.submitContribution(targets, submission(skill, review)), { code: 'STALE_SOURCE' });
+  state.base = base;
+  state.visibility = undefined;
+  await assert.rejects(workflow.submitContribution(targets, submission(skill, review)), /visibility/i);
+  state.visibility = 'private';
+  await assert.rejects(workflow.submitContribution(targets, submission(skill, review)), { code: 'STALE_SOURCE' });
+  state.visibility = 'public';
+  fs.symlinkSync('SKILL.md', path.join(targets.project, '.agents/skills/demo/link'));
+  await assert.rejects(workflow.reviewContribution(targets, skill), /symbolic link/i);
+  assert.deepEqual(writes, []);
+});
+
+test('publishes a single Markdown file for user agents and project instructions in discoverable custom directories', async (t) => {
+  const { targets, workflow, writes } = fixture(t, {
+    files: {
+      'lib/agents/sample.agent.md': '---\nname: Sample\n---\nSample.',
+      'lib/policy/old.instructions.md': 'Old policy.',
+      'individual/existing.agent.md': '---\nname: Existing\n---\nExisting.',
+    },
+    catalog: {
+      mode: 'custom',
+      entries: [
+        { kind: 'agent', path: 'lib/agents' },
+        { kind: 'agent', path: 'individual/existing.agent.md' },
+        { kind: 'instruction', path: 'lib/policy' },
+        { kind: 'skill', path: 'skills/other' },
+      ],
+    },
+  });
+  assert.deepEqual(await workflow.contributionDestinations('Catalog', 'skill'), []);
+  assert.deepEqual(await workflow.contributionDestinations('Catalog', 'agent'), ['lib/agents']);
+  const agent = {
+    selector: { scope: 'user', kind: 'agent', id: 'nested/Review-Agent' },
+    copy: '.claude/agents/nested/Review-Agent.md',
+    catalog: 'Catalog',
+    destination: 'lib/agents',
+    exclude: [],
+  };
+  write(targets.user, agent.copy, '---\nname: Review Agent\n---\nCheck this.');
+  const agentReview = await workflow.reviewContribution(targets, agent);
+  assert.equal(agentReview.id, 'review-agent');
+  assert.deepEqual(
+    agentReview.files.map((file) => file.path),
+    ['lib/agents/Review-Agent.md'],
+  );
+  const instruction = {
+    selector: { scope: 'project', kind: 'instruction', id: 'policy' },
+    copy: '.agents/instructions/policy.md',
+    catalog: 'Catalog',
+    destination: 'lib/policy',
+    exclude: [],
+  };
+  write(targets.project, instruction.copy, 'New policy.');
+  const instructionReview = await workflow.reviewContribution(targets, instruction);
+  assert.deepEqual(
+    instructionReview.files.map((file) => file.path),
+    ['lib/policy/policy.md'],
+  );
+  write(targets.user, '.claude/agents/sample.md', '---\nname: Sample\n---\nDuplicates the catalog agent.');
+  const duplicate = { ...agent, selector: { ...agent.selector, id: 'sample' }, copy: '.claude/agents/sample.md' };
+  const rejected = await workflow.reviewContribution(targets, duplicate);
+  assert.match(rejected.problem, /already contains agent:sample/i);
+  await assert.rejects(
+    workflow.submitContribution(targets, submission(duplicate, rejected)),
+    /already contains agent:sample/i,
+  );
+  assert.deepEqual(writes, []);
+});

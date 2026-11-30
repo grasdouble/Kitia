@@ -59,6 +59,12 @@ export interface CliOptions {
   yes?: boolean;
   noOpen?: boolean;
   output?: CliOutput;
+  copy?: string;
+  destination?: string;
+  exclude?: string[];
+  previewOnly?: boolean;
+  title?: string;
+  body?: string;
 }
 export interface CliOutput {
   log(message?: string): void;
@@ -83,6 +89,11 @@ function resolveCatalogName(value: string): string | undefined {
 
 function parseArguments(args: string[]): ParsedCliOptions {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) return { command: 'help' };
+  if (args[0] === 'contribute') {
+    const options = parseCommandArguments(args);
+    if (options.scope === 'user' && !args.includes('--target')) options.target = os.homedir();
+    return options;
+  }
   if (args.length === 0) args = ['dashboard'];
   const extras: CliOptions = {};
   const command = args[0] ?? 'dashboard';
@@ -182,9 +193,48 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
           'Replace --tool claude with --destination claude.',
       );
     }
-    if (command !== 'install' && (argument === '--destination' || argument.startsWith('--destination='))) {
-      throw new CatalogError('--destination is only supported for install');
+    if (
+      command !== 'install' &&
+      command !== 'contribute' &&
+      (argument === '--destination' || argument.startsWith('--destination='))
+    ) {
+      throw new CatalogError('--destination is only supported for install and contribute');
     }
+  }
+  if (command === 'contribute') {
+    const [kind, id, ...options] = remaining;
+    const usage =
+      'Usage: kitia contribute <skill|agent|instruction> <id> [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]';
+    if (!isResourceKind(kind) || !id || id.startsWith('--') || /[\\:\x00-\x1f\x7f]/.test(id)) {
+      throw new CatalogError(usage);
+    }
+    const result: ParsedCliOptions = { command, kind, id, scope: 'project', target: '.' };
+    for (let index = 0; index < options.length; index += 1) {
+      const option = options[index];
+      if (option === '--preview-only') result.previewOnly = true;
+      else if (
+        ['--scope', '--target', '--catalog', '--copy', '--destination', '--exclude', '--title', '--body'].includes(
+          option,
+        )
+      ) {
+        const value = options[++index];
+        if (!value || value.startsWith('--')) throw new CatalogError(`${option} requires a value`);
+        if (option === '--scope') {
+          if (value !== 'project' && value !== 'user') throw new CatalogError('--scope must be project or user');
+          result.scope = value;
+        } else if (option === '--target') result.target = value;
+        else if (option === '--catalog') result.catalog = value;
+        else if (option === '--copy') result.copy = value;
+        else if (option === '--destination') result.destination = value;
+        else if (option === '--exclude') (result.exclude ??= []).push(value);
+        else if (option === '--title') result.title = value;
+        else result.body = value;
+      } else throw new CatalogError(`Unknown contribute option: ${option}`);
+    }
+    if (result.scope === 'user' && options.includes('--target')) {
+      throw new CatalogError('--target cannot be combined with --scope user');
+    }
+    return result;
   }
   if (command === 'collection') {
     const [action, file, ...arguments_] = remaining;
@@ -412,6 +462,7 @@ function printHelp() {
   console.log(`Usage:
   Kitia [dashboard] [--non-interactive] (dashboard is the default command)
   Kitia web [--no-open]             Open local inventories and browse catalogs in a browser
+  Kitia contribute <kind> <id> [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]
   Kitia self-update [--yes]         Update the current global npm or pnpm installation
   Kitia list [--catalog <catalog>] [--kind <kind>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
   Kitia search "<query>" [--catalog <catalog>] [--kind <kind>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
@@ -452,8 +503,12 @@ Options:
   --target <dir>                Installation target (default: current directory)
   --scope <project|user>        Skills/agents: project or user home; instructions are project-scoped
                                 User scope cannot be combined with --target
-  --destination <${installationDestinationIds.join('|')}>  Install only; repeat to select multiple destinations
-                                Defaults: standard for skills, copilot for agents and instructions
+  --destination <path>          Contribution catalog directory; install uses destination IDs
+                                Install defaults: standard for skills, copilot for agents and instructions
+  --copy <path>                 Contribution source copy; select an available copy
+  --exclude <path>              Contribution source file to omit; repeatable
+  --preview-only                Review contribution without submitting or creating remote state
+  --title <text> --body <text>  Set contribution PR title/body; interactive review still confirms submission
   --dry-run                     Preview files without writing
   --ref <sha-or-prefix>         Install/update a source skill, agent, or instruction at a specific commit
   --force                       Overwrite files or remove modified/untracked source skills

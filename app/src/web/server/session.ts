@@ -1,10 +1,19 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 
 import type { CatalogResourceSelector } from '../../application/catalog-preview.js';
+import {
+  contributionDestinations,
+  contributionOptions,
+  reviewContribution,
+  submitContribution,
+  type ContributionRequest,
+  type ContributionSelector,
+  type ContributionSubmission,
+} from '../../application/contribution.js';
 import type { InventoryMutation, InventoryMutationRetry } from '../../application/inventory-mutation.js';
 import type { InstalledResourceSelector } from '../../application/inventory-preview.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../../application/onboarding.js';
@@ -18,6 +27,7 @@ import {
   isInstallationDestination,
   type InstallationDestination,
 } from '../../core/installations/destinations.js';
+import { CatalogError, type ResourceKind } from '../../core/resources/model.js';
 import type { SessionInfo, VersionStatus } from '../maintenance-contract.js';
 import { readCatalogCommand, runCatalogCommand } from './catalog-management.js';
 
@@ -71,6 +81,103 @@ function catalogSelector(params: URLSearchParams): CatalogResourceSelector | und
   const ref = params.get('ref');
   if (!identity?.catalog || !ref || !/^[a-f0-9]{40}$/i.test(ref)) return undefined;
   return { ...identity, ref };
+}
+const contributionOptionsRoute = '/api/contribution/options?';
+const contributionDestinationsRoute = '/api/contribution/destinations?';
+const contributionReviewRoute = '/api/contribution/review';
+const contributionSubmitRoute = '/api/contribution/submit';
+const contributionBodyLimit = 1024 * 1024;
+
+function contributionSelector(value: unknown): ContributionSelector | undefined {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return undefined;
+  const { scope, kind, id } = value as Record<string, unknown>;
+  if (
+    (scope !== 'project' && scope !== 'user') ||
+    !isResourceKind(kind) ||
+    typeof id !== 'string' ||
+    !id ||
+    id.length > 200
+  )
+    return undefined;
+  return { scope, kind, id };
+}
+
+function isResourceKind(value: unknown): value is ResourceKind {
+  return value === 'skill' || value === 'agent' || value === 'instruction';
+}
+
+function contributionRequest(value: unknown): ContributionRequest | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const input = value as Record<string, unknown>;
+  const selector = contributionSelector(input.selector);
+  if (
+    !selector ||
+    Object.keys(input).length !== 5 ||
+    typeof input.catalog !== 'string' ||
+    !input.catalog ||
+    input.catalog.length > 200 ||
+    typeof input.copy !== 'string' ||
+    !input.copy ||
+    input.copy.length > 1000 ||
+    typeof input.destination !== 'string' ||
+    !input.destination ||
+    input.destination.length > 1000 ||
+    !Array.isArray(input.exclude) ||
+    input.exclude.length > 512 ||
+    input.exclude.some((item) => typeof item !== 'string' || !item || item.length > 1000)
+  )
+    return undefined;
+  return {
+    selector,
+    catalog: input.catalog,
+    copy: input.copy,
+    destination: input.destination,
+    exclude: input.exclude as string[],
+  };
+}
+
+async function readContributionPayload(request: IncomingMessage): Promise<unknown> {
+  if (request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json')
+    throw new CatalogError('Contribution requests must use application/json.', 'UNSUPPORTED_MEDIA_TYPE');
+  if (Number(request.headers['content-length']) > contributionBodyLimit) {
+    request.resume();
+    throw new CatalogError('Contribution requests are limited to 1 MiB.', 'PAYLOAD_TOO_LARGE');
+  }
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > contributionBodyLimit) {
+      request.resume();
+      throw new CatalogError('Contribution requests are limited to 1 MiB.', 'PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+  } catch {
+    throw new CatalogError('Invalid contribution request JSON.', 'INVALID_ARGUMENT');
+  }
+}
+
+async function assertUnmanagedTarget(targets: InstallationTargets, selector: ContributionSelector) {
+  const target = targets[selector.scope];
+  if ((await realpath(target)) !== target) {
+    throw new CatalogError(
+      'The installation directory has changed. Restart kitia web from the intended project.',
+      'STALE_SOURCE',
+    );
+  }
+  const workspace = await runOperation({ task: 'inventory-read', targets });
+  const matches = workspace.inventory.resources.filter(
+    (resource) =>
+      resource.scope === selector.scope &&
+      resource.kind === selector.kind &&
+      resource.id === selector.id &&
+      resource.managed === false,
+  );
+  if (matches.length !== 1)
+    throw new CatalogError('This unmanaged resource is no longer available.', 'RESOURCE_NOT_FOUND');
 }
 
 export async function startWebSession(requestedTargets: InstallationTargets) {
@@ -143,6 +250,12 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const route = request.url || '/';
     const isCatalogInstall = route === '/api/catalog/install' || route.startsWith(catalogInstallRoute);
     const isInventoryAction = route.startsWith(inventoryActionRoute);
+    const isContributionOptions = route.startsWith(contributionOptionsRoute);
+    const isContributionDestinations = route.startsWith(contributionDestinationsRoute);
+    const isContributionReview = route === contributionReviewRoute;
+    const isContributionSubmit = route === contributionSubmitRoute;
+    const isContributionMutation = isContributionReview || isContributionSubmit;
+    const isContributionRoute = isContributionOptions || isContributionDestinations || isContributionMutation;
     const isCatalogManagement = route === '/api/catalog/manage';
     const isSelfUpdate = route === '/api/self-update';
     const isOnboardingComplete = route === '/api/onboarding/complete';
@@ -151,10 +264,11 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
       isCatalogManagement ||
       isSelfUpdate ||
       isOnboardingComplete ||
+      isContributionMutation ||
       (isInventoryAction && request.method === 'POST');
     const method = mutation ? 'POST' : 'GET';
     if (request.method !== method) {
-      response.setHeader('Allow', isInventoryAction ? 'GET, POST' : method);
+      response.setHeader('Allow', isInventoryAction ? 'GET, POST' : isContributionRoute ? 'GET, POST' : method);
       sendJson(response, 405, { error: 'Method not allowed.' });
       return;
     }
@@ -186,7 +300,8 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
         isCatalogPreview ||
         isCatalogRevisions ||
         isInventoryAction ||
-        isCatalogInstall
+        isCatalogInstall ||
+        isContributionRoute
       )
     ) {
       sendJson(response, 404, { error: 'Not found.' });
@@ -250,6 +365,82 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
         applyUpdate = update.apply;
         sendJson(response, 202, { accepted: true });
         server.close();
+        return;
+      }
+      if (isContributionOptions) {
+        const params = new URLSearchParams(route.slice(contributionOptionsRoute.length));
+        const selector = contributionSelector({
+          scope: params.get('scope'),
+          kind: params.get('kind'),
+          id: params.get('id'),
+        });
+        if (!selector || params.size !== 3) {
+          sendJson(response, 400, { error: 'Invalid contribution selector.' });
+          return;
+        }
+        await assertUnmanagedTarget(targets, selector);
+        sendJson(response, 200, await contributionOptions(targets, selector));
+        return;
+      }
+      if (isContributionDestinations) {
+        const params = new URLSearchParams(route.slice(contributionDestinationsRoute.length));
+        const kind = params.get('kind');
+        const catalog = params.get('catalog');
+        if (params.size !== 2 || !isResourceKind(kind) || !catalog) {
+          sendJson(response, 400, { error: 'Invalid contribution destination selector.' });
+          return;
+        }
+        sendJson(response, 200, await contributionDestinations(catalog, kind));
+        return;
+      }
+      if (isContributionReview || isContributionSubmit) {
+        const payload = await readContributionPayload(request);
+        if (!payload || typeof payload !== 'object') {
+          sendJson(response, 400, { error: 'Invalid contribution request.' });
+          return;
+        }
+        const input = payload as Record<string, unknown>;
+        if (isContributionReview) {
+          const contribution = contributionRequest(input.request);
+          if (!contribution || Object.keys(input).length !== 1) {
+            sendJson(response, 400, { error: 'Invalid contribution review request.' });
+            return;
+          }
+          await assertUnmanagedTarget(targets, contribution.selector);
+          sendJson(response, 200, await reviewContribution(targets, contribution));
+          return;
+        }
+        const value = input.submission;
+        if (!value || typeof value !== 'object' || Object.keys(input).length !== 1) {
+          sendJson(response, 400, { error: 'Invalid contribution submission.' });
+          return;
+        }
+        const submissionInput = value as Record<string, unknown>;
+        const contribution = contributionRequest(submissionInput.request);
+        if (
+          !contribution ||
+          typeof submissionInput.stamp !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(submissionInput.stamp) ||
+          typeof submissionInput.title !== 'string' ||
+          submissionInput.title.trim().length === 0 ||
+          submissionInput.title.length > 256 ||
+          /[\x00-\x1f\x7f]/.test(submissionInput.title) ||
+          typeof submissionInput.body !== 'string' ||
+          submissionInput.body.length > 65_536 ||
+          /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(submissionInput.body) ||
+          Object.keys(submissionInput).length !== 4
+        ) {
+          sendJson(response, 400, { error: 'Invalid contribution submission.' });
+          return;
+        }
+        await assertUnmanagedTarget(targets, contribution.selector);
+        const submission: ContributionSubmission = {
+          request: contribution,
+          stamp: submissionInput.stamp,
+          title: submissionInput.title,
+          body: submissionInput.body,
+        };
+        sendJson(response, 200, { url: await submitContribution(targets, submission) });
         return;
       }
       if (isInventoryAction) {
@@ -467,10 +658,15 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               ? 413
               : code === 'UNSUPPORTED_MEDIA_TYPE'
                 ? 415
-                : isCatalogManagement && (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR')
+                : (isCatalogManagement || isContributionRoute) &&
+                    (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR')
                   ? 400
                   : 500;
-      const message = error instanceof Error ? error.message : 'Could not complete the request.';
+      const detail = error instanceof Error ? error.message : 'Could not complete the request.';
+      const message =
+        isContributionSubmit && code === 'STALE_SOURCE'
+          ? `This review is stale. Refresh it before submitting. ${detail}`
+          : detail;
       if (response.headersSent) response.end(`${JSON.stringify({ error: message })}\n`);
       else sendJson(response, status, { error: message });
     } finally {

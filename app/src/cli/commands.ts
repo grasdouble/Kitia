@@ -1,6 +1,16 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 
+import {
+  contributionDestinations,
+  contributionOptions,
+  reviewContribution,
+  submitContribution,
+  type ContributionReview,
+} from '../application/contribution.js';
+import type { InstallationTargets } from '../application/snapshot.js';
 import { loadUserSourceConfiguration } from '../core/catalogs/config.js';
 import type { CatalogLoadWarning } from '../core/catalogs/indexes.js';
 import { importCollectionText } from '../core/collections/import.js';
@@ -45,8 +55,155 @@ function selectedSourceResource(
   );
 }
 
+function safeTerminalText(value: string): string {
+  return value.replace(
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
+    (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, '0')}`,
+  );
+}
+
+async function runContribution(options: ParsedCliOptions, output: Pick<Console, 'log'>): Promise<number> {
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  if (!interactive && !options.previewOnly) {
+    throw new CatalogError(
+      'Submitting a contribution requires an interactive TTY; use --preview-only to review without submitting.',
+    );
+  }
+  const targets: InstallationTargets = {
+    project: fs.realpathSync(path.resolve(options.target || '.')),
+    user: fs.realpathSync(os.homedir()),
+  };
+  const scope = options.scope || 'project';
+  const selector = { scope, kind: options.kind!, id: options.id! };
+  const available = contributionOptions(targets, selector);
+  const prompt = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+  const choose = async (label: string, values: string[], selected?: string): Promise<string> => {
+    if (!values.length) throw new CatalogError(`No ${label.toLowerCase()} choices are available.`);
+    if (selected) {
+      if (!values.includes(selected))
+        throw new CatalogError(
+          `${label} '${safeTerminalText(selected)}' is not available. Choose from: ${values.map(safeTerminalText).join(', ')}`,
+        );
+      return selected;
+    }
+    if (!prompt) {
+      throw new CatalogError(`${label} is required; choose one of: ${values.map(safeTerminalText).join(', ')}`);
+    }
+    output.log(
+      `${label} choices: ${values.map((value, index) => `${index + 1}) ${safeTerminalText(value)}`).join('  ')}`,
+    );
+    const answer = await prompt.question(`${label}: `);
+    const numeric = Number(answer);
+    const value = Number.isInteger(numeric) && numeric > 0 ? values[numeric - 1] : answer;
+    if (!value || !values.includes(value)) throw new CatalogError(`Invalid ${label.toLowerCase()} selection.`);
+    return value;
+  };
+  try {
+    const catalog = await choose(
+      'Catalog',
+      available.catalogs.map(({ name }) => name),
+      options.catalog,
+    );
+    const copy = await choose('Copy', available.copies, options.copy);
+    const destinations = await contributionDestinations(catalog, options.kind!);
+    const destination = await choose('Destination', destinations, options.destination);
+    const request = {
+      selector,
+      catalog,
+      copy,
+      destination,
+      exclude: [...new Set(options.exclude || [])],
+    };
+    let review = await reviewContribution(targets, request);
+    const printReview = (value: ContributionReview) => {
+      output.log(`Local resource: ${scope}:${options.kind}:${safeTerminalText(options.id!)}`);
+      output.log(`Published resource: ${value.repository}:${safeTerminalText(value.id)}`);
+      output.log(`Base: ${value.baseBranch} @ ${value.baseCommit}`);
+      output.log(
+        `Push repository: ${value.pushRepository} (${value.visibility}; ${value.createFork ? 'create a fork' : value.repository === value.pushRepository ? 'use catalog repository' : 'use existing fork'})`,
+      );
+      output.log('Files:');
+      for (const file of value.files) {
+        output.log(
+          `  ${safeTerminalText(file.source)} -> ${safeTerminalText(file.path)} (${file.size} bytes, sha256 ${file.sha256}${file.executable ? ', executable' : ''})`,
+        );
+        if (file.text !== null)
+          output.log(
+            file.text
+              .split('\n')
+              .map((line) => `    ${safeTerminalText(line)}`)
+              .join('\n'),
+          );
+        else output.log('    [binary or blocked content; see size and hash]');
+      }
+      if (value.excluded.length) output.log(`Excluded: ${value.excluded.map(safeTerminalText).join(', ')}`);
+      if (value.blocked.length)
+        output.log(
+          `Blocked (detected secrets; must be resolved before submission): ${value.blocked.map(safeTerminalText).join(', ')}`,
+        );
+      if (value.problem) output.log(`Blocked (catalog validation): ${safeTerminalText(value.problem)}`);
+    };
+    printReview(review);
+    output.log(`Suggested PR title: ${safeTerminalText(options.title ?? review.title)}`);
+    output.log(`Suggested PR body:\n${safeTerminalText(options.body ?? review.body)}`);
+    if (options.previewOnly || !prompt) return 0;
+    const optional = review.files.filter((file) => file.source !== copy);
+    if (optional.length) {
+      output.log(
+        `Optional files: ${optional.map(({ source }, index) => `${index + 1}) ${safeTerminalText(source)}`).join('  ')}`,
+      );
+      const extra = await prompt.question('Optional file numbers to exclude (comma separated; Enter to keep all): ');
+      if (extra.trim()) {
+        const indices = extra.split(',').map((value) => Number(value.trim()) - 1);
+        if (indices.some((index) => !Number.isInteger(index) || !optional[index])) {
+          throw new CatalogError('Select optional files by their displayed numbers.');
+        }
+        request.exclude.push(...indices.map((index) => optional[index].source));
+        request.exclude = [...new Set(request.exclude)];
+        review = await reviewContribution(targets, request);
+        printReview(review);
+      }
+    }
+    if (review.blocked.length)
+      throw new CatalogError(
+        'Contribution is blocked by detected secrets; exclude those optional files or remove the secret and review again.',
+      );
+    if (review.problem) throw new CatalogError(review.problem);
+    let title =
+      options.title ?? ((await prompt.question(`PR title [${safeTerminalText(review.title)}]: `)) || review.title);
+    let body = options.body ?? ((await prompt.question('PR body (Enter keeps suggested text): ')) || review.body);
+    while (true) {
+      output.log(`Proposed title: ${safeTerminalText(title)}`);
+      output.log(`Proposed body:\n${safeTerminalText(body)}`);
+      if ((await prompt.question('Submit this pull request? [y/N] ')).trim().toLowerCase() !== 'y') {
+        output.log('Contribution not submitted.');
+        return 0;
+      }
+      try {
+        const url = await submitContribution(targets, { request, stamp: review.stamp, title, body });
+        output.log(`Contribution submitted: ${safeTerminalText(url)}`);
+        return 0;
+      } catch (error) {
+        if (!(error instanceof CatalogError) || error.code !== 'STALE_SOURCE') throw error;
+        output.log('The reviewed content or catalog base changed. Refreshing the review before submission.');
+        review = await reviewContribution(targets, request);
+        printReview(review);
+        if (review.blocked.length) throw new CatalogError('The refreshed review is blocked by detected secrets.');
+        if (review.problem) throw new CatalogError(review.problem);
+        title =
+          options.title ?? ((await prompt.question(`PR title [${safeTerminalText(review.title)}]: `)) || review.title);
+        body =
+          options.body ?? ((await prompt.question('PR body (Enter keeps refreshed suggested text): ')) || review.body);
+      }
+    }
+  } finally {
+    prompt?.close();
+  }
+}
+
 async function executeCommand(options: ParsedCliOptions, report?: CliReport): Promise<number> {
   const output = options.output || console;
+  if (options.command === 'contribute') return runContribution(options, output);
   if (options.scope === 'user') output.log(`User scope: ${options.target}`);
   if (options.command === 'help') {
     printHelp();

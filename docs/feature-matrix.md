@@ -49,6 +49,7 @@ This matrix tracks what is implemented in this checkout, not what has shipped or
 | Edit a configured catalog in place | Missing | Yes | Yes | There is no CLI `catalog edit` command. |
 | Inspect index freshness without refreshing | Missing | Yes | Yes | Interactive views compare the local pin with upstream HEAD and report unavailable results. |
 | Refresh one or all catalog indexes | Yes — `catalog refresh` | Yes | Yes | Refresh updates metadata; it does not update installed files. |
+| Propose an unmanaged artifact to a configured catalog | Yes — `contribute`, with `--preview-only` for read-only preparation | Yes — Inventory | Yes — Inventory | GitHub only, for detected skills, agents, and instructions in either inventory scope. Requires an existing discovery directory or a Basic layout, verified destination visibility, and interactive confirmation. The public demo does not publish. |
 | Import and export catalog configuration JSON | Yes — files | Yes — paste and clipboard | Yes — file or paste and download | TUI and Web allow selective import after review. CLI imports all non-conflicting definitions from the file. |
 | Import and export pinned resource collections, with optional signatures | Yes — `collection import`, `collection export` | N/A | N/A | Intentional CLI-only workflow with explicit paths and trust decisions. Catalog configuration JSON is a different format. |
 
