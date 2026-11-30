@@ -10,7 +10,6 @@ import type { InstallationTargets } from '../application/snapshot.js';
 import type { CatalogResource } from '../core/resources/model.js';
 import { formatAuditLines } from '../presentation/inspection-format.js';
 import type { DashboardActionResult } from './action-result.js';
-import { formatPreviewTree } from './preview-tree.js';
 
 export function presentResourceAction(result: ResourceActionResult): DashboardActionResult {
   const { code, messages, resources, errors, failure, inspection } = result;
@@ -27,7 +26,7 @@ export function presentResourceAction(result: ResourceActionResult): DashboardAc
   if (inspection) {
     const { files, root, treeEntries, audit } = inspection;
     output.previewFiles = files;
-    output.previewTree = formatPreviewTree(root, treeEntries);
+    output.previewTree = { root, entries: treeEntries };
     if (audit) output.previewAuditLines = formatAuditLines(audit);
   }
   return output;

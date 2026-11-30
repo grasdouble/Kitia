@@ -323,10 +323,14 @@ const previewShortcutHints = [
   'S source',
   'A audit',
   'T tree',
+  'V tree/source',
   'Navigation',
+  '/ find file',
+  '↑/↓ move',
+  'ENTER open file',
   'TAB panel',
   '←/→ PGUP/PGDN page',
-  'ENTER/ESC close',
+  'ESC close',
 ];
 
 function screenShortcutsFrame(grid, columns) {
@@ -1148,7 +1152,7 @@ for (const versionCount of [3, 40]) {
   );
 }
 test(
-  'Termless Preview keeps source main, audit above tree, and independent adaptive navigation',
+  'Termless Preview keeps the tree above audit and opens files independently of source pagination',
   { timeout: 15000 },
   async () => {
     let inspectionPageView;
@@ -1202,9 +1206,7 @@ test(
         page,
       });
     const press = async (key, expected) => {
-      const start = session.rawBytes().length;
       session.input.write(key);
-      await waitForInkOutput(session, expected, start, 1000);
       return waitForGrid(
         session,
         (grid) => grid.includes(expected),
@@ -1214,9 +1216,18 @@ test(
     const navigate = async (key, focus, page) => {
       const view = pageView(focus, page);
       const marker = view.lines.find((line) => line.trim());
-      const screen = await press(key, marker);
+      session.input.write(key);
+      const label = focus === 'audit' ? 'AUDIT REPORT' : 'SOURCE';
+      const counter = `PAGE ${page + 1}/${view.pageCount}`;
+      const screen = await waitForGrid(
+        session,
+        (grid) =>
+          grid.includes(marker) &&
+          (grid.includes(`› ${label} · ${counter}`) || grid.includes(`› ${counter} · ${label}`)),
+        `${focus} receives focus on ${counter}`,
+      );
       assert.ok(screen.includes(marker), `${focus} page ${page + 1} reaches the xterm grid`);
-      if (focus !== 'source') {
+      if (focus === 'audit') {
         if (rows >= 18) {
           await assertSeparatedHeader(
             session,
@@ -1274,17 +1285,14 @@ test(
       assert.ok(initial.includes('Item|Status|Note') && initial.includes('----|-----|----'));
       assert.ok(initial.includes('Tests|pass|done'));
       assert.ok(initial.includes('Audit coverage:'));
-      assert.equal(pageView('source', 0).pageCount, 7, 'five SKILL.md pages and two nested files');
-      assert.ok(initial.includes('SOURCE · PAGE 1/7'), 'the xterm source pane shows the real total');
-      assert.ok(initial.includes('FILE SKILL.md') && initial.includes('PART 1/5'));
-      assertSourceHeader(session, 'SKILL.md', '# Pinned skill source', 7);
-      const pages = Array.from({ length: 7 }, (_, page) => pageView('source', page));
+      const sourcePageCount = pageView('source', 0).pageCount;
+      assert.ok(sourcePageCount > 1, 'the entry file spans several pages');
+      assertSourceHeader(session, 'SKILL.md', '# Pinned skill source', sourcePageCount);
+      const pages = Array.from({ length: sourcePageCount }, (_, page) => pageView('source', page));
       assert.deepEqual(
         pages.flatMap(({ lines }) => lines),
-        sourceFiles.flatMap(({ lines }) => lines),
+        sourceFiles[0].lines,
       );
-      assert.equal(pages[5].title, 'FILE references/review.md');
-      assert.equal(pages[6].title, 'FILE scripts/check.sh');
       const sourcePanel = session.terminal.findText('FILE SKILL.md');
       const sourceText = session.terminal.findText('# Pinned skill source');
       const auditPanel = session.terminal.findText('AUDIT REPORT');
@@ -1294,38 +1302,48 @@ test(
         'source, audit and tree are visible immediately, without an initial tree page',
       );
       assert.ok(
-        sourcePanel.col < auditPanel.col && sourceText.col < auditPanel.col,
-        'the source occupies the main pane to the left of the audit',
+        sourcePanel.col > auditPanel.col && sourceText.col > auditPanel.col,
+        'the source occupies the main pane to the right of the sidebar',
       );
-      assert.equal(auditPanel.col, treePanel.col, 'audit and tree share the right sidebar');
-      assert.ok(auditPanel.row < treePanel.row, 'audit is above the source tree');
+      assert.equal(auditPanel.col, treePanel.col, 'audit and tree share the left sidebar');
+      assert.ok(treePanel.row < auditPanel.row, 'the source tree is above audit');
       await assertSeparatedHeader(
         session,
         'AUDIT REPORT',
         pageView('audit', 0).lines[0],
         `PAGE 1/${pageView('audit', 0).pageCount}`,
       );
-      await assertSeparatedHeader(
-        session,
-        'SOURCE TREE',
-        pageView('tree', 0).lines[0],
-        `PAGE 1/${pageView('tree', 0).pageCount}`,
-      );
+      await assertSeparatedHeader(session, 'SOURCE TREE', /› .*SKILL\.md/, 'ask-matt/');
 
       await navigate('\x1b[C', 'source', 1);
       await navigate('a', 'audit', 0);
       const auditSecond = await navigate('\x1b[C', 'audit', 1);
       assert.ok(auditSecond.includes(pageView('source', 1).lines[0]), 'paging audit does not change the source page');
-      await navigate('t', 'tree', 0);
-      const treeSecond = await navigate('\x1b[C', 'tree', 1);
-      assert.ok(treeSecond.includes(pageView('audit', 1).lines[0]), 'paging tree does not change the audit page');
+      await press('t', '› SOURCE TREE');
+      session.input.write('\x1b[C');
+      await waitForGrid(
+        session,
+        (grid) => !grid.includes('├── SKILL.md') && grid.includes('reference-'),
+        'scroll moves the tree viewport past the entry file',
+      );
+      assert.ok(
+        session.terminal.screen.getText().includes(pageView('audit', 1).lines[0]),
+        'scrolling the tree preserves the audit page',
+      );
+      assert.ok(
+        session.terminal.screen.getText().includes(pageView('source', 1).lines[0]),
+        'scrolling the tree preserves the open file and page',
+      );
       await navigate('s', 'source', 1);
       await navigate('\x1b[D', 'source', 0);
       await navigate('a', 'audit', 1);
       await navigate('\x1b[D', 'audit', 0);
-      await navigate('t', 'tree', 1);
-      await navigate('\x1b[D', 'tree', 0);
-      await navigate('\t', 'source', 0);
+      await press('/', 'Find a file:');
+      await press('scripts check.sh', 'Find a file: scripts check.sh');
+      await press('\r', 'echo reviewed');
+      await press('/', 'Find a file:');
+      await press('SKILL.md', 'Find a file: SKILL.md');
+      await press('\r', '# Pinned skill source');
 
       for (const size of [
         { columns: 72, rows: 40 },
@@ -1375,15 +1393,13 @@ test(
         const focusedAudit = await navigate('a', 'audit', 0);
         assert.ok(focusedAudit.includes('AUDIT REPORT') && !focusedAudit.includes('FILE SKILL.md'));
         await navigate('\x1b[C', 'audit', 1);
-        const focusedTree = await navigate('t', 'tree', 0);
-        assert.ok(focusedTree.includes('SOURCE TREE') && !focusedTree.includes('AUDIT REPORT'));
-        await navigate('\x1b[C', 'tree', 1);
+        const focusedTree = await press('t', '› SOURCE TREE');
+        assert.ok(focusedTree.includes('SKILL.md') && !focusedTree.includes('AUDIT REPORT'));
         await navigate('s', 'source', 1);
         await navigate('\x1b[D', 'source', 0);
         await navigate('a', 'audit', 1);
         await navigate('\x1b[D', 'audit', 0);
-        await navigate('t', 'tree', 1);
-        await navigate('\x1b[D', 'tree', 0);
+        await press('t', '› SOURCE TREE');
         await navigate('\t', 'source', 0);
       }
       assert.deepEqual(
@@ -1464,7 +1480,7 @@ test(
             path.join(project, '.agents', 'skills', 'ask-matt', 'SKILL.md'),
             [
               'Synthetic local showcase body for ask-matt.',
-              'then collect the four preferences below **before initializing a new**** presentation',
+              'Read **before initializing**** presentation',
               '****or writing its narrative**.',
               'Version 1 supports **English text and captions**, **1080p at 30 fps**, and',
               'English text but may pronounce it unnaturally.',
@@ -1557,7 +1573,9 @@ test(
         'SKILL.md:5',
         '[instruction-override]',
       ]);
-      await press('\x1b[C', 'Non-text/unsupported file');
+      await press('/', 'Find a file:');
+      await press('z-diagram.png', 'Find a file: z-diagram.png');
+      await press('\r', 'Non-text/unsupported file');
       const localSkillTree = await press('t', 'SOURCE TREE');
       assert.match(localSkillTree, /└── \.agents\/.*\n.* {4}└── skills\/.*\n.* {8}└── local-cards\//);
       assert.match(localSkillTree, / {12}├── SKILL\.md/);
@@ -1607,8 +1625,13 @@ test(
         /└── \.github\/.*\n.* {4}└── agents\/.*\n.* {8}└── local-review\.agent\.md/,
         'all detected local agent installations appear in the tree',
       );
-      await press('s', 'SOURCE');
-      await press('\x1b[C', 'Local agent copy two.');
+      session.input.write('\x1b[B');
+      await waitForGrid(
+        session,
+        (grid) => /› +└── local-review\.agent\.md/.test(grid),
+        'the tree cursor reaches the second installed copy',
+      );
+      await press('\r', 'Local agent copy two.');
       await closeLocal('local-review');
 
       await openLocal('local-guide', 'Local instruction body.', [
@@ -1805,7 +1828,8 @@ test(
     let rows = terminalSize.rows;
     const colors = new Map();
     let plainColor;
-    const pageView = (page) => inspectionPageView({ resource, content: source, columns, rows, page });
+    const pageView = (page, selectedPath) =>
+      inspectionPageView({ resource, content: source, columns, rows, page, selectedPath });
     const press = async (key, expected) => {
       const start = session.rawBytes().length;
       session.input.write(key);
@@ -1837,63 +1861,75 @@ test(
       }
     };
     const inspectPages = async () => {
-      const count = pageView(0).pageCount;
+      let totalPages = 0;
       const commentPages = new Set();
       let sawStandalone = false;
       let sawString = false;
-      for (let page = 0; page < count; page += 1) {
-        const view = pageView(page);
-        if (page)
-          await press(
-            '\x1b[C',
-            view.lines.find((line) => line.trim()),
-          );
-        const file = session.terminal.findText(view.title.split(' · PART ')[0]);
-        assert.ok(file, 'the source filename stays above the colored body');
-        const screenRows = session.terminal.screen.getText().split('\n');
-        for (let index = 0; index < view.lines.length; index += 1) {
-          const line = view.lines[index];
-          assert.equal(
-            screenRows[file.row + 2 + index].slice(file.col, file.col + line.length),
-            line,
-            'colored spans preserve source rows, including rows after empty lines',
-          );
+      for (const selectedPath of ['SKILL.md', 'scripts/review.js']) {
+        if (selectedPath !== 'SKILL.md') {
+          await press('/', 'Find a file:');
+          await press(selectedPath, `Find a file: ${selectedPath}`);
+          await press('\r', 'const standaloneReady');
         }
-        for (const line of view.lines) {
-          if (line.includes('# Syntax preview')) assertCells(line, 'Syntax preview', 'heading');
-          if (line.includes('careful emphasis')) assertCells(line, 'careful emphasis', 'emphasis');
-          if (line.includes('[reference]')) assertCells(line, 'reference', 'link');
-          if (line.includes('before initializing')) assertCells(line, 'before initializing', 'emphasis');
-          if (line.includes('presentation.')) assertCells(line, 'presentation.', 'plain');
-          if (line.includes('or writing its narrative')) {
-            assertCells(line, 'or writing its narrative', 'plain');
+        const count = pageView(0, selectedPath).pageCount;
+        totalPages += count;
+        for (let page = 0; page < count; page += 1) {
+          const view = pageView(page, selectedPath);
+          if (page)
+            await press(
+              '\x1b[C',
+              view.lines.find((line) => line.trim()),
+            );
+          const file = session.terminal.findText(view.title.split(' · PART ')[0]);
+          assert.ok(file, 'the source filename stays above the colored body');
+          const screenRows = session.terminal.screen.getText().split('\n');
+          for (let index = 0; index < view.lines.length; index += 1) {
+            const line = view.lines[index];
+            const number = view.gutter.numbers[index];
+            const gutter = `${String(number ?? '').padStart(view.gutter.digits)} │ `;
+            const expected = `${gutter}${line}`;
+            assert.equal(
+              screenRows[file.row + 2 + index].slice(file.col, file.col + expected.length),
+              expected,
+              'colored spans preserve source rows, including rows after empty lines',
+            );
           }
-          if (line.includes('Version 1 supports')) assertCells(line, 'Version 1 supports', 'plain');
-          if (line.includes('English text but may')) assertCells(line, 'English text but may', 'plain');
-          if (line.includes('Invocation-time questions')) {
-            assertCells(line, 'Invocation-time questions', 'heading');
+          for (const line of view.lines) {
+            if (line.includes('# Syntax preview')) assertCells(line, 'Syntax preview', 'heading');
+            if (line.includes('careful emphasis')) assertCells(line, 'careful emphasis', 'emphasis');
+            if (line.includes('[reference]')) assertCells(line, 'reference', 'link');
+            if (line.includes('before initializing')) assertCells(line, 'before initializing', 'emphasis');
+            if (line.includes('presentation.')) assertCells(line, 'presentation.', 'plain');
+            if (line.includes('or writing its narrative')) {
+              assertCells(line, 'or writing its narrative', 'plain');
+            }
+            if (line.includes('Version 1 supports')) assertCells(line, 'Version 1 supports', 'plain');
+            if (line.includes('English text but may')) assertCells(line, 'English text but may', 'plain');
+            if (line.includes('Invocation-time questions')) {
+              assertCells(line, 'Invocation-time questions', 'heading');
+            }
+            if (line.includes('ordinary | table cells')) assertCells(line, 'ordinary', 'plain');
+            if (line.includes('`inline source`')) assertCells(line, 'inline source', 'code');
+            if (line.includes('const fencedReady')) {
+              assertCells(line, 'const', 'keyword');
+              assertCells(line, 'fenced-value', 'string');
+            }
+            if (line.includes('const unknownReady')) assertCells(line, line, 'plain');
+            if (line.includes('const standaloneReady')) {
+              assertCells(line, 'const', 'keyword');
+              assertCells(line, 'standalone-value', 'string');
+              sawStandalone = true;
+            }
+            for (const match of line.matchAll(/comment\d{3}/g)) {
+              assertCells(line, match[0], 'comment');
+              commentPages.add(page);
+            }
+            for (const match of line.matchAll(/string\d{3}/g)) {
+              assertCells(line, match[0], 'string');
+              sawString = true;
+            }
+            if (line.includes('const afterComment')) assertCells(line, 'const', 'keyword');
           }
-          if (line.includes('ordinary | table cells')) assertCells(line, 'ordinary', 'plain');
-          if (line.includes('`inline source`')) assertCells(line, 'inline source', 'code');
-          if (line.includes('const fencedReady')) {
-            assertCells(line, 'const', 'keyword');
-            assertCells(line, 'fenced-value', 'string');
-          }
-          if (line.includes('const unknownReady')) assertCells(line, line, 'plain');
-          if (line.includes('const standaloneReady')) {
-            assertCells(line, 'const', 'keyword');
-            assertCells(line, 'standalone-value', 'string');
-            sawStandalone = true;
-          }
-          for (const match of line.matchAll(/comment\d{3}/g)) {
-            assertCells(line, match[0], 'comment');
-            commentPages.add(page);
-          }
-          for (const match of line.matchAll(/string\d{3}/g)) {
-            assertCells(line, match[0], 'string');
-            sawString = true;
-          }
-          if (line.includes('const afterComment')) assertCells(line, 'const', 'keyword');
         }
       }
       assert.ok(sawStandalone && sawString, 'standalone code and wrapped string tokens reach colored cells');
@@ -1906,7 +1942,7 @@ test(
         colors.get('string'),
         'code is token-colored, not a uniform file tint',
       );
-      return count;
+      return totalPages;
     };
     try {
       session = await launchShowcaseDashboard(directory, {
@@ -1923,13 +1959,10 @@ test(
       const plain = session.terminal.findText('Plain source sentinel.');
       assert.ok(plain);
       plainColor = session.terminal.cell(plain.row, plain.col).fg;
-      const count = await inspectPages();
-      for (let page = count - 2; page >= 0; page -= 1) {
-        await press(
-          '\x1b[D',
-          pageView(page).lines.find((line) => line.trim()),
-        );
-      }
+      await inspectPages();
+      await press('/', 'Find a file:');
+      await press('SKILL.md', 'Find a file: SKILL.md');
+      await press('\r', '# Syntax preview');
       columns = 72;
       rows = 40;
       const resizeStart = session.rawBytes().length;

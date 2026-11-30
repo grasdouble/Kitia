@@ -231,6 +231,8 @@ dialog::backdrop { background: color-mix(in srgb, CanvasText 40%, transparent); 
 .catalog-form textarea { width: 100%; }
 .catalog-form .catalog-choice { display: flex; align-items: start; overflow-wrap: anywhere; }
 .catalog-form button { justify-self: start; }
+.contribution-review { overflow-wrap: anywhere; }
+.contribution-review pre { max-block-size: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .source-tree { list-style: none; margin: 0; padding: 0; }
 .source-tree-panel > .source-tree {
   max-block-size: min(55dvh, 26rem);

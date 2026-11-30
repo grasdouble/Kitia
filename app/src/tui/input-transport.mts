@@ -9,6 +9,13 @@ export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged';
 export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'actions' | 'list';
 
 type ScrollDirection = -1 | 1;
+export type ModalSelectGroup =
+  | 'scope'
+  | 'destination'
+  | 'catalog'
+  | 'copy'
+  | 'repository-directory'
+  | 'contribution-file';
 
 export type DashboardMouseTarget =
   | { type: 'section'; section: DashboardSection }
@@ -17,9 +24,31 @@ export type DashboardMouseTarget =
   | { type: 'filter-option'; filter: DashboardFilter; value: string }
   | { type: 'filter-dismiss'; filter: DashboardFilter }
   | { type: 'modal-choice'; index: number }
-  | { type: 'modal-option'; group: 'scope' | 'destination'; index: number }
+  | { type: 'modal-option'; group: ModalSelectGroup; index: number }
   | { type: 'modal-install-action'; action: 'review' | 'cancel' }
-  | { type: 'modal-select'; action: 'toggle'; group: 'scope' | 'destination' }
+  | { type: 'contribution-field'; field: 'title' | 'body' }
+  | { type: 'contribution-excluded-file'; index: number }
+  | { type: 'contribution-tree-file'; index: number }
+  | { type: 'preview-tree-file'; index: number }
+  | { type: 'preview-pane'; pane: 'source' | 'audit' }
+  | {
+      type: 'contribution-action';
+      action:
+        | 'review'
+        | 'files'
+        | 'details'
+        | 'excluded'
+        | 'toggle'
+        | 'include'
+        | 'switch-pane'
+        | 'previous'
+        | 'next'
+        | 'confirm'
+        | 'create'
+        | 'back'
+        | 'close';
+    }
+  | { type: 'modal-select'; action: 'toggle'; group: ModalSelectGroup }
   | { type: 'modal-select'; action: 'dismiss' | 'surface' }
   | { type: 'row'; screen: DashboardSection; index: number }
   | { type: 'action'; action: string };

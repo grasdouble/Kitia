@@ -1,68 +1,164 @@
 import type { Key } from 'ink';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { CatalogResource } from '../../../core/resources/model.js';
 import type { DashboardActionResult } from '../../action-result.js';
-import { inspectionPageCount } from '../../screens/inspection.mjs';
+import { adjacentTreeFile, treeWindowStart } from '../../preview-tree.js';
+import {
+  inspectionContent,
+  inspectionLayout,
+  inspectionTree,
+  type InspectionFocus,
+} from '../../screens/inspection.mjs';
 
-export function useInspection() {
-  const [inspection, setInspection] = useState<{
+export function useInspection(columns: number, rows: number) {
+  const [state, setState] = useState<{
     resource: CatalogResource;
-    content: string;
+    model: ReturnType<typeof inspectionContent>;
+    focus: InspectionFocus;
+    selectedFile: number;
+    treeCursor: number;
+    treeOffset?: number;
     page: number;
-    focus: 'source' | 'audit' | 'tree';
     auditPage: number;
-    treePage: number;
-    localFiles?: Array<{ path: string; content: string }>;
-    localTreeLines?: string[];
-    localAuditLines?: string[];
+    search: { query: string; index?: number; returnTo: InspectionFocus } | null;
   } | null>(null);
+  const model = state?.model;
+  const selectedFile = state?.selectedFile ?? 0;
+  const query = state?.search?.query ?? '';
+  const tree = useMemo(() => (model ? inspectionTree(model, query) : []), [model, query]);
+  const layout = useMemo(
+    () => (model ? inspectionLayout(model, columns, rows, selectedFile) : null),
+    [model, columns, rows, selectedFile],
+  );
+  const search = state?.search;
+  const searchIndex = search ? (search.index ?? adjacentTreeFile(tree, -1, 1) ?? -1) : -1;
+  const inspection =
+    state && layout ? { ...state, search: search ? { ...search, index: searchIndex } : null, layout, tree } : null;
   const open = (resource: CatalogResource, result: DashboardActionResult) => {
-    setInspection({
+    setState({
       resource,
-      content: result.messages?.filter(Boolean).join('\n') || 'Source content unavailable; no preview was returned.',
-      page: 0,
+      model: inspectionContent(
+        resource,
+        result.messages?.filter(Boolean).join('\n') || 'Source content unavailable; no preview was returned.',
+        result.previewFiles,
+        result.previewTree,
+        result.previewAuditLines,
+      ),
       focus: 'source',
+      selectedFile: 0,
+      treeCursor: 0,
+      page: 0,
       auditPage: 0,
-      treePage: 0,
-      ...(result.previewFiles
-        ? {
-            localFiles: result.previewFiles,
-            localTreeLines: result.previewTree,
-            localAuditLines: result.previewAuditLines,
-          }
-        : {}),
+      search: null,
     });
   };
-  const scroll = (direction: -1 | 1, columns: number, rows: number) => {
-    setInspection((current) => {
+  const select = (index: number, showSource: boolean) => {
+    setState((current) =>
+      !current?.model.files[index]
+        ? current
+        : {
+            ...current,
+            selectedFile: index,
+            treeCursor: index,
+            treeOffset: undefined,
+            page: index === current.selectedFile ? current.page : 0,
+            search: null,
+            focus: showSource ? 'source' : 'tree',
+          },
+    );
+  };
+  const moveFile = (direction: -1 | 1) => {
+    setState((current) => {
       if (!current) return current;
-      const field = current.focus === 'audit' ? 'auditPage' : current.focus === 'tree' ? 'treePage' : 'page';
-      const pageCount = inspectionPageCount({ ...current, columns, rows });
-      const next = Math.max(0, Math.min(pageCount - 1, current[field] + direction));
-      return next === current[field] ? current : { ...current, [field]: next };
+      const next = adjacentTreeFile(
+        tree,
+        current.search ? (current.search.index ?? searchIndex) : current.treeCursor,
+        direction,
+      );
+      if (next === undefined) return current;
+      return current.search
+        ? { ...current, treeOffset: undefined, search: { ...current.search, index: next } }
+        : { ...current, treeOffset: undefined, treeCursor: next };
     });
   };
-  const handleInput = (input: string, key: Key, columns: number, rows: number) => {
-    const character = input.toLocaleLowerCase();
-    if (key.tab || character === 's' || character === 'a' || character === 't') {
-      setInspection((current) => {
-        if (!current) return current;
-        const panels = ['source', 'audit', 'tree'] as const;
-        const focus = key.tab
-          ? panels[(panels.indexOf(current.focus) + (key.shift ? 2 : 1)) % panels.length]
-          : character === 'a'
-            ? 'audit'
-            : character === 't'
-              ? 'tree'
-              : 'source';
-        return { ...current, focus };
+  const scrollTree = (direction: -1 | 1) => {
+    if (!inspection) return;
+    const height = Math.max(1, inspection.layout.treeBodyRows - Number(Boolean(inspection.search)));
+    setState((current) => {
+      if (!current) return current;
+      const cursor = current.search ? searchIndex : current.treeCursor;
+      const start = treeWindowStart(tree, cursor, height, current.treeOffset);
+      const treeOffset = treeWindowStart(tree, cursor, height, start + direction * 3);
+      return treeOffset === start ? current : { ...current, treeOffset };
+    });
+  };
+  const scroll = (direction: -1 | 1) => {
+    if (!inspection) return;
+    if (inspection.focus === 'tree') return scrollTree(direction);
+    const field = inspection.focus === 'audit' ? 'auditPage' : 'page';
+    const lastPage = inspection.layout.panels[inspection.focus].length - 1;
+    setState(
+      (current) => current && { ...current, [field]: Math.max(0, Math.min(lastPage, current[field] + direction)) },
+    );
+  };
+  const handleInput = (input: string, key: Key) => {
+    if (!inspection || !state) return;
+    const character = input.toLowerCase();
+    const { search } = inspection;
+    if (search) {
+      if (key.escape) setState({ ...state, search: null, treeOffset: undefined, focus: search.returnTo });
+      else if (key.return) {
+        if (search.index >= 0) select(search.index, true);
+      } else if (key.upArrow || key.downArrow) moveFile(key.downArrow ? 1 : -1);
+      else if (key.backspace || key.delete || (input && !key.ctrl && !key.meta && !key.tab)) {
+        const query =
+          key.backspace || key.delete
+            ? Array.from(search.query).slice(0, -1).join('')
+            : (search.query + input).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 256);
+        setState({ ...state, treeOffset: undefined, search: { ...search, query, index: undefined } });
+      }
+      return;
+    }
+    if (input === '/') {
+      setState({
+        ...state,
+        focus: 'tree',
+        treeOffset: undefined,
+        search: { query: '', index: state.selectedFile, returnTo: state.focus },
       });
-    } else if (key.leftArrow || key.pageUp || key.rightArrow || key.pageDown) {
-      scroll(key.leftArrow || key.pageUp ? -1 : 1, columns, rows);
+    } else if (key.tab || ['s', 'a', 't', 'v'].includes(character)) {
+      const panels = ['source', 'audit', 'tree'] as const;
+      const focus = key.tab
+        ? panels[(panels.indexOf(inspection.focus) + (key.shift ? 2 : 1)) % panels.length]
+        : character === 'a'
+          ? 'audit'
+          : character === 't' || (character === 'v' && inspection.focus !== 'tree')
+            ? 'tree'
+            : 'source';
+      setState({ ...state, focus });
+    } else if (inspection.focus === 'tree' && (key.upArrow || key.downArrow)) {
+      moveFile(key.downArrow ? 1 : -1);
+    } else if (key.leftArrow || key.pageUp || input === '[' || key.rightArrow || key.pageDown || input === ']') {
+      scroll(key.leftArrow || key.pageUp || input === '[' ? -1 : 1);
+    } else if (inspection.focus === 'tree' && key.return) {
+      select(inspection.treeCursor, true);
     } else if (key.return || key.escape || input === ' ') {
-      setInspection(null);
+      setState(null);
     }
   };
-  return { inspection, open, handleInput, scroll };
+  return {
+    inspection,
+    open,
+    handleInput,
+    scroll,
+    scrollTree,
+    select: (index: number) => select(index, !layout?.split || Boolean(state?.search)),
+    focusPane: (focus: 'source' | 'audit') =>
+      setState((current) =>
+        current && current.focus !== focus
+          ? { ...current, focus, treeOffset: current.search ? undefined : current.treeOffset, search: null }
+          : current,
+      ),
+  };
 }

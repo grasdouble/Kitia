@@ -147,6 +147,12 @@ const BASIC_AGENT_DIRECTORIES = ['agents', '.agents/agents', '.claude/agents', '
 
 const BASIC_INSTRUCTION_DIRECTORIES = ['instructions', '.agents/instructions', '.claude/rules', '.github/instructions'];
 
+export const BASIC_DISCOVERY_ROOTS: Record<ResourceKind, readonly string[]> = {
+  skill: ['skills'],
+  agent: BASIC_AGENT_DIRECTORIES,
+  instruction: BASIC_INSTRUCTION_DIRECTORIES,
+};
+
 function createSourceIndex(
   repository: string,
   name: string,
@@ -212,9 +218,9 @@ function createSourceIndex(
       }
     }
   } else {
-    const skillsRootPath = path.join(checkout, 'skills');
+    const skillsRootPath = path.join(checkout, BASIC_DISCOVERY_ROOTS.skill[0]);
     if (fs.existsSync(skillsRootPath)) {
-      const skillsRoot = safeRepositoryPath(checkout, 'skills');
+      const skillsRoot = safeRepositoryPath(checkout, BASIC_DISCOVERY_ROOTS.skill[0]);
       if (!fs.statSync(skillsRoot).isDirectory()) throw new CatalogError('skills must be a directory');
       function visit(directory: string, segments: string[]): void {
         const skill = path.join(directory, 'SKILL.md');

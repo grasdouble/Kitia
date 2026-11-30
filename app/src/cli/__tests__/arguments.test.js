@@ -136,3 +136,47 @@ test('removed bundle commands and offline installs are rejected', () => {
   );
   assert.throws(() => parseArguments(['install', 'skill', 'demo-skill', '--offline']), /Unknown option: --offline/);
 });
+
+test('contribute accepts explicit review and destination options', () => {
+  assert.deepEqual(
+    parseArguments([
+      'contribute',
+      'skill',
+      'demo-skill',
+      '--scope',
+      'project',
+      '--target',
+      'workspace',
+      '--catalog',
+      'Team',
+      '--copy',
+      'skills/demo-skill/SKILL.md',
+      '--destination',
+      'skills',
+      '--exclude',
+      'skills/demo-skill/extra.md',
+      '--exclude',
+      'README.md',
+      '--preview-only',
+    ]),
+    {
+      command: 'contribute',
+      kind: 'skill',
+      id: 'demo-skill',
+      scope: 'project',
+      target: 'workspace',
+      catalog: 'Team',
+      copy: 'skills/demo-skill/SKILL.md',
+      destination: 'skills',
+      exclude: ['skills/demo-skill/extra.md', 'README.md'],
+      previewOnly: true,
+    },
+  );
+  assert.equal(parseArguments(['contribute', 'agent', 'nested/Review-Agent']).id, 'nested/Review-Agent');
+  assert.throws(() => parseArguments(['contribute', 'skill', 'demo-skill', '--yes']), /Unknown contribute option/);
+  assert.throws(
+    () => parseArguments(['contribute', 'skill', 'demo-skill', '--scope', 'user', '--target', '.']),
+    /cannot be combined/,
+  );
+  assert.throws(() => parseArguments(['contribute', 'skill', 'demo-skill', '--destination']), /requires a value/);
+});

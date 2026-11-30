@@ -22,6 +22,7 @@ import type {
 import type { DashboardActions, DashboardSelfUpdate } from './contracts.js';
 import { useDashboardActivity } from './features/activity.mjs';
 import { useCatalogManagement } from './features/catalog-management/workflow.mjs';
+import { useContribution } from './features/contribution.mjs';
 import { useInspection } from './features/inspection/workflow.mjs';
 import { inventoryMigrationModal, onboardingModal, versionAvailableModal } from './features/notices/modals.mjs';
 import { useResourceWorkflow } from './features/resources/workflow.mjs';
@@ -43,7 +44,7 @@ import {
 import { createDashboardInputTransport } from './input-transport.mjs';
 import { ModalOverlay, loadingModal, modalFrame } from './modals.mjs';
 import { CatalogManagementScreen, CatalogScreen, InspectionScreen, InventoryScreen, ScreenFrame } from './screens.mjs';
-import { DASHBOARD_HEADER_ROWS } from './sections/header.mjs';
+import { DASHBOARD_HEADER_ROWS, DashboardHeader } from './sections/header.mjs';
 
 const h = React.createElement;
 
@@ -127,12 +128,15 @@ export function Dashboard({
     setCatalogManagementIndex,
     checkCatalogFreshness,
   } = catalogs;
-  const inspector = useInspection();
+  const inspector = useInspection(columns, rows);
   const { inspection } = inspector;
   const operations = useResourceWorkflow(actions, resources, errors, activity, setScreenMode, inspector.open, {
     columns,
     rows,
   });
+  const compactContributionHeader = rows < 32 + DASHBOARD_HEADER_ROWS;
+  const contributionHeaderRows = compactContributionHeader ? 1 : DASHBOARD_HEADER_ROWS;
+  const contribution = useContribution(actions, columns, rows - contributionHeaderRows);
   const {
     installedResources,
     scanErrors,
@@ -145,7 +149,7 @@ export function Dashboard({
     chooseConfirmation,
   } = operations;
   const [loadingFrame, setLoadingFrame] = useState(0);
-  const showLoader = startup?.status === 'loading' || actionPending;
+  const showLoader = startup?.status === 'loading' || actionPending || Boolean(contribution.loadingMessage);
   const checkingUpdate = Boolean(versionNotice && prepareSelfUpdate && selfUpdate === undefined);
   const checkingCatalogs = screenMode === 'catalog-management' && Object.values(catalogFreshness).includes('checking');
   const animateLoader = showLoader || checkingUpdate || checkingCatalogs;
@@ -273,6 +277,13 @@ export function Dashboard({
       options: catalogFilterOptions(candidates, 'license', catalogFilters, userCatalogs),
     },
   ];
+  const canContribute =
+    selectedResource?.managed === false &&
+    (selectedResource.scope === 'project' || selectedResource.scope === 'user') &&
+    typeof actions.contributionOptions === 'function' &&
+    typeof actions.contributionDestinations === 'function' &&
+    typeof actions.reviewContribution === 'function' &&
+    typeof actions.submitContribution === 'function';
   const controlActions: DashboardControlButton[] =
     controlSection === 'inventory'
       ? [
@@ -288,6 +299,7 @@ export function Dashboard({
           ...(actions.execute && canPreviewInstalledResource(selectedResource)
             ? [{ id: 'preview', label: 'Preview / audit' }]
             : []),
+          ...(canContribute ? [{ id: 'contribute', label: 'Contribute' }] : []),
           ...(selectedResource?.managed !== false &&
           selectedResource?.source_repository &&
           selectedResource?.source_path &&
@@ -429,7 +441,7 @@ export function Dashboard({
           action: selectedResource.managed === false ? 'remove-unmanaged' : 'uninstall',
           resource: selectedResource,
         });
-      }
+      } else if (action === 'contribute' && selectedResource && canContribute) void contribution.open(selectedResource);
       return;
     }
     if (controlSection === 'browse' && selectedCandidate) {
@@ -451,6 +463,12 @@ export function Dashboard({
   };
   const handleMouseTarget = (target: DashboardMouseTarget) => {
     if (startup) return;
+    if (contribution.active) {
+      contribution.handleMouse(target);
+      return;
+    }
+    if (inspection && target.type === 'preview-tree-file') return inspector.select(target.index);
+    if (inspection && target.type === 'preview-pane') return inspector.focusPane(target.pane);
     if (target.type === 'modal-choice') {
       if (versionNotice && selfUpdate) chooseVersionUpdate(target.index);
       else if (confirmation) chooseConfirmation(target.index);
@@ -461,9 +479,10 @@ export function Dashboard({
         if (target.type === 'modal-install-action') {
           if (target.action === 'review') operations.reviewOptions();
           else operations.cancelOptions();
-        } else if (target.type === 'modal-option') operations.chooseOption(target.group, target.index);
-        else if (target.action === 'toggle') operations.toggleInstallMenu(target.group);
-        else if (target.action === 'dismiss') operations.closeInstallMenu();
+        } else if ('group' in target && (target.group === 'scope' || target.group === 'destination')) {
+          if (target.type === 'modal-option') operations.chooseOption(target.group, target.index);
+          else operations.toggleInstallMenu(target.group);
+        } else if (target.type === 'modal-select' && target.action === 'dismiss') operations.closeInstallMenu();
       }
       return;
     }
@@ -529,13 +548,17 @@ export function Dashboard({
       if (character === 'q' || (key.ctrl && character === 'c')) onFinish(startup.status === 'loading');
       return;
     }
+    if (contribution.active) {
+      contribution.handleInput(input, key);
+      return;
+    }
     if (actionPending) return;
     if (sourceVersionPicker) {
       operations.handleVersionInput(input, key);
       return;
     }
     if (inspection) {
-      inspector.handleInput(input, key, columns, rows);
+      inspector.handleInput(input, key);
       return;
     }
     if (actionFailure) {
@@ -818,11 +841,15 @@ export function Dashboard({
   });
 
   let baseScreen;
+  const contributionScreen = contribution.screen();
+  const contributionConfirmation = contribution.confirmation();
   let modal = null;
   if (migrationScopes.length) {
     modal = inventoryMigrationModal({ scopes: migrationScopes, columns });
   } else if (catalogs.active) {
     modal = catalogs.modal(columns);
+  } else if (contribution.active) {
+    modal = contributionConfirmation;
   } else {
     modal = operations.modal(screenMode === 'install-options');
   }
@@ -835,25 +862,29 @@ export function Dashboard({
     inspection ||
     screenMode === 'install-options',
   );
-  useLayoutEffect(() => {
-    if (!mouse || !inspection) return;
-    mouse.setScrollRegions([
-      {
-        left: 1,
-        right: columns,
-        top: 1,
-        bottom: rows,
-        move: (direction) => inspector.scroll(direction, columns, rows),
-      },
-    ]);
-    return () => mouse.setScrollRegions([]);
-  });
-  if (inspection) {
+  if (contributionScreen) {
+    baseScreen = h(
+      React.Fragment,
+      null,
+      h(DashboardHeader, { versionLabel, columns, compact: compactContributionHeader }),
+      h(ModalOverlay, {
+        modal: contributionScreen,
+        columns,
+        rows,
+        mouse: contributionConfirmation || contribution.loadingMessage ? undefined : mouse,
+        tabStripBottom: contributionHeaderRows,
+        fullScreen: true,
+      }),
+    );
+  } else if (inspection) {
     baseScreen = h(InspectionScreen, {
       ...inspection,
       versionLabel,
       columns,
       rows,
+      mouse,
+      scrollPane: inspector.scroll,
+      scrollTree: inspector.scrollTree,
     });
   } else if (screenMode === 'catalog-management') {
     baseScreen = h(CatalogManagementScreen, {
@@ -929,11 +960,12 @@ export function Dashboard({
     );
   } else if (showLoader) {
     modal = loadingModal({
-      message: startup ? 'Loading inventory and catalogs...' : actionMessage || 'Loading...',
+      message:
+        contribution.loadingMessage || (startup ? 'Loading inventory and catalogs...' : actionMessage || 'Loading...'),
       frame: loadingFrame,
       columns,
     });
-  } else if (versionNotice && !migrationScopes.length && !actionFailure) {
+  } else if (versionNotice && !contribution.active && !migrationScopes.length && !actionFailure) {
     modal = versionAvailableModal(
       versionNotice.installed,
       versionNotice.available,
@@ -953,9 +985,11 @@ export function Dashboard({
       columns,
       rows,
       mouse,
-      tabStripBottom: inspection
-        ? 0
-        : DASHBOARD_HEADER_ROWS + dashboardControlsLayout({ ...controlsBase, part: 'tabs' }).height,
+      tabStripBottom: contributionScreen
+        ? contributionHeaderRows
+        : inspection
+          ? 0
+          : DASHBOARD_HEADER_ROWS + dashboardControlsLayout({ ...controlsBase, part: 'tabs' }).height,
     });
   return h(ScreenFrame, { columns, rows }, baseScreen, overlay);
 }

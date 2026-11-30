@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 
+import type { ContributionSelector } from '../../application/contribution.js';
 import type { InventoryMutation } from '../../application/inventory-mutation.js';
 import type { InstalledResourceSelector } from '../../application/inventory-preview.js';
 import type { InventorySnapshot, InventoryWorkspace } from '../../application/snapshot.js';
 import type { InstallationScope } from '../../core/installations/model.js';
 import { filterInventory, inventoryCatalogLabels, summarizeInventory } from '../../core/inventory/view.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { ContributionDialog } from './contribution.js';
 import { InspectionDialog } from './inspection.js';
 import { InventoryActionDialog } from './inventory-action.js';
 import { InventoryDetails, installationStatus } from './inventory-details.js';
@@ -85,6 +87,7 @@ export function Inventory({
   const { filters, set } = useResourceFilters();
   const [selection, setSelection] = useState<string>();
   const [preview, setPreview] = useState<CatalogResource>();
+  const [contribution, setContribution] = useState<ContributionSelector>();
   const [mutation, setMutation] = useState<{ action: InventoryMutation; selector: InstalledResourceSelector }>();
   const { inventory, catalogs } = data;
   const labels = useMemo(() => inventoryCatalogLabels(inventory.resources, catalogs), [inventory.resources, catalogs]);
@@ -190,6 +193,7 @@ export function Inventory({
             catalog={labels.get(selected) || '—'}
             onPreview={setPreview}
             onAction={(action) => setMutation({ action, selector: selectorFor(selected, scope) })}
+            onContribute={() => setContribution({ scope, kind: selected.kind, id: selected.id })}
           />
         ) : null}
       </div>
@@ -213,6 +217,9 @@ export function Inventory({
           onChanged={onChanged}
           onClose={() => setMutation(undefined)}
         />
+      ) : null}
+      {contribution ? (
+        <ContributionDialog selector={contribution} token={token} onClose={() => setContribution(undefined)} />
       ) : null}
     </section>
   );

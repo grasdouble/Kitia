@@ -1,5 +1,12 @@
 import os from 'node:os';
+import path from 'node:path';
 
+import {
+  contributionDestinations,
+  contributionOptions,
+  reviewContribution,
+  submitContribution,
+} from '../application/contribution.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../application/onboarding.js';
 import { prepareSelfUpdate, restartKitia } from '../application/self-update.js';
 import { listResourceRevisions, readCatalogSnapshot, readInventory } from '../application/snapshot.js';
@@ -23,7 +30,7 @@ export async function runDashboardCommand({
   const output = process.stdout;
   const interactiveTerminal = input.isTTY && output.isTTY && typeof input.setRawMode === 'function';
 
-  const targets = { project: target, user: os.homedir() };
+  const targets = { project: path.resolve(target), user: os.homedir() };
   if (nonInteractive || !interactiveTerminal) {
     const catalog = readCatalogSnapshot(sourceResources);
     const { resources, errors } = readInventory(targets, catalog);
@@ -59,6 +66,10 @@ export async function runDashboardCommand({
         await runOperation({ task: 'resource-action', action, resource, targets, options }, onProgress),
       ),
     listSourceVersions: listResourceRevisions,
+    contributionOptions: (selector) => contributionOptions(targets, selector),
+    contributionDestinations,
+    reviewContribution: (request) => reviewContribution(targets, request),
+    submitContribution: (submission) => submitContribution(targets, submission),
   };
   // Keep Ink's ESM graph out of command startup unless rendering to a native terminal.
   const { runDashboard } = await import('./dashboard.mjs');

@@ -72,6 +72,10 @@ Use the [dashboard-demo-maintenance skill](https://github.com/grasdouble/Kitia/b
 
 The browser demo does not check the package registry or offer Kitia self-update. Verify that flow in the native dashboard with an isolated global npm or pnpm installation.
 
+The public demo does not offer catalog contribution: creating GitHub pull
+requests requires the native CLI, dashboard, or local web session and an
+authenticated GitHub CLI.
+
 ## Versioning and releases
 
 Use [Changesets](https://github.com/changesets/changesets) for user-facing package changes:

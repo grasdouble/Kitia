@@ -1,3 +1,10 @@
+import type {
+  ContributionOptions,
+  ContributionRequest,
+  ContributionReview,
+  ContributionSelector,
+  ContributionSubmission,
+} from '../application/contribution.js';
 import type { ResourceAction, ResourceActionOptions } from '../application/resource-actions.js';
 import type { AddCatalogRequest, UserCatalog } from '../core/catalogs/model.js';
 import type { CatalogResource } from '../core/resources/model.js';
@@ -43,5 +50,9 @@ export interface DashboardActions {
   transferCatalogs?: (action: 'import' | 'export', content: string) => Promise<CatalogActionResult>;
   checkCatalogFreshness?: (names?: string[]) => Promise<CatalogFreshnessResult[]>;
   showOnboarding?: boolean;
+  contributionOptions?: (selector: ContributionSelector) => ContributionOptions;
+  contributionDestinations?: (catalog: string, kind: CatalogResource['kind']) => Promise<string[]>;
+  reviewContribution?: (request: ContributionRequest) => Promise<ContributionReview>;
+  submitContribution?: (submission: ContributionSubmission) => Promise<string>;
   prepareSelfUpdate?: () => Promise<DashboardSelfUpdate | null>;
 }

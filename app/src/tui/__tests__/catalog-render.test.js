@@ -970,6 +970,440 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
   }
 });
 
+for (const dimensions of [
+  { columns: 120, rows: 56 },
+  { columns: 100, rows: 32 },
+  { columns: 84, rows: 24 },
+]) {
+  test(`dashboard contribution reviews and confirms publication at ${dimensions.columns}x${dimensions.rows}`, async () => {
+    const kind = 'skill';
+    const id = 'local-contribution';
+    const scope = 'project';
+    const first = `.agents/skills/${id}/SKILL.md`;
+    const second = `.claude/skills/${id}/SKILL.md`;
+    const blocked = `.agents/skills/${id}/.env`;
+    const automatic = `.agents/skills/${id}/.cache`;
+    const repository = 'example/catalog';
+    const extraFiles = [
+      ...Array.from({ length: 37 }, (_, index) => [`assets/data-${index}.txt`, `Sample ${index}`]),
+      ['assets/guide.md', 'Asset guide bytes'],
+      ['reference/deep/guide.md', 'Deep reference bytes'],
+    ].map(([name, text]) => ({
+      source: `.agents/skills/${id}/${name}`,
+      path: `skills/${id}/${name}`,
+      size: text.length,
+      sha256: 'e'.repeat(64),
+      text,
+      executable: false,
+    }));
+    const submissions = [];
+    const requests = [];
+    const initialReview = Promise.withResolvers();
+    const finalReview = Promise.withResolvers();
+    const publication = Promise.withResolvers();
+    const dashboard = await startInteractiveDashboard(
+      [{ kind, id, scope, catalog: '-', managed: false, status: 'unmanaged', paths: [first, second] }],
+      {
+        contributionOptions: () => ({ copies: [first, second], catalogs: [{ name: 'Example', repository }] }),
+        contributionDestinations: async () => ['alternate', 'skills'],
+        reviewContribution: async (request) => {
+          requests.push(request);
+          if (requests.length === 1) await initialReview.promise;
+          if (requests.length === 2) await finalReview.promise;
+          const excluded = request.exclude.includes(blocked);
+          return {
+            stamp: (excluded ? 'b' : 'a').repeat(64),
+            id,
+            repository,
+            pushRepository: repository,
+            visibility: 'private',
+            createFork: false,
+            baseBranch: 'main',
+            baseCommit: (requests.length === 1 ? '1' : '2').repeat(40),
+            title: 'feat(skill): add local contribution',
+            body: 'A local contribution.\nReviewed by the catalog team.',
+            blocked: excluded ? [] : [blocked],
+            excluded: [...request.exclude, automatic],
+            files: [
+              {
+                source: first,
+                path: `skills/${id}/SKILL.md`,
+                size: 11,
+                sha256: 'c'.repeat(64),
+                text: 'Skill bytes',
+                executable: false,
+              },
+              ...(!excluded
+                ? [
+                    {
+                      source: blocked,
+                      path: `skills/${id}/.env`,
+                      size: 10,
+                      sha256: 'd'.repeat(64),
+                      text: null,
+                      executable: false,
+                    },
+                  ]
+                : []),
+              ...extraFiles,
+            ],
+          };
+        },
+        submitContribution: async (submission) => {
+          submissions.push(submission);
+          await publication.promise;
+          return `https://github.com/${repository}/pull/12`;
+        },
+      },
+      dimensions,
+    );
+    const waitForContributionLoader = async (message, heading) => {
+      const loading = await dashboard.wait(
+        (frame) => frame.includes('LOADING') && frame.includes(message) && frame.includes('(-.-  )___'),
+        `shared contribution loader: ${message}`,
+      );
+      assert.ok(loading.includes(heading));
+      assert.ok(loading.includes('Version '));
+      assert.ok(loading.indexOf('Version ') < loading.indexOf('LOADING'));
+    };
+    try {
+      dashboard.input.write('h');
+      await dashboard.wait(
+        (frame) => frame.includes(id) && frame.includes('Contribute'),
+        'contribution action is visible',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'action' && target.action === 'contribute',
+        'Contribute',
+      );
+      const option = (group, index) => (target) =>
+        target.type === 'modal-option' && target.group === group && target.index === index;
+      await dashboard.wait(
+        (frame) => frame.includes('Select one local copy') && frame.includes('Select a directory'),
+        'multiple choices are uncommitted',
+      );
+      dashboard.input.write('\r');
+      await dashboard.wait(
+        (frame) => frame.includes(repository) && frame.includes('Example ▴'),
+        'Enter opens the catalog menu',
+      );
+      dashboard.input.write('\u001b');
+      await dashboard.wait(
+        (frame) => frame.includes('Select one local copy') && frame.includes('Example ▾'),
+        'Escape dismisses only the menu',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'modal-select' && target.action === 'toggle' && target.group === 'copy',
+        'Select one local copy',
+      );
+      await dashboard.wait(
+        (frame) => frame.includes(`› ${first}`) && frame.includes(second),
+        'click opens the copy menu without choosing a copy',
+      );
+      assert.equal(requests.length, 0);
+      clickRenderedTarget(dashboard, option('copy', 0), first);
+      await dashboard.wait(
+        (frame) => frame.includes(`${first} ▾`) && !frame.includes(`› ${first}`),
+        'click commits the first copy',
+      );
+      dashboard.input.write('\t');
+      await dashboard.flush();
+      dashboard.input.write('\r');
+      await dashboard.wait(
+        (frame) => frame.includes('› alternate') && frame.includes('Select a directory ▴'),
+        'Tab and Enter open the directory menu',
+      );
+      dashboard.input.write('\u001b[B');
+      await dashboard.wait(
+        (frame) => frame.includes('› skills') && frame.includes('Select a directory ▴'),
+        'Down highlights a directory without committing it',
+      );
+      dashboard.input.write('\r');
+      await dashboard.wait(
+        (frame) => frame.includes('skills ▾') && frame.includes('REVIEW FILES') && !frame.includes('› skills'),
+        'Enter commits the highlighted directory',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'review',
+        'REVIEW FILES',
+      );
+      await waitForContributionLoader('Reviewing local files', 'CONTRIBUTE TO A CATALOG');
+      initialReview.resolve();
+      await dashboard.wait(
+        (frame) => frame.includes('Publication blocked:') && frame.includes('private'),
+        'blocked review shows visibility',
+      );
+      assert.equal(requests[0].destination, 'skills');
+      assert.equal(
+        dashboard.mouse
+          .getRegions()
+          .some(({ target }) => target.type === 'contribution-action' && target.action === 'confirm'),
+        false,
+      );
+      assert.equal(submissions.length, 0);
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'toggle',
+        'EXCLUDE FILE',
+      );
+      await dashboard.wait(
+        (frame) =>
+          frame.includes('INCLUDE FILE') && frame.includes('CONTINUE') && !frame.includes('Publication blocked:'),
+        'exclusion is reviewed before sending',
+      );
+      const reviewScreen = dashboard.frame();
+      assert.match(reviewScreen, /FILE TREE/);
+      assert.match(reviewScreen, /assets\//);
+      assert.doesNotMatch(reviewScreen, /INSTALLED RESOURCES/);
+      if (dimensions.columns >= 96) assert.match(reviewScreen, /FILE TREE[^\n]*File preview/);
+      else {
+        assert.doesNotMatch(reviewScreen, /File preview/);
+        dashboard.input.write('v');
+        await dashboard.wait(
+          (frame) => frame.includes('File preview') && frame.includes('│ FILE TREE │'),
+          'the narrow screen switches to the preview',
+        );
+        dashboard.input.write('v');
+        await dashboard.wait(
+          (frame) => frame.includes('FILE TREE') && !frame.includes('File preview'),
+          'the narrow screen returns to the tree',
+        );
+      }
+      const { x, y } = renderedTextCell(dashboard.frame(), 'FILE TREE');
+      dashboard.input.write(`\u001b[<65;${x};${y}M`);
+      await dashboard.wait(
+        (frame) =>
+          !/[├└]── SKILL\.md/.test(frame) && frame.includes(`○ skills/${id}/.env`) && frame.includes('INCLUDE FILE'),
+        'scrolling the tree keeps the excluded file open',
+      );
+      dashboard.input.write(`\u001b[<64;${x};${y}M`);
+      await dashboard.wait((frame) => /[├└]── SKILL\.md/.test(frame), 'scrolling back reveals the entry file');
+      const entry = (target) => target.type === 'contribution-tree-file';
+      clickRenderedTarget(dashboard, entry, 'SKILL.md');
+      await dashboard.wait(
+        (frame) => frame.includes('1 │ Skill bytes') && frame.includes('File preview'),
+        'a tree row opens the preview',
+      );
+      dashboard.input.write('\u001b[A');
+      await dashboard.wait(
+        (frame) => /› ○ [├└]── \.env/.test(frame) && frame.includes(`✓ skills/${id}/SKILL.md`),
+        'moving the cursor does not open the excluded file',
+      );
+      dashboard.input.write('\r');
+      await dashboard.wait(
+        (frame) => frame.includes('INCLUDE FILE') && !frame.includes('Skill bytes'),
+        'Enter opens the original file under the cursor',
+      );
+      clickMouseTarget(
+        dashboard,
+        (target) =>
+          target.type === 'modal-select' && target.action === 'toggle' && target.group === 'contribution-file',
+      );
+      await dashboard.wait(
+        (frame) => frame.includes('Find a file · 41 matches'),
+        'the picker opens for a large review',
+      );
+      dashboard.input.write('nothing-matches');
+      await dashboard.wait(
+        (frame) => frame.includes('No matching files'),
+        'empty results are visible without changing the selected file',
+      );
+      dashboard.input.write('\u001b');
+      await dashboard.wait(
+        (frame) => frame.includes('INCLUDE FILE') && !frame.includes('Find a file'),
+        'Escape keeps the previously selected excluded file',
+      );
+      dashboard.input.write('/');
+      await dashboard.wait(
+        (frame) => frame.includes('Find a file · 41 matches'),
+        'the search shortcut reopens the picker',
+      );
+      dashboard.input.write('GUIDE.md');
+      await dashboard.wait(
+        (frame) => frame.includes('2 matches') && frame.includes('reference/deep'),
+        'search identifies same-named files by directory',
+      );
+      dashboard.input.write(' deep');
+      await dashboard.wait(
+        (frame) => frame.includes('Find a file · 1 match') && frame.includes('reference/deep'),
+        'folder terms narrow the search',
+      );
+      dashboard.input.write('\r');
+      await dashboard.wait(
+        (frame) =>
+          frame.includes('File preview') && frame.includes('Deep reference bytes') && !frame.includes('Find a file'),
+        'Enter opens the exact matched file',
+      );
+      dashboard.input.write('/');
+      await dashboard.wait((frame) => frame.includes('Find a file'), 'search can be reopened from a different file');
+      dashboard.input.write('SKILL.md');
+      await dashboard.wait(
+        (frame) => frame.includes('Find a file · 1 match') && frame.includes('✓ SKILL.md'),
+        'the entry file is searchable',
+      );
+      clickRenderedTarget(dashboard, option('contribution-file', 0), '✓ SKILL.md');
+      await dashboard.wait(
+        (frame) => frame.includes('Skill bytes') && !frame.includes('Find a file'),
+        'a mouse selection opens the entry file',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'excluded',
+        'EXCLUDED',
+      );
+      await dashboard.wait(
+        (frame) =>
+          frame.includes(`› [Manual] ${blocked}`) &&
+          frame.includes(`[Automatic] ${automatic}`) &&
+          !frame.includes('File preview'),
+        'the exclusions view displays the omitted path',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-excluded-file',
+        `[Automatic] ${automatic}`,
+      );
+      await dashboard.wait(
+        (frame) => frame.includes('Automatic exclusions cannot be restored') && !frame.includes('INCLUDE FILE'),
+        'automatic exclusions cannot be restored',
+      );
+      dashboard.input.write('\r');
+      await dashboard.flush();
+      assert.deepEqual(
+        requests.map(({ exclude }) => exclude),
+        [[]],
+      );
+      dashboard.input.write('\u001b[A');
+      await dashboard.wait(
+        (frame) => frame.includes(`› [Manual] ${blocked}`) && frame.includes('INCLUDE FILE'),
+        'the manual exclusion can be restored',
+      );
+      if (dimensions.rows === 24) dashboard.input.write('\r');
+      else
+        clickRenderedTarget(
+          dashboard,
+          (target) => target.type === 'contribution-action' && target.action === 'include',
+          'INCLUDE FILE',
+        );
+      await dashboard.wait(
+        (frame) =>
+          frame.includes('1 excluded file') && frame.includes(automatic) && frame.includes('Publication blocked:'),
+        'restoring a known blocked file immediately restores the warning',
+      );
+      assert.equal(requests.length, 1);
+      dashboard.input.write('f');
+      await dashboard.wait(
+        (frame) => frame.includes('Content hidden: potential secret') && frame.includes('EXCLUDE FILE'),
+        'the restored file is selected again',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'toggle',
+        'EXCLUDE FILE',
+      );
+      await dashboard.wait(
+        (frame) =>
+          frame.includes('INCLUDE FILE') && frame.includes('CONTINUE') && !frame.includes('Publication blocked:'),
+        'excluding the file again allows the proposal to continue',
+      );
+      assert.equal(requests.length, 1);
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'details',
+        'PR DETAILS',
+      );
+      await dashboard.wait(
+        (frame) =>
+          frame.includes('Pull request title') &&
+          frame.includes('feat(skill): add local contribution') &&
+          frame.includes('A local contribution.') &&
+          frame.includes('Reviewed by the catalog team.'),
+        'PR details show the description on separate rows',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-field' && target.field === 'body',
+        'Reviewed by the catalog team.',
+      );
+      await dashboard.wait(
+        (frame) => frame.includes('Reviewed by the catalog team.▏'),
+        'the body editor keeps the previous lines visible',
+      );
+      dashboard.input.write('\r');
+      await dashboard.wait(
+        (frame) => frame.includes('Reviewed by the catalog team.') && !frame.includes('Reviewed by the catalog team.▏'),
+        'Enter adds a description line',
+      );
+      dashboard.input.write('Ready for review.');
+      await dashboard.wait((frame) => frame.includes('Ready for review.▏'), 'the third line is editable');
+      dashboard.input.write('\u001b');
+      await dashboard.wait(
+        (frame) => frame.includes('Ready for review.') && !frame.includes('Ready for review.▏'),
+        'Escape leaves the edited description visible',
+      );
+      dashboard.input.write('s');
+      await waitForContributionLoader('Validating the proposal', 'REVIEW CONTRIBUTION');
+      finalReview.resolve();
+      await dashboard.wait(
+        (frame) => frame.includes('Files or destination changed') && !frame.includes('CREATE PR'),
+        'a new base requires another review before confirmation',
+      );
+      dashboard.input.write('s');
+      await dashboard.wait(
+        (frame) => frame.includes('Confirm publication') && frame.includes('CREATE PR'),
+        'publication requires its own confirmation',
+      );
+      assert.equal(submissions.length, 0);
+      assert.deepEqual(
+        requests.map(({ exclude }) => exclude),
+        [[], [blocked], [blocked]],
+      );
+      dashboard.input.write('\u001b');
+      await dashboard.wait(
+        (frame) => frame.includes('REVIEW CONTRIBUTION') && !frame.includes('Confirm publication'),
+        'cancel returns to the review screen',
+      );
+      dashboard.input.write('s');
+      await dashboard.wait(
+        (frame) => frame.includes('Confirm publication') && frame.includes('CREATE PR'),
+        'confirmation can be reopened',
+      );
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'create',
+        'CREATE PR',
+      );
+      await waitForContributionLoader('Submitting contribution', 'REVIEW CONTRIBUTION');
+      publication.resolve();
+      await dashboard.wait(
+        (frame) => frame.includes('PULL REQUEST CREATED') && frame.includes('/pull/12') && frame.includes('CLOSE'),
+        'created pull request and close button are visible',
+      );
+      assert.deepEqual(
+        submissions.map(({ request, stamp }) => ({ copy: request.copy, exclude: request.exclude, stamp })),
+        [{ copy: first, exclude: [blocked], stamp: 'b'.repeat(64) }],
+      );
+      assert.equal(submissions[0].body, 'A local contribution.\nReviewed by the catalog team.\nReady for review.');
+      clickRenderedTarget(
+        dashboard,
+        (target) => target.type === 'contribution-action' && target.action === 'close',
+        'CLOSE',
+      );
+      await dashboard.wait(
+        (frame) => frame.includes('INSTALLED RESOURCES') && frame.includes(id) && frame.includes('Contribute'),
+        'closing restores the selected inventory artifact',
+      );
+    } catch (error) {
+      throw new Error(`${error.message}\n${dashboard.frame()}`, { cause: error });
+    } finally {
+      await dashboard.stop();
+    }
+  });
+}
+
 test('filter popovers stay anchored, preserve the committed choice, and accept pointer selection', async () => {
   const resources = [
     {
@@ -2147,32 +2581,145 @@ test('mouse wheel keeps separate page positions for the active preview panes', a
     source_repository: 'example/sample',
     source_path: 'skills/long-preview',
   };
-  const { input, wait, stop } = await startInteractiveDashboard([resource], {
+  const dashboard = await startInteractiveDashboard([resource], {
     execute: async () => ({
       code: 0,
-      previewFiles: [{ path: 'SKILL.md', content: 'A line of source text.\n'.repeat(100) }],
+      previewFiles: [
+        {
+          path: 'SKILL.md',
+          content: `${'X'.repeat(160)}\n${Array.from({ length: 100 }, (_, index) => `Source row ${index + 2}`).join('\n')}`,
+        },
+      ],
       previewAuditLines: Array.from({ length: 100 }, (_, index) => `Audit finding ${index}`),
     }),
   });
+  const { input, wait, stop } = dashboard;
   try {
     input.write('p');
-    await wait((frame) => /› SOURCE · PAGE 1\/\d+/.test(frame), 'source preview opens on page one');
-    input.write('\u001b[<65;10;12M');
-    await wait((frame) => /› SOURCE · PAGE 2\/\d+/.test(frame), 'wheel pages down in source');
-    input.write('a');
+    const first = await wait((frame) => /› SOURCE · PAGE 1\/\d+/.test(frame), 'source preview opens on page one');
+    assert.match(first, /1 │ X+[^\n]*\n[^\n]*│ {5}│ X+/);
+    assert.match(first, /2 │ Source row 2/);
+    input.write('\u001b[<65;80;12M');
+    const second = await wait((frame) => /› SOURCE · PAGE 2\/\d+/.test(frame), 'wheel pages down in source');
+    assert.match(second, /\b([3-9]|[1-9]\d+) │ Source row \1\b/);
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'preview-pane' && target.pane === 'audit',
+      'AUDIT REPORT · PAGE 1/',
+    );
     await wait((frame) => /› AUDIT REPORT · PAGE 1\/\d+/.test(frame), 'audit starts on its own first page');
-    input.write('\u001b[<65;10;12M');
+    input.write('\u001b[<65;80;12M');
     await wait((frame) => /› AUDIT REPORT · PAGE 2\/\d+/.test(frame), 'wheel pages down in the active audit pane');
-    input.write('s');
-    await wait((frame) => /› SOURCE · PAGE 2\/\d+/.test(frame), 'source retains its previous page');
-    input.write('\u001b[<64;10;12M');
+    input.write('t');
+    await wait((frame) => frame.includes('› SOURCE TREE'), 'the tree has focus before clicking the source');
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'preview-pane' && target.pane === 'source',
+      'SOURCE · PAGE 2/',
+    );
+    await wait((frame) => /› SOURCE · PAGE 2\/\d+/.test(frame), 'click focuses the source without resetting its page');
+    input.write('\u001b[<64;80;12M');
     await wait((frame) => /› SOURCE · PAGE 1\/\d+/.test(frame), 'wheel pages back up in source');
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'preview-pane' && target.pane === 'audit',
+      'AUDIT REPORT · PAGE 2/',
+    );
+    await wait((frame) => /› AUDIT REPORT · PAGE 2\/\d+/.test(frame), 'clicking audit preserves its page');
   } finally {
     input.write('\r');
     await wait((frame) => frame.includes('INSTALLED RESOURCES'), 'preview closes');
     await stop();
   }
 });
+
+for (const columns of [84, 120]) {
+  test(`preview file tree supports search, keys and pointer selection at ${columns} columns`, async () => {
+    const resource = {
+      catalog: 'sample',
+      kind: 'skill',
+      id: 'file-tree',
+      scope: 'project',
+      managed: true,
+      source_repository: 'example/sample',
+      source_path: 'skills/file-tree',
+    };
+    const dashboard = await startInteractiveDashboard(
+      [resource],
+      {
+        execute: async () => ({
+          code: 0,
+          previewFiles: [
+            { path: 'SKILL.md', content: 'Entry source.' },
+            { path: 'assets/diagram.svg', content: 'Diagram source.' },
+            { path: 'references/usage.md', content: 'Usage source.' },
+            ...Array.from({ length: 40 }, (_, index) => ({
+              path: `zz-extra/file-${index}.md`,
+              content: `Extra ${index}`,
+            })),
+          ],
+          previewAuditLines: ['Independent audit.'],
+        }),
+      },
+      { columns, rows: 40 },
+    );
+    const { input, wait } = dashboard;
+    try {
+      input.write('p');
+      await wait((frame) => frame.includes('1 │ Entry source.'), 'entry file opens by default');
+      input.write('v');
+      const focusedTree = await wait((frame) => frame.includes('› SOURCE TREE'), 'focus the file tree');
+      const { x, y } = renderedTextCell(focusedTree, 'SOURCE TREE');
+      input.write(`\u001b[<65;${x};${y}M`);
+      await wait(
+        (frame) => !frame.includes('└── SKILL.md') && !frame.includes('├── SKILL.md') && frame.includes('usage.md'),
+        'wheel scrolls the tree past the entry file',
+      );
+      if (columns === 120) assert.match(dashboard.frame(), /1 │ Entry source\./);
+      input.write('\u001b[B');
+      await wait((frame) => /› [^\n]*diagram\.svg/.test(frame), 'Down skips the folder row');
+      if (columns === 120) assert.match(dashboard.frame(), /1 │ Entry source\./);
+      input.write('\r');
+      await wait(
+        (frame) => frame.includes('› SOURCE ·') && frame.includes('1 │ Diagram source.'),
+        'Enter opens the file under the tree cursor',
+      );
+      input.write('/');
+      await wait((frame) => frame.includes('Find a file:'), 'open file search');
+      input.write('missing');
+      await wait((frame) => frame.includes('No matching files'), 'unmatched filter does not select a file');
+      input.write('\u001b');
+      await wait(
+        (frame) => frame.includes('1 │ Diagram source.') && !frame.includes('Find a file:'),
+        'cancel keeps selected file',
+      );
+      input.write('/');
+      await wait((frame) => frame.includes('Find a file:'), 'reopen file search');
+      input.write('references usage');
+      await wait(
+        (frame) => /› [^\n]*usage\.md/.test(frame) && !frame.includes('└── diagram.svg'),
+        'filter by path and file name',
+      );
+      clickRenderedTarget(dashboard, (target) => target.type === 'preview-tree-file', 'usage.md');
+      await wait(
+        (frame) => frame.includes('1 │ Usage source.') && !frame.includes('Find a file:'),
+        'click opens the matched file',
+      );
+      input.write('a');
+      await wait(
+        (frame) => frame.includes('› AUDIT REPORT') && frame.includes('Independent audit.'),
+        'audit remains available',
+      );
+      input.write('s');
+      await wait(
+        (frame) => frame.includes('› SOURCE · PAGE 1/1') && frame.includes('1 │ Usage source.'),
+        'audit preserves file selection',
+      );
+    } finally {
+      await dashboard.stop();
+    }
+  });
+}
 
 test('mouse selects rendered resources, destination checkboxes, and install confirmation', async () => {
   const candidates = ['candidate-one', 'candidate-two'].map((id) => ({
@@ -2798,7 +3345,11 @@ test('mouse preserves cancel and two-stage unmanaged removal confirmations', asy
       '│ REMOVE PERMANENT │',
     );
     await dashboard.wait(
-      (frame) => frame.includes('INSTALLED RESOURCES') && !frame.includes('CONFIRM PERMANENT REMOVAL'),
+      (frame) =>
+        frame.includes('INSTALLED RESOURCES') &&
+        !frame.includes('CONFIRM PERMANENT REMOVAL') &&
+        !frame.includes('LOADING') &&
+        !frame.includes('orphan'),
       'unmanaged removal completes after its second confirmation',
     );
     assert.deepEqual(calls, ['remove-unmanaged']);

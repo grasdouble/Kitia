@@ -123,12 +123,26 @@ function AnimatedBrand({
   );
 }
 
-export function DashboardHeader({ versionLabel, columns }: { versionLabel: string; columns: number }) {
+export function DashboardHeader({
+  versionLabel,
+  columns,
+  compact = false,
+}: {
+  versionLabel: string;
+  columns: number;
+  compact?: boolean;
+}) {
   const [grooming, setGrooming] = useState(idleMascotPose);
   const availableWidth = Math.max(1, columns - 2);
   const catWidth = Math.min(18, Math.max(1, availableWidth - 3));
   const textWidth = Math.max(1, availableWidth - catWidth - brandGap);
-  useEffect(() => scheduleMascotAnimation(setGrooming), []);
+  useEffect(() => (compact ? undefined : scheduleMascotAnimation(setGrooming)), [compact]);
+  if (compact)
+    return h(
+      Text,
+      { color: DASHBOARD_THEME.semantic.accents.primary, bold: true },
+      fitText(`Kitia · Version ${versionLabel}`, availableWidth),
+    );
   const art = dashboardCatArt(grooming.activity, grooming.frame);
   return h(AnimatedBrand, { art, catWidth, textWidth, versionLabel });
 }

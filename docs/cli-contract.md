@@ -33,6 +33,7 @@ Press `?` in the dashboard to reopen the getting-started guide.
 | `show`, `preview` | Human-readable inspection; an omitted kind uses the normal ambiguity rules |
 | `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run --json` returns a plan, not an executed operation |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
+| `contribute <kind> <id>` | Review and propose one unmanaged artifact to a configured GitHub catalog; `--preview-only` never sends files |
 | `dashboard` | Interactive project/user inventory; `N` adds external catalogs, A/U/Delete request confirmed install/update/uninstall actions |
 | `web [--no-open]` | Start a local browser session to search and inspect inventories and catalog resources |
 | `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
@@ -48,6 +49,41 @@ Aggregate discovery loads each catalog index independently, retaining healthy
 results and reporting warnings for only unavailable or invalid catalogs.
 Targeted discovery loads only the selected index; explicit `validate` remains
 strict across the complete configured set.
+
+### Proposing an unmanaged artifact
+
+Run `kitia contribute <skill|agent|instruction> <id>` with the identifier from
+`kitia check`, or select the unmanaged artifact in the dashboard or local web
+inventory. The CLI defaults to project scope; use `--scope user` for the home
+inventory or `--target <dir>` for a different project. Use `--catalog <name>`,
+`--copy <path>`, and `--destination <dir>` to select a configured catalog, a
+detected local entry file, and a catalog discovery directory. Repeat
+`--exclude <path>` to omit optional skill files. `--preview-only` can run without
+a terminal when these selections are supplied explicitly. `--title` and
+`--body` can set PR text; the CLI has no non-interactive submission option.
+The pull request title defaults to `feat(<kind>): add <id>`. It also serves as
+the commit subject. Custom titles must follow Conventional Commits, for example
+`feat(skill): add review`.
+
+Kitia proposes one new artifact at a time. An agent or instruction contributes
+one Markdown file; a skill includes its required `SKILL.md` and reviewed
+companions. Git-ignored companions, Git metadata, and common caches are
+excluded by default. Review the exact paths and text, or the size and digest
+for binary files. Links and detected secrets block submission; secret scanning
+does not guarantee that no secrets are present. Each file is limited to 2 MiB,
+with an 8 MiB total and at most 512 entries per skill.
+
+The catalog must already discover the selected directory or use the Basic
+layout. Kitia does not change Custom mappings or replace cataloged artifacts.
+The review shows the published identifier, the base branch and commit, and the
+push repository, its visibility, and any planned fork. GitHub CLI authentication
+is required. Confirm after reviewing: Kitia creates a ready-for-review pull
+request from a dedicated branch in the target repository or a personal fork.
+Artifacts are visible in the push repository as soon as GitHub receives them,
+even if opening the pull request fails. Changes to the proposal require a new
+review. Retry the same proposal if a branch was created but the pull request
+could not be confirmed. Kitia never merges the PR or changes the local copy;
+it remains unmanaged after merge.
 
 `kitia web` binds only to `127.0.0.1` on a system-assigned port. It prints a
 private, per-launch session URL and attempts to open it in the default browser
