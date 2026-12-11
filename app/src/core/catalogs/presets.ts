@@ -34,4 +34,12 @@ export const CATALOG_PRESETS: readonly CatalogPreset[] = [
     mode: 'basic',
     entries: [],
   },
+  {
+    command: 'blender-skills',
+    name: 'Blender Skills',
+    catalogName: 'blender-skills',
+    repository: 'https://github.com/EL4CTEO/blender-skills',
+    mode: 'basic',
+    entries: [],
+  },
 ];

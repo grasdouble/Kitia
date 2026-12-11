@@ -13,7 +13,7 @@ const groups = [
     commands: [
       [
         'kitia catalog add <name> <github-url>',
-        'Add a repository as a catalog. For a preset, use anthropics, matt-pocock, or github-awesome-copilot instead of a name and URL.',
+        'Add a repository as a catalog. For a preset, use anthropics, matt-pocock, blender-skills or github-awesome-copilot instead of a name and URL.',
       ],
       ['kitia catalog list', 'List configured catalogs.'],
       [

@@ -10,10 +10,7 @@ import { PageLoader } from './page-loader.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
-type Dialog =
-  | { kind: 'add' | 'import' | 'export' }
-  | { kind: 'edit' | 'remove'; catalog: UserCatalog }
-  | { kind: 'refresh'; name?: string };
+type Dialog = { kind: 'add' | 'import' | 'export' } | { kind: 'edit' | 'remove'; catalog: UserCatalog };
 type Freshness = Awaited<ReturnType<typeof checkCatalogFreshness>>;
 
 export function CatalogManagement({ token, onChanged }: { token: string; onChanged: () => Promise<void> }) {
@@ -60,6 +57,7 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
   async function submit(command: CatalogCommand) {
     setBusy(true);
     setError(undefined);
+    setResult(undefined);
     try {
       const { snapshot, messages, warnings } = await postSessionJson<CatalogCommandResult>(
         '/api/catalog/manage',
@@ -103,20 +101,26 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
       <div className="catalog-toolbar">
         <p>Catalog definitions and indexes apply to both the project and user scopes.</p>
         <div className="resource-actions">
-          <button className="primary-action" type="button" onClick={() => open({ kind: 'add' })}>
+          <button className="primary-action" type="button" disabled={busy} onClick={() => open({ kind: 'add' })}>
             Add catalog
           </button>
-          <button type="button" disabled={!snapshot.catalogs.length} onClick={() => open({ kind: 'refresh' })}>
+          <button
+            type="button"
+            disabled={busy || !snapshot.catalogs.length}
+            onClick={() => void submit({ action: 'refresh' })}
+          >
             Refresh all
           </button>
-          <button type="button" onClick={() => open({ kind: 'import' })}>
+          <button type="button" disabled={busy} onClick={() => open({ kind: 'import' })}>
             Import JSON
           </button>
-          <button type="button" onClick={() => open({ kind: 'export' })}>
+          <button type="button" disabled={busy} onClick={() => open({ kind: 'export' })}>
             Export JSON
           </button>
         </div>
       </div>
+      {busy && !dialog ? <PageLoader label="Refreshing catalog indexes…" variant="inline" /> : null}
+      {error && !dialog ? <p role="alert">{error}</p> : null}
       {result?.messages.length ? (
         <ul role="status">
           {result.messages.map((message, index) => (
@@ -167,6 +171,7 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
                       <button
                         type="button"
                         aria-label={`Edit ${catalog.name}`}
+                        disabled={busy}
                         onClick={() => open({ kind: 'edit', catalog })}
                       >
                         Edit
@@ -174,13 +179,15 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
                       <button
                         type="button"
                         aria-label={`Refresh ${catalog.name}`}
-                        onClick={() => open({ kind: 'refresh', name: catalog.name })}
+                        disabled={busy}
+                        onClick={() => void submit({ action: 'refresh', name: catalog.name })}
                       >
                         Refresh
                       </button>
                       <button
                         type="button"
                         aria-label={`Remove ${catalog.name}`}
+                        disabled={busy}
                         onClick={() => open({ kind: 'remove', catalog })}
                       >
                         Remove
@@ -197,19 +204,12 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
       )}
       {dialog ? (
         <SessionDialog
-          title={
-            dialog.kind === 'edit' || dialog.kind === 'remove'
-              ? dialog.catalog.name
-              : dialog.kind === 'refresh'
-                ? (dialog.name ?? 'All catalogs')
-                : 'Catalog configuration'
-          }
+          title={dialog.kind === 'edit' || dialog.kind === 'remove' ? dialog.catalog.name : 'Catalog configuration'}
           subtitle={
             {
               add: 'Add catalog',
               edit: 'Edit catalog',
               remove: 'Remove catalog',
-              refresh: 'Refresh catalog indexes',
               import: 'Import catalogs',
               export: 'Export catalogs',
             }[dialog.kind]
@@ -239,23 +239,6 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
                 Confirm removal
               </button>
             </>
-          ) : dialog.kind === 'refresh' ? (
-            <>
-              <p>
-                Retrieve{' '}
-                {dialog.name
-                  ? 'the current source and rebuild this index'
-                  : 'the current sources and rebuild all indexes'}
-                . Installed files will not be changed.
-              </p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void submit({ action: 'refresh', name: dialog.name })}
-              >
-                Confirm refresh
-              </button>
-            </>
           ) : null}
           {busy ? (
             <PageLoader
@@ -264,7 +247,6 @@ export function CatalogManagement({ token, onChanged }: { token: string; onChang
                   add: 'Adding catalog…',
                   edit: 'Saving catalog changes…',
                   remove: 'Removing catalog…',
-                  refresh: 'Refreshing catalog indexes…',
                   import: 'Importing catalogs…',
                   export: 'Exporting catalogs…',
                 }[dialog.kind]

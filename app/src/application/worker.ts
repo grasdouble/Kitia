@@ -29,7 +29,7 @@ export type OperationTask =
       targets: InstallationTargets;
       options?: ResourceActionOptions;
     }
-  | { task: 'inventory-read'; targets: InstallationTargets }
+  | { task: 'inventory-read'; targets: InstallationTargets; sourceResources?: CatalogResource[] }
   | { task: 'workspace-read'; targets: InstallationTargets; sourceResources?: CatalogResource[] }
   | { task: 'inventory-preview'; targets: InstallationTargets; selector: InstalledResourceSelector }
   | {
@@ -68,7 +68,7 @@ async function execute(data: OperationTask) {
   const onProgress = (progress: string) => parentPort?.postMessage({ progress });
   switch (data.task) {
     case 'inventory-read': {
-      const catalog = readCatalogSnapshot();
+      const catalog = readCatalogSnapshot(data.sourceResources);
       return { inventory: readInventory(data.targets, catalog), catalogs: catalog.catalogs };
     }
     case 'workspace-read': {

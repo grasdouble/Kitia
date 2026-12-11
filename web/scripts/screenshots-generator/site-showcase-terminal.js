@@ -217,10 +217,11 @@ async function launchShowcaseDashboard(
 
     const { resources, catalogs: userCatalogs } = readCatalogSnapshot();
     const targets = { project: fixture.project, user: fixture.home };
-    const installed = collectInstalledScopes(targets, resources, {
-      run: inventoryRunOverride,
-    });
-    const rows = enrichInstalledResources(installed.resources, resources);
+    const readInstalled = (catalogResources) => {
+      const { resources, errors } = collectInstalledScopes(targets, catalogResources, { run: inventoryRunOverride });
+      return { resources: enrichInstalledResources(resources, catalogResources), errors };
+    };
+    const installed = readInstalled(resources);
     const catalogResources = catalogResourcesOverride || resources;
     const execute = (operation, resource, installOptions) => {
       const { onProgress, ...options } = installOptions;
@@ -230,13 +231,14 @@ async function launchShowcaseDashboard(
       ? (operation, resource, installOptions) => actionHandlerOverride(operation, resource, installOptions, targets)
       : execute;
     done = dashboard.runDashboard(
-      rows,
+      installed.resources,
       input,
       output,
       installed.errors,
       {
         catalogResources,
         userCatalogs,
+        refreshInventory: async () => readInstalled(readCatalogSnapshot().resources),
         execute: executeOverride || runAction,
         listSourceVersions: listSourceVersionsOverride,
       },

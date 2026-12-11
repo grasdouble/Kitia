@@ -321,6 +321,9 @@ export function createTuiDemoSession(): { resources: CatalogResource[]; actions:
       return catalogSnapshot();
     },
     showOnboarding: false,
+    async refreshInventory() {
+      return { resources: inventory(), errors: [] };
+    },
     async execute(operation, resource, options) {
       const scope = operation === 'install' ? (options.scope ?? 'project') : resource.scope;
       const current = installations.get(key({ ...resource, scope }));

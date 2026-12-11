@@ -429,7 +429,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
       [repository, /HTTPS GitHub URL: https:\/\/github.com\/example\/test/],
       ['\r', /Choose catalog setup:/],
       ['\x1b[C', /Choose catalog setup:/],
-      ['\r', /Artifact kind: SKILL/],
+      ['\r', /Artifact kind:[\s\S]*│ SKILL │/],
       ['\r', /Repository-relative source path:/],
       ['custom/skills/', /Repository-relative source path: custom\/skills\//],
       ['\r', /Entries configured: 1/],
@@ -462,7 +462,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
       ['\r', /Choose catalog setup:/],
       ['\r', /Entries configured: 1/],
       ['\x1b[3~', /Entries configured: 0/],
-      ['a', /Artifact kind: SKILL/],
+      ['a', /Artifact kind:[\s\S]*│ SKILL │/],
       ['\r', /Repository-relative source path:/],
       ['custom/skills/', /Repository-relative source path: custom\/skills\//],
       ['\r', /Entries configured: 1/],
@@ -527,14 +527,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.deepEqual(managerRemoved, ['Test']);
   const managerRefreshed = [];
   const refreshedInManager = await driveRefresh(
-    [
-      ['m', userCatalogsReadyFrame],
-      ['r', /REFRESH CATALOGS/],
-      ['\r', /Choose a user catalog to refresh/],
-      ['\r', /Refreshed Test · 1 resource indexed/],
-      ['\r', userCatalogsReadyFrame],
-      'q',
-    ],
+    [['m', userCatalogsReadyFrame], ['r', /Refreshed Test · 1 resource indexed/], ['\r', userCatalogsReadyFrame], 'q'],
     async (name) => {
       managerRefreshed.push(name);
       return {
@@ -551,10 +544,8 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const targetedFreshness = await driveRefresh(
     [
       ['m', userCatalogsReadyFrame],
-      ['r', /REFRESH CATALOGS/],
-      ['\r', /Choose a user catalog to refresh/],
-      ['\x1b[B', /› Beta/],
-      ['\r', /Refreshed Beta · 1 resource indexed/],
+      ['\x1b[B', /Beta[\s\S]*FRESHNESS/],
+      ['r', /Refreshed Beta · 1 resource indexed/],
       ['\r', userCatalogsReadyFrame],
       'q',
     ],
@@ -594,14 +585,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.equal(ignoredInventoryRefresh.result, true);
   assert.deepEqual(refreshed, []);
   const refreshedOne = await driveRefresh(
-    [
-      ['m', userCatalogsReadyFrame],
-      ['r', /REFRESH CATALOGS/],
-      ['\r', /Choose a user catalog to refresh/],
-      ['\r', /Refreshed Test · 2 resources indexed/],
-      ['\r', userCatalogsReadyFrame],
-      'q',
-    ],
+    [['m', userCatalogsReadyFrame], ['r', /Refreshed Test · 2 resources indexed/], ['\r', userCatalogsReadyFrame], 'q'],
     refresh,
   );
   assert.equal(refreshedOne.result, true);
@@ -609,9 +593,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const refreshedAll = await driveRefresh(
     [
       ['m', userCatalogsReadyFrame],
-      ['r', /REFRESH CATALOGS/],
-      ['\x1b[C', /REFRESH CATALOGS/],
-      ['\r', /Refreshed 1 catalog · 2 resources indexed/],
+      ['R', /Refreshed 1 catalog · 2 resources indexed/],
       ['\r', userCatalogsReadyFrame],
       'q',
     ],
@@ -622,9 +604,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const failedRefresh = await driveRefresh(
     [
       ['m', userCatalogsReadyFrame],
-      ['r', /REFRESH CATALOGS/],
-      ['\r', /Choose a user catalog to refresh/],
-      ['\r', /Catalog Test was not refreshed/],
+      ['r', /Catalog Test was not refreshed/],
       ['s', /CATALOG REFRESH ERRORS/],
     ],
     async () => ({

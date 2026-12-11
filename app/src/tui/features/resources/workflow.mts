@@ -32,6 +32,8 @@ export function useResourceWorkflow(
   const setScreenMode = navigate;
   const [installedResources, setInstalledResources] = useState(() => [...resources]);
   const [scanErrors, setScanErrors] = useState(() => [...errors]);
+  const [inventoryRefreshError, setInventoryRefreshError] = useState<string>();
+  const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const [installResource, setInstallResource] = useState<CatalogResource | null>(null);
   const [installScope, setInstallScope] = useState<InstallationScope>('user');
   const [destinationSelections, setDestinationSelections] = useState<
@@ -137,6 +139,28 @@ export function useResourceWorkflow(
       setActionMessage('');
     }
   };
+  const refreshInventory = async () => {
+    if (!actions.refreshInventory || actionPending) return;
+    setActionPending(true);
+    setInventoryRefreshing(true);
+    setActionMessage('');
+    setInventoryRefreshError(undefined);
+    try {
+      await yieldToRenderer();
+      const { resources, errors } = await actions.refreshInventory();
+      setInstalledResources(resources);
+      setScanErrors(errors);
+      setLastActionFailed(false);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setInventoryRefreshError(`Could not refresh inventory: ${detail}`);
+      setLastActionFailed(true);
+    } finally {
+      setInventoryRefreshing(false);
+      setActionPending(false);
+    }
+  };
+
   const runConfirmedAction = async (requested: PendingDashboardAction) => {
     setActionPending(true);
     setLastActionFailed(false);
@@ -423,6 +447,9 @@ export function useResourceWorkflow(
   return {
     installedResources,
     scanErrors,
+    inventoryRefreshError,
+    inventoryRefreshing,
+    refreshInventory,
     sourceVersionPicker,
     confirmation,
     actionFailure,

@@ -50,6 +50,7 @@ export async function runDashboardCommand({
         },
       };
     },
+    refreshInventory: async () => (await runOperation({ task: 'inventory-read', targets, sourceResources })).inventory,
     addCatalog: (request) => runOperation({ task: 'catalog-add', request }),
     updateCatalog: (originalName, request) => runOperation({ task: 'catalog-update', originalName, request }),
     checkCatalogFreshness: (names) => checkCatalogFreshness(undefined, names),

@@ -75,6 +75,8 @@ export function Inventory({
   showUnmanaged,
   onShowUnmanagedChange,
   onChanged,
+  onRefresh,
+  refreshing,
 }: {
   data: InventoryWorkspace;
   scope: InstallationScope;
@@ -83,6 +85,8 @@ export function Inventory({
   showUnmanaged: boolean;
   onShowUnmanagedChange: (show: boolean) => void;
   onChanged: (inventory: InventorySnapshot) => void;
+  onRefresh: () => Promise<void>;
+  refreshing: boolean;
 }) {
   const { filters, set } = useResourceFilters();
   const [selection, setSelection] = useState<string>();
@@ -128,14 +132,19 @@ export function Inventory({
         </ul>
       ) : null}
       <ResourceFilters filters={filters} set={set} options={options} />
-      <label className="inventory-visibility">
-        <input
-          type="checkbox"
-          checked={showUnmanaged}
-          onChange={(event) => onShowUnmanagedChange(event.target.checked)}
-        />
-        Show unmanaged resources
-      </label>
+      <div className="inventory-toolbar">
+        <label className="inventory-visibility">
+          <input
+            type="checkbox"
+            checked={showUnmanaged}
+            onChange={(event) => onShowUnmanagedChange(event.target.checked)}
+          />
+          Show unmanaged resources
+        </label>
+        <button type="button" disabled={refreshing} onClick={() => void onRefresh()}>
+          Refresh inventory
+        </button>
+      </div>
       <div className="workspace">
         <section className="panel resource-list" aria-labelledby="installed-heading">
           <h2 id="installed-heading">Installed resources</h2>

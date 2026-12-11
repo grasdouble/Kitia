@@ -59,7 +59,7 @@ export function onboardingModal(step: number) {
       title: '3/3 · CATALOG MANAGEMENT',
       description:
         'Manage the GitHub catalogs that supply resources. Refreshing updates the catalog index; it does not change installed resources.',
-      shortcut: `${navigation} · A add · E edit · R refresh · Delete remove`,
+      shortcut: `${navigation} · R refresh selected · Shift+R refresh all`,
     },
   ][step];
   return modalFrame(

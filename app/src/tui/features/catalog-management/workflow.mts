@@ -6,6 +6,7 @@ import { CATALOG_PRESETS } from '../../../core/catalogs/presets.js';
 import { updateCatalogFreshness, type CatalogFreshnessStatus } from '../../catalog-freshness.mjs';
 import type { DashboardActions, CatalogMutationResult } from '../../contracts.js';
 import { cycleIndex, mergeRefreshedCatalogResources } from '../../helpers.mjs';
+import type { DashboardMouseTarget } from '../../input-transport.mjs';
 import { yieldToRenderer, type DashboardActivity } from '../activity.mjs';
 import {
   addCatalogModal,
@@ -23,10 +24,7 @@ type CatalogRemovalState = {
   failed: boolean;
 };
 type CatalogRefreshState = {
-  step: 'scope' | 'select' | 'working' | 'result' | 'errors';
-  scope: 'one' | 'all';
-  index: number;
-  name: string;
+  step: 'working' | 'result' | 'errors';
   message: string;
   details?: string[];
   failed: boolean;
@@ -175,9 +173,6 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
     const target = name || 'all catalogs';
     setCatalogRefresh({
       step: 'working',
-      scope: name ? 'one' : 'all',
-      index: 0,
-      name: target,
       message: `Refreshing ${target}...`,
       failed: false,
     });
@@ -210,9 +205,6 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       const failureDetails = result.failures?.map(({ name: failedName, message }) => `${failedName}: ${message}`);
       setCatalogRefresh({
         step: 'result',
-        scope: name ? 'one' : 'all',
-        index: 0,
-        name: target,
         message: failureDetails?.length
           ? `${summary} Failed: ${failureDetails.length} catalog${failureDetails.length === 1 ? '' : 's'}.`
           : summary,
@@ -224,9 +216,6 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       const detail = error instanceof Error ? error.message : String(error);
       setCatalogRefresh({
         step: 'result',
-        scope: name ? 'one' : 'all',
-        index: 0,
-        name: target,
         message: 'Catalog refresh failed.',
         details: [`${target}: ${detail}`],
         failed: true,
@@ -270,15 +259,10 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
         message: '',
       });
     } else if (action === 'refresh-catalog' && actions.refreshCatalog && userCatalogs.length) {
-      const index = Math.min(catalogManagementIndex, userCatalogs.length - 1);
-      setCatalogRefresh({
-        step: 'scope',
-        scope: 'one',
-        index,
-        name: '',
-        message: '',
-        failed: false,
-      });
+      const selected = userCatalogs[Math.min(catalogManagementIndex, userCatalogs.length - 1)];
+      void runCatalogRefresh(selected.name);
+    } else if (action === 'refresh-all-catalogs' && actions.refreshCatalog && userCatalogs.length) {
+      void runCatalogRefresh();
     } else if (action === 'remove-catalog' && actions.removeCatalog && userCatalogs.length) {
       const index = Math.min(catalogManagementIndex, userCatalogs.length - 1);
       setCatalogRemoval({
@@ -306,7 +290,7 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       });
     }
   };
-  const handleInput = (input: string, key: Key) => {
+  const handleInput = (input: string, key: Partial<Key>, optionIndex?: number) => {
     const character = input.toLocaleLowerCase();
     if (catalogWizard) {
       if (catalogWizard.step === 'submitting') return;
@@ -318,24 +302,33 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
         setCatalogWizard(null);
         return;
       }
-      if (catalogWizard.step === 'mode' && (key.leftArrow || key.rightArrow)) {
+      if (catalogWizard.step === 'mode' && (optionIndex !== undefined || key.leftArrow || key.rightArrow)) {
         setCatalogWizard({
           ...catalogWizard,
-          mode: catalogWizard.mode === 'basic' ? 'custom' : 'basic',
+          mode:
+            optionIndex !== undefined
+              ? optionIndex === 0
+                ? 'basic'
+                : 'custom'
+              : catalogWizard.mode === 'basic'
+                ? 'custom'
+                : 'basic',
         });
         return;
       }
-      if (catalogWizard.step === 'kind' && (key.leftArrow || key.rightArrow)) {
+      if (catalogWizard.step === 'kind' && (optionIndex !== undefined || key.leftArrow || key.rightArrow)) {
         const kinds: CatalogEntry['kind'][] = ['skill', 'agent', 'instruction'];
         const index = kinds.indexOf(catalogWizard.kind);
         setCatalogWizard({
           ...catalogWizard,
-          kind: kinds[(index + (key.rightArrow ? 1 : kinds.length - 1)) % kinds.length],
+          kind: kinds[optionIndex ?? (index + (key.rightArrow ? 1 : kinds.length - 1)) % kinds.length],
         });
         return;
       }
       if (catalogWizard.step === 'entries') {
-        if (character === 'a') {
+        if (optionIndex !== undefined) {
+          setCatalogWizard({ ...catalogWizard, entryIndex: optionIndex });
+        } else if (character === 'a') {
           setCatalogWizard({
             ...catalogWizard,
             step: 'kind',
@@ -473,8 +466,8 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
         if (key.return || key.escape || input === ' ') setCatalogRemoval(null);
       } else if (catalogRemoval.step === 'select') {
         if (key.escape) setCatalogRemoval(null);
-        else if (key.upArrow || key.downArrow) {
-          const index = cycleIndex(userCatalogs.length, catalogRemoval.index, key.downArrow ? 1 : -1);
+        else if (optionIndex !== undefined || key.upArrow || key.downArrow) {
+          const index = optionIndex ?? cycleIndex(userCatalogs.length, catalogRemoval.index, key.downArrow ? 1 : -1);
           setCatalogRemoval({ ...catalogRemoval, index, name: userCatalogs[index].name });
         } else if (key.return) setCatalogRemoval({ ...catalogRemoval, step: 'confirm' });
       } else if (key.escape) setCatalogRemoval({ ...catalogRemoval, step: 'select' });
@@ -488,43 +481,17 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
         if (catalogRefresh.failed && character === 's') {
           setCatalogRefresh({ ...catalogRefresh, step: 'errors' });
         } else if (key.return || key.escape || input === ' ') setCatalogRefresh(null);
-      } else if (catalogRefresh.step === 'errors') {
-        if (key.return || key.escape) setCatalogRefresh({ ...catalogRefresh, step: 'result' });
-      } else if (catalogRefresh.step === 'scope') {
-        if (key.escape) setCatalogRefresh(null);
-        else if (key.leftArrow || key.rightArrow || key.upArrow || key.downArrow) {
-          setCatalogRefresh({
-            ...catalogRefresh,
-            scope: catalogRefresh.scope === 'one' ? 'all' : 'one',
-          });
-        } else if (key.return) {
-          if (catalogRefresh.scope === 'all') void runCatalogRefresh();
-          else {
-            const index = Math.min(catalogRefresh.index, userCatalogs.length - 1);
-            setCatalogRefresh({
-              ...catalogRefresh,
-              step: 'select',
-              index,
-              name: userCatalogs[index].name,
-            });
-          }
-        }
-      } else if (key.escape) {
-        setCatalogRefresh({ ...catalogRefresh, step: 'scope' });
-      } else if (key.upArrow || key.downArrow) {
-        const index = cycleIndex(userCatalogs.length, catalogRefresh.index, key.downArrow ? 1 : -1);
-        setCatalogRefresh({ ...catalogRefresh, index, name: userCatalogs[index].name });
-      } else if (key.return) {
-        void runCatalogRefresh(catalogRefresh.name);
+      } else if (key.return || key.escape) {
+        setCatalogRefresh({ ...catalogRefresh, step: 'result' });
       }
       return;
     }
     if (catalogPreset) {
       if (key.escape) {
         setCatalogPreset(null);
-      } else if (key.upArrow || key.downArrow) {
+      } else if (optionIndex !== undefined || key.upArrow || key.downArrow) {
         setCatalogPreset({
-          index: cycleIndex(CATALOG_PRESETS.length, catalogPreset.index, key.downArrow ? 1 : -1),
+          index: optionIndex ?? cycleIndex(CATALOG_PRESETS.length, catalogPreset.index, key.downArrow ? 1 : -1),
         });
       } else if (key.return) {
         const preset = CATALOG_PRESETS[catalogPreset.index];
@@ -644,14 +611,14 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       } else if (
         catalogTransfer.action === 'import' &&
         catalogTransfer.step === 'select' &&
-        (key.return || input === ' ')
+        (optionIndex !== undefined || key.return || input === ' ')
       ) {
-        const selectedIndex = catalogTransfer.selectedIndex || 0;
+        const selectedIndex = optionIndex ?? catalogTransfer.selectedIndex ?? 0;
         const choices = [...(catalogTransfer.choices || [])];
         const choice = choices[selectedIndex];
         if (choice && !choice.existing) {
           choices[selectedIndex] = { ...choice, selected: !choice.selected };
-          setCatalogTransfer({ ...catalogTransfer, choices });
+          setCatalogTransfer({ ...catalogTransfer, choices, selectedIndex });
         }
       } else if (
         catalogTransfer.action === 'import' &&
@@ -722,11 +689,33 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       return;
     }
   };
+  const handleMouse = (
+    target: Extract<DashboardMouseTarget, { type: 'catalog-modal-button' | 'catalog-modal-option' }>,
+  ) => {
+    if (target.type === 'catalog-modal-option') {
+      handleInput('', {}, target.index);
+      return;
+    }
+    switch (target.action) {
+      case 'accept':
+        return handleInput('', { return: true });
+      case 'dismiss':
+        return handleInput('', { escape: true });
+      case 'details':
+        return handleInput('s', {});
+      case 'add-entry':
+        return handleInput('a', {});
+      case 'remove-entry':
+        return handleInput('', { delete: true });
+      case 'transfer':
+        return handleInput('s', { ctrl: true });
+    }
+  };
   const active = Boolean(catalogWizard || catalogRemoval || catalogRefresh || catalogPreset || catalogTransfer);
   const modal = (columns: number) => {
     if (catalogWizard) return addCatalogModal({ ...catalogWizard, columns });
     if (catalogRemoval) return removeCatalogModal({ catalogs: userCatalogs, state: catalogRemoval, columns });
-    if (catalogRefresh) return refreshCatalogModal({ catalogs: userCatalogs, state: catalogRefresh, columns });
+    if (catalogRefresh) return refreshCatalogModal({ state: catalogRefresh, columns });
     if (catalogPreset) return catalogPresetModal({ presets: CATALOG_PRESETS, index: catalogPreset.index, columns });
     if (catalogTransfer) return catalogTransferModal({ ...catalogTransfer, columns });
     return null;
@@ -736,15 +725,17 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       ? 'remove-catalog'
       : input === 'I'
         ? 'import-catalogs'
-        : (
-            {
-              a: 'add-catalog',
-              p: 'presets',
-              e: 'edit-catalog',
-              r: 'refresh-catalog',
-              x: 'export-catalogs',
-            } as Record<string, string>
-          )[input.toLocaleLowerCase()];
+        : input === 'R'
+          ? 'refresh-all-catalogs'
+          : (
+              {
+                a: 'add-catalog',
+                p: 'presets',
+                e: 'edit-catalog',
+                r: 'refresh-catalog',
+                x: 'export-catalogs',
+              } as Record<string, string>
+            )[input.toLocaleLowerCase()];
     if (!action) return false;
     activateAction(action);
     return true;
@@ -759,6 +750,7 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
     active,
     activateAction,
     handleInput,
+    handleMouse,
     handleShortcut,
     modal,
   };

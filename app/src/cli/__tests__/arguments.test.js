@@ -53,6 +53,7 @@ test('catalog presets resolve to their repositories', () => {
     ['matt-pocock', 'matt-pocock', 'https://github.com/mattpocock/skills'],
     ['anthropics', 'Anthropics', 'https://github.com/anthropics/skills'],
     ['github-awesome-copilot', 'github-awesome-copilot', 'https://github.com/github/awesome-copilot'],
+    ['blender-skills', 'blender-skills', 'https://github.com/EL4CTEO/blender-skills'],
   ]) {
     assert.deepEqual(parseArguments(['catalog', 'add', preset]), {
       command: 'catalog',

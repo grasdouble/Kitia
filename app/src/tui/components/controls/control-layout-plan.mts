@@ -33,11 +33,13 @@ export interface ControlsProps {
   searchActive: boolean;
   showSearch?: boolean;
   filters?: DashboardControlFilter[];
+  filterAction?: DashboardControlButton & { focused: boolean };
   menuFilter?: DashboardFilter | null;
   menuOptions?: string[];
   menuIndex?: number;
   menuOverlayOnly?: boolean;
   modalActive?: boolean;
+  keepFiltersVisible?: boolean;
   /** Keep action pairs together when they fit, without mixing adjacent groups on narrow panels. */
   actionPairs?: boolean;
   /** Omit the heading row when contextual buttons directly follow selection details. */
@@ -222,7 +224,8 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
     row += tabLines.length * 3;
   }
-  if (part === 'tabs' || props.modalActive) return { width, height: row, compactFields, lines, menu: undefined };
+  if (part === 'tabs' || (props.modalActive && !props.keepFiltersVisible))
+    return { width, height: row, compactFields, lines, menu: undefined };
 
   const filters = ['kind', 'catalog', 'license', 'unmanaged'].flatMap((id) =>
     (props.filters || []).filter((filter) => filter.id === id),
@@ -242,6 +245,16 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     width: filterWidth(filter, width),
     target: { type: 'filter-open', filter: filter.id },
   }));
+  if (props.filterAction) {
+    const { id, label } = props.filterAction;
+    selectorItems.push({
+      id,
+      label: '',
+      text: label,
+      width: Math.min(width, label.length + 4),
+      target: { type: 'action', action: id },
+    });
+  }
   const selectorWidth = selectorItems.reduce((total, item, index) => total + item.width + Number(index > 0), 0);
   const canUseToolbar =
     props.layout === 'toolbar' &&
@@ -270,7 +283,7 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
   }
 
   let menu: ControlMenu | undefined;
-  const options = props.menuFilter ? props.menuOptions || [] : [];
+  const options = !props.modalActive && props.menuFilter ? props.menuOptions || [] : [];
   if (props.menuFilter && options.length) {
     const filterLine = lines.find(
       (line) => line.kind === 'fields' && line.items.some((item) => item.id === props.menuFilter),
@@ -308,7 +321,7 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
   }
 
-  if (props.actionsInToolbar && props.actions?.length) {
+  if (!props.modalActive && props.actionsInToolbar && props.actions?.length) {
     const actionItems = props.actions.map((action): LayoutItem => ({
       id: action.id,
       label: action.label,

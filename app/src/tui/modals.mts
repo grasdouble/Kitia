@@ -229,14 +229,29 @@ export function loadingModal({
   message,
   frame,
   columns,
+  maxRows,
 }: {
   message: string;
   frame: number;
   columns: number;
+  maxRows?: number;
 }): ModalFrameResult {
   const maxWidth = 72;
+  const innerWidth = modalWidth(columns, maxWidth) - 4;
+  if (maxRows !== undefined && wrapText(message, innerWidth).length + 5 > maxRows) {
+    return modalFrame(
+      'LOADING',
+      [
+        { text: fitText(message, innerWidth), color: semantic.selected, bold: true },
+        ...(maxRows >= 4 ? [{ text: compactSleepingCat(frame), color: semantic.accents.primary }] : []),
+      ],
+      columns,
+      semantic.selected,
+      maxWidth,
+    );
+  }
   const [upperDream, lowerDream] = sleepingCatDreams[frame % sleepingCatDreams.length];
-  const leftPad = ' '.repeat(Math.floor((modalWidth(columns, maxWidth) - 4 - 16) / 2));
+  const leftPad = ' '.repeat(Math.floor((innerWidth - 16) / 2));
   const cat = [` /\\_/\\     ${upperDream}`, `(-.-  )___ ${lowerDream}`, ' (___/____)'];
   return modalFrame(
     'LOADING',
@@ -343,10 +358,10 @@ function ChoiceGroup({
   );
 }
 
-function SelectableOption({ line }: { line: SelectableOptionLine }) {
+function SelectableOption({ line, rowRef }: { line: SelectableOptionLine; rowRef?: ModalElementRef }) {
   return h(
     Box,
-    { width: line.text.length, flexDirection: 'row' },
+    { width: line.text.length, flexDirection: 'row', ref: rowRef },
     fixedModalText('│ ', { backgroundColor: MODAL_BACKGROUND, color: line.borderColor }),
     fixedModalText(line.selected ? '› ' : '  ', {
       backgroundColor: MODAL_BACKGROUND,
@@ -429,7 +444,7 @@ function ModalLine({ line, choiceRefs }: { line: ModalRenderedLine; choiceRefs?:
     return h(ChoiceGroup, { line, rowRef: choiceRefs?.row, optionRefs: choiceRefs?.options });
   }
   if (isSelectableOptionLine(line)) {
-    return h(SelectableOption, { line });
+    return h(SelectableOption, { line, rowRef: choiceRefs?.row });
   }
   if (line.selectInput) return modalSelect(line, line.selectInput.compact, choiceRefs?.row);
   const content =

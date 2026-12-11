@@ -916,6 +916,94 @@ test('dashboard keyboard focus follows Search, Kind, Catalog, and License contro
   }
 });
 
+test('The startup loading modal fits between Inventory filters and shortcuts in short terminals', async () => {
+  for (const columns of [80, 47]) {
+    const frame = await captureDashboardFrame(
+      () => new Promise(() => {}),
+      { refreshInventory: async () => ({ resources: [], errors: [] }) },
+      [],
+      { columns, rows: 24 },
+    );
+    assert.match(
+      frame,
+      /Search resources…[\s\S]*All kinds▾[\s\S]*All catalogs▾[\s\S]*All licenses▾[\s\S]*Hidden▾[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘[\s\S]*SHORTCUTS[\s\S]*R refresh inventory/,
+    );
+  }
+});
+
+test('Inventory refresh repopulates an empty view, preserves filters, and keeps the previous list on failure', async () => {
+  let snapshot = {
+    resources: [
+      { id: 'existing', kind: 'skill', scope: 'project', managed: true, status: 'current' },
+      { id: 'local-review', kind: 'agent', scope: 'user', managed: false, status: 'unmanaged' },
+    ],
+    errors: [],
+  };
+  let fail = false;
+  const loading = Promise.withResolvers();
+  const dashboard = await startInteractiveDashboard([], {
+    refreshInventory: async () => {
+      if (fail) throw new Error('Scan unavailable.');
+      await loading.promise;
+      return snapshot;
+    },
+  });
+  try {
+    await dashboard.wait(
+      (frame) => frame.includes('0 results') && /Hidden▾[^\n]*Refresh inventory/.test(frame),
+      'refresh is next to Unmanaged even without a selected resource',
+    );
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'refresh-inventory',
+      'Refresh inventory',
+    );
+    const pending = await dashboard.wait(
+      (frame) => frame.includes('Refreshing inventory...'),
+      'inventory refresh reports progress',
+    );
+    assert.match(pending, /Search resources…/);
+    assert.match(
+      pending,
+      /All kinds▾.*All catalogs▾.*All licenses▾.*Hidden▾.*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Refreshing inventory[\s\S]*\(___\/____\)[\s\S]*SHORTCUTS[\s\S]*R refresh inventory[\s\S]*Q quit/,
+    );
+    assert.equal(
+      dashboard.mouse.getRegions().some(({ target }) => target.type === 'filter-open'),
+      false,
+    );
+    loading.resolve();
+    const initialRefresh = await dashboard.wait(
+      (frame) => frame.includes('existing') && frame.includes('1 results') && frame.includes('Refresh inventory'),
+      'refresh discovers resources without showing unmanaged copies by default',
+    );
+    assert.doesNotMatch(initialRefresh, /Inventory refreshed/);
+    dashboard.input.write('h');
+    await dashboard.wait((frame) => frame.includes('local-review') && frame.includes('2 results'), 'show unmanaged');
+
+    fail = true;
+    dashboard.input.write('r');
+    await dashboard.wait(
+      (frame) => frame.includes('Scan unavailable.') && frame.includes('local-review') && frame.includes('existing'),
+      'a failed refresh reports the error and retains the last scan',
+    );
+
+    fail = false;
+    snapshot = {
+      resources: [{ id: 'local-rules', kind: 'instruction', scope: 'project', managed: false, status: 'unmanaged' }],
+      errors: [],
+    };
+    dashboard.input.write('r');
+    const refreshed = await dashboard.wait(
+      (frame) => frame.includes('local-rules') && frame.includes('1 results') && frame.includes('Refresh inventory'),
+      'retry uses the new scan and preserves the unmanaged filter',
+    );
+    assert.doesNotMatch(refreshed, /Scan unavailable|local-review|existing|Inventory refreshed/);
+  } finally {
+    loading.resolve();
+    await dashboard.stop();
+  }
+});
+
 test('Inventory can hide and restore unmanaged copies without changing inventory totals or search', async () => {
   const kindsAndScopes = [
     ['skill', 'project'],
@@ -4895,6 +4983,7 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
     'Delete remove',
     'E edit',
     'R refresh',
+    'Shift+R refresh all',
     'Shift+I import',
     'X export',
     'D details',
@@ -4929,13 +5018,14 @@ test('Catalogs cards, actions, and shortcuts stay reachable in short and narrow 
     assert.ok(['PROJECT', 'USER', 'UPDATES'].every((label) => plain.includes(label)));
     assert.ok(plain.includes('catalog-0') && plain.includes('example/catalog-0'));
     assert.ok(plain.includes('FRESHNESS UNKNOWN'));
-    assert.ok(['Edit', 'Refresh', 'Remove'].every((label) => plain.includes(label)));
+    assert.ok(['Edit', 'Refresh', 'Refresh all', 'Remove'].every((label) => plain.includes(label)));
     for (const shortcut of [
       'A add',
       'P presets',
       'Delete remove',
       'E edit',
       'R refresh',
+      'Shift+R refresh all',
       'Shift+I import',
       'X export',
       'D details',
@@ -4952,6 +5042,49 @@ test('Catalogs cards, actions, and shortcuts stay reachable in short and narrow 
   }
 });
 
+test('Catalog refresh keeps the loading modal above the shortcuts in standard and short terminals', async () => {
+  for (const [columns, rows, key, target] of [
+    [80, 30, 'r', 'alpha'],
+    [47, 18, 'R', 'all catalogs'],
+  ]) {
+    const loading = Promise.withResolvers();
+    const dashboard = await startInteractiveDashboard(
+      [],
+      {
+        userCatalogs: [{ name: 'alpha', repository: 'example/alpha' }],
+        refreshCatalog: () => loading.promise,
+      },
+      { columns, rows },
+    );
+    try {
+      await dashboard.wait((frame) => frame.includes('Search resources…'), 'Inventory is ready');
+      clickMouseTarget(dashboard, (target) => target.type === 'section' && target.section === 'catalogs');
+      await dashboard.wait(
+        (frame) => frame.includes('REPOSITORY example/alpha'),
+        `Manage Catalogs is open at ${columns}×${rows}`,
+      );
+      dashboard.input.write(key);
+      const pending = await dashboard.wait(
+        (frame) => frame.includes(`Refreshing ${target}...`),
+        `refresh loading dialog at ${columns}×${rows}`,
+      );
+      assert.match(
+        pending,
+        /Manage(?: Catalogs|…) 1[\s\S]*┌─ LOADING [\s\S]*Refreshing [^\n]+[\s\S]*└─+┘[\s\S]*SHORTCUTS[\s\S]*R refresh/,
+      );
+      if (columns === 80) assert.match(pending, /SHORTCUTS[\s\S]*Shift\+R refresh all[\s\S]*Q quit/);
+      loading.resolve({ refreshed: [{ name: 'alpha', count: 1 }] });
+      await dashboard.wait(
+        (frame) => frame.includes('REFRESH CATALOG') && frame.includes('indexed.'),
+        'the loading dialog is replaced by the refresh result',
+      );
+    } finally {
+      loading.resolve({});
+      await dashboard.stop();
+    }
+  }
+});
+
 test('Catalogs mouse selection scopes card actions and blocks background clicks behind modals', async (t) => {
   const activeDashboards = new Set();
   const stopDashboard = async (dashboard) => {
@@ -4965,12 +5098,32 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
     { name: 'alpha', repository: 'example/alpha' },
     { name: 'beta', repository: 'example/beta' },
   ];
+  const refreshRequests = [];
+  const addedCatalogs = [];
+  const removedCatalogs = [];
+  const transfers = [];
+  let failRefresh = false;
   const actions = {
     userCatalogs: catalogs,
-    addCatalog: async () => ({}),
+    addCatalog: async ({ name }) => {
+      addedCatalogs.push(name);
+      return { catalog: name, count: 1 };
+    },
     updateCatalog: async () => ({}),
-    refreshCatalog: async () => ({}),
-    removeCatalog: async () => ({}),
+    refreshCatalog: async (name) => {
+      refreshRequests.push(name);
+      if (failRefresh) return { failures: [{ name, message: 'Repository unavailable.' }] };
+      const refreshed = name ? catalogs.filter((catalog) => catalog.name === name) : catalogs;
+      return { refreshed: refreshed.map((catalog) => ({ name: catalog.name, count: 1 })) };
+    },
+    removeCatalog: async (name) => {
+      removedCatalogs.push(name);
+      return { removed: name };
+    },
+    transferCatalogs: async (action, content) => {
+      transfers.push([action, content && JSON.parse(content).sources.map(({ name }) => name)]);
+      return {};
+    },
     checkCatalogFreshness: async () => [],
   };
   for (const { columns, rows, selectBeta, hideDetails, label } of [
@@ -4992,6 +5145,16 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
         await new Promise((resolve) => setImmediate(resolve));
       }
       assert.fail(`the rendered Catalogs control did not register its mouse region at ${columns} columns`);
+    };
+    const clickModalButton = async (action, text, rowOffset = 0) => {
+      const match = (target) => target.type === 'catalog-modal-button' && target.action === action;
+      await waitForTarget(match);
+      clickRenderedButtonRow(dashboard, match, `│ ${text} │`, rowOffset);
+    };
+    const clickModalOption = async (index, text) => {
+      const match = (target) => target.type === 'catalog-modal-option' && target.index === index;
+      await waitForTarget(match);
+      clickRenderedTarget(dashboard, match, text);
     };
     const assertActionCell = (click, action) => {
       assert.ok(
@@ -5054,7 +5217,7 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
             'background card click is gated by the modal',
           );
         }
-        dashboard.input.write('\u001b');
+        await clickModalButton('dismiss', 'CANCEL', rowOffset);
         await dashboard.wait(
           (frame) => !frame.includes('EDIT CATALOG') && frame.includes('CONNECTED CATALOGS 2'),
           'Edit modal closes without changing the selected catalog',
@@ -5070,11 +5233,35 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
           rowOffset,
         );
         assertActionCell(refreshClick, 'refresh-catalog');
-        await dashboard.wait((frame) => frame.includes('REFRESH CATALOGS'), `Refresh button row ${rowOffset} action`);
-        dashboard.input.write('\u001b');
-        await dashboard.wait((frame) => !frame.includes('REFRESH CATALOGS'), 'Refresh modal closes');
+        await dashboard.wait(
+          (frame) => frame.includes(`Refreshed ${selectedCatalog} · 1 resource indexed`),
+          `Refresh button row ${rowOffset} refreshes ${selectedCatalog} directly at ${label}`,
+        );
+        assert.equal(refreshRequests.shift(), selectedCatalog);
+        assert.deepEqual(refreshRequests, []);
+        await clickModalButton('dismiss', 'CLOSE', rowOffset);
+        await dashboard.wait(
+          (frame) => frame.includes('CONNECTED CATALOGS 2') && !frame.includes('REFRESH CATALOG'),
+          'Refresh result closes',
+        );
         await waitForTarget((target) => target.type === 'action' && target.action === 'refresh-catalog');
       }
+
+      const refreshAll = (target) => target.type === 'action' && target.action === 'refresh-all-catalogs';
+      await waitForTarget(refreshAll);
+      const refreshAllClick = clickRenderedButtonRow(dashboard, refreshAll, '│ Refresh all │', 0);
+      assertActionCell(refreshAllClick, 'refresh-all-catalogs');
+      await dashboard.wait(
+        (frame) => frame.includes('Refreshed 2 catalogs · 2 resources indexed'),
+        `Toolbar Refresh all refreshes both catalogs directly at ${label}`,
+      );
+      assert.deepEqual(refreshRequests.splice(0), [undefined]);
+      await clickModalButton('dismiss', 'CLOSE');
+      await dashboard.wait(
+        (frame) => frame.includes('CONNECTED CATALOGS 2') && !frame.includes('REFRESH CATALOG'),
+        'Refresh all result closes',
+      );
+      await waitForTarget((target) => target.type === 'action' && target.action === 'remove-catalog');
 
       for (const rowOffset of [-1, 0, 1]) {
         const removeClick = clickRenderedButtonRow(
@@ -5085,9 +5272,75 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
         );
         assertActionCell(removeClick, 'remove-catalog');
         await dashboard.wait((frame) => frame.includes('REMOVE CATALOG'), `Remove button row ${rowOffset} action`);
-        dashboard.input.write('\u001b');
+        await clickModalButton('dismiss', 'CANCEL', rowOffset);
         await dashboard.wait((frame) => !frame.includes('REMOVE CATALOG'), 'Remove selection closes safely');
         await waitForTarget((target) => target.type === 'action' && target.action === 'remove-catalog');
+      }
+
+      if (label === 'desktop') {
+        failRefresh = true;
+        dashboard.input.write('r');
+        await dashboard.wait((frame) => frame.includes('│ SHOW DETAILS │'), 'failed refresh has a Details button');
+        await clickModalButton('details', 'SHOW DETAILS');
+        await dashboard.wait((frame) => frame.includes('beta: Repository unavailable.'), 'source error is displayed');
+        await clickModalButton('dismiss', 'BACK');
+        await dashboard.wait((frame) => frame.includes('│ SHOW DETAILS │'), 'Back returns to the refresh result');
+        await clickModalButton('dismiss', 'CLOSE');
+        await dashboard.wait((frame) => !frame.includes('REFRESH CATALOG'), 'failed result closes');
+        assert.deepEqual(refreshRequests.splice(0), ['beta']);
+        failRefresh = false;
+
+        dashboard.input.write('\u001b[3~');
+        await dashboard.wait((frame) => frame.includes('Choose a user catalog to remove'), 'catalog removal picker');
+        await clickModalOption(0, 'alpha (example/alpha)');
+        await dashboard.wait((frame) => frame.includes('› alpha (example/alpha)'), 'clicked catalog becomes selected');
+        await clickModalButton('accept', 'CONTINUE');
+        await dashboard.wait((frame) => frame.includes('Remove catalog alpha?'), 'confirm the clicked catalog');
+        await clickModalButton('dismiss', 'BACK');
+        await dashboard.wait((frame) => frame.includes('Choose a user catalog to remove'), 'back to removal picker');
+        assert.deepEqual(removedCatalogs, []);
+        await clickModalButton('accept', 'CONTINUE');
+        await dashboard.wait((frame) => frame.includes('Remove catalog alpha?'), 'return to removal confirmation');
+        await clickModalButton('accept', 'REMOVE');
+        await dashboard.wait((frame) => frame.includes('│ CLOSE │'), 'removal result');
+        assert.deepEqual(removedCatalogs, ['alpha']);
+        await clickModalButton('dismiss', 'CLOSE');
+        await dashboard.wait((frame) => !frame.includes('REMOVE CATALOG'), 'removal result closes');
+
+        dashboard.input.write('p');
+        await dashboard.wait((frame) => frame.includes('Matt Pocock'), 'preset choices');
+        await clickModalOption(1, 'Matt Pocock');
+        await dashboard.wait((frame) => frame.includes('› Matt Pocock'), 'clicked preset becomes selected');
+        await clickModalButton('accept', 'ADD');
+        await dashboard.wait((frame) => frame.includes('Catalog added: matt-pocock'), 'preset added by mouse');
+        assert.deepEqual(addedCatalogs, ['matt-pocock']);
+        await clickModalButton('dismiss', 'CLOSE');
+        await dashboard.wait((frame) => !frame.includes('ADD CATALOG'), 'preset result closes');
+
+        dashboard.input.write('x');
+        await dashboard.wait((frame) => frame.includes('│ COPY │'), 'export starts with a Copy button');
+        await clickModalButton('accept', 'COPY');
+        await dashboard.wait((frame) => frame.includes('Configuration copied to clipboard.'), 'export result');
+        await clickModalButton('dismiss', 'CLOSE');
+        await dashboard.wait((frame) => !frame.includes('EXPORT CATALOGS'), 'export result closes');
+
+        dashboard.input.write('I');
+        await dashboard.wait((frame) => frame.includes('│ REVIEW │'), 'import paste step');
+        const sources = ['One', 'Two'].map((name) => ({ name, repository: `https://github.com/demo/${name}` }));
+        dashboard.input.write(JSON.stringify({ catalog_version: 1, sources }));
+        await dashboard.wait((frame) => frame.includes('"name":"One"'), 'import JSON is in the editor');
+        await clickModalButton('transfer', 'REVIEW');
+        await dashboard.wait((frame) => frame.includes('[x] Two'), 'both new catalogs are selected');
+        await clickModalOption(1, '[x] Two');
+        await dashboard.wait((frame) => frame.includes('[ ] Two'), 'second catalog unchecked by mouse');
+        await clickModalButton('transfer', 'IMPORT');
+        await dashboard.wait((frame) => frame.includes('│ CLOSE │'), 'import result closes with a button');
+        assert.deepEqual(transfers, [
+          ['export', ''],
+          ['import', ['One']],
+        ]);
+        await clickModalButton('dismiss', 'CLOSE');
+        await dashboard.wait((frame) => !frame.includes('IMPORT CATALOGS'), 'import result closes');
       }
     } finally {
       await stopDashboard(dashboard);
@@ -5098,6 +5351,7 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
     [],
     {
       addCatalog: async () => ({}),
+      refreshCatalog: actions.refreshCatalog,
     },
     { columns: 80, rows: 40 },
   );
@@ -5110,6 +5364,7 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
     );
     await emptyDashboard.wait((frame) => frame.includes('Connect a source'), 'empty Catalogs state');
     await new Promise((resolve) => setImmediate(resolve));
+    assert.doesNotMatch(emptyDashboard.frame(), /Refresh all|Shift\+R/);
     clickRenderedTarget(
       emptyDashboard,
       (target) => target.type === 'action' && target.action === 'add-catalog',

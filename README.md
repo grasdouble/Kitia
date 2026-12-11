@@ -38,7 +38,7 @@ Use **Getting started** to reopen the browser guide. If an inventory needs migra
 
 In **Browse resources**, search configured catalogs, preview pinned sources, and install the catalog pin or a commit from **Revisions**. In **Inventory**, update to the catalog pin or select a different commit, uninstall tracked resources, or explicitly remove unmanaged files. Review the scope and affected paths before confirming. Use the dashboard or CLI to override local conflicts.
 
-In **Catalogs**, add a GitHub repository or start from a preset, edit its discovery rules, check and refresh indexes, and import or export catalog definitions as JSON. Removing a catalog keeps its installed files.
+In **Catalogs**, add a GitHub repository or start from a preset, edit its discovery rules, and import or export catalog definitions as JSON. Use **Refresh** on a catalog or **Refresh all** in the toolbar to rebuild indexes without changing installed files. Removing a catalog keeps its installed files.
 
 - **Basic** discovers skills recursively under `skills/**/SKILL.md`.
 - **Custom** maps selected repository-relative paths for skills, agents, and instructions. Multiple paths can be registered in one catalog.

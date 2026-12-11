@@ -166,6 +166,17 @@ test(
       }
       await fs.rm(path.join(projectAgents, 'project-review.md'));
       assert.equal((await request(projectPreview, { authorization })).status, 404);
+      const rescanned = await request(api, { authorization });
+      assert.equal(rescanned.status, 200);
+      const refreshed = JSON.parse(rescanned.body).inventory;
+      assert.deepEqual(
+        refreshed.resources.map(({ id, kind, scope }) => [id, kind, scope]).sort(),
+        fixtures
+          .filter(([, , id]) => id !== 'project-review')
+          .map(([scope, kind, id]) => [id, kind, scope])
+          .sort(),
+      );
+      assert.deepEqual(refreshed.errors, []);
 
       const userLock = path.join(user, '.agents', 'kitia-lock.json');
       const unsupported = JSON.stringify({ lock_version: 999, catalog: 'grasdouble/Kitia', sources: {} });

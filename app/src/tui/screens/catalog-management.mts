@@ -14,12 +14,16 @@ import {
 } from '../components/controls/control-layout-plan.mjs';
 import { InventorySummaryCards } from '../components/inventory-summary-cards.mjs';
 import { Panel } from '../components/panel.mjs';
-import { categorizedShortcutLines, sectionNavigationHints } from '../components/shortcuts/shortcut-lines.mjs';
+import {
+  categorizedShortcutLines,
+  sectionNavigationHints,
+  wrappedShortcutLines,
+} from '../components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel, shortcutsPanelRows } from '../components/shortcuts/shortcuts-panel.mjs';
 import { useResourceTableWindow } from '../components/table/resource-table.mjs';
 import { Controls } from '../controls.mjs';
 import { fitText } from '../helpers.mjs';
-import { compactSleepingCat } from '../modals.mjs';
+import { compactSleepingCat, loadingModal, ModalOverlay } from '../modals.mjs';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
 import { DashboardHeader } from '../sections/header.mjs';
 
@@ -31,6 +35,7 @@ export function CatalogManagementScreen({
   installedResources,
   selectedIndex,
   freshness,
+  loadingMessage,
   loadingFrame = 0,
   canAdd,
   canRemove,
@@ -50,6 +55,7 @@ export function CatalogManagementScreen({
   installedResources: CatalogResource[];
   selectedIndex: number;
   freshness: Record<string, CatalogFreshnessStatus>;
+  loadingMessage?: string;
   loadingFrame?: number;
   canAdd: boolean;
   canRemove: boolean;
@@ -127,41 +133,53 @@ export function CatalogManagementScreen({
   const headingActions = makeActionControls('heading', [
     'add-catalog',
     'presets',
+    'refresh-all-catalogs',
     'import-catalogs',
     'export-catalogs',
   ]);
   const cardActions = makeActionControls('card', ['edit-catalog', 'refresh-catalog', 'remove-catalog']);
   const headingActionRows = dashboardActionButtonRows(headingActions, contentWidth);
   const cardActionRows = dashboardActionButtonRows(cardActions, contentWidth);
-  const shortcutLines = modalActive
-    ? []
-    : categorizedShortcutLines(
-        {
-          Actions: [
-            ...(canAdd ? ['A add', 'P presets'] : []),
-            ...(canEdit && selected ? ['E edit'] : []),
-            ...(canRefresh && selected ? ['R refresh'] : []),
-            ...(canRemove && selected ? ['Delete remove'] : []),
-            ...(canTransfer ? ['Shift+I import', 'X export'] : []),
-          ],
-          Display: ['? guide', 'D details'],
-          Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
-        },
-        rows <= 40 || columns < 94 ? 'packed' : 'inline',
-      );
-  const shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2);
+  let shortcutLines =
+    modalActive && !loadingMessage
+      ? []
+      : categorizedShortcutLines(
+          {
+            Actions: [
+              ...(canAdd ? ['A add', 'P presets'] : []),
+              ...(canEdit && selected ? ['E edit'] : []),
+              ...(canRefresh && selected ? ['R refresh', 'Shift+R refresh all'] : []),
+              ...(canRemove && selected ? ['Delete remove'] : []),
+              ...(canTransfer ? ['Shift+I import', 'X export'] : []),
+            ],
+            Display: ['? guide', 'D details'],
+            Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
+          },
+          rows <= 40 || columns < 94 ? 'packed' : 'inline',
+        );
+  const chromeRows = DASHBOARD_HEADER_ROWS + controlsLayout.height;
+  const rowsBelowTabs = rows - chromeRows;
+  let shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2);
+  const compactShortcuts = Boolean(loadingMessage) && shortcutRows > rowsBelowTabs - 3;
+  if (compactShortcuts) {
+    // Reserve room for the framed loader and the compact shortcut header and borders.
+    shortcutLines = wrappedShortcutLines(shortcutLines, columns - 2).slice(0, Math.max(0, rowsBelowTabs - 6));
+    shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2, true);
+  }
+  const loadingRows = rowsBelowTabs - shortcutRows;
   const ultraCompactSummary = rows < 40;
   const compactSummary = columns < 80 || rows < 50;
   const summaryRows = ultraCompactSummary ? 1 : compactSummary ? 4 : 5;
   const cardBaseRows = 5;
   const selectedExtraRows = selected ? (showDetails ? detailsContent.length : 0) + cardActionRows : 0;
-  const fixedRows = DASHBOARD_HEADER_ROWS + controlsLayout.height + summaryRows + headingActionRows + shortcutRows + 2;
+  const fixedRows = chromeRows + summaryRows + headingActionRows + shortcutRows + 2;
+  const showWorkspace = !loadingMessage || rows >= fixedRows + (selected ? cardBaseRows + selectedExtraRows + 1 : 1);
   const availableCardRows = Math.max(cardBaseRows + 1, rows - fixedRows - selectedExtraRows);
   const viewport = Math.max(1, Math.floor(availableCardRows / (cardBaseRows + 1)));
   const { first, items: page } = useResourceTableWindow(catalogs, activeIndex, viewport);
   const rowRegions: NonNullable<Parameters<NonNullable<ControlsProps['mouse']>['replace']>[1]> = [];
   let cardTop = DASHBOARD_HEADER_ROWS + controlsLayout.height + summaryRows + 2 + headingActionRows + 1;
-  const cardNodes = page.map((catalog, index) => {
+  const cardNodes = (showWorkspace ? page : []).map((catalog, index) => {
     const absoluteIndex = first + index;
     const isSelected = absoluteIndex === activeIndex;
     const counts = catalogCounts(catalog.name);
@@ -309,16 +327,34 @@ export function CatalogManagementScreen({
     },
     h(DashboardHeader, { versionLabel, columns }),
     h(Controls, tabControls),
-    h(InventorySummaryCards, {
-      resources: installedResources,
-      width: columns - 2,
-      compact: compactSummary,
-      ultraCompact: ultraCompactSummary,
-      marginTop: ultraCompactSummary ? 0 : 1,
-    }),
-    heading,
-    ...(page.length ? cardNodes : empty ? [empty] : []),
+    showWorkspace
+      ? h(
+          React.Fragment,
+          null,
+          h(InventorySummaryCards, {
+            resources: installedResources,
+            width: columns - 2,
+            compact: compactSummary,
+            ultraCompact: ultraCompactSummary,
+            marginTop: ultraCompactSummary ? 0 : 1,
+          }),
+          heading,
+          cardNodes.length ? cardNodes : empty,
+        )
+      : null,
     shortcutRows ? h(Box, { flexGrow: 1 }) : null,
-    shortcutRows ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2 }) : null,
+    shortcutRows ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts }) : null,
+    loadingMessage && loadingRows > 0
+      ? h(
+          Box,
+          { position: 'absolute', top: chromeRows, left: 0, width: columns, height: loadingRows },
+          h(ModalOverlay, {
+            modal: loadingModal({ message: loadingMessage, frame: loadingFrame, columns, maxRows: loadingRows }),
+            columns,
+            rows: loadingRows,
+            tabStripBottom: 0,
+          }),
+        )
+      : null,
   );
 }

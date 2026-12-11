@@ -289,6 +289,7 @@ const catalogIds = ['ask-matt', 'grill-me', 'plan-review', 'release-helper', 're
 const sectionNavigationHints = ['I Inventory', 'B Browse resources', 'M Manage catalogs'];
 const screenShortcutHints = {
   '': [
+    'R refresh inventory',
     'P preview',
     'Delete uninstall',
     'F filter',

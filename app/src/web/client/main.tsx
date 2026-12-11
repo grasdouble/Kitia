@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import type { InstallationTargets, InventorySnapshot, InventoryWorkspace } from '../../application/snapshot.js';
@@ -33,6 +33,10 @@ function App() {
   const [savingGuide, setSavingGuide] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [error, setError] = useState<string>();
+  const inventoryRead = useRef(0);
+  const [inventoryRefresh, setInventoryRefresh] = useState<
+    { status: 'pending' } | { status: 'failed'; message: string }
+  >();
 
   useEffect(() => {
     const token = new URLSearchParams(location.hash.slice(1)).get('session');
@@ -63,14 +67,27 @@ function App() {
     return () => controller.abort();
   }, []);
 
-  function refreshInventory(inventory: InventorySnapshot) {
+  function applyInventory(inventory: InventorySnapshot) {
+    inventoryRead.current++;
     setData((current) => current && { ...current, snapshot: { ...current.snapshot, inventory } });
   }
 
   async function reloadInventory() {
     if (!data) return;
+    const read = ++inventoryRead.current;
     const snapshot = await readSessionJson<SessionInventory>('/api/inventory', data.token, AbortSignal.timeout(30_000));
-    setData((current) => current && { ...current, snapshot });
+    if (inventoryRead.current === read) setData((current) => current && { ...current, snapshot });
+  }
+
+  async function refreshInventory() {
+    setInventoryRefresh({ status: 'pending' });
+    try {
+      await reloadInventory();
+      setInventoryRefresh(undefined);
+    } catch (failure) {
+      const detail = failure instanceof Error ? failure.message : String(failure);
+      setInventoryRefresh({ status: 'failed', message: `Could not refresh inventory: ${detail}` });
+    }
   }
 
   function showStep(step: number) {
@@ -160,7 +177,7 @@ function App() {
             inventory={data.snapshot.inventory}
             targets={data.snapshot.targets}
             token={data.token}
-            onInstalled={refreshInventory}
+            onInstalled={applyInventory}
           />
         ) : (
           <>
@@ -173,6 +190,10 @@ function App() {
                 Project
               </button>
             </nav>
+            {inventoryRefresh?.status === 'pending' ? (
+              <PageLoader label="Refreshing inventory…" variant="inline" />
+            ) : null}
+            {inventoryRefresh?.status === 'failed' ? <p role="alert">{inventoryRefresh.message}</p> : null}
             <Inventory
               key={scope}
               data={data.snapshot}
@@ -181,7 +202,9 @@ function App() {
               token={data.token}
               showUnmanaged={showUnmanaged}
               onShowUnmanagedChange={setShowUnmanaged}
-              onChanged={refreshInventory}
+              onChanged={applyInventory}
+              onRefresh={refreshInventory}
+              refreshing={inventoryRefresh?.status === 'pending'}
             />
           </>
         )}

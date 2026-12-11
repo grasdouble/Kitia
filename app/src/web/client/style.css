@@ -173,7 +173,7 @@ button.primary-action:not(:disabled):hover { filter: brightness(0.9); background
   pointer-events: none;
 }
 .inventory-visibility, .install-options label { display: flex; gap: 0.45rem; align-items: center; }
-.inventory-visibility { width: fit-content; margin-block-end: 1rem; }
+.inventory-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block-end: 1rem; }
 
 .workspace { grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); align-items: start; }
 .inspection-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }

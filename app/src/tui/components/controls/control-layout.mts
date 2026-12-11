@@ -90,7 +90,8 @@ export function ControlLayout({
               childrenForRow.push(h(Text, { key: `field-gap-${line.row}-${index}` }, ' '));
             x += 1;
           }
-          const focused = controls.focus === item.id;
+          const action = item.target.type === 'action';
+          const focused = action ? Boolean(controls.filterAction?.focused) : controls.focus === item.id;
           const searchField = item.id === 'search';
           const query = controls.query || (controls.searchActive ? '' : 'Search resources…');
           const innerWidth = Math.max(0, item.width - 4);
@@ -100,7 +101,9 @@ export function ControlLayout({
                   .slice(-Math.max(0, innerWidth - 1))
                   .join('')}`
               : query
-            : `${clipped(item.text, Math.max(0, innerWidth - 1))}▾`;
+            : action
+              ? item.text
+              : `${clipped(item.text, Math.max(0, innerWidth - 1))}▾`;
           const value = searchField && controls.searchActive ? `${inputValue}▏` : inputValue;
           const Input = searchField ? TextInput : SelectInput;
           const inputProps = {
@@ -137,7 +140,7 @@ export function ControlLayout({
               }),
             );
           }
-          onRegion(item, x, line.row - 1, line.row + (compactFields ? 0 : 2));
+          onRegion(item, x, action ? line.row : line.row - 1, line.row + (compactFields ? 0 : 2));
           x += item.width;
         }
         fieldRows.forEach((rowChildren, index) =>

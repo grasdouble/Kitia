@@ -453,13 +453,17 @@ the saved path mapping, such as `MattPucock[engineering]`. Browse keeps catalog
 identity in both its `CATALOG` column and selection details. Untracked artifacts
 and managed records without a source association display `-`.
 
+In Inventory, use **Refresh inventory** (`R` in the dashboard) to rescan both
+project and user installations without changing their files or refreshing catalog indexes.
+The CLI equivalent is a fresh `kitia dashboard --non-interactive` invocation.
 From inventory, uppercase `A`/`U` install or update resources, and `Delete`
 uninstalls the selection. Press `M` for catalog management; there, `A` adds a
 catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
 Awesome Copilot, `Delete`
 removes the selected catalog, `E` edits its name, repository, setup mode and
-custom paths, `R` refreshes catalogs, `I` opens a multi-line JSON text area for
-import, and `X` copies the current configuration to the system clipboard.
+custom paths, `R` refreshes the selected catalog, `Shift+R` refreshes all catalogs,
+`Shift+I` opens a multi-line JSON text area for import, and `X` copies the
+current configuration to the system clipboard.
 In the preset picker, use `↑`/`↓` to choose a catalog, `Enter` to add it, and
 `Esc` to cancel.
 Paste a complete JSON object and press `Ctrl+S` to review its catalog list.
@@ -585,8 +589,9 @@ later refresh may advance the index. Import does not fetch or install resources.
 [resource collections guide](resource-collections.md).
 
 
-Use `G` in the dashboard to choose a single catalog or all user catalogs to
-refresh. `kitia catalog refresh <name>` refreshes one source, and
+In the dashboard and local web interface, **Refresh** starts a refresh for the
+catalog it belongs to, and **Refresh all** is a separate toolbar action.
+`kitia catalog refresh <name>` refreshes one source, and
 `kitia catalog refresh --all` refreshes every user source. A refresh fetches the
 current upstream commit and replaces that source's metadata index; configuration
 and already-installed artifacts remain unchanged. Bulk refresh continues after

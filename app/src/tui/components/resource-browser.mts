@@ -27,6 +27,7 @@ export interface ResourceBrowserPlan {
   summaryRows: number;
   ultraCompactSummary: boolean;
   compactSummary: boolean;
+  chromeRows: number;
   workspaceGap: number;
   workspaceHeight: number;
   workspaceTop: number;
@@ -117,6 +118,7 @@ export function resourceBrowserPlan({
     summaryRows,
     ultraCompactSummary,
     compactSummary,
+    chromeRows,
     workspaceGap,
     workspaceHeight,
     workspaceTop: chromeRows + toolbarActionRows + warningRows + workspaceGap + 1,

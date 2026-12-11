@@ -149,7 +149,15 @@ export function Dashboard({
     chooseConfirmation,
   } = operations;
   const [loadingFrame, setLoadingFrame] = useState(0);
-  const showLoader = startup?.status === 'loading' || actionPending || Boolean(contribution.loadingMessage);
+  const inventoryLoading =
+    startup?.status === 'loading'
+      ? 'Loading inventory and catalogs...'
+      : operations.inventoryRefreshing
+        ? 'Refreshing inventory...'
+        : undefined;
+  const loaderMessage = contribution.loadingMessage || actionMessage || 'Loading...';
+  const catalogManagementLoading = screenMode === 'catalog-management' && actionPending ? loaderMessage : undefined;
+  const showLoader = Boolean(inventoryLoading || actionPending || contribution.loadingMessage);
   const checkingUpdate = Boolean(versionNotice && prepareSelfUpdate && selfUpdate === undefined);
   const checkingCatalogs = screenMode === 'catalog-management' && Object.values(catalogFreshness).includes('checking');
   const animateLoader = showLoader || checkingUpdate || checkingCatalogs;
@@ -300,6 +308,7 @@ export function Dashboard({
             ? [{ id: 'preview', label: 'Preview / audit' }]
             : []),
           ...(canContribute ? [{ id: 'contribute', label: 'Contribute' }] : []),
+          ...(actions.refreshInventory ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }] : []),
           ...(selectedResource?.managed !== false &&
           selectedResource?.source_repository &&
           selectedResource?.source_path &&
@@ -329,15 +338,18 @@ export function Dashboard({
                   { id: 'presets', label: 'Presets' },
                 ]
               : []),
-            ...(userCatalogs.length && actions.updateCatalog ? [{ id: 'edit-catalog', label: 'Edit' }] : []),
-            ...(userCatalogs.length && actions.refreshCatalog ? [{ id: 'refresh-catalog', label: 'Refresh' }] : []),
-            ...(userCatalogs.length && actions.removeCatalog ? [{ id: 'remove-catalog', label: 'Remove' }] : []),
+            ...(userCatalogs.length && actions.refreshCatalog
+              ? [{ id: 'refresh-all-catalogs', label: 'Refresh all' }]
+              : []),
             ...(actions.transferCatalogs
               ? [
                   { id: 'import-catalogs', label: 'Import' },
                   { id: 'export-catalogs', label: 'Export' },
                 ]
               : []),
+            ...(userCatalogs.length && actions.updateCatalog ? [{ id: 'edit-catalog', label: 'Edit' }] : []),
+            ...(userCatalogs.length && actions.refreshCatalog ? [{ id: 'refresh-catalog', label: 'Refresh' }] : []),
+            ...(userCatalogs.length && actions.removeCatalog ? [{ id: 'remove-catalog', label: 'Remove' }] : []),
           ];
   const scrollList = (direction: -1 | 1) => {
     const move = (length: number, setIndex: typeof setSelectedIndex) => {
@@ -426,7 +438,8 @@ export function Dashboard({
   };
   const activateControlAction = (action: string) => {
     if (controlSection === 'inventory') {
-      if (action === 'preview' && selectedResource)
+      if (action === 'refresh-inventory') void operations.refreshInventory();
+      else if (action === 'preview' && selectedResource)
         void runConfirmedAction({ action: 'preview', resource: selectedResource });
       else if (action === 'revision' && selectedResource) void openSourceVersions(selectedResource, 'update');
       else if (
@@ -469,6 +482,10 @@ export function Dashboard({
     }
     if (inspection && target.type === 'preview-tree-file') return inspector.select(target.index);
     if (inspection && target.type === 'preview-pane') return inspector.focusPane(target.pane);
+    if (target.type === 'catalog-modal-button' || target.type === 'catalog-modal-option') {
+      catalogs.handleMouse(target);
+      return;
+    }
     if (target.type === 'modal-choice') {
       if (versionNotice && selfUpdate) chooseVersionUpdate(target.index);
       else if (confirmation) chooseConfirmation(target.index);
@@ -768,6 +785,7 @@ export function Dashboard({
     if (key.upArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, -1));
     else if (key.downArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, 1));
     else if (character === 'd') setShowDetails((value) => !value);
+    else if (character === 'r') void operations.refreshInventory();
     else if (character === 'f') {
       setFilterMode(true);
       setControlFocus('search');
@@ -893,6 +911,7 @@ export function Dashboard({
       installedResources,
       selectedIndex: catalogManagementIndex,
       freshness: catalogFreshness,
+      loadingMessage: catalogManagementLoading,
       loadingFrame,
       canAdd: typeof actions.addCatalog === 'function',
       canRemove: typeof actions.removeCatalog === 'function' && userCatalogs.length > 0,
@@ -931,6 +950,9 @@ export function Dashboard({
     baseScreen = h(InventoryScreen, {
       resources: installedResources,
       errors: scanErrors,
+      refreshError: operations.inventoryRefreshError,
+      loadingMessage: inventoryLoading,
+      loadingFrame,
       query,
       filterMode,
       catalogFilter: inventoryCatalogFilter,
@@ -959,12 +981,10 @@ export function Dashboard({
       DASHBOARD_THEME.semantic.accents.error,
     );
   } else if (showLoader) {
-    modal = loadingModal({
-      message:
-        contribution.loadingMessage || (startup ? 'Loading inventory and catalogs...' : actionMessage || 'Loading...'),
-      frame: loadingFrame,
-      columns,
-    });
+    modal =
+      inventoryLoading || catalogManagementLoading
+        ? null
+        : loadingModal({ message: loaderMessage, frame: loadingFrame, columns });
   } else if (versionNotice && !contribution.active && !migrationScopes.length && !actionFailure) {
     modal = versionAvailableModal(
       versionNotice.installed,
@@ -1015,7 +1035,8 @@ function DashboardStartup({
     return () => controller.abort();
   }, [load]);
 
-  if (state.status !== 'ready') return h(Dashboard, { ...props, key: 'startup', resources: [], startup: state });
+  if (state.status !== 'ready')
+    return h(Dashboard, { ...props, actions, key: 'startup', resources: [], startup: state });
   const { inventory, catalog, showOnboarding } = state.data;
   return h(Dashboard, {
     ...props,

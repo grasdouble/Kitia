@@ -26,6 +26,11 @@ export type DashboardMouseTarget =
   | { type: 'modal-choice'; index: number }
   | { type: 'modal-option'; group: ModalSelectGroup; index: number }
   | { type: 'modal-install-action'; action: 'review' | 'cancel' }
+  | {
+      type: 'catalog-modal-button';
+      action: 'accept' | 'dismiss' | 'details' | 'add-entry' | 'remove-entry' | 'transfer';
+    }
+  | { type: 'catalog-modal-option'; index: number }
   | { type: 'contribution-field'; field: 'title' | 'body' }
   | { type: 'contribution-excluded-file'; index: number }
   | { type: 'contribution-tree-file'; index: number }
