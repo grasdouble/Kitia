@@ -560,9 +560,15 @@ for (const [scope, destination, directory] of [
     assert.deepEqual(paths(), [['standard', standard]]);
     assert.deepEqual(fs.readFileSync(lockFile), before, 'recognition does not rewrite the inventory');
     const seen = [];
+    const updatedTree = 'c'.repeat(40);
     const invoke = (args) => {
       const file = path.join(args[args.indexOf('--dir') + 1], 'demo/SKILL.md');
       seen.push(path.relative(target, file).split(path.sep).join('/'));
+      if (args[1] === 'update') {
+        write(file, body(updatedTree).replace('github-pinned:', 'github-ref: main\n  github-tree-sha:'));
+        return { status: 0, stdout: `Updated ${resource.id}\n` };
+      }
+      assert.equal(args[1], 'install');
       write(file, body(args[args.indexOf('--pin') + 1]));
       return 0;
     };
@@ -574,8 +580,17 @@ for (const [scope, destination, directory] of [
     ]);
     assert.equal(fs.readFileSync(path.join(target, standard), 'utf8'), body(resource.source_ref));
     const next = { ...resource, source_ref: 'b'.repeat(40) };
-    updateSourceResources(readInstalledSourceSkills(target, [next]), target, { scope }, invoke);
+    assert.deepEqual(updateSourceResources(readInstalledSourceSkills(target, [next]), target, { scope }, invoke), [
+      `Updated ${resource.catalog} catalog skill: ${resource.id}`,
+    ]);
     assert.deepEqual(seen, [dedicated, standard, dedicated]);
+    assert.deepEqual(
+      readInstalledSourceSkills(target, [next])[0].installations.map(({ destination, ref }) => [destination, ref]),
+      [
+        ['standard', updatedTree],
+        [destination, updatedTree],
+      ],
+    );
     assert.equal(fs.readFileSync(path.join(target, unmanaged), 'utf8'), body(resource.source_ref));
     uninstallSourceResource(next, target);
     assert.equal(fs.existsSync(path.join(target, standard)), false);
