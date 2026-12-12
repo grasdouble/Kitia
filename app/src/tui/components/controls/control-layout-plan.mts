@@ -12,6 +12,7 @@ import { DASHBOARD_HEADER_ROWS } from '../../sections/header.mjs';
 export interface DashboardControlButton {
   id: string;
   label: string;
+  disabled?: boolean;
 }
 
 export interface DashboardControlFilter {
@@ -33,7 +34,9 @@ export interface ControlsProps {
   searchActive: boolean;
   showSearch?: boolean;
   filters?: DashboardControlFilter[];
-  filterAction?: DashboardControlButton & { focused: boolean };
+  actionsUnderFilters?: DashboardControlButton[];
+  filterActionsCompact?: boolean;
+  underFilterActionIndex?: number;
   menuFilter?: DashboardFilter | null;
   menuOptions?: string[];
   menuIndex?: number;
@@ -67,7 +70,7 @@ export interface ControlItem {
   text?: string;
 }
 
-export type LayoutItem = ControlItem & { text: string; width: number };
+export type LayoutItem = ControlItem & { text: string; width: number; disabled?: boolean };
 export type ControlLineKind = 'tab-top' | 'tabs' | 'tab-underline' | 'labels' | 'fields' | 'actions';
 export interface ControlMenu {
   left: number;
@@ -245,16 +248,6 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     width: filterWidth(filter, width),
     target: { type: 'filter-open', filter: filter.id },
   }));
-  if (props.filterAction) {
-    const { id, label } = props.filterAction;
-    selectorItems.push({
-      id,
-      label: '',
-      text: label,
-      width: Math.min(width, label.length + 4),
-      target: { type: 'action', action: id },
-    });
-  }
   const selectorWidth = selectorItems.reduce((total, item, index) => total + item.width + Number(index > 0), 0);
   const canUseToolbar =
     props.layout === 'toolbar' &&
@@ -279,6 +272,20 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
         { ...selectorLine, row: selectorLine.row + 1 },
       );
       row += fieldRows;
+    }
+  }
+
+  if (!props.modalActive || props.keepFiltersVisible) {
+    const actions = props.actionsUnderFilters || [];
+    const items: LayoutItem[] = actions.map((action) => ({
+      ...action,
+      text: action.label,
+      width: Math.min(width, action.label.length + 4),
+      target: { type: 'action', action: action.id },
+    }));
+    for (const line of splitControlLines(items, width, row, 'actions', props.filterActionsCompact ? 1 : 3)) {
+      lines.push(line);
+      row += props.filterActionsCompact ? 1 : 3;
     }
   }
 

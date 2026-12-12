@@ -420,6 +420,7 @@ function updateSourceFileResources(
 }
 
 interface SourceUpdateOptions extends SourceFileInstallOptions {
+  availableSkillsOnly?: boolean;
   preparedSourceFile?: PreparedPinnedSourceFile;
   ghForce?: boolean;
   ghForceAgent?: string;
@@ -438,7 +439,8 @@ function* sourceUpdates(
   {
     dryRun = false,
     force = false,
-    reviewedConflicts,
+    availableSkillsOnly = false,
+    reviewedConflicts = availableSkillsOnly ? new Map() : undefined,
     ghForce = false,
     ghForceAgent,
     onAction = () => {},
@@ -483,26 +485,32 @@ function* sourceUpdates(
     for (const installation of stale) {
       const { destination, path: skillPath } = installation;
       const directory = path.join(targetRoot, path.posix.dirname(path.posix.dirname(skillPath)));
+      const checkedDestination = (reviewed: ReadonlyMap<string, FileFingerprint>) => {
+        const current = readInstalledSourceSkills(targetRoot, [resource], { catalog: resource.catalog })
+          .find((entry) => entry.resource.id === resource.id)
+          ?.installations.find(({ path: file }) => file === skillPath);
+        if (!current) throw new CatalogError('The tracked skill is no longer available.', 'STALE_SOURCE');
+        validateReviewedUpdate(resource, [current], targetRoot, readInstallState(targetRoot), scope, reviewed);
+        if (
+          availableSkillsOnly &&
+          (current.missing || current.modified || !current.provenanceMatches || current.ref !== installation.ref)
+        ) {
+          throw new CatalogError(
+            `Skill changed during the update: ${skillPath}. Review it before retrying.`,
+            'STALE_SOURCE',
+          );
+        }
+      };
       let approvedDirectory = false;
       if (reviewedConflicts) {
         // A previous GitHub CLI call may have yielded while another program changed this copy.
-        if (completed.length) {
+        if (completed.length || (availableSkillsOnly && messages.length)) {
           try {
-            const current = readInstalledSourceSkills(targetRoot, [resource], { catalog: resource.catalog })
-              .find((entry) => entry.resource.id === resource.id)
-              ?.installations.find(({ path: file }) => file === skillPath);
-            if (!current) throw new CatalogError('The tracked skill is no longer available.', 'STALE_SOURCE');
-            validateReviewedUpdate(
-              resource,
-              [current],
-              targetRoot,
-              readInstallState(targetRoot),
-              scope,
-              reviewedConflicts,
-            );
+            checkedDestination(reviewedConflicts);
           } catch (error) {
             if (!(error instanceof CatalogError)) throw error;
-            const message = `${error.message} Already updated: ${completed.join(', ')}. Those updates remain in place.`;
+            const previous = availableSkillsOnly ? [...messages, ...completed] : completed;
+            const message = `${error.message} Already updated: ${previous.join(', ')}. Those updates remain in place.`;
             if (error instanceof ReviewedUpdateConflict) throw new ReviewedUpdateConflict(error.conflicts, message);
             throw new CatalogError(message, 'LOCAL_CONFLICT', { category: error.category, paths: error.paths });
           }
@@ -532,6 +540,17 @@ function* sourceUpdates(
       let result: number | GhSkillResult;
       try {
         result = yield { args, target: targetRoot };
+        if (
+          availableSkillsOnly &&
+          reviewedConflicts &&
+          typeof result !== 'number' &&
+          result.status !== 0 &&
+          isGhOverwriteRequired(formatGhDiagnostics(result))
+        ) {
+          // Authorize only the same, unchanged tracked copy; never approve local conflicts in a bulk update.
+          checkedDestination(reviewedConflicts);
+          result = yield { args: [...args, '--force'], target: targetRoot };
+        }
       } catch (error) {
         const code =
           typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'

@@ -7,6 +7,7 @@ import {
   resolveInstallationDestinations,
 } from '@grasdouble/kitia/src/core/installations/destinations.ts';
 import type { InstallationScope } from '@grasdouble/kitia/src/core/installations/model.ts';
+import { isSkillUpdateAvailable } from '@grasdouble/kitia/src/core/inventory/view.ts';
 import type { CatalogResource } from '@grasdouble/kitia/src/core/resources/model.ts';
 import type { DashboardActionResult as ActionResult } from '@grasdouble/kitia/src/tui/action-result.ts';
 import type {
@@ -323,6 +324,33 @@ export function createTuiDemoSession(): { resources: CatalogResource[]; actions:
     showOnboarding: false,
     async refreshInventory() {
       return { resources: inventory(), errors: [] };
+    },
+    async updateSkills(onProgress) {
+      const updated: string[] = [];
+      const failures: Array<{ scope: InstallationScope; message: string }> = [];
+      for (const resource of inventory().filter(isSkillUpdateAvailable)) {
+        const scope = resource.scope!;
+        const installed = installations.get(key(resource));
+        const source = findSource(resource);
+        if (!installed || !source) {
+          failures.push({ scope, message: `Could not find bundled source for ${resource.kind}:${resource.id}.` });
+          continue;
+        }
+        onProgress?.(`Updating skill:${resource.id} in ${scope} demo memory...`);
+        const ref = source.resource.source_ref!;
+        for (const path of installed.files.keys()) {
+          installed.files.set(path, installedFileAt(source, ref, path));
+        }
+        updated.push(`${resource.id} (${scope})`);
+      }
+      return {
+        resources: inventory(),
+        errors: [],
+        messages: updated.length
+          ? [`Demo only: updated ${updated.join(', ')} from bundled fixture copies. No local files were changed.`]
+          : ['No skill updates available.'],
+        failures,
+      };
     },
     async execute(operation, resource, options) {
       const scope = operation === 'install' ? (options.scope ?? 'project') : resource.scope;

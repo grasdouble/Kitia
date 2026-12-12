@@ -33,12 +33,18 @@ export function ActionButtonRow({
   rowRef?: React.Ref<DOMElement>;
   toolbar?: boolean;
 }) {
-  const compact = !toolbar && controls.compactActions;
+  const compact = !toolbar && (controls.compactActions || controls.filterActionsCompact);
   const height = compact ? 1 : 3;
   const buttons: React.ReactNode[] = [];
   for (const [index, item] of line.items.entries()) {
     if (toolbar && index) buttons.push(h(Text, { key: `toolbar-action-gap-${line.row}-${index}` }, ' '));
-    const active = controls.focus === 'actions' && controls.actions?.[controls.actionIndex || 0]?.id === item.id;
+    const underFilters = controls.actionsUnderFilters?.some(({ id }) => id === item.id);
+    const active =
+      !item.disabled &&
+      controls.focus === 'actions' &&
+      (underFilters
+        ? controls.actionsUnderFilters?.[controls.underFilterActionIndex || 0]?.id === item.id
+        : controls.actions?.[controls.actionIndex || 0]?.id === item.id);
     buttons.push(
       h(
         Box,
@@ -54,7 +60,7 @@ export function ActionButtonRow({
           label: item.label,
           width: item.width,
           active,
-          color: actionColor(item.id),
+          color: item.disabled ? DASHBOARD_THEME.semantic.accents.muted : actionColor(item.id),
           activeColor: DASHBOARD_THEME.semantic.selected,
           selectedForeground: DASHBOARD_THEME.semantic.selectedForeground,
           selectedSurface,

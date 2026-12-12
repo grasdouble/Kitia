@@ -916,7 +916,7 @@ test('dashboard keyboard focus follows Search, Kind, Catalog, and License contro
   }
 });
 
-test('The startup loading modal fits between Inventory filters and shortcuts in short terminals', async () => {
+test('The startup loading modal fits after Inventory filters in short terminals', async () => {
   for (const columns of [80, 47]) {
     const frame = await captureDashboardFrame(
       () => new Promise(() => {}),
@@ -926,7 +926,7 @@ test('The startup loading modal fits between Inventory filters and shortcuts in 
     );
     assert.match(
       frame,
-      /Search resources…[\s\S]*All kinds▾[\s\S]*All catalogs▾[\s\S]*All licenses▾[\s\S]*Hidden▾[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘[\s\S]*SHORTCUTS[\s\S]*R refresh inventory/,
+      /Search resources…[\s\S]*All kinds▾[\s\S]*All catalogs▾[\s\S]*All licenses▾[\s\S]*Hidden▾[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘/,
     );
   }
 });
@@ -950,8 +950,8 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
   });
   try {
     await dashboard.wait(
-      (frame) => frame.includes('0 results') && /Hidden▾[^\n]*Refresh inventory/.test(frame),
-      'refresh is next to Unmanaged even without a selected resource',
+      (frame) => frame.includes('0 results') && frame.includes('Refresh inventory'),
+      'refresh is available beneath the filters even without a selected resource',
     );
     clickRenderedTarget(
       dashboard,
@@ -965,7 +965,7 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
     assert.match(pending, /Search resources…/);
     assert.match(
       pending,
-      /All kinds▾.*All catalogs▾.*All licenses▾.*Hidden▾.*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Refreshing inventory[\s\S]*\(___\/____\)[\s\S]*SHORTCUTS[\s\S]*R refresh inventory[\s\S]*Q quit/,
+      /All kinds▾.*All catalogs▾.*All licenses▾.*Hidden▾[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Refreshing inventory[\s\S]*\(___\/____\)[\s\S]*SHORTCUTS[\s\S]*R refresh inventory[\s\S]*Q quit/,
     );
     assert.equal(
       dashboard.mouse.getRegions().some(({ target }) => target.type === 'filter-open'),
@@ -1001,6 +1001,109 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
   } finally {
     loading.resolve();
     await dashboard.stop();
+  }
+});
+
+test('Update all is independent of inventory filters and ignores non-skill updates', async () => {
+  const update = (kind, id, scope, managed = true) => ({
+    id,
+    kind,
+    scope,
+    managed,
+    status: managed ? 'attention' : 'unmanaged',
+    issues: managed ? [{ code: 'UPDATE_AVAILABLE' }] : [],
+  });
+  const resources = [
+    update('skill', 'project-skill', 'project'),
+    update('skill', 'user-skill', 'user'),
+    update('agent', 'project-agent', 'project'),
+    update('instruction', 'project-instruction', 'project'),
+  ];
+  let received = 0;
+  const updatePending = Promise.withResolvers();
+  const dashboard = await startInteractiveDashboard(resources, {
+    updateSkills: async () => {
+      received += 1;
+      await updatePending.promise;
+      return {
+        resources: [{ ...resources[0], status: 'current', issues: [] }, ...resources.slice(1)],
+        errors: [],
+        messages: ['Updated project-skill.'],
+        failures: [{ scope: 'user', message: 'User inventory could not be updated.' }],
+      };
+    },
+  });
+  try {
+    assert.ok(dashboard.frame().includes('Update all (2)'));
+    dashboard.input.write('f');
+    await dashboard.wait((frame) => frame.includes('Search') && frame.includes('▏'), 'search input focus');
+    dashboard.input.write('project-agent');
+    const filtered = await dashboard.wait(
+      (frame) => frame.includes('project-agent▏') && frame.includes('Update all (2)'),
+      'filtered inventory retains the whole-inventory Update all action',
+    );
+    assert.doesNotMatch(filtered, /project-skill[^\r\n]*\n/);
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'update-all',
+      'Update all (2)',
+    );
+    const pending = await dashboard.wait(
+      (frame) => frame.includes('Updating eligible skills...') && frame.includes('Update all (2)'),
+      'bulk update keeps Inventory controls visible while loading',
+    );
+    assert.match(pending, /All kinds▾.*All catalogs▾/);
+    assert.match(pending, /SHORTCUTS/);
+    updatePending.resolve();
+    await dashboard.wait(
+      (frame) =>
+        frame.includes('Updated project-skill.') &&
+        frame.includes('user: User inventory could not be updated.') &&
+        frame.includes('Update all (1)'),
+      'partial success reduces the count and leaves the failed skill eligible',
+    );
+    assert.equal(received, 1);
+  } finally {
+    await dashboard.stop();
+  }
+
+  let emptyCalls = 0;
+  const empty = await startInteractiveDashboard(
+    [
+      update('agent', 'agent-update', 'user'),
+      { id: 'current-skill', kind: 'skill', scope: 'project', managed: true, status: 'current' },
+      update('instruction', 'instruction-update', 'project'),
+      update('local-skill', 'local-skill', 'project', false),
+    ],
+    {
+      updateSkills: async () => {
+        emptyCalls += 1;
+        return { resources: [], errors: [], messages: ['No skill updates available.'], failures: [] };
+      },
+      execute: async () => ({ code: 0 }),
+    },
+  );
+  try {
+    const zeroUpdates = await empty.wait(
+      (frame) => frame.includes('Update resource'),
+      'an individual agent can update',
+    );
+    const disabledButton = renderedTextCell(zeroUpdates, 'Update all (0)');
+    assert.ok(disabledButton, 'the disabled button remains visible');
+    assert.doesNotMatch(zeroUpdates, /Shift\+U update all/);
+    assert.ok(
+      !empty.mouse.getRegions().some(({ target }) => target.type === 'action' && target.action === 'update-all'),
+    );
+    clickAt(empty.input, disabledButton);
+    await empty.flush();
+    empty.input.write('U');
+    await empty.flush();
+    assert.equal(emptyCalls, 0);
+    assert.doesNotMatch(empty.frame(), /CONFIRM UPDATE/);
+    empty.input.write('u');
+    await empty.wait((frame) => frame.includes('CONFIRM UPDATE'), 'lowercase u still opens the single update');
+  } finally {
+    await empty.stop();
   }
 });
 

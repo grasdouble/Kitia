@@ -57,6 +57,7 @@ const catalogPreviewRoute = '/api/catalog/preview?';
 const catalogRevisionsRoute = '/api/catalog/revisions?';
 const catalogInstallRoute = '/api/catalog/install?';
 const inventoryActionRoute = '/api/inventory/action?';
+const inventoryUpdatesRoute = '/api/inventory/update-skills';
 const inventoryActions: readonly InventoryMutation[] = ['update', 'uninstall', 'remove-unmanaged'];
 
 function resourceIdentity(params: URLSearchParams) {
@@ -86,7 +87,7 @@ const contributionOptionsRoute = '/api/contribution/options?';
 const contributionDestinationsRoute = '/api/contribution/destinations?';
 const contributionReviewRoute = '/api/contribution/review';
 const contributionSubmitRoute = '/api/contribution/submit';
-const contributionBodyLimit = 1024 * 1024;
+const jsonBodyLimit = 1024 * 1024;
 
 function contributionSelector(value: unknown): ContributionSelector | undefined {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return undefined;
@@ -136,27 +137,30 @@ function contributionRequest(value: unknown): ContributionRequest | undefined {
   };
 }
 
-async function readContributionPayload(request: IncomingMessage): Promise<unknown> {
+async function readJsonPayload(
+  request: IncomingMessage,
+  subject: 'Contribution' | 'Inventory update',
+): Promise<unknown> {
   if (request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json')
-    throw new CatalogError('Contribution requests must use application/json.', 'UNSUPPORTED_MEDIA_TYPE');
-  if (Number(request.headers['content-length']) > contributionBodyLimit) {
+    throw new CatalogError(`${subject} requests must use application/json.`, 'UNSUPPORTED_MEDIA_TYPE');
+  if (Number(request.headers['content-length']) > jsonBodyLimit) {
     request.resume();
-    throw new CatalogError('Contribution requests are limited to 1 MiB.', 'PAYLOAD_TOO_LARGE');
+    throw new CatalogError(`${subject} requests are limited to 1 MiB.`, 'PAYLOAD_TOO_LARGE');
   }
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > contributionBodyLimit) {
+    if (size > jsonBodyLimit) {
       request.resume();
-      throw new CatalogError('Contribution requests are limited to 1 MiB.', 'PAYLOAD_TOO_LARGE');
+      throw new CatalogError(`${subject} requests are limited to 1 MiB.`, 'PAYLOAD_TOO_LARGE');
     }
     chunks.push(chunk);
   }
   try {
     return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
   } catch {
-    throw new CatalogError('Invalid contribution request JSON.', 'INVALID_ARGUMENT');
+    throw new CatalogError(`Invalid ${subject.toLowerCase()} request JSON.`, 'INVALID_ARGUMENT');
   }
 }
 
@@ -250,6 +254,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const route = request.url || '/';
     const isCatalogInstall = route === '/api/catalog/install' || route.startsWith(catalogInstallRoute);
     const isInventoryAction = route.startsWith(inventoryActionRoute);
+    const isInventoryUpdates = route === inventoryUpdatesRoute;
     const isContributionOptions = route.startsWith(contributionOptionsRoute);
     const isContributionDestinations = route.startsWith(contributionDestinationsRoute);
     const isContributionReview = route === contributionReviewRoute;
@@ -265,6 +270,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
       isSelfUpdate ||
       isOnboardingComplete ||
       isContributionMutation ||
+      isInventoryUpdates ||
       (isInventoryAction && request.method === 'POST');
     const method = mutation ? 'POST' : 'GET';
     if (request.method !== method) {
@@ -300,6 +306,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
         isCatalogPreview ||
         isCatalogRevisions ||
         isInventoryAction ||
+        isInventoryUpdates ||
         isCatalogInstall ||
         isContributionRoute
       )
@@ -394,7 +401,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
         return;
       }
       if (isContributionReview || isContributionSubmit) {
-        const payload = await readContributionPayload(request);
+        const payload = await readJsonPayload(request, 'Contribution');
         if (!payload || typeof payload !== 'object') {
           sendJson(response, 400, { error: 'Invalid contribution request.' });
           return;
@@ -441,6 +448,25 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
           body: submissionInput.body,
         };
         sendJson(response, 200, { url: await submitContribution(targets, submission) });
+        return;
+      }
+      if (isInventoryUpdates) {
+        const payload = await readJsonPayload(request, 'Inventory update');
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          sendJson(response, 400, { error: 'Invalid inventory update scope.' });
+          return;
+        }
+        const input = payload as Record<string, unknown>;
+        const scope = input.scope;
+        if (Object.keys(input).length !== 1 || (scope !== 'project' && scope !== 'user')) {
+          sendJson(response, 400, { error: 'Invalid inventory update scope.' });
+          return;
+        }
+        if ((await realpath(targets[scope])) !== targets[scope]) {
+          throw new CatalogError('The inventory target has moved. Restart Kitia web.', 'STALE_SOURCE');
+        }
+        const result = await runOperation({ task: 'inventory-update-skills', targets, scope }, progress);
+        finishMutation(result);
         return;
       }
       if (isInventoryAction) {
@@ -658,7 +684,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               ? 413
               : code === 'UNSUPPORTED_MEDIA_TYPE'
                 ? 415
-                : (isCatalogManagement || isContributionRoute) &&
+                : (isCatalogManagement || isContributionRoute || isInventoryUpdates) &&
                     (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR')
                   ? 400
                   : 500;

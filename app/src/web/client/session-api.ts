@@ -25,10 +25,16 @@ export async function runSessionMutation<T>(
   url: string,
   token: string,
   onProgress: (message: string) => void,
+  body?: object,
 ): Promise<T> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/x-ndjson' },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/x-ndjson',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (response.status === 401) throw new Error('This session has expired. Open the current URL printed by kitia web.');
   if (!response.ok) throw new Error((await response.json()).error || `Request failed (${response.status}).`);

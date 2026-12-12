@@ -11,12 +11,14 @@ import type { ResourceInspection } from '../core/inspection/model.js';
 import type { SourceInspection } from './catalog-preview.js';
 import type { InventoryMutationReview } from './inventory-mutation.js';
 import type { ResourceActionResult } from './resource-actions.js';
+import type { SkillUpdatesResult } from './skill-updates.js';
 import type { CatalogSnapshot, InventoryWorkspace, ResourceRevision, WorkspaceSnapshot } from './snapshot.js';
 import type { OperationTask } from './worker.js';
 
 type CatalogMutation = CatalogSnapshot & { catalog: string; count: number };
 type OperationResults = {
   'inventory-read': InventoryWorkspace;
+  'inventory-update-skills': SkillUpdatesResult;
   'workspace-read': WorkspaceSnapshot;
   'inventory-preview': ResourceInspection | null;
   'inventory-review': InventoryMutationReview;

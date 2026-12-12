@@ -38,6 +38,8 @@ export function InventoryScreen({
   resources,
   errors,
   refreshError,
+  actionNotice,
+  actionError,
   loadingMessage,
   loadingFrame = 0,
   query,
@@ -62,6 +64,8 @@ export function InventoryScreen({
   resources: CatalogResource[];
   errors: ScanError[];
   refreshError?: string;
+  actionNotice?: string;
+  actionError?: string;
   loadingMessage?: string;
   loadingFrame?: number;
   query: string;
@@ -96,9 +100,10 @@ export function InventoryScreen({
   );
   const activeIndex = Math.min(selectedIndex, Math.max(0, visible.length - 1));
   const selected = visible[activeIndex];
-  const refreshAction = controls.actions?.find(({ id }) => id === 'refresh-inventory');
-  const focusedAction = controls.actions?.[controls.actionIndex ?? 0];
-  const resourceActions = refreshAction && controls.actions?.filter(({ id }) => id !== refreshAction.id);
+  const inventoryActions = controls.actionsUnderFilters || [];
+  const activeAction = controls.actions?.[controls.actionIndex ?? 0];
+  const resourceActions = controls.actions?.filter(({ id }) => !inventoryActions.some((action) => action.id === id));
+  const resourceActionIndex = resourceActions?.findIndex(({ id }) => id === activeAction?.id) ?? -1;
   const compactShortcuts = rows < 30 || columns < 76;
   const shortcutLines =
     modalActive && !loadingMessage
@@ -108,7 +113,10 @@ export function InventoryScreen({
             ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
             : {
                 Actions: [
-                  ...(refreshAction ? ['R refresh inventory'] : []),
+                  ...(inventoryActions.some(({ id }) => id === 'refresh-inventory') ? ['R refresh inventory'] : []),
+                  ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
+                    ? ['Shift+U update all']
+                    : []),
                   ...(canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
                   ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
                     ? ['U update']
@@ -127,21 +135,22 @@ export function InventoryScreen({
     wrapText(`${error.scope.toUpperCase()} · ${error.code}: ${error.message}`, Math.max(1, columns - 2)),
   );
   const refreshErrorLines = refreshError ? wrapText(refreshError, Math.max(1, columns - 2)) : [];
-  const noticeRows = warningLines.length + refreshErrorLines.length;
+  const actionNoticeLines = actionNotice ? wrapText(actionNotice, Math.max(1, columns - 2)) : [];
+  const actionErrorLines = actionError ? wrapText(actionError, Math.max(1, columns - 2)) : [];
+  const noticeRows =
+    warningLines.length + refreshErrorLines.length + actionNoticeLines.length + actionErrorLines.length;
   const inventoryControls = {
     ...controls,
     keepFiltersVisible: Boolean(loadingMessage),
   };
   const shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2, compactShortcuts);
   const browserPlan = resourceBrowserPlan({
-    controls: refreshAction
-      ? {
-          ...inventoryControls,
-          actions: resourceActions,
-          actionIndex: resourceActions?.findIndex((action) => action === focusedAction) ?? -1,
-          filterAction: { ...refreshAction, focused: controls.focus === 'actions' && focusedAction === refreshAction },
-        }
-      : inventoryControls,
+    controls: {
+      ...inventoryControls,
+      actions: resourceActions,
+      actionIndex: resourceActionIndex,
+      underFilterActionIndex: controls.actionIndex,
+    },
     modalActive,
     columns,
     rows,
@@ -172,6 +181,26 @@ export function InventoryScreen({
             Text,
             {
               key: `inventory-refresh-error-${index}`,
+              color: DASHBOARD_THEME.semantic.accents.error,
+            },
+            line,
+          ),
+        ),
+        ...actionNoticeLines.map((line, index) =>
+          h(
+            Text,
+            {
+              key: `inventory-action-notice-${index}`,
+              color: DASHBOARD_THEME.semantic.accents.primary,
+            },
+            line,
+          ),
+        ),
+        ...actionErrorLines.map((line, index) =>
+          h(
+            Text,
+            {
+              key: `inventory-action-error-${index}`,
               color: DASHBOARD_THEME.semantic.accents.error,
             },
             line,

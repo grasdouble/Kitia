@@ -6,6 +6,7 @@ import type {
   ContributionSubmission,
 } from '../application/contribution.js';
 import type { ResourceAction, ResourceActionOptions } from '../application/resource-actions.js';
+import type { SkillUpdatesResult } from '../application/skill-updates.js';
 import type { InventorySnapshot } from '../application/snapshot.js';
 import type { AddCatalogRequest, UserCatalog } from '../core/catalogs/model.js';
 import type { CatalogResource } from '../core/resources/model.js';
@@ -38,6 +39,7 @@ export type DashboardSelfUpdate = { manager: 'npm' | 'pnpm'; request: () => void
 export interface DashboardActions {
   catalogResources?: CatalogResource[];
   refreshInventory?: () => Promise<InventorySnapshot>;
+  updateSkills?: (onProgress?: (message: string) => void) => Promise<SkillUpdatesResult>;
   execute?: (
     operation: ResourceAction,
     resource: CatalogResource,

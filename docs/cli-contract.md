@@ -456,8 +456,15 @@ and managed records without a source association display `-`.
 In Inventory, use **Refresh inventory** (`R` in the dashboard) to rescan both
 project and user installations without changing their files or refreshing catalog indexes.
 The CLI equivalent is a fresh `kitia dashboard --non-interactive` invocation.
-From inventory, uppercase `A`/`U` install or update resources, and `Delete`
-uninstalls the selection. Press `M` for catalog management; there, `A` adds a
+**Update all** below the filters updates only managed skills marked **Update
+available**, regardless of display filters. It covers both scopes in the
+dashboard (`Shift+U`) and the active scope in local web. It does not override
+local conflicts or refresh catalog indexes. Use `kitia update --available-skills`
+for the CLI equivalent in the project scope, or pass `--scope user` for the
+user scope. `--dry-run --json` produces a plan; `--force` is not supported
+with this selector. Plain `kitia update` retains its existing behavior.
+From Inventory, `U` updates the selection and `Delete` uninstalls it.
+Press `M` for catalog management; there, `A` adds a
 catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
 Awesome Copilot, `Delete`
 removes the selected catalog, `E` edits its name, repository, setup mode and

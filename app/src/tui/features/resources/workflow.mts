@@ -33,6 +33,38 @@ export function useResourceWorkflow(
   const [installedResources, setInstalledResources] = useState(() => [...resources]);
   const [scanErrors, setScanErrors] = useState(() => [...errors]);
   const [inventoryRefreshError, setInventoryRefreshError] = useState<string>();
+  const [inventoryUpdatingSkills, setInventoryUpdatingSkills] = useState(false);
+  const [inventoryUpdateNotice, setInventoryUpdateNotice] = useState<string>();
+  const [inventoryUpdateError, setInventoryUpdateError] = useState<string>();
+  const updateSkills = async () => {
+    if (!actions.updateSkills || actionPending) return;
+    setActionPending(true);
+    setInventoryUpdatingSkills(true);
+    setLastActionFailed(false);
+    setInventoryUpdateNotice(undefined);
+    setInventoryUpdateError(undefined);
+    setActionMessage('Updating eligible skills...');
+    await yieldToRenderer();
+    try {
+      const result = await actions.updateSkills((message) => setActionMessage(message));
+      setInstalledResources([...result.resources]);
+      setScanErrors([...result.errors]);
+      setInventoryUpdateNotice(result.messages.filter(Boolean).join('\\n') || undefined);
+      setInventoryUpdateError(
+        result.failures.map(({ scope, message }) => `${scope}: ${message}`).join('\\n') || undefined,
+      );
+      setLastActionFailed(result.failures.length > 0);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setInventoryUpdateError(`Could not update skills: ${detail}`);
+      setLastActionFailed(true);
+    } finally {
+      setInventoryUpdatingSkills(false);
+      setActionPending(false);
+      setActionMessage('');
+    }
+  };
+
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const [installResource, setInstallResource] = useState<CatalogResource | null>(null);
   const [installScope, setInstallScope] = useState<InstallationScope>('user');
@@ -449,7 +481,11 @@ export function useResourceWorkflow(
     scanErrors,
     inventoryRefreshError,
     inventoryRefreshing,
+    inventoryUpdatingSkills,
+    inventoryUpdateNotice,
+    inventoryUpdateError,
     refreshInventory,
+    updateSkills,
     sourceVersionPicker,
     confirmation,
     actionFailure,

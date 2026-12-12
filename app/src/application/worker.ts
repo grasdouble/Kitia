@@ -10,6 +10,7 @@ import {
   updateCatalog,
 } from '../core/catalogs/manage.js';
 import type { AddCatalogRequest } from '../core/catalogs/model.js';
+import type { InstallationScope } from '../core/installations/model.js';
 import { CatalogError, type CatalogResource } from '../core/resources/model.js';
 import { inspectPinnedSource, resolvePinnedCatalogResource, type CatalogResourceSelector } from './catalog-preview.js';
 import {
@@ -19,6 +20,7 @@ import {
 } from './inventory-mutation.js';
 import { readInstalledPreview, type InstalledResourceSelector } from './inventory-preview.js';
 import { runResourceAction, type ResourceAction, type ResourceActionOptions } from './resource-actions.js';
+import { runAvailableSkillUpdates } from './skill-updates.js';
 import { listResourceRevisions, readCatalogSnapshot, readInventory, type InstallationTargets } from './snapshot.js';
 
 export type OperationTask =
@@ -30,6 +32,12 @@ export type OperationTask =
       options?: ResourceActionOptions;
     }
   | { task: 'inventory-read'; targets: InstallationTargets; sourceResources?: CatalogResource[] }
+  | {
+      task: 'inventory-update-skills';
+      targets: InstallationTargets;
+      scope?: InstallationScope;
+      sourceResources?: CatalogResource[];
+    }
   | { task: 'workspace-read'; targets: InstallationTargets; sourceResources?: CatalogResource[] }
   | { task: 'inventory-preview'; targets: InstallationTargets; selector: InstalledResourceSelector }
   | {
@@ -71,6 +79,8 @@ async function execute(data: OperationTask) {
       const catalog = readCatalogSnapshot(data.sourceResources);
       return { inventory: readInventory(data.targets, catalog), catalogs: catalog.catalogs };
     }
+    case 'inventory-update-skills':
+      return runAvailableSkillUpdates(data.targets, data.scope, data.sourceResources, onProgress);
     case 'workspace-read': {
       const catalog = readCatalogSnapshot(data.sourceResources);
       return { inventory: readInventory(data.targets, catalog), catalog };

@@ -14,6 +14,27 @@ export interface ScanError {
   code: string;
   message: string;
 }
+
+export function hasCatalogUpdate(
+  resource: CatalogResource,
+  installation: InstalledSourceResource['installations'][number],
+  revisions: Map<string, string | null>,
+  run?: typeof ExecFileSync,
+): boolean {
+  const installedRef = installation.ref;
+  const catalogRef = resource.source_ref;
+  if (installation.missing || installedRef?.toLowerCase() === catalogRef?.toLowerCase()) return false;
+  if (!installedRef || !catalogRef || !/^[a-f0-9]{40}$/i.test(installedRef) || !/^[a-f0-9]{40}$/i.test(catalogRef))
+    return true;
+  const revisionAt = (ref: string) => {
+    const key = `${resource.source_repository}:${resource.source_path}:${ref}`;
+    if (!revisions.has(key)) revisions.set(key, latestSourceVersionAtRef(resource, ref, run));
+    return revisions.get(key);
+  };
+  const installedRevision = revisionAt(installedRef);
+  const catalogRevision = revisionAt(catalogRef);
+  return !installedRevision || !catalogRevision || installedRevision.toLowerCase() !== catalogRevision.toLowerCase();
+}
 function checkInstalledResources(
   target: string,
   sourceResources: CatalogResource[],
@@ -98,25 +119,9 @@ function checkInstalledResources(
       );
       continue;
     }
-    const stale = installations.filter((installation: InstalledSourceResource['installations'][number]) => {
-      if (installation.missing || installation.ref?.toLowerCase() === resource.source_ref?.toLowerCase()) return false;
-      if (!/^[a-f0-9]{40}$/i.test(installation.ref || '') || !/^[a-f0-9]{40}$/i.test(resource.source_ref || ''))
-        return true;
-      const revisionKey = (ref: string) => `${resource.source_repository}:${resource.source_path}:${ref}`;
-      const installedKey = revisionKey(installation.ref!);
-      const catalogKey = revisionKey(resource.source_ref!);
-      if (!currentSourceRevisions.has(installedKey)) {
-        currentSourceRevisions.set(installedKey, latestSourceVersionAtRef(resource, installation.ref!, run));
-      }
-      if (!currentSourceRevisions.has(catalogKey)) {
-        currentSourceRevisions.set(catalogKey, latestSourceVersionAtRef(resource, resource.source_ref!, run));
-      }
-      const installedRevision = currentSourceRevisions.get(installedKey);
-      const catalogRevision = currentSourceRevisions.get(catalogKey);
-      return (
-        !installedRevision || !catalogRevision || installedRevision.toLowerCase() !== catalogRevision.toLowerCase()
-      );
-    });
+    const stale = installations.filter((installation) =>
+      hasCatalogUpdate(resource, installation, currentSourceRevisions, run),
+    );
     if (stale.length) {
       issue(
         result,

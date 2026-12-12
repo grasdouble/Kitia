@@ -91,7 +91,9 @@ export function ControlLayout({
             x += 1;
           }
           const action = item.target.type === 'action';
-          const focused = action ? Boolean(controls.filterAction?.focused) : controls.focus === item.id;
+          const focused = action
+            ? controls.focus === 'actions' && controls.actions?.[controls.actionIndex || 0]?.id === item.id
+            : controls.focus === item.id;
           const searchField = item.id === 'search';
           const query = controls.query || (controls.searchActive ? '' : 'Search resources…');
           const innerWidth = Math.max(0, item.width - 4);
@@ -160,13 +162,16 @@ export function ControlLayout({
         continue;
       }
       if (line.kind === 'actions') {
+        const compactFilterActions =
+          controls.filterActionsCompact &&
+          line.items.every(({ id }) => controls.actionsUnderFilters?.some((action) => action.id === id));
         let x = 2;
         for (const [index, item] of line.items.entries()) {
           if (index) x += 1;
-          onRegion(item, x, line.row, line.row + 2);
+          if (!item.disabled) onRegion(item, x, line.row, line.row + (compactFilterActions ? 0 : 2));
           x += item.width;
         }
-        children.push(ActionButtonRow({ line, controls, width: layout.width, toolbar: true }));
+        children.push(ActionButtonRow({ line, controls, width: layout.width, toolbar: !compactFilterActions }));
       }
     }
   }

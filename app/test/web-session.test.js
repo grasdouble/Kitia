@@ -202,6 +202,96 @@ test(
   },
 );
 
+test(
+  'bulk inventory updates are session-scoped and update eligible managed skills in the requested scope',
+  { timeout: 30_000 },
+  async () => {
+    const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-web-updates-'));
+    const { project, config, env, ref, next } = seedWebCatalog(temporary);
+    const preload = path.join(__dirname, 'gh-process-preload.cjs');
+    const child = spawn(process.execPath, ['--require', preload, executable, 'web', '--no-open'], {
+      cwd: project,
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const exited = once(child, 'exit');
+    const stdout = createInterface({ input: child.stdout });
+    try {
+      const [line] = await Promise.race([
+        once(stdout, 'line'),
+        exited.then(([code]) => assert.fail(`Kitia exited early (${code})`)),
+      ]);
+      const url = new URL(line.slice('Kitia web: '.length));
+      const authorization = `Bearer ${url.hash.slice('#session='.length)}`;
+      const origin = url.origin;
+      const post = { authorization, origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+      const install = new URLSearchParams({
+        catalog: 'Fixture',
+        kind: 'skill',
+        id: 'catalog-skill',
+        ref,
+        scope: 'project',
+        destination: 'standard',
+      });
+      const installed = await request(`${origin}/api/catalog/install?${install}`, post, 'POST');
+      assert.equal(installed.status, 200, installed.body);
+      assert.equal(JSON.parse(installed.body).code, 0, installed.body);
+
+      const endpoint = `${origin}/api/inventory/update-skills`;
+      assert.equal(
+        (await request(endpoint, { authorization, 'content-type': 'application/json' }, 'POST', '{"scope":"project"}'))
+          .status,
+        403,
+      );
+      assert.equal(
+        (await request(endpoint, { ...post, authorization: 'Bearer invalid' }, 'POST', '{"scope":"project"}')).status,
+        401,
+      );
+      assert.equal((await request(endpoint, post, 'POST', '{"scope":"invalid"}')).status, 400);
+
+      const index = path.join(config, 'source-catalogs', 'Fixture.json');
+      const metadata = JSON.parse(await fs.readFile(index, 'utf8'));
+      await fs.writeFile(index, JSON.stringify({ ...metadata, source_ref: next }));
+
+      const userScope = await request(endpoint, post, 'POST', '{"scope":"user"}');
+      assert.equal(userScope.status, 200, userScope.body);
+      assert.deepEqual(JSON.parse(userScope.body).failures, []);
+      assert.equal(
+        JSON.parse(userScope.body).resources.find(({ id, scope }) => id === 'catalog-skill' && scope === 'project')
+          .version,
+        ref.slice(0, 7),
+      );
+
+      const response = await request(
+        endpoint,
+        { ...post, accept: 'application/x-ndjson' },
+        'POST',
+        '{"scope":"project"}',
+      );
+      assert.equal(response.status, 200, response.body);
+      assert.match(response.headers['content-type'], /^application\/x-ndjson/);
+      const events = response.body.trimEnd().split('\n').map(JSON.parse);
+      assert.ok(events.slice(0, -1).some(({ progress }) => typeof progress === 'string'));
+      const result = events.at(-1).result;
+      assert.deepEqual(result.failures, []);
+      const updated = result.resources.find(
+        ({ id, kind, scope, managed }) =>
+          id === 'catalog-skill' && kind === 'skill' && scope === 'project' && managed !== false,
+      );
+      assert.equal(updated.version, next.slice(0, 7));
+      assert.match(
+        await fs.readFile(path.join(project, '.agents/skills/catalog-skill/SKILL.md'), 'utf8'),
+        /# Revised skill\n$/,
+      );
+    } finally {
+      stdout.close();
+      child.kill();
+      await exited;
+      await fs.rm(temporary, { recursive: true, force: true });
+    }
+  },
+);
+
 test('a browser launch failure leaves the printed URL usable', { timeout: 10_000 }, async () => {
   const project = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-web-browser-'));
   const preload = path.join(project, 'launcher.cjs');

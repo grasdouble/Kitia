@@ -1,5 +1,5 @@
 import { render, useInput, useWindowSize } from 'ink';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { WorkspaceSnapshot } from '../application/snapshot.js';
 import { checkInstalledVersion, type VersionNotice } from '../application/version-check.js';
@@ -7,6 +7,7 @@ import type { ScanError } from '../core/inventory/checks.js';
 import {
   canPreviewInstalledResource,
   dashboardStatus,
+  isSkillUpdateAvailable,
   filterInventory,
   inventoryCatalogLabels,
 } from '../core/inventory/view.js';
@@ -154,7 +155,9 @@ export function Dashboard({
       ? 'Loading inventory and catalogs...'
       : operations.inventoryRefreshing
         ? 'Refreshing inventory...'
-        : undefined;
+        : operations.inventoryUpdatingSkills
+          ? actionMessage || 'Updating eligible skills...'
+          : undefined;
   const loaderMessage = contribution.loadingMessage || actionMessage || 'Loading...';
   const catalogManagementLoading = screenMode === 'catalog-management' && actionPending ? loaderMessage : undefined;
   const showLoader = Boolean(inventoryLoading || actionPending || contribution.loadingMessage);
@@ -292,9 +295,23 @@ export function Dashboard({
     typeof actions.contributionDestinations === 'function' &&
     typeof actions.reviewContribution === 'function' &&
     typeof actions.submitContribution === 'function';
+  const skillUpdateCount = useMemo(
+    () => installedResources.reduce((count, resource) => count + Number(isSkillUpdateAvailable(resource)), 0),
+    [installedResources],
+  );
+  const inventoryActions: DashboardControlButton[] =
+    controlSection === 'inventory'
+      ? [
+          ...(actions.refreshInventory ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }] : []),
+          ...(actions.updateSkills
+            ? [{ id: 'update-all', label: `Update all (${skillUpdateCount})`, disabled: skillUpdateCount === 0 }]
+            : []),
+        ]
+      : [];
   const controlActions: DashboardControlButton[] =
     controlSection === 'inventory'
       ? [
+          ...inventoryActions.filter(({ disabled }) => !disabled),
           ...(selectedResource &&
           selectedResource.managed !== false &&
           dashboardStatus(selectedResource) === 'update' &&
@@ -308,7 +325,6 @@ export function Dashboard({
             ? [{ id: 'preview', label: 'Preview / audit' }]
             : []),
           ...(canContribute ? [{ id: 'contribute', label: 'Contribute' }] : []),
-          ...(actions.refreshInventory ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }] : []),
           ...(selectedResource?.managed !== false &&
           selectedResource?.source_repository &&
           selectedResource?.source_path &&
@@ -386,6 +402,12 @@ export function Dashboard({
       : [],
     menuIndex: filterMenuIndex,
     actions: controlActions,
+    ...(controlSection === 'inventory'
+      ? {
+          actionsUnderFilters: inventoryActions,
+          filterActionsCompact: rows < 30 || columns < 76,
+        }
+      : {}),
     actionIndex: controlActionIndex,
     mouse,
     scrollList,
@@ -439,7 +461,9 @@ export function Dashboard({
   const activateControlAction = (action: string) => {
     if (controlSection === 'inventory') {
       if (action === 'refresh-inventory') void operations.refreshInventory();
-      else if (action === 'preview' && selectedResource)
+      else if (action === 'update-all') {
+        if (skillUpdateCount) void operations.updateSkills();
+      } else if (action === 'preview' && selectedResource)
         void runConfirmedAction({ action: 'preview', resource: selectedResource });
       else if (action === 'revision' && selectedResource) void openSourceVersions(selectedResource, 'update');
       else if (
@@ -782,7 +806,9 @@ export function Dashboard({
       }
       return;
     }
-    if (key.upArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, -1));
+    if (input === 'U' && controlSection === 'inventory' && actions.updateSkills) {
+      activateControlAction('update-all');
+    } else if (key.upArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, -1));
     else if (key.downArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, 1));
     else if (character === 'd') setShowDetails((value) => !value);
     else if (character === 'r') void operations.refreshInventory();
@@ -951,6 +977,8 @@ export function Dashboard({
       resources: installedResources,
       errors: scanErrors,
       refreshError: operations.inventoryRefreshError,
+      actionNotice: operations.inventoryUpdateNotice,
+      actionError: operations.inventoryUpdateError,
       loadingMessage: inventoryLoading,
       loadingFrame,
       query,

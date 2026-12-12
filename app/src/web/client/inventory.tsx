@@ -3,15 +3,23 @@ import { useMemo, useState } from 'react';
 import type { ContributionSelector } from '../../application/contribution.js';
 import type { InventoryMutation } from '../../application/inventory-mutation.js';
 import type { InstalledResourceSelector } from '../../application/inventory-preview.js';
+import type { SkillUpdatesResult } from '../../application/skill-updates.js';
 import type { InventorySnapshot, InventoryWorkspace } from '../../application/snapshot.js';
 import type { InstallationScope } from '../../core/installations/model.js';
-import { filterInventory, inventoryCatalogLabels, summarizeInventory } from '../../core/inventory/view.js';
+import {
+  filterInventory,
+  inventoryCatalogLabels,
+  isSkillUpdateAvailable,
+  summarizeInventory,
+} from '../../core/inventory/view.js';
 import type { CatalogResource } from '../../core/resources/model.js';
 import { ContributionDialog } from './contribution.js';
 import { InspectionDialog } from './inspection.js';
 import { InventoryActionDialog } from './inventory-action.js';
 import { InventoryDetails, installationStatus } from './inventory-details.js';
 import { ResourceFilters, resourceFilterOptions, useResourceFilters } from './resource-filters.js';
+import { runSessionMutation } from './session-api.js';
+import { SessionDialog } from './session-dialog.js';
 
 export function InventorySummary({ inventory }: { inventory: InventorySnapshot }) {
   const { project, user, current, updates, warnings } = summarizeInventory(inventory.resources);
@@ -93,6 +101,11 @@ export function Inventory({
   const [preview, setPreview] = useState<CatalogResource>();
   const [contribution, setContribution] = useState<ContributionSelector>();
   const [mutation, setMutation] = useState<{ action: InventoryMutation; selector: InstalledResourceSelector }>();
+  const [updates, setUpdates] = useState<
+    | { step: 'running'; progress?: string }
+    | { step: 'result'; result: SkillUpdatesResult }
+    | { step: 'error'; message: string }
+  >();
   const { inventory, catalogs } = data;
   const labels = useMemo(() => inventoryCatalogLabels(inventory.resources, catalogs), [inventory.resources, catalogs]);
   const resources = useMemo(
@@ -114,6 +127,29 @@ export function Inventory({
   const selected = visible.find((resource) => resourceKey(resource) === selection) ?? visible[0];
   const onlyHiddenResources =
     !showUnmanaged && resources.length > 0 && resources.every(({ managed }) => managed === false);
+  const skillUpdateCount = useMemo(
+    () => resources.reduce((count, resource) => count + Number(isSkillUpdateAvailable(resource)), 0),
+    [resources],
+  );
+
+  async function updateSkills() {
+    setUpdates({ step: 'running' });
+    try {
+      const result = await runSessionMutation<SkillUpdatesResult>(
+        '/api/inventory/update-skills',
+        token,
+        (progress) => setUpdates({ step: 'running', progress }),
+        { scope },
+      );
+      onChanged({ resources: result.resources, errors: result.errors });
+      setUpdates({ step: 'result', result });
+    } catch (error) {
+      setUpdates({
+        step: 'error',
+        message: error instanceof Error ? error.message : 'The inventory update could not be completed.',
+      });
+    }
+  }
   return (
     <section aria-label={`${scope === 'project' ? 'Project' : 'User'} inventory`}>
       <p className="target">
@@ -141,9 +177,15 @@ export function Inventory({
           />
           Show unmanaged resources
         </label>
-        <button type="button" disabled={refreshing} onClick={() => void onRefresh()}>
-          Refresh inventory
-        </button>
+        <div className="inventory-bulk-actions">
+          <button type="button" disabled={refreshing} onClick={() => void onRefresh()}>
+            Refresh inventory
+          </button>
+          <button type="button" disabled={!skillUpdateCount || refreshing} onClick={() => void updateSkills()}>
+            Update all ({skillUpdateCount})
+          </button>
+          <small>Updates only eligible managed skills in {scope === 'project' ? 'project' : 'user'} scope.</small>
+        </div>
       </div>
       <div className="workspace">
         <section className="panel resource-list" aria-labelledby="installed-heading">
@@ -217,6 +259,57 @@ export function Inventory({
           token={token}
           onClose={() => setPreview(undefined)}
         />
+      ) : null}
+      {updates ? (
+        <SessionDialog
+          title="Update all skills"
+          subtitle={`${scope === 'project' ? 'Project' : 'User'} inventory`}
+          closeLabel={updates.step === 'running' ? 'Updating' : 'Close update'}
+          busy={updates.step === 'running'}
+          onClose={() => setUpdates(undefined)}
+        >
+          <p className="target">
+            Only eligible managed skills in {scope === 'project' ? 'project' : 'user'} scope are updated.
+          </p>
+          {updates.step === 'running' ? (
+            <p role="status">{updates.progress || 'Starting skill updates…'}</p>
+          ) : updates.step === 'error' ? (
+            <p role="alert">{updates.message}</p>
+          ) : (
+            <>
+              <p role={updates.result.failures.length ? 'alert' : 'status'}>
+                {updates.result.failures.length
+                  ? `Update completed with ${updates.result.failures.length} failure${updates.result.failures.length === 1 ? '' : 's'}.`
+                  : 'Update completed.'}
+              </p>
+              {updates.result.messages.length ? (
+                <ul>
+                  {updates.result.messages.map((message, index) => (
+                    <li key={index}>{message}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {updates.result.failures.length ? (
+                <ul aria-label="Skill update failures">
+                  {updates.result.failures.map(({ scope: failedScope, message }, index) => (
+                    <li key={`${failedScope}:${index}`}>
+                      {failedScope}: {message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {updates.result.errors.length ? (
+                <ul aria-label="Inventory warnings">
+                  {updates.result.errors.map(({ scope: errorScope, message }, index) => (
+                    <li key={`${errorScope}:${index}`}>
+                      {errorScope}: {message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          )}
+        </SessionDialog>
       ) : null}
       {mutation ? (
         <InventoryActionDialog

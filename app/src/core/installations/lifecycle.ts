@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import type { AuditResult } from '../inspection/audit.js';
 import { auditPreparedSourceFile } from '../inspection/pinned-preview.js';
+import { hasCatalogUpdate } from '../inventory/checks.js';
 import {
   readInstalledSourceSkills,
   readInstalledSourceResources,
@@ -81,6 +82,7 @@ export interface InstallationRequest extends Omit<SourceOperationRequest, 'actio
   ghForce?: boolean;
   ghForceAgent?: string;
   reviewedConflicts?: ReadonlyMap<string, FileFingerprint>;
+  availableSkillsOnly?: boolean;
   projectTarget?: string;
   userTarget?: string;
 }
@@ -175,15 +177,26 @@ async function executeInstallationOperation(
   }
   if (options.operation === 'update') {
     const target = fs.realpathSync(options.target);
-    const installed: InstalledSourceResource[] = [
-      ...readInstalledSourceSkills(target, sourceResources, { catalog: options.catalog }),
-      ...readInstalledSourceResources(target, sourceResources, { catalog: options.catalog }),
-    ];
-    let sourceToUpdate: InstalledSourceResource[] = options.id
-      ? installed.filter(
-          ({ resource }) => resource.id === options.id && (!options.kind || resource.kind === options.kind),
-        )
-      : installed;
+    const skills = readInstalledSourceSkills(target, sourceResources, { catalog: options.catalog });
+    let sourceToUpdate: InstalledSourceResource[];
+    if (options.availableSkillsOnly) {
+      const revisions = new Map<string, string | null>();
+      sourceToUpdate = skills.filter(
+        ({ resource, installations, removed }) =>
+          !removed &&
+          !installations.some(({ missing, modified }) => missing || modified) &&
+          installations.some((installation) => hasCatalogUpdate(resource, installation, revisions)),
+      );
+    } else {
+      const installed = skills.concat(
+        readInstalledSourceResources(target, sourceResources, { catalog: options.catalog }),
+      );
+      sourceToUpdate = options.id
+        ? installed.filter(
+            ({ resource }) => resource.id === options.id && (!options.kind || resource.kind === options.kind),
+          )
+        : installed;
+    }
     if (options.id && sourceToUpdate.length > 1) {
       const chosen = await chooseResource(
         sourceToUpdate.map(({ resource }) => resource),
@@ -195,6 +208,10 @@ async function executeInstallationOperation(
       );
     }
     if (!sourceToUpdate.length) {
+      if (options.availableSkillsOnly) {
+        output.log('No skill updates available.');
+        return { status: 0, messages };
+      }
       throw new CatalogError(
         options.id
           ? `No tracked source installation for ${options.kind ? `${options.kind}:` : ''}${options.id}`
@@ -227,9 +244,14 @@ async function executeInstallationOperation(
         source: true,
       });
     }
-    const updates: string[] = options.nonInteractive
-      ? await updateSourceResourcesAsync(sourceToUpdate, target, options)
-      : updateSourceResources(sourceToUpdate, target, options);
+    const updates: string[] =
+      options.nonInteractive || options.availableSkillsOnly
+        ? await updateSourceResourcesAsync(
+            sourceToUpdate,
+            target,
+            options.nonInteractive ? options : { ...options, nonInteractive: true },
+          )
+        : updateSourceResources(sourceToUpdate, target, options);
     updates.forEach((message) => output.log(message));
     return { status: 0, messages };
   }

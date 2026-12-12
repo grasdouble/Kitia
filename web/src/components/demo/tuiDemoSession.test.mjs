@@ -18,6 +18,43 @@ const { createTuiDemoSession } = await vite.ssrLoadModule('/src/components/demo/
 const fixture = (session, kind, id) =>
   session.actions.catalogResources.find((entry) => entry.kind === kind && entry.id === id);
 
+test('Update all changes only eligible skill fixtures in their existing scopes', async () => {
+  const session = createTuiDemoSession();
+  const testing = fixture(session, 'skill', 'testing');
+  const revisions = await session.actions.listSourceVersions(testing);
+  const oldInstall = await session.actions.execute('install', testing, {
+    scope: 'user',
+    ref: revisions[2].sha,
+  });
+  assert.equal(oldInstall.code, 0);
+
+  const before = await session.actions.refreshInventory();
+  const agent = before.resources.find((entry) => entry.kind === 'agent' && entry.id === 'reviewer');
+  const instruction = before.resources.find((entry) => entry.kind === 'instruction' && entry.id === 'typescript');
+  const beforeAgent = await session.actions.execute('preview', agent, {});
+  const beforeInstruction = await session.actions.execute('preview', instruction, {});
+  const result = await session.actions.updateSkills();
+  assert.deepEqual(result.failures, []);
+  assert.match(result.messages.join('\n'), /code-review \(project\)/);
+  assert.match(result.messages.join('\n'), /testing \(user\)/);
+  const projectSkill = result.resources.find(
+    (entry) => entry.kind === 'skill' && entry.id === 'code-review' && entry.scope === 'project',
+  );
+  const userSkill = result.resources.find(
+    (entry) => entry.kind === 'skill' && entry.id === 'testing' && entry.scope === 'user',
+  );
+  assert.equal(projectSkill.status, 'current');
+  assert.equal(userSkill.status, 'current');
+
+  const afterAgent = await session.actions.execute('preview', agent, {});
+  const afterInstruction = await session.actions.execute('preview', instruction, {});
+  assert.deepEqual(afterAgent.previewFiles, beforeAgent.previewFiles);
+  assert.deepEqual(afterInstruction.previewFiles, beforeInstruction.previewFiles);
+  const noOp = await session.actions.updateSkills();
+  assert.deepEqual(noOp.messages, ['No skill updates available.']);
+  assert.deepEqual(noOp.failures, []);
+});
+
 test('all supported kind, scope, and destination selections retain paths and metadata on update', async () => {
   for (const kind of ['skill', 'agent', 'instruction']) {
     for (const scope of ['project', 'user']) {

@@ -69,6 +69,10 @@ export function dashboardStatus(resource: CatalogResource): string | undefined {
     : resource.status;
 }
 
+export function isSkillUpdateAvailable(resource: CatalogResource): boolean {
+  return resource.kind === 'skill' && resource.managed !== false && dashboardStatus(resource) === 'update';
+}
+
 export function catalogLabel(resource: CatalogResource): string {
   return resource.managed === false || !resource.source_repository ? '-' : resource.catalog || '-';
 }

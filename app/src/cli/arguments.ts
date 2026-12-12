@@ -35,6 +35,7 @@ export interface CliOptions {
   audit?: boolean;
   dryRun?: boolean;
   force?: boolean;
+  availableSkillsOnly?: boolean;
   ghForce?: boolean;
   ghForceAgent?: InstallationDestination;
   allCatalogs?: boolean;
@@ -431,6 +432,7 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
     const option = options[index];
     if (option === '--dry-run') result.dryRun = true;
     else if (option === '--force') result.force = true;
+    else if (option === '--available-skills' && updateAll) result.availableSkillsOnly = true;
     else if (option === '--ref' && ['install', 'update'].includes(command)) {
       const value = options[index + 1];
       if (!value || value.startsWith('--')) throw new CatalogError('--ref requires a commit SHA or hexadecimal prefix');
@@ -450,6 +452,9 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
       }
       (destinations ??= []).push(value);
     } else throw new CatalogError(`Unknown option: ${option}`);
+  }
+  if (result.availableSkillsOnly && result.force) {
+    throw new CatalogError('--available-skills cannot be combined with --force');
   }
   if (result.ref && (!result.kind || !result.id)) {
     throw new CatalogError('--ref requires a specific skill, agent, or instruction install or update');
@@ -474,6 +479,7 @@ function printHelp() {
   Kitia versions <kind> <id> [--catalog <catalog>]
   Kitia install [<kind>] <id> [--ref <full-sha>] [--target <dir>] [options]
   Kitia update [<kind> <id>] [--ref <full-sha>] [--target <dir>] [--dry-run] [--force]
+  Kitia update --available-skills [--scope <project|user>] [--target <dir>] [--dry-run]
   Kitia uninstall [<kind>] <id> [--target <dir>] [--dry-run] [--force]
   Kitia catalog add <name> <https-github-url>
   ${catalogPresetCommands.map((preset) => `Kitia catalog add ${preset}`).join('\n  ')}
