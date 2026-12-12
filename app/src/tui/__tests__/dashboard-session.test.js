@@ -426,8 +426,8 @@ test('dashboard revision picker applies a selected full SHA to a confirmed instr
     await waitForDashboardFrame(
       output,
       () => rendered,
-      (frame) => selectedListRow(frame) === 'review' && frame.includes('Revisions') && frame.includes('Q quit'),
-      'selected instruction with a revision action',
+      (frame) => selectedListRow(frame) === 'review' && frame.includes('Revisions') && frame.includes('V revisions'),
+      'selected instruction with a revision action and its shortcut',
     );
     await press(
       'v',

@@ -22,7 +22,7 @@ This matrix tracks what is implemented in this checkout, not what has shipped or
 | Browse catalogs with search, kind, catalog, and license filters | Yes — `list`, `search` | Yes — Browse resources | Yes — Browse resources | Catalog discovery reads configured indexes. |
 | Filter catalog results by tag or status | Yes — `--tag`, `--status` | Missing | Missing | Interactive details can show metadata; there are no dedicated tag or status filter controls. |
 | Inspect pinned source and its audit report | Yes — `preview --audit` | Yes — Browse preview with a searchable file tree and source line numbers | Yes — Preview / audit | Audit checks are deterministic but do not guarantee resource safety. In the dashboard's Inventory and Browse previews, scrolling the tree keeps the open file; click or press Enter to open another. |
-| Browse the commit history of a resource's entry file | Yes — `versions` | Yes — Revisions | Yes — Revisions | Supports skills, agents, and instructions. For skills, history is for `SKILL.md`, not companion files. |
+| Browse the commit history of a resource's entry file | Yes — `versions` | Yes — Revisions (`V` in Inventory and Browse resources) | Yes — Revisions | Inventory lists the shortcut when the selected managed resource has a Revisions action. Supports skills, agents, and instructions. For skills, history is for `SKILL.md`, not companion files. |
 
 ## Installation and maintenance
 

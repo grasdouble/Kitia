@@ -118,6 +118,7 @@ export function InventoryScreen({
                     ? ['Shift+U update all']
                     : []),
                   ...(canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
+                  ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
                   ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
                     ? ['U update']
                     : []),

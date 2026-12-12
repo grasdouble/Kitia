@@ -564,10 +564,6 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
     );
     assert.match(inventory.grid, /│PROJECT\s+1│\s+│USER\s+2│\s+│UPDATES\s+0│/);
     const detail = assertWorkspaceDetail(inventory, 'ask-matt', true);
-    assert.ok(
-      detail.includes('CATALOG') && detail.includes('MattPucock[engineering]'),
-      'the project catalog is visible',
-    );
     assert.ok(detail.includes('Route repository questions'), 'the xterm grid exposes the project description');
     assert.match(session.rawBytes().toString('utf8'), /\u001b\[(?:[0-9;]*;)?3[0-9]m/, 'Ink emitted color');
     assertSelectedRow(session, 'ask-matt');
@@ -578,41 +574,54 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
     assert.equal(session.terminal.cell(inventory.row - 1, inventory.left + 1).char, '─');
     assert.equal(session.terminal.cell(inventory.row, inventory.left).char, '│');
 
-    session.input.write('\x1b[6~');
-    const installedDetails = await waitForGrid(
-      session,
-      (grid) => {
-        const details = workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES'));
-        return details.includes('INSTALLED FOR') && details.includes('Standard');
-      },
-      'paging the selected details shows the installed destination',
+    const inventoryDetails = (grid) => workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES'));
+    const pageDetailsUntil = async (key, predicate, message) => {
+      let details = inventoryDetails(session.terminal.screen.getText());
+      for (let page = 0; page < 8; page++) {
+        const previous = details.join('\n');
+        session.input.write(key);
+        const grid = await waitForGrid(
+          session,
+          (grid) => {
+            const next = inventoryDetails(grid);
+            return next.length > 0 && next.join('\n') !== previous;
+          },
+          message,
+        );
+        details = inventoryDetails(grid);
+        if (predicate(details)) return;
+      }
+      assert.fail(message);
+    };
+    const hasInstalledMetadata = (details) =>
+      ['INSTALLED REVISION', '4ae2317', 'INSTALLED FOR', 'Standard'].every((value) => details.includes(value));
+
+    await pageDetailsUntil(
+      '\x1b[6~',
+      (details) => details.includes('CATALOG') && details.includes('MattPucock[engineering]'),
+      'paging down reveals the selected resource catalog',
     );
-    const installedMetadata = workspaceDetails(workspaceFrame(installedDetails, 'INSTALLED RESOURCES'));
-    assert.ok(installedMetadata.includes('INSTALLED REVISION') && installedMetadata.includes('4ae2317'));
-    session.input.write('\x1b[6~');
-    const sourceDetails = await waitForGrid(
-      session,
-      (grid) => {
-        const details = workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES'));
+    await pageDetailsUntil('\x1b[6~', hasInstalledMetadata, 'paging down shows the installed revision and destination');
+    await pageDetailsUntil(
+      '\x1b[6~',
+      (details) => {
+        const source = details.join('');
         return (
-          details.join('').includes('SOURCEhttps://github.com/demo/skills') &&
+          source.includes('SOURCEhttps://github.com/demo/skills') &&
+          source.includes('SOURCE PATHskills/engineering/ask-matt') &&
           !details.includes('Route repository questions')
         );
       },
-      'paging further shows the upstream source',
+      'paging further shows the complete upstream URL and source path',
     );
-    const metadata = workspaceDetails(workspaceFrame(sourceDetails, 'INSTALLED RESOURCES')).filter(Boolean).join(' ');
-    assert.match(metadata.replace(/\s+/g, ''), /SOURCEPATHskills\/engineering\/ask-matt/);
-    session.input.write('\x1b[5~');
-    await waitForGrid(
-      session,
-      (grid) => workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES')).includes('INSTALLED REVISION'),
-      'Page Up returns to the installed metadata',
+    await pageDetailsUntil(
+      '\x1b[5~',
+      (details) => details.includes('4ae2317'),
+      'Page Up returns to the installed revision',
     );
-    session.input.write('\x1b[5~');
-    await waitForGrid(
-      session,
-      (grid) => workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES')).includes('Route repository questions'),
+    await pageDetailsUntil(
+      '\x1b[5~',
+      (details) => details[0] === 'skill' && details.includes('Route repository questions'),
       'Page Up restores the first page of the same selection details',
     );
     assertWorkspaceDetail(await assertTableSurface(session, ''), 'ask-matt', true);
@@ -634,12 +643,8 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
         const indexPath = path.join(config, 'source-catalogs', `${catalogName}.json`);
         const index = JSON.parse(await readFile(indexPath, 'utf8'));
         index.source_ref = 'b'.repeat(40);
+        index.resources.find(({ id }) => id === 'ask-matt').source_tree = 'd'.repeat(40);
         await writeFile(indexPath, JSON.stringify(index));
-      },
-      inventoryRunOverride: (_program, args) => {
-        const ref = args.find((arg) => arg.startsWith('sha='))?.slice(4);
-        assert.ok(ref, 'inventory compares the installed and catalog path histories');
-        return JSON.stringify([{ sha: ref }]);
       },
     });
     const updateHints = [...screenShortcutHints['']];
@@ -1067,7 +1072,9 @@ for (const versionCount of [3, 40]) {
             return versions;
           },
         });
-        await assertTableSurface(session, '');
+        const hints = [...screenShortcutHints['']];
+        hints.splice(hints.indexOf('P preview') + 1, 0, 'V revisions');
+        await assertTableSurface(session, '', { hints });
         session.input.write('v');
         for (const size of [terminalSize, { columns: 72, rows: 45 }, { columns: 120, rows: 24 }, terminalSize]) {
           resizeDashboard(session, size);
@@ -1141,8 +1148,17 @@ for (const versionCount of [3, 40]) {
           'resizing and navigation reuse the real revision picker result',
         );
         session.input.write('\x1b');
-        await assertTableSurface(session, '', { dismissed: ['RESOURCE REVISIONS', 'ENTER UPDATE'] });
+        await assertTableSurface(session, '', { hints, dismissed: ['RESOURCE REVISIONS', 'ENTER UPDATE'] });
         assertSelectedRow(session, 'ask-matt');
+        session.input.write('h');
+        await assertTableSurface(session, '', { ids: allInventoryIds, hints });
+        session.input.write('\x1b[B');
+        await assertTableSurface(session, '', {
+          ids: allInventoryIds,
+          selected: 'unmanaged',
+          hints: screenShortcutHints[''].map((hint) => (hint === 'Delete uninstall' ? 'Delete remove' : hint)),
+          dismissed: ['V revisions'],
+        });
         session.input.write('q');
         assert.equal(await dashboardExit(session), true);
       } finally {

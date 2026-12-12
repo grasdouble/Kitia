@@ -171,7 +171,6 @@ async function launchShowcaseDashboard(
     prepareFixture,
     listSourceVersionsOverride,
     catalogResourcesOverride,
-    inventoryRunOverride,
     versionLabel,
   } = {},
 ) {
@@ -218,7 +217,7 @@ async function launchShowcaseDashboard(
     const { resources, catalogs: userCatalogs } = readCatalogSnapshot();
     const targets = { project: fixture.project, user: fixture.home };
     const readInstalled = (catalogResources) => {
-      const { resources, errors } = collectInstalledScopes(targets, catalogResources, { run: inventoryRunOverride });
+      const { resources, errors } = collectInstalledScopes(targets, catalogResources);
       return { resources: enrichInstalledResources(resources, catalogResources), errors };
     };
     const installed = readInstalled(resources);

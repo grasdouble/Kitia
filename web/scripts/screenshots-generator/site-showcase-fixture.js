@@ -14,6 +14,7 @@ const resources = [
     kind: 'skill',
     description: 'Route repository questions to a relevant showcase skill.',
     source_path: 'skills/engineering/ask-matt',
+    source_tree: 'a'.repeat(40),
     license_status: 'MIT',
   },
   {
@@ -21,6 +22,7 @@ const resources = [
     kind: 'skill',
     description: 'Practice a structured interview with this showcase skill.',
     source_path: 'skills/productivity/grill-me',
+    source_tree: 'b'.repeat(40),
     license_status: 'MIT',
   },
   {
@@ -28,6 +30,7 @@ const resources = [
     kind: 'skill',
     description: 'Review a plan for completeness and trade-offs.',
     source_path: 'skills/engineering/plan-review',
+    source_tree: 'c'.repeat(40),
     license_status: 'MIT',
   },
   {
@@ -65,6 +68,7 @@ async function writeManagedSkill(target, resource) {
       `  github-path: "${resource.source_path}"`,
       `  github-ref: "${sourceRef}"`,
       `  github-pinned: "${sourceRef}"`,
+      `  github-tree-sha: "${resource.source_tree}"`,
       '---',
       '',
       `Synthetic local showcase body for ${resource.id}.`,
