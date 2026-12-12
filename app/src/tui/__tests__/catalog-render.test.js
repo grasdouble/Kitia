@@ -4382,9 +4382,8 @@ test('managed inventory U confirms an update and renders the successful result',
     input.write('u');
     const confirmation = await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'the update confirmation');
     const confirmationText = confirmation.replace(/[│]/g, ' ').replace(/\s+/g, ' ');
-    assert.ok(confirmationText.includes('first gh skill install runs without --force'));
-    assert.ok(confirmationText.includes('Kitia asks before retrying'));
-    assert.ok(confirmationText.includes('local safety checks apply'));
+    assert.ok(confirmationText.includes('latest upstream version'));
+    assert.ok(confirmationText.includes('Kitia checks local changes first'));
     assert.ok(confirmation.includes('Y/N SHORTCUTS'));
     assert.equal(executions.length, 0, 'U must request confirmation, not execute immediately');
 
@@ -5185,6 +5184,33 @@ test('Catalog refresh keeps the loading modal above the shortcuts in standard an
       loading.resolve({});
       await dashboard.stop();
     }
+  }
+});
+
+test('catalog refresh updates the terminal inventory count without a second manual refresh', async () => {
+  const skill = { id: 'demo', kind: 'skill', catalog: 'Fixture', scope: 'project', status: 'current' };
+  let snapshot = [skill];
+  const dashboard = await startInteractiveDashboard(snapshot, {
+    userCatalogs: [{ name: 'Fixture', repository: 'example/fixture' }],
+    refreshCatalog: async () => {
+      snapshot = [{ ...skill, status: 'attention', issues: [{ code: 'UPDATE_AVAILABLE' }] }];
+      return { refreshed: [{ name: 'Fixture', count: 1 }] };
+    },
+    refreshInventory: async () => ({ resources: snapshot, errors: [] }),
+    updateSkills: async () => assert.fail('refresh must not install updates'),
+  });
+  try {
+    assert.ok(dashboard.frame().includes('Update all (0)'));
+    dashboard.input.write('m');
+    await dashboard.wait((frame) => frame.includes('CONNECTED CATALOGS'), 'catalog management');
+    dashboard.input.write('r');
+    await dashboard.wait((frame) => frame.includes('Refreshed Fixture'), 'catalog refresh result');
+    dashboard.input.write('\r');
+    await dashboard.wait((frame) => !frame.includes('REFRESH CATALOG'), 'closed refresh result');
+    dashboard.input.write('i');
+    await dashboard.wait((frame) => frame.includes('Update all (1)'), 'updated inventory count');
+  } finally {
+    await dashboard.stop();
   }
 });
 

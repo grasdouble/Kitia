@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { parseFrontmatter, parseInstruction } from '../resources/frontmatter.js';
+import { fileFingerprint } from '../installations/files.js';
+import { parseFrontmatter, parseInstruction, renderInstruction } from '../resources/frontmatter.js';
 import { spdxExpression } from '../resources/license.js';
 import { validateSourceCatalog } from '../resources/manifest.js';
 import type { CatalogResource, ResourceKind } from '../resources/model.js';
@@ -253,6 +254,33 @@ function createSourceIndex(
       throw new CatalogError(`${sourceRepository} contains no supported skills, agents, or instructions`);
     }
   }
+  const skillTrees = new Map<string, string>();
+  const skillPaths = resourceDirectories.filter(({ kind }) => kind === 'skill').map(({ sourcePath }) => sourcePath);
+  for (let offset = 0; offset < skillPaths.length; offset += 64) {
+    const tree = execFileSync(
+      'git',
+      [
+        '--literal-pathspecs',
+        '-C',
+        checkout,
+        'ls-tree',
+        '-t',
+        '-z',
+        sourceRef,
+        '--',
+        ...skillPaths.slice(offset, offset + 64),
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 30000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    for (const entry of tree.split('\0')) {
+      const match = /^040000 tree ([a-f0-9]{40})\t([\s\S]+)$/.exec(entry);
+      if (match) skillTrees.set(match[2], match[1]);
+    }
+  }
   const resources: CatalogResource[] = [];
   for (const resource of resourceDirectories) {
     const { kind, sourcePath, file } = resource;
@@ -263,8 +291,16 @@ function createSourceIndex(
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || id.length > 64 || id.includes('--')) {
       throw new CatalogError(`Invalid resource id in ${name}: ${id}`);
     }
+    const content = kind === 'skill' ? undefined : fs.readFileSync(file);
     const instruction =
-      kind === 'instruction' ? parseInstruction(fs.readFileSync(file), `${sourceRepository}:${sourcePath}`) : undefined;
+      kind === 'instruction' ? parseInstruction(content!, `${sourceRepository}:${sourcePath}`) : undefined;
+    const sourceTree = kind === 'skill' ? skillTrees.get(sourcePath) : undefined;
+    const destinationDigests = instruction
+      ? {
+          applyTo: fileFingerprint(renderInstruction(instruction, 'applyTo'), false).sha256,
+          paths: fileFingerprint(renderInstruction(instruction, 'paths'), false).sha256,
+        }
+      : content && { default: fileFingerprint(content, false).sha256 };
     const metadata = instruction?.values ?? sourceMetadata(file);
     const resourceName = metadata.get('name');
     const descriptionValue = metadata.get('description');
@@ -296,6 +332,8 @@ function createSourceIndex(
       kind,
       description,
       source_path: sourcePath,
+      ...(sourceTree ? { source_tree: sourceTree } : {}),
+      ...(destinationDigests ? { destination_digests: destinationDigests } : {}),
       ...(instruction ? { apply_to: instruction.applyTo } : {}),
       license_status: licenseStatus,
       license_spdx: spdxExpression(licenseStatus),

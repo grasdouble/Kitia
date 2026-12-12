@@ -71,4 +71,12 @@ function parseInstruction(
   return { values, body, applyTo };
 }
 
+export function renderInstruction(
+  instruction: { body: string; applyTo: string[] },
+  scope: 'applyTo' | 'paths',
+): Buffer {
+  const value = scope === 'paths' ? instruction.applyTo : instruction.applyTo.join(', ');
+  return Buffer.from(`---\n${scope}: ${JSON.stringify(value)}\n---\n\n${instruction.body}`, 'utf8');
+}
+
 export { frontmatterParts, parseFrontmatter, parseInstruction };

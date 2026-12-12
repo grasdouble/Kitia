@@ -171,6 +171,13 @@ export function useResourceWorkflow(
       setActionMessage('');
     }
   };
+  const reloadInventory = async () => {
+    if (!actions.refreshInventory) return;
+    const { resources, errors } = await actions.refreshInventory();
+    setInstalledResources(resources);
+    setScanErrors(errors);
+  };
+
   const refreshInventory = async () => {
     if (!actions.refreshInventory || actionPending) return;
     setActionPending(true);
@@ -179,9 +186,7 @@ export function useResourceWorkflow(
     setInventoryRefreshError(undefined);
     try {
       await yieldToRenderer();
-      const { resources, errors } = await actions.refreshInventory();
-      setInstalledResources(resources);
-      setScanErrors(errors);
+      await reloadInventory();
       setLastActionFailed(false);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -485,6 +490,7 @@ export function useResourceWorkflow(
     inventoryUpdateNotice,
     inventoryUpdateError,
     refreshInventory,
+    reloadInventory,
     updateSkills,
     sourceVersionPicker,
     confirmation,

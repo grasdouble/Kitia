@@ -47,7 +47,11 @@ type CatalogTransferState = {
 };
 type CatalogPresetState = { index: number };
 
-export function useCatalogManagement(actions: DashboardActions, activity: DashboardActivity) {
+export function useCatalogManagement(
+  actions: DashboardActions,
+  activity: DashboardActivity,
+  reloadInventory: () => Promise<void>,
+) {
   const { setActionMessage, setActionPending, setLastActionFailed } = activity;
   const [catalogManagementIndex, setCatalogManagementIndex] = useState(0);
   const [catalogCandidates, setCatalogCandidates] = useState(() => actions.catalogResources || []);
@@ -194,6 +198,7 @@ export function useCatalogManagement(actions: DashboardActions, activity: Dashbo
       void checkCatalogFreshness(updatedCatalogs, name ? [name] : undefined);
       const count = result.refreshed?.reduce((total, catalog) => total + catalog.count, 0) || 0;
       const refreshed = result.refreshed?.length || 0;
+      if (refreshed) await reloadInventory();
       const failed = Boolean(result.failures?.length);
       const summary = name
         ? refreshed

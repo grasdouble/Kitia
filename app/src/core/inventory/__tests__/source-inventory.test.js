@@ -5,10 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { createSourceIndex } = require('../../catalogs/discovery.ts');
-const { latestSourceVersionAtRef } = require('../../resources/history.ts');
 const { readInstallState } = require('../inventory.ts');
 const { findUnmanagedArtifacts } = require('../discovery.ts');
-const { installedFingerprint } = require('../../installations/files.ts');
+const { installedFingerprint, fileFingerprint } = require('../../installations/files.ts');
 const { collectInstalledScopes, checkInstalledResources } = require('../checks.ts');
 const { enrichInstalledResources } = require('../../resources/queries.ts');
 const { dashboardStatus } = require('../view.ts');
@@ -21,12 +20,11 @@ const {
 
 const makeTemporaryDirectory = setupTemporaryDirectory();
 
-test('skill freshness compares the latest SKILL.md revision at installed and catalog pins', () => {
+test('skill freshness compares directory tree SHAs from the local catalog', () => {
   const temporary = makeTemporaryDirectory('kitia-skill-freshness-');
   const target = path.join(temporary, 'target');
   fs.mkdirSync(target);
   const skillCommit = '26d8943616ffc1be09e121a3a666c284c526a761';
-  const previousRepositoryHead = '6f86fd3c8aeda1edebd04ec66261e36ec1d06b7c';
   const resource = {
     catalog: 'AI-Kit',
     id: 'conventional-commits',
@@ -34,20 +32,21 @@ test('skill freshness compares the latest SKILL.md revision at installed and cat
     description: 'Conventional commits guidance.',
     source_repository: 'grasdouble/AI-Kit',
     source_path: 'skills/conventional-commits',
-    source_ref: previousRepositoryHead,
+    source_ref: skillCommit,
+    source_tree: 'a'.repeat(40),
     license_status: 'MIT',
   };
   const relativePath = '.agents/skills/conventional-commits/SKILL.md';
-  let installedRef = skillCommit;
-  let skill = [
+  const skill = [
     '---',
     'name: conventional-commits',
     'description: Conventional commits guidance.',
     'metadata:',
     `  github-repo: "https://github.com/${resource.source_repository}"`,
     `  github-path: "${resource.source_path}"`,
-    `  github-ref: "${installedRef}"`,
-    `  github-pinned: "${installedRef}"`,
+    `  github-ref: "${skillCommit}"`,
+    `  github-pinned: "${skillCommit}"`,
+    `  github-tree-sha: "${resource.source_tree}"`,
     '---',
     '',
     'Synthetic body.',
@@ -66,112 +65,28 @@ test('skill freshness compares the latest SKILL.md revision at installed and cat
           'conventional-commits': {
             source_repository: resource.source_repository,
             source_path: resource.source_path,
-            source_ref: installedRef,
+            source_ref: skillCommit,
             files: { [relativePath]: installedFingerprint(target, relativePath) },
           },
         },
       },
     },
   });
-  const writeInstalledRef = (ref) => {
-    skill = skill.replaceAll(installedRef, ref);
-    installedRef = ref;
-    fs.writeFileSync(skillFile, skill);
-    const state = readInstallState(target);
-    const record = state.sources['AI-Kit'].skills['conventional-commits'];
-    record.source_ref = installedRef;
-    record.files[relativePath] = installedFingerprint(target, relativePath);
-    writeJson(lockFile, state);
-  };
-  const history = (revisions) => {
-    let calls = 0;
-    const run = (program, args) => {
-      calls += 1;
-      assert.equal(program, 'gh');
-      assert.equal(args[0], 'api');
-      assert.equal(args[1], '-X');
-      assert.equal(args[2], 'GET');
-      assert.equal(args[3], 'repos/grasdouble/AI-Kit/commits');
-      assert.ok(args.includes('-f'));
-      assert.ok(args.includes(`path=${resource.source_path}/SKILL.md`));
-      assert.ok(args.includes('-F'));
-      assert.ok(args.includes('per_page=1'));
-      const ref = args.find((arg) => arg.startsWith('sha='))?.slice(4);
-      assert.ok(ref && Object.hasOwn(revisions, ref), `unexpected history lookup for ${ref}`);
-      return JSON.stringify([{ sha: revisions[ref] }]);
-    };
-    return { run, calls: () => calls, revisions };
-  };
+  // Other commits in the same repository do not change the skill directory.
+  resource.source_ref = '8'.repeat(40);
+  assert.equal(dashboardStatus(checkInstalledResources(target, [resource]).resources[0]), 'current');
 
-  const initialHistory = history({
-    [skillCommit]: skillCommit,
-    [previousRepositoryHead]: skillCommit,
-  });
-  const initial = checkInstalledResources(target, [resource], { run: initialHistory.run });
-  assert.equal(initialHistory.calls(), 2, 'both installed and catalog pins need path-history lookups');
-  assert.equal(initial.updateAvailable, false);
-  assert.equal(initial.resources[0].status, 'current');
-  assert.equal(dashboardStatus(initial.resources[0]), 'current');
-  const dashboardHistory = history({
-    [skillCommit]: skillCommit,
-    [previousRepositoryHead]: skillCommit,
-  });
-  const initialInventory = collectInstalledScopes({ project: target, user: target }, [resource], {
-    run: dashboardHistory.run,
-  });
-  assert.deepEqual(initialInventory.errors, []);
-  assert.equal(dashboardHistory.calls(), 2, 'inventory scopes share both path-history lookups');
-  assert.equal(initialInventory.resources[0].status, 'current');
-  assert.equal(dashboardStatus(initialInventory.resources[0]), 'current');
-
-  writeInstalledRef(previousRepositoryHead);
-  const newerRepositoryHead = '7'.repeat(40);
-  resource.source_ref = newerRepositoryHead;
-  const unrelatedRepositoryHistory = history({
-    [previousRepositoryHead]: skillCommit,
-    [newerRepositoryHead]: skillCommit,
-  });
-  assert.notEqual(previousRepositoryHead, newerRepositoryHead);
-  assert.equal(
-    unrelatedRepositoryHistory.revisions[previousRepositoryHead],
-    unrelatedRepositoryHistory.revisions[newerRepositoryHead],
-    'different repository commits with the same SKILL.md path commit must be current',
-  );
-  const unchangedAtNewerRepositoryHead = checkInstalledResources(target, [resource], {
-    run: unrelatedRepositoryHistory.run,
-  });
-  assert.equal(unrelatedRepositoryHistory.calls(), 2);
-  assert.equal(unchangedAtNewerRepositoryHead.updateAvailable, false);
-  assert.equal(unchangedAtNewerRepositoryHead.resources[0].status, 'current');
-  assert.equal(dashboardStatus(unchangedAtNewerRepositoryHead.resources[0]), 'current');
-
-  const changedCatalogHead = '8'.repeat(40);
-  resource.source_ref = changedCatalogHead;
-  const changedHistory = history({
-    [previousRepositoryHead]: skillCommit,
-    [changedCatalogHead]: 'c'.repeat(40),
-  });
-  const changed = checkInstalledResources(target, [resource], { run: changedHistory.run });
-  assert.equal(changedHistory.calls(), 2);
-  assert.equal(changed.updateAvailable, true);
-  assert.equal(changed.resources[0].issues[0].code, 'UPDATE_AVAILABLE');
+  // A supporting file can change the directory even if SKILL.md does not.
+  resource.source_tree = 'b'.repeat(40);
+  const changed = checkInstalledResources(target, [resource]);
   assert.equal(dashboardStatus(changed.resources[0]), 'update');
-  assert.throws(
-    () =>
-      checkInstalledResources(target, [resource], {
-        run: () => {
-          throw new Error('offline');
-        },
-      }),
-    /Cannot check GitHub source history/,
-  );
-  const unavailableHistory = collectInstalledScopes({ project: target }, [resource], {
-    run: () => {
-      throw new Error('offline');
-    },
-  });
-  assert.equal(unavailableHistory.resources.length, 0);
-  assert.match(unavailableHistory.errors[0].message, /Cannot check GitHub source history/);
+  assert.equal(changed.resources[0].version, skillCommit.slice(0, 7));
+
+  delete resource.source_tree;
+  const legacy = collectInstalledScopes({ project: target }, [resource]);
+  assert.deepEqual(legacy.errors, []);
+  assert.equal(legacy.resources[0].issues[0].code, 'UPDATE_STATUS_UNKNOWN');
+  assert.equal(fs.readFileSync(skillFile, 'utf8'), skill);
 });
 
 for (const { kind, id, sourcePath, installPath } of [
@@ -188,15 +103,13 @@ for (const { kind, id, sourcePath, installPath } of [
     installPath: '.github/instructions/review-policy.instructions.md',
   },
 ]) {
-  test(`${kind} freshness tracks its exact source file at both repository pins`, () => {
+  test(`${kind} freshness compares its destination content with the local catalog`, () => {
     const temporary = makeTemporaryDirectory(`kitia-${kind}-freshness-`);
     const target = path.join(temporary, 'target');
     fs.mkdirSync(target);
     const installedRef = 'a'.repeat(40);
     const catalogRef = 'b'.repeat(40);
-    const sourceRevision = 'c'.repeat(40);
     const updatedCatalogRef = 'd'.repeat(40);
-    const updatedSourceRevision = 'e'.repeat(40);
     const resource = {
       catalog: 'AI-Kit',
       id,
@@ -228,69 +141,16 @@ for (const { kind, id, sourcePath, installPath } of [
         },
       },
     });
-    const history = (revisions) => {
-      let calls = 0;
-      const run = (program, args) => {
-        calls += 1;
-        assert.equal(program, 'gh');
-        assert.equal(args[0], 'api');
-        assert.equal(args[1], '-X');
-        assert.equal(args[2], 'GET');
-        assert.equal(args[3], 'repos/grasdouble/AI-Kit/commits');
-        assert.ok(args.includes(`path=${sourcePath}`), `${kind} history must query its exact source file`);
-        const ref = args.find((arg) => arg.startsWith('sha='))?.slice(4);
-        assert.ok(ref && Object.hasOwn(revisions, ref), `unexpected ${kind} history lookup for ${ref}`);
-        return JSON.stringify([{ sha: revisions[ref] }]);
-      };
-      return { run, calls: () => calls };
-    };
-
-    const sameFileHistory = history({
-      [installedRef]: sourceRevision,
-      [catalogRef]: sourceRevision,
-    });
-    const current = checkInstalledResources(target, [resource], { run: sameFileHistory.run });
-    assert.equal(sameFileHistory.calls(), 2);
-    assert.equal(current.updateAvailable, false);
-    assert.equal(current.resources[0].status, 'current');
-    assert.equal(dashboardStatus(current.resources[0]), 'current');
+    const digestKey = kind === 'agent' ? 'default' : 'applyTo';
+    resource.destination_digests = { [digestKey]: fileFingerprint(Buffer.from(installedText), false).sha256 };
+    assert.equal(dashboardStatus(checkInstalledResources(target, [resource]).resources[0]), 'current');
 
     resource.source_ref = updatedCatalogRef;
-    const changedFileHistory = history({
-      [installedRef]: sourceRevision,
-      [updatedCatalogRef]: updatedSourceRevision,
-    });
-    const changed = checkInstalledResources(target, [resource], { run: changedFileHistory.run });
-    assert.equal(changedFileHistory.calls(), 2);
+    resource.destination_digests[digestKey] = fileFingerprint(Buffer.from('Different content'), false).sha256;
+    const changed = checkInstalledResources(target, [resource]);
     assert.equal(changed.updateAvailable, true);
     assert.equal(changed.resources[0].issues[0].code, 'UPDATE_AVAILABLE');
     assert.equal(dashboardStatus(changed.resources[0]), 'update');
-
-    const unavailable = collectInstalledScopes({ project: target }, [resource], {
-      run: () => {
-        throw new Error('offline');
-      },
-    });
-    assert.equal(unavailable.resources.length, 0);
-    assert.match(unavailable.errors[0].message, /Cannot check GitHub source history/);
-    assert.equal(
-      latestSourceVersionAtRef(
-        { ...resource, source_repository: 'https://gitlab.com/example/AI-Kit' },
-        installedRef,
-        () => assert.fail('non-GitHub resources must retain exact-pin comparison'),
-      ),
-      null,
-    );
-    const unsupported = { source_path: sourcePath.slice(0, sourcePath.lastIndexOf('/')) };
-    const state = readInstallState(target);
-    const record = state.sources['AI-Kit'][`${kind}s`][id];
-    Object.assign(record, unsupported);
-    writeJson(lockFile, state);
-    const fallback = checkInstalledResources(target, [{ ...resource, ...unsupported }], {
-      run: () => assert.fail('uninterpretable paths must retain exact-pin comparison'),
-    });
-    assert.equal(fallback.updateAvailable, true);
-    assert.equal(fallback.resources[0].issues[0].code, 'UPDATE_AVAILABLE');
   });
 }
 

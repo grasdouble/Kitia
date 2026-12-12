@@ -1,40 +1,43 @@
-import type { execFileSync as ExecFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 import { trackedPaths } from '../installations/files.js';
-import { latestSourceVersionAtRef } from '../resources/history.js';
 import type { CatalogResource } from '../resources/model.js';
 import { CatalogError } from '../resources/model.js';
 import { findUnmanagedArtifacts } from './discovery.js';
-import type { InstalledSourceResource } from './inventory.js';
+import type { InstalledSourceResource, SourceResourceInstallation } from './inventory.js';
 import { readInstallState, readInstalledSourceSkills, readInstalledSourceResources } from './inventory.js';
 import type { InstallState } from './model.js';
+
 export interface ScanError {
   scope: string;
   code: string;
   message: string;
 }
 
-export function hasCatalogUpdate(
-  resource: CatalogResource,
-  installation: InstalledSourceResource['installations'][number],
-  revisions: Map<string, string | null>,
-  run?: typeof ExecFileSync,
-): boolean {
-  const installedRef = installation.ref;
-  const catalogRef = resource.source_ref;
-  if (installation.missing || installedRef?.toLowerCase() === catalogRef?.toLowerCase()) return false;
-  if (!installedRef || !catalogRef || !/^[a-f0-9]{40}$/i.test(installedRef) || !/^[a-f0-9]{40}$/i.test(catalogRef))
-    return true;
-  const revisionAt = (ref: string) => {
-    const key = `${resource.source_repository}:${resource.source_path}:${ref}`;
-    if (!revisions.has(key)) revisions.set(key, latestSourceVersionAtRef(resource, ref, run));
-    return revisions.get(key);
-  };
-  const installedRevision = revisionAt(installedRef);
-  const catalogRevision = revisionAt(catalogRef);
-  return !installedRevision || !catalogRevision || installedRevision.toLowerCase() !== catalogRevision.toLowerCase();
+export function catalogUpdateStatus(resource: CatalogResource, installation: SourceResourceInstallation) {
+  if (installation.missing) return 'unknown';
+  if (resource.kind === 'skill') {
+    const tree = resource.source_tree;
+    if (tree && installation.tree) {
+      return tree === installation.tree.toLowerCase() || tree === installation.checkedCatalogTree
+        ? 'current'
+        : 'available';
+    }
+  } else {
+    const expected = resource.destination_digests?.[installation.digestKey ?? 'default'];
+    if (expected && installation.digest) return expected === installation.digest ? 'current' : 'available';
+  }
+  return installation.ref && installation.ref.toLowerCase() === resource.source_ref?.toLowerCase()
+    ? 'current'
+    : 'unknown';
 }
+
+export function eligibleSkillDestinations({ resource, installations, removed }: InstalledSourceResource) {
+  if (removed || installations.some((entry) => entry.missing || entry.modified)) return [];
+  const statuses = installations.map((installation) => catalogUpdateStatus(resource, installation));
+  return statuses.includes('unknown') ? [] : installations.filter((_, index) => statuses[index] === 'available');
+}
+
 function checkInstalledResources(
   target: string,
   sourceResources: CatalogResource[],
@@ -42,14 +45,10 @@ function checkInstalledResources(
     catalog,
     scope,
     includeUnmanaged = false,
-    run,
-    revisionCache,
   }: {
     catalog?: string;
     scope?: string;
     includeUnmanaged?: boolean;
-    run?: typeof ExecFileSync;
-    revisionCache?: Map<string, string | null>;
   } = {},
 ) {
   if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
@@ -86,7 +85,6 @@ function checkInstalledResources(
     updateAvailable = true;
   };
 
-  const currentSourceRevisions = revisionCache || new Map<string, string | null>();
   for (const { resource, installations, removed } of installedSourceResources) {
     const result = resultFor(resource);
     if (includeUnmanaged) result.paths = installations.map(({ path }) => path);
@@ -119,9 +117,20 @@ function checkInstalledResources(
       );
       continue;
     }
-    const stale = installations.filter((installation) =>
-      hasCatalogUpdate(resource, installation, currentSourceRevisions, run),
-    );
+    const stale: SourceResourceInstallation[] = [];
+    const unknown: string[] = [];
+    for (const installation of installations) {
+      if (installation.missing) continue;
+      const freshness = catalogUpdateStatus(resource, installation);
+      if (freshness === 'available') stale.push(installation);
+      else if (freshness === 'unknown' && !installation.modified) unknown.push(installation.path);
+    }
+    if (unknown.length) {
+      issue(result, 'UPDATE_STATUS_UNKNOWN', unknown);
+      messages.push(
+        `Update status unknown: ${resource.catalog || 'source'} ${resource.kind} ${resource.id}. Refresh the catalog; older skill copies may need a manual update.`,
+      );
+    }
     if (stale.length) {
       issue(
         result,
@@ -139,7 +148,7 @@ function checkInstalledResources(
     }
   }
   if (!updateAvailable && installedSourceResources.length) {
-    messages.push('All installed source catalog resources match their pinned commits.');
+    messages.push('All installed source catalog resources are up to date.');
   }
   if (includeUnmanaged) {
     for (const artifact of findUnmanagedArtifacts(targetRoot, trackedPaths(state))) {
@@ -161,20 +170,16 @@ function checkInstalledResources(
 function collectInstalledScopes(
   targets: Record<string, string>,
   sourceResources: CatalogResource[],
-  { run }: { run?: typeof ExecFileSync } = {},
 ): { resources: Array<CatalogResource & { scope: string }>; errors: ScanError[] } {
   const result: { resources: Array<CatalogResource & { scope: string }>; errors: ScanError[] } = {
     resources: [],
     errors: [],
   };
-  const revisionCache = new Map<string, string | null>();
   for (const [scope, target] of Object.entries(targets)) {
     try {
       const checked = checkInstalledResources(target, sourceResources, {
         scope,
         includeUnmanaged: true,
-        run,
-        revisionCache,
       });
       result.resources.push(...checked.resources.map((resource) => ({ ...resource, scope })));
     } catch (error) {

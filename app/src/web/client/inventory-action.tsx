@@ -146,6 +146,8 @@ export function InventoryActionDialog({
               {revision ? 'Selected revision: ' : 'Catalog revision: '}
               <code>{state.review.ref}</code>
             </p>
+          ) : action === 'update' && selector.kind === 'skill' ? (
+            <p>GitHub CLI uses the latest upstream version and releases the initial pin when it updates.</p>
           ) : null}
           {state.review.catalogPin ? (
             <div className="resource-actions">
@@ -154,7 +156,7 @@ export function InventoryActionDialog({
               </button>
               {revision ? (
                 <button type="button" onClick={() => chooseRevision()}>
-                  Use catalog pin
+                  {selector.kind === 'skill' ? 'Use latest upstream version' : 'Use catalog pin'}
                 </button>
               ) : null}
             </div>

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { AuditResult } from '../inspection/audit.js';
 import { auditPreparedSourceFile } from '../inspection/pinned-preview.js';
-import { hasCatalogUpdate } from '../inventory/checks.js';
+import { eligibleSkillDestinations } from '../inventory/checks.js';
 import {
   readInstalledSourceSkills,
   readInstalledSourceResources,
@@ -180,13 +180,10 @@ async function executeInstallationOperation(
     const skills = readInstalledSourceSkills(target, sourceResources, { catalog: options.catalog });
     let sourceToUpdate: InstalledSourceResource[];
     if (options.availableSkillsOnly) {
-      const revisions = new Map<string, string | null>();
-      sourceToUpdate = skills.filter(
-        ({ resource, installations, removed }) =>
-          !removed &&
-          !installations.some(({ missing, modified }) => missing || modified) &&
-          installations.some((installation) => hasCatalogUpdate(resource, installation, revisions)),
-      );
+      sourceToUpdate = skills.flatMap((entry) => {
+        const installations = eligibleSkillDestinations(entry);
+        return installations.length ? [{ ...entry, installations }] : [];
+      });
     } else {
       const installed = skills.concat(
         readInstalledSourceResources(target, sourceResources, { catalog: options.catalog }),

@@ -46,6 +46,37 @@ function buildSourceSkillArgs(
   throw new CatalogError(`Unsupported source skill action: ${action}`);
 }
 
+export function sourceSkillUpdateArgs(
+  id: string,
+  directory: string,
+  { pinned, force }: { pinned?: boolean; force?: boolean } = {},
+): string[] {
+  return [
+    'skill',
+    'update',
+    '--dir',
+    directory,
+    '--all',
+    ...(pinned ? ['--unpin'] : []),
+    ...(force ? ['--force'] : []),
+    '--',
+    id,
+  ];
+}
+
+export function ghSkillHasUpdate(result: GhSkillResult): boolean {
+  // gh has no JSON output for this command. In captured output it lists each
+  // pending update on stdout; diagnostics and the no-update notice go to stderr.
+  const diagnostic = formatGhDiagnostics(result);
+  if (result.status !== 0 || /(?:Skipping |Not updating |not found in )/.test(diagnostic)) {
+    throw new CatalogError(
+      `Could not check skill updates with GitHub CLI: ${diagnostic || describeGhFailure('')}`,
+      'GH_UPDATE_FAILED',
+    );
+  }
+  return (result.stdout?.toString() ?? '').split(/\r?\n/).some((line) => /^\s*•\s/.test(line));
+}
+
 function safeProgressText(value: string): string {
   return value
     .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\))/g, '')

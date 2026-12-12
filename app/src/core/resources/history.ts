@@ -47,59 +47,6 @@ function sourceHistoryPath(resource: CatalogResource): string | null {
   }
   return null;
 }
-function latestSourceVersionAtRef(
-  resource: CatalogResource,
-  ref: string,
-  run: typeof execFileSync = execFileSync,
-): string | null {
-  const historyPath = sourceHistoryPath(resource);
-  if (!historyPath) return null;
-  let response: string;
-  try {
-    response = run(
-      'gh',
-      [
-        'api',
-        '-X',
-        'GET',
-        `repos/${resource.source_repository}/commits`,
-        '-f',
-        `path=${historyPath}`,
-        '-f',
-        `sha=${ref}`,
-        '-F',
-        'per_page=1',
-      ],
-      {
-        encoding: 'utf8',
-        timeout: 30000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
-  } catch (error) {
-    const detail = errorDetail(error);
-    throw new CatalogError(
-      `Cannot check GitHub source history for ${resource.source_repository}/${historyPath}: ${detail}`,
-    );
-  }
-  let commits: unknown;
-  try {
-    commits = JSON.parse(response);
-  } catch {
-    throw new CatalogError('GitHub CLI returned invalid JSON while checking source history.');
-  }
-  const latestCommit: unknown = Array.isArray(commits) && commits.length === 1 ? commits[0] : undefined;
-  if (
-    !latestCommit ||
-    typeof latestCommit !== 'object' ||
-    !('sha' in latestCommit) ||
-    typeof latestCommit.sha !== 'string' ||
-    !/^[a-f0-9]{40}$/i.test(latestCommit.sha)
-  ) {
-    throw new CatalogError('GitHub CLI returned an invalid source-history response.');
-  }
-  return latestCommit.sha.toLowerCase();
-}
 function validateSourceVersionResource(resource: CatalogResource): void {
   if (!resource.source_repository || !sourceHistoryPath(resource)) {
     throw new CatalogError(
@@ -253,10 +200,4 @@ function resolveSourceVersionPrefix(versions: SourceVersion[], prefix: string): 
   return matches[0].sha;
 }
 
-export {
-  listSourceVersions,
-  listSourceVersionsAsync,
-  latestSourceVersionAtRef,
-  uniqueSourceVersionPrefixes,
-  resolveSourceVersionPrefix,
-};
+export { listSourceVersions, listSourceVersionsAsync, uniqueSourceVersionPrefixes, resolveSourceVersionPrefix };

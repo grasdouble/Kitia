@@ -166,7 +166,15 @@ and instructions, use `--destination copilot` or
 scope. Updating does not add destinations or silently remove resources absent
 from the catalog. `--force` remains explicit and does not bypass path safety,
 operation locks, or unsupported inventory formats.
-JSON maintenance previews imply non-interactive behavior.
+JSON maintenance previews imply non-interactive behavior. For an ordinary skill
+update, Kitia uses `gh skill update` for the named skill in each tracked
+destination. GitHub CLI chooses the upstream version independently of the
+catalog snapshot. Kitia passes `--unpin` only to
+copies that are pinned; the pin is released when GitHub CLI applies an update.
+New installs are still pinned. Without `--force`, ordinary skill updates do not
+re-download an already-current skill. If the installed `SKILL.md` is missing
+or no longer has matching source metadata, reinstall or replace it with an
+explicit revision. Agents and instructions still update to the catalog pin.
 
 Explicit `uninstall --catalog` resolves its selector against the selected
 target's installed inventory, including catalogs no longer registered; other
@@ -181,23 +189,23 @@ pages of 100 commits; displayed dates are commit committer dates. GitHub CLI
 authentication and network access are required.
 `kitia install <kind> <id> --ref <sha-or-prefix>` and the corresponding
 targeted `kitia update <kind> <id> --ref <sha-or-prefix>` use that commit for
-this operation without changing the catalog index pin. The installed inventory
-records the chosen full SHA, so a later ordinary update returns the installation
-to the catalog pin. A hexadecimal prefix must be at least 7 characters and is
-resolved only against the selected resource's listed history; ambiguous or
-unknown prefixes are rejected. Full 40-character commit SHAs remain accepted.
+this operation without changing the catalog index pin. This is an explicit
+replacement, not a check for a newer upstream version. A later ordinary update
+follows upstream for skills or uses the catalog pin for agents and instructions.
+A hexadecimal prefix must be at least 7 characters and is resolved only against
+the selected resource's listed history; ambiguous or unknown prefixes are
+rejected. Full 40-character commit SHAs remain accepted.
 `--ref` is supported only for GitHub source skills, agents, and instructions.
-When an installed GitHub source resource ref differs from its catalog pin,
-`check` and dashboard inventory compare the latest commit affecting its source
-file at each ref. For skills, `source_path` is a directory and the history path
-is `<source_path>/SKILL.md` (supporting files are not covered by this
-entrypoint history); for agents and instructions, `source_path` is the exact
-Markdown file path. Thus unrelated repository commits do not imply a resource
-update. Resources without a supported GitHub repository/file path retain exact
-pin comparison. Path-history checks require GitHub CLI authentication and
-network access. If either lookup fails or is invalid, `check` reports an error
-(dashboard inventory reports a scope scan error); it must not report the
-resource as current.
+
+`check`, interactive inventory and skill update plans compare installations
+with the last saved catalog indexes, without GitHub requests. A catalog
+refresh records the full skill tree SHA and the expected installed-file
+fingerprints for agents and instructions. Unrelated commits do not count as
+updates; changes to a skill's supporting files do. If an older index or
+installation lacks the data for comparison, Kitia reports an unknown update
+status instead of guessing. Refresh older catalogs to populate the fingerprints.
+After a native skill update, the inventory shows its tree SHA and does not
+offer the same catalog tree again if GitHub CLI installed a different version.
 An audited `install --ref` replacement of a tracked resource audits the selected
 revision before any destination or inventory write. If the audit blocks, every
 tracked destination in the chosen scope remains unchanged.
@@ -462,7 +470,8 @@ dashboard (`Shift+U`) and the active scope in local web. It does not override
 local conflicts or refresh catalog indexes. Use `kitia update --available-skills`
 for the CLI equivalent in the project scope, or pass `--scope user` for the
 user scope. `--dry-run --json` produces a plan; `--force` is not supported
-with this selector. Plain `kitia update` retains its existing behavior.
+with this selector. Plain `kitia update` also updates managed agents and
+instructions.
 From Inventory, `U` updates the selection and `Delete` uninstalls it.
 Press `M` for catalog management; there, `A` adds a
 catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
@@ -600,8 +609,9 @@ In the dashboard and local web interface, **Refresh** starts a refresh for the
 catalog it belongs to, and **Refresh all** is a separate toolbar action.
 `kitia catalog refresh <name>` refreshes one source, and
 `kitia catalog refresh --all` refreshes every user source. A refresh fetches the
-current upstream commit and replaces that source's metadata index; configuration
-and already-installed artifacts remain unchanged. Bulk refresh continues after
+current upstream commit and replaces that source's metadata index, including
+resource fingerprints; configuration and already-installed artifacts remain
+unchanged. The next inventory reads those fingerprints locally. Bulk refresh continues after
 individual failures and exits nonzero if any source failed.
 
 Discovery reads user indexes locally. Source resources resolve to the pinned
@@ -668,7 +678,7 @@ emit one object with these required fields:
 Check resource records include `issues` with `code` and affected `paths`.
 Current issue codes are `LEGACY_INSTALLATION`, `MISSING_FILES`,
 `LOCAL_MODIFICATIONS`, `REMOVED_FROM_CATALOG`, `DEPRECATED`,
-`UNSUPPORTED_RUNTIME` and `UPDATE_AVAILABLE`.
+`UNSUPPORTED_RUNTIME`, `UPDATE_STATUS_UNKNOWN` and `UPDATE_AVAILABLE`.
 Doctor reports additionally include `checks` with `id`, `status`
 (`ok`, `warning`, `error`, `skipped`) and `message`.
 Reports for an explicit `--scope` additionally include `scope` and the absolute
@@ -676,8 +686,8 @@ Reports for an explicit `--scope` additionally include `scope` and the absolute
 Delegation actions include `command.program` and `command.args`; source previews
 do not claim to enumerate auxiliary files managed by `gh skill`.
 Current planned actions are `install`, `overwrite`, `unchanged`, `remove`,
-`forget` and `delegate_install`. `forget` removes tracking for an already
-missing entry point and has a null path.
+`forget`, `delegate_install` and `delegate_update`. `forget` removes tracking
+for an already missing entry point and has a null path.
 
 Argument and execution errors in JSON mode also use the versioned report
 envelope. Partial discovery is different by design: stdout remains an array,

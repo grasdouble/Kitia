@@ -46,13 +46,38 @@ if (command === 'skill' && action === 'preview' && repository === 'example/web-c
   }
   fs.writeFileSync(
     path.join(installed, 'SKILL.md'),
-    `---\nmetadata:\n  github-repo: ${repository}\n  github-path: ${pointer}\n  github-pinned: ${ref}\n---\n\n${git('show', `${ref}:${pointer}/SKILL.md`)}`,
+    `---\nmetadata:\n  github-repo: ${repository}\n  github-path: ${pointer}\n  github-pinned: ${ref}\n  github-tree-sha: ${git('rev-parse', `${ref}:${pointer}`).trim()}\n---\n\n${git('show', `${ref}:${pointer}/SKILL.md`)}`,
   );
   fs.mkdirSync(path.join(installed, 'references'), { recursive: true });
   fs.writeFileSync(
     path.join(installed, 'references', 'review.md'),
     git('show', `${ref}:${pointer}/references/review.md`),
   );
+} else if (command === 'skill' && action === 'update') {
+  const args = process.argv.slice(2);
+  const target = args[args.indexOf('--dir') + 1];
+  const id = args.at(-1);
+  if (!path.isAbsolute(target) || id !== 'catalog-skill' || !args.includes('--all') || args.includes('--pin')) {
+    throw new Error(`Unexpected update arguments: ${args.join(' ')}`);
+  }
+  const pointer = `skills/${id}`;
+  const file = path.join(target, id, 'SKILL.md');
+  const current = fs.readFileSync(file, 'utf8');
+  const tree = git('rev-parse', `HEAD:${pointer}`).trim();
+  const pinned = current.includes('github-pinned:');
+  if (pinned !== args.includes('--unpin')) throw new Error('Expected --unpin only for a pinned skill.');
+  if (current.includes(`github-tree-sha: ${tree}`) && !args.includes('--force')) {
+    console.error('All skills are up to date.');
+  } else {
+    console.log(`  • ${id} (example/web-catalog) oldtree > ${tree.slice(0, 7)} [main]`);
+    if (!args.includes('--dry-run')) {
+      fs.writeFileSync(
+        file,
+        `---\nmetadata:\n  github-repo: example/web-catalog\n  github-path: ${pointer}\n  github-ref: main\n  github-tree-sha: ${tree}\n---\n\n${git('show', `HEAD:${pointer}/SKILL.md`)}`,
+      );
+      console.log(`Updated ${id}`);
+    }
+  }
 } else if (command === 'api' && process.argv.includes('repos/example/web-catalog/commits')) {
   const file = process.argv.find((argument) => argument.startsWith('path='))?.slice(5);
   const ref = process.argv.find((argument) => argument.startsWith('sha='))?.slice(4) || 'HEAD';

@@ -28,6 +28,7 @@ test('available skill updates plan and apply only eligible installations in the 
   const targets = { project: path.join(temporary, 'project'), user: path.join(temporary, 'user') };
   const oldRef = 'a'.repeat(40);
   const sourceRef = 'b'.repeat(40);
+  const latestTree = 'c'.repeat(40);
   const sourceRepository = 'example/skill-updates';
   const resources = [
     ['outdated', 'skill', 'skills/outdated'],
@@ -42,6 +43,12 @@ test('available skill updates plan and apply only eligible installations in the 
     source_path,
     description: `Fixture ${id}.`,
     license_status: 'MIT',
+    ...(kind === 'skill'
+      ? { source_tree: id === 'equivalent' ? oldRef : sourceRef }
+      : {
+          destination_digests:
+            kind === 'agent' ? { default: 'd'.repeat(64) } : { applyTo: 'd'.repeat(64), paths: 'e'.repeat(64) },
+        }),
   }));
   const registry = {
     catalog_version: 1,
@@ -57,8 +64,8 @@ test('available skill updates plan and apply only eligible installations in the 
     resources,
   });
 
-  function skillContent(id, ref) {
-    return `---\nname: ${id}\ndescription: Fixture ${id}.\nmetadata:\n  github-repo: "https://github.com/${sourceRepository}"\n  github-path: "skills/${id}"\n  github-ref: "${ref}"\n  github-pinned: "${ref}"\n---\n\nFixture body.\n`;
+  function skillContent(id, ref, tree = ref, pinned = true) {
+    return `---\nname: ${id}\ndescription: Fixture ${id}.\nmetadata:\n  github-repo: "https://github.com/${sourceRepository}"\n  github-path: "skills/${id}"\n  github-ref: "${ref}"\n  github-tree-sha: "${tree}"\n${pinned ? `  github-pinned: "${ref}"\n` : ''}---\n\nFixture body.\n`;
   }
   for (const [scope, target] of Object.entries(targets)) {
     fs.mkdirSync(target);
@@ -72,14 +79,17 @@ test('available skill updates plan and apply only eligible installations in the 
     const state = readInstallState(target);
     for (const entry of scope === 'project' ? resources : [resources[0]]) {
       const { id, kind } = entry;
-      const ref = id === 'current' ? sourceRef : oldRef;
+      const ref = id === 'current' || id === 'outdated' ? sourceRef : oldRef;
       const relative =
         kind === 'skill'
           ? `.agents/skills/${id}/SKILL.md`
           : kind === 'agent'
             ? `.github/agents/${id}.agent.md`
             : `.github/instructions/${id}.instructions.md`;
-      const file = install(relative, kind === 'skill' ? skillContent(id, ref) : 'Installed fixture.\n');
+      const file = install(
+        relative,
+        kind === 'skill' ? skillContent(id, ref, id === 'outdated' ? oldRef : ref) : 'Installed fixture.\n',
+      );
       setSourceResourceRecord(
         state,
         { ...entry, catalog: 'Test', source_repository: sourceRepository, source_ref: ref },
@@ -95,30 +105,23 @@ test('available skill updates plan and apply only eligible installations in the 
   const preload = path.resolve(__dirname, 'gh-process-preload.cjs');
   const fixture = path.join(temporary, 'gh.cjs');
   const calls = path.join(temporary, 'calls.jsonl');
-  const changedDuringUpdate = path.join(temporary, 'edit-during-update');
   fs.writeFileSync(
     fixture,
     `
     const fs = require('node:fs');
     const path = require('node:path');
     const args = process.argv.slice(2);
-    if (args[0] === 'api') {
-      const ref = args.find((arg) => arg.startsWith('sha=')).slice(4);
-      console.log(JSON.stringify([{ sha: args.includes('path=skills/equivalent/SKILL.md') ? ${JSON.stringify(oldRef)} : ref }]));
-    } else {
-      if (args[0] !== 'skill' || args[3] !== 'skills/outdated' || args.includes('--force')) {
-        throw new Error('Unexpected skill update request: ' + JSON.stringify(args));
-      }
-      const destination = args[args.indexOf('--dir') + 1];
-      const skill = path.join(destination, 'outdated', 'SKILL.md');
-      if (fs.existsSync(${JSON.stringify(changedDuringUpdate)})) {
-        fs.appendFileSync(skill, '\\nConcurrent edit.\\n');
-        console.error('Skills already installed: outdated (Use --force to overwrite)');
-        process.exit(1);
-      }
-      fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
-      fs.writeFileSync(skill, ${JSON.stringify(skillContent('outdated', sourceRef))});
+    fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+    if (args[0] !== 'skill' || args[1] !== 'update' || args.at(-1) !== 'outdated' ||
+        args.includes('--dry-run') || args.includes('--force') || args.includes('--pin') || !args.includes('--all')) {
+      throw new Error('Unexpected GitHub request: ' + JSON.stringify(args));
     }
+    const destination = args[args.indexOf('--dir') + 1];
+    const skill = path.join(destination, 'outdated', 'SKILL.md');
+    const body = fs.readFileSync(skill, 'utf8');
+    if (!args.includes('--unpin') || !body.includes('github-pinned:')) throw new Error('Expected an outdated pinned copy');
+    fs.writeFileSync(skill, ${JSON.stringify(skillContent('outdated', 'main', latestTree, false))});
+    console.log('Updated outdated');
   `,
   );
   const run = (args) => {
@@ -143,6 +146,25 @@ test('available skill updates plan and apply only eligible installations in the 
     ['outdated'],
   );
   assert.equal(fs.existsSync(calls), false);
+  assert.equal(actions[0].action, 'delegate_update');
+  assert.deepEqual(actions[0].command.args.slice(0, 2), ['skill', 'update']);
+  assert.ok(actions[0].command.args.includes('--unpin'));
+
+  const { inventory } = run([
+    '-e',
+    `
+    const { runOperation } = require(${JSON.stringify(path.resolve(__dirname, '../dist/application/worker-client.js'))});
+    runOperation({ task: 'inventory-read', targets: ${JSON.stringify(targets)} }, undefined,
+      { execArgv: ['--require', ${JSON.stringify(preload)}] })
+      .then(result => console.log(JSON.stringify(result)), error => { console.error(error); process.exitCode = 1; });
+  `,
+  ]);
+  assert.deepEqual(inventory.errors, []);
+  assert.equal(
+    inventory.resources.find(({ id, scope }) => id === 'outdated' && scope === 'project').issues[0].code,
+    'UPDATE_AVAILABLE',
+  );
+  assert.equal(fs.existsSync(calls), false, 'Reading inventory never invokes GitHub CLI');
 
   const update = (scope) =>
     run([
@@ -157,26 +179,29 @@ test('available skill updates plan and apply only eligible installations in the 
   const projectResult = update('project');
   assert.deepEqual(projectResult.failures, []);
   const byScopeAndId = (scope, id) => projectResult.resources.find((entry) => entry.scope === scope && entry.id === id);
-  assert.equal(byScopeAndId('project', 'outdated').version, sourceRef.slice(0, 7));
-  assert.equal(byScopeAndId('user', 'outdated').version, oldRef.slice(0, 7));
+  assert.equal(byScopeAndId('project', 'outdated').version, latestTree.slice(0, 7));
+  assert.equal(byScopeAndId('user', 'outdated').version, sourceRef.slice(0, 7));
+  assert.equal(readInstallState(targets.project).sources.Test.skills.outdated.source_ref, undefined);
   for (const id of ['equivalent', 'modified', 'reviewer', 'rules']) {
     assert.equal(byScopeAndId('project', id).version, oldRef.slice(0, 7), `${id} must not update`);
   }
   assert.equal(byScopeAndId('project', 'equivalent').status, 'current');
-  for (const id of ['modified', 'reviewer', 'rules']) {
+  assert.equal(byScopeAndId('project', 'modified').status, 'attention');
+  assert.equal(byScopeAndId('project', 'outdated').status, 'current');
+  assert.deepEqual(projectResult.errors, []);
+  for (const id of ['reviewer', 'rules']) {
     assert.ok(
       byScopeAndId('project', id).issues.some(({ code }) => code === 'UPDATE_AVAILABLE'),
       `${id} has a newer pin`,
     );
   }
 
-  const userSkill = path.join(targets.user, '.agents/skills/outdated/SKILL.md');
-  fs.writeFileSync(changedDuringUpdate, '');
+  const untracked = path.join(targets.user, '.agents/skills/outdated/local-notes.md');
+  fs.writeFileSync(untracked, 'Local content');
   const rejected = update('user');
-  assert.match(rejected.failures[0]?.message, /blocked by local files/);
-  assert.match(fs.readFileSync(userSkill, 'utf8'), /Concurrent edit/);
-  fs.unlinkSync(changedDuringUpdate);
-  fs.writeFileSync(userSkill, skillContent('outdated', oldRef));
+  assert.match(rejected.failures[0]?.message, /untracked local files/);
+  assert.equal(fs.readFileSync(untracked, 'utf8'), 'Local content');
+  fs.unlinkSync(untracked);
 
   // A locked project must not prevent a separate user inventory from updating.
   const { acquireOperationLock } = require('../dist/core/installations/lock.js');
@@ -190,7 +215,7 @@ test('available skill updates plan and apply only eligible installations in the 
     assert.match(both.failures[0].message, /operation is locked/);
     assert.equal(
       both.resources.find(({ scope, id }) => scope === 'user' && id === 'outdated').version,
-      sourceRef.slice(0, 7),
+      latestTree.slice(0, 7),
     );
   } finally {
     release();
@@ -205,9 +230,9 @@ test('available skill updates plan and apply only eligible installations in the 
       .split('\n')
       .map((line) => {
         const args = JSON.parse(line);
-        return args[args.indexOf('--scope') + 1];
+        return args[args.indexOf('--dir') + 1];
       }),
-    ['project', 'user'],
+    [targets.project, targets.user].map((target) => path.join(fs.realpathSync(target), '.agents/skills')),
   );
 });
 

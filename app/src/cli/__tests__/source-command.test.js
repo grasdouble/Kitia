@@ -428,6 +428,7 @@ test('sync and async updates share plans, summaries, no-update results, partial 
           const options = {
             nonInteractive: true,
             dryRun: scenario === 'dry',
+            ref: resource.source_ref,
             ghForce: scenario === 'retry',
             ghForceAgent: scenario === 'retry' ? 'claude' : undefined,
             onAction: (action) =>

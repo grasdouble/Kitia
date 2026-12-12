@@ -207,7 +207,7 @@ test(
   { timeout: 30_000 },
   async () => {
     const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-web-updates-'));
-    const { project, config, env, ref, next } = seedWebCatalog(temporary);
+    const { project, config, env, ref, repo, next } = seedWebCatalog(temporary);
     const preload = path.join(__dirname, 'gh-process-preload.cjs');
     const child = spawn(process.execPath, ['--require', preload, executable, 'web', '--no-open'], {
       cwd: project,
@@ -249,9 +249,24 @@ test(
       );
       assert.equal((await request(endpoint, post, 'POST', '{"scope":"invalid"}')).status, 400);
 
+      const inventory = async () => {
+        const response = await request(`${origin}/api/inventory`, { authorization });
+        return JSON.parse(response.body).inventory.resources.find(
+          ({ id, scope }) => id === 'catalog-skill' && scope === 'project',
+        );
+      };
+      assert.equal((await inventory()).status, 'current');
+      const beforeRefresh = await request(endpoint, post, 'POST', '{"scope":"project"}');
+      assert.deepEqual(JSON.parse(beforeRefresh.body).messages, ['project: No skill updates available.']);
+
       const index = path.join(config, 'source-catalogs', 'Fixture.json');
-      const metadata = JSON.parse(await fs.readFile(index, 'utf8'));
-      await fs.writeFile(index, JSON.stringify({ ...metadata, source_ref: next }));
+      const snapshot = JSON.parse(await fs.readFile(index, 'utf8'));
+      snapshot.source_ref = next;
+      snapshot.resources.find(({ kind }) => kind === 'skill').source_tree = require('node:child_process')
+        .execFileSync('git', ['-C', repo, 'rev-parse', `${next}:skills/catalog-skill`], { encoding: 'utf8' })
+        .trim();
+      await fs.writeFile(index, JSON.stringify(snapshot));
+      assert.equal((await inventory()).issues[0].code, 'UPDATE_AVAILABLE');
 
       const userScope = await request(endpoint, post, 'POST', '{"scope":"user"}');
       assert.equal(userScope.status, 200, userScope.body);
@@ -278,11 +293,11 @@ test(
         ({ id, kind, scope, managed }) =>
           id === 'catalog-skill' && kind === 'skill' && scope === 'project' && managed !== false,
       );
-      assert.equal(updated.version, next.slice(0, 7));
-      assert.match(
-        await fs.readFile(path.join(project, '.agents/skills/catalog-skill/SKILL.md'), 'utf8'),
-        /# Revised skill\n$/,
-      );
+      const content = await fs.readFile(path.join(project, '.agents/skills/catalog-skill/SKILL.md'), 'utf8');
+      assert.equal(updated.version, content.match(/github-tree-sha: ([a-f0-9]{7})/)[1]);
+      assert.equal(updated.status, 'current');
+      assert.doesNotMatch(content, /github-pinned:/);
+      assert.match(content, /# Revised skill\n$/);
     } finally {
       stdout.close();
       child.kill();

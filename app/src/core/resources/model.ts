@@ -29,6 +29,8 @@ export interface CatalogResource {
   source_repository?: string;
   source_path?: string;
   source_ref?: string | null;
+  source_tree?: string;
+  destination_digests?: Partial<Record<'default' | 'applyTo' | 'paths', string>>;
   license_status?: string;
   license_spdx?: string;
   scope?: string;

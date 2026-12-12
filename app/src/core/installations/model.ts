@@ -4,7 +4,7 @@ import type { ResourceKind } from '../resources/model.js';
 export type InstallationScope = 'project' | 'user';
 
 export interface PlanAction {
-  action: 'install' | 'overwrite' | 'unchanged' | 'remove' | 'forget' | 'delegate_install';
+  action: 'install' | 'overwrite' | 'unchanged' | 'remove' | 'forget' | 'delegate_install' | 'delegate_update';
   path: string | null;
   resource?: { catalog: string; kind: ResourceKind; id: string } | null;
   command?: { program: string; args: string[] };

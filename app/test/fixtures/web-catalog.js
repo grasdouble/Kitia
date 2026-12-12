@@ -89,6 +89,7 @@ function seedWebCatalog(root) {
     resources: items.map(({ content, file, ...item }) => ({
       ...item,
       description: `Review the ${item.kind} fixture.`,
+      ...(item.kind === 'skill' ? { source_tree: git('rev-parse', `${ref}:${item.source_path}`) } : {}),
     })),
   });
   return {

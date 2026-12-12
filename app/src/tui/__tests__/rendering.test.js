@@ -54,8 +54,8 @@ test('update confirmation distinguishes GH-backed skills and other resources', a
       .lines.map(({ bodyText, text }) => bodyText || text)
       .join(' ');
   const ghText = confirmationText({ ...base, kind: 'skill' });
-  assert.ok(ghText.includes('first gh skill install runs without --force'));
-  assert.ok(ghText.includes('If GH says overwrite requires --force, Kitia asks before retrying'));
+  assert.ok(ghText.includes('latest upstream version'));
+  assert.ok(ghText.includes('releases the install pin'));
   const ghRetry = confirmationModal({
     confirmation: {
       action: 'update',

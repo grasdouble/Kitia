@@ -245,7 +245,9 @@ export function confirmationModal({
       : 'Kitia will remove the detected artifact file.';
   const updateSafeguard =
     confirmation.resource.kind === 'skill' && confirmation.resource.source_repository
-      ? 'The first gh skill install runs without --force. If GH says overwrite requires --force, Kitia asks before retrying; local safety checks apply.'
+      ? confirmation.ref
+        ? 'Replacing a specific revision uses gh skill install. If GH requires an overwrite, Kitia asks before retrying.'
+        : 'Updates to the latest upstream version and releases the install pin. Kitia checks local changes first.'
       : 'This resource update does not use gh --force. Kitia checks local conflicts and asks separately before Kitia force can overwrite them.';
   const paths =
     confirmation.action === 'install'

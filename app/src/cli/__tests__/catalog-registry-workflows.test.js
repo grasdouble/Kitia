@@ -203,6 +203,11 @@ test('catalog refresh updates one or all configured user indexes', () => {
     assert.match(single.logs.join('\n'), /Refreshed catalog Alpha/);
     const alphaIndex = JSON.parse(fs.readFileSync(alphaIndexFile, 'utf8'));
     assert.ok(alphaIndex.resources.some(({ kind, id }) => kind === 'agent' && id === 'release'));
+    assert.match(alphaIndex.resources.find(({ kind }) => kind === 'skill').source_tree, /^[a-f0-9]{40}$/);
+    assert.match(
+      alphaIndex.resources.find(({ kind, id }) => kind === 'agent' && id === 'release').destination_digests.default,
+      /^[a-f0-9]{64}$/,
+    );
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(sourceIndexDirectory, 'Beta.json'), 'utf8')).source_ref,
       betaOriginalRef,
@@ -214,6 +219,9 @@ test('catalog refresh updates one or all configured user indexes', () => {
     assert.match(all.logs.join('\n'), /Refreshed catalog Beta/);
     const betaIndex = JSON.parse(fs.readFileSync(betaIndexFile, 'utf8'));
     assert.equal(betaIndex.resources.find(({ id }) => id === 'review-policy').description, 'Updated policy.');
+    const policy = betaIndex.resources.find(({ id }) => id === 'review-policy');
+    assert.match(policy.destination_digests.paths, /^[a-f0-9]{64}$/);
+    assert.notEqual(policy.destination_digests.paths, policy.destination_digests.applyTo);
     assert.equal(fs.existsSync(path.join(sourceIndexDirectory, 'Beta.json')), false);
     assert.deepEqual(loadUserSourceConfiguration().find(({ name }) => name === 'Beta').entries, [betaEntry]);
     assert.deepEqual(loadUserSourceConfiguration().find(({ name }) => name === 'Beta').mode, 'custom');

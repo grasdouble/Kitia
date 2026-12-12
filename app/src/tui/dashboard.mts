@@ -120,7 +120,13 @@ export function Dashboard({
   const [catalogLicenseFilter, setCatalogLicenseFilter] = useState('all');
   const activity = useDashboardActivity();
   const { actionPending, actionMessage, setActionMessage, lastActionFailed } = activity;
-  const catalogs = useCatalogManagement(actions, activity);
+  const inspector = useInspection(columns, rows);
+  const { inspection } = inspector;
+  const operations = useResourceWorkflow(actions, resources, errors, activity, setScreenMode, inspector.open, {
+    columns,
+    rows,
+  });
+  const catalogs = useCatalogManagement(actions, activity, operations.reloadInventory);
   const {
     catalogCandidates,
     userCatalogs,
@@ -129,12 +135,6 @@ export function Dashboard({
     setCatalogManagementIndex,
     checkCatalogFreshness,
   } = catalogs;
-  const inspector = useInspection(columns, rows);
-  const { inspection } = inspector;
-  const operations = useResourceWorkflow(actions, resources, errors, activity, setScreenMode, inspector.open, {
-    columns,
-    rows,
-  });
   const compactContributionHeader = rows < 32 + DASHBOARD_HEADER_ROWS;
   const contributionHeaderRows = compactContributionHeader ? 1 : DASHBOARD_HEADER_ROWS;
   const contribution = useContribution(actions, columns, rows - contributionHeaderRows);

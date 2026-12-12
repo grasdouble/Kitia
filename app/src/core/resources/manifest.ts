@@ -89,6 +89,31 @@ function validateSourceCatalog(
     if (typeof licenseStatus !== 'string' || !licenseStatus.trim()) {
       throw new CatalogError(`${entryLabel}.license_status must be a non-empty string`);
     }
+    if (
+      rawEntry.source_tree !== undefined &&
+      (kind !== 'skill' || typeof rawEntry.source_tree !== 'string' || !/^[a-f0-9]{40}$/.test(rawEntry.source_tree))
+    ) {
+      throw new CatalogError(`${entryLabel}.source_tree must be a Git skill tree SHA`);
+    }
+    const digests = rawEntry.destination_digests;
+    if (
+      digests !== undefined &&
+      (!isRecord(digests) ||
+        kind === 'skill' ||
+        (kind === 'agent'
+          ? !Object.hasOwn(digests, 'default')
+          : !Object.hasOwn(digests, 'applyTo') || !Object.hasOwn(digests, 'paths')) ||
+        Object.entries(digests).some(
+          ([key, digest]) =>
+            !['default', 'applyTo', 'paths'].includes(key) ||
+            typeof digest !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(digest),
+        ))
+    ) {
+      throw new CatalogError(
+        `${entryLabel}.destination_digests must contain SHA-256 fingerprints for its destinations`,
+      );
+    }
     const applyTo = rawEntry.applyTo ?? rawEntry.apply_to;
     const applyToValues = Array.isArray(applyTo)
       ? applyTo.filter((pattern): pattern is string => typeof pattern === 'string')

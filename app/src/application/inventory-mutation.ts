@@ -81,5 +81,5 @@ export function reviewInventoryMutation(
     )
     .digest('hex');
   const catalogPin = source?.source_ref ?? undefined;
-  return { paths, ref: revision ?? catalogPin, catalogPin, stamp };
+  return { paths, ref: revision ?? (kind === 'skill' ? undefined : catalogPin), catalogPin, stamp };
 }

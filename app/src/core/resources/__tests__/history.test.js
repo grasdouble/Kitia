@@ -4,7 +4,6 @@ const { test } = require('node:test');
 const {
   listSourceVersions,
   listSourceVersionsAsync,
-  latestSourceVersionAtRef,
   uniqueSourceVersionPrefixes,
   resolveSourceVersionPrefix,
 } = require('../history.ts');
@@ -151,8 +150,4 @@ test('history parses paginated source commits and resolves unique prefixes', () 
   assert.equal(versions[0].subject, 'first');
   assert.deepEqual(uniqueSourceVersionPrefixes(versions), [sha.slice(0, 7)]);
   assert.equal(resolveSourceVersionPrefix(versions, 'aaaa'), sha);
-  assert.equal(
-    latestSourceVersionAtRef(resource, 'main', () => JSON.stringify([{ sha }])),
-    sha,
-  );
 });

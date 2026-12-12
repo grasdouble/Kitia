@@ -35,7 +35,7 @@
         "required": ["action", "path", "resource"],
         "allOf": [
           {
-            "if": { "properties": { "action": { "const": "delegate_install" } }, "required": ["action"] },
+            "if": { "properties": { "action": { "enum": ["delegate_install", "delegate_update"] } }, "required": ["action"] },
             "then": {
               "properties": { "command": { "$ref": "#/definitions/delegatedCommand" } },
               "required": ["command"]

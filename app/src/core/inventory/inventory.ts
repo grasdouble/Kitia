@@ -43,6 +43,7 @@ const SOURCE_RECORD_FIELDS = new Set([
   'source_repository',
   'source_path',
   'source_ref',
+  'checked_catalog_trees',
   'apply_to',
   'license_status',
   'files',
@@ -150,6 +151,20 @@ function readInstallState(targetRoot: string): InstallState {
           targetPath(targetRoot, relativePath);
         }
         if (kind === 'skill' && !hasSkillEntryPoint) fail();
+        const checkedTrees = record.checked_catalog_trees;
+        if (
+          checkedTrees !== undefined &&
+          (kind !== 'skill' ||
+            !isJsonObject(checkedTrees) ||
+            Object.entries(checkedTrees).some(
+              ([file, tree]) =>
+                !Object.hasOwn(files, file) ||
+                !SKILL_LAYOUTS.some((layout) => file === installationPath(layout, id)) ||
+                typeof tree !== 'string' ||
+                !/^[a-f0-9]{40}$/.test(tree),
+            ))
+        )
+          fail();
       }
     }
   }
@@ -163,6 +178,11 @@ export interface SourceResourceInstallation {
   missing: boolean;
   modified: boolean;
   provenanceMatches: boolean;
+  pinned?: boolean;
+  tree?: string;
+  checkedCatalogTree?: string;
+  digest?: string;
+  digestKey?: 'default' | 'applyTo' | 'paths';
 }
 
 export interface InstalledSourceResource {
@@ -313,6 +333,8 @@ function readInstalledSourceResources(
         destination: layout.id,
         path: relativePath,
         ref: record.source_ref || null,
+        digest: expected.sha256,
+        digestKey: layout.instructionScope ?? 'default',
         missing: !current,
         modified: Boolean(current && !sameFingerprint(current, expected)),
         provenanceMatches: true,
@@ -412,7 +434,7 @@ function readInstalledSourceSkills(
       } catch (error) {
         if (!expected || !(error instanceof CatalogError)) throw error;
       }
-      const { matches: provenanceMatches, ref } = skillProvenance(metadata, resource);
+      const { matches: provenanceMatches, ref, pin, tree } = skillProvenance(metadata, resource);
       let missing = false;
       let modified = Boolean(expected && !provenanceMatches);
       for (const [trackedPath, expectedFingerprint] of trackedFiles) {
@@ -428,7 +450,10 @@ function readInstalledSourceSkills(
       installations.push({
         destination: layout.id,
         path: relativePath,
-        ref,
+        ref: pin || tree || ref,
+        pinned: Boolean(pin),
+        tree,
+        checkedCatalogTree: record.checked_catalog_trees?.[relativePath],
         missing,
         modified,
         provenanceMatches,
@@ -466,34 +491,48 @@ function installedSkillFiles(targetRoot: string, relativeDirectory: string): str
   visit(relativeDirectory);
   return files.sort();
 }
-function skillProvenance(metadata: unknown, resource: CatalogResource): { matches: boolean; ref: string | null } {
-  if (!(metadata instanceof Map)) return { matches: false, ref: null };
-  const pinnedRef = metadata.get('github-pinned');
-  const ref = typeof pinnedRef === 'string' && pinnedRef ? pinnedRef : metadata.get('github-ref');
+function skillProvenance(metadata: unknown, resource: CatalogResource) {
+  const values = metadata instanceof Map ? metadata : undefined;
+  const pin = values?.get('github-pinned');
+  const ref = values?.get('github-ref');
+  const tree = values?.get('github-tree-sha');
   return {
-    matches:
-      matchesSourceRepository(metadata.get('github-repo'), resource.source_repository!) &&
-      metadata.get('github-path') === resource.source_path,
+    matches: Boolean(
+      values &&
+      matchesSourceRepository(values.get('github-repo'), resource.source_repository!) &&
+      values.get('github-path') === resource.source_path,
+    ),
+    pin: typeof pin === 'string' && pin ? pin : undefined,
     ref: typeof ref === 'string' && ref ? ref : null,
+    tree: typeof tree === 'string' && /^[a-f0-9]{40}$/i.test(tree) ? tree : undefined,
   };
 }
 
-function recordSourceInstallation(resource: CatalogResource, target: string, relativePath: string): void {
+function recordSourceInstallation(
+  resource: CatalogResource,
+  target: string,
+  relativePath: string,
+  { followsUpstream = false }: { followsUpstream?: boolean } = {},
+): void {
   const targetRoot = fs.realpathSync(target);
   const skillFile = targetPath(targetRoot, relativePath);
   let verified = false;
   try {
     if (fs.lstatSync(skillFile).isFile()) {
       const metadata = parseFrontmatter(readUtf8(skillFile, 'Installed source skill'), skillFile).get('metadata');
-      const { matches, ref } = skillProvenance(metadata, resource);
-      verified = matches && ref?.toLowerCase() === resource.source_ref!.toLowerCase();
+      const { matches, pin, ref, tree } = skillProvenance(metadata, resource);
+      verified =
+        matches &&
+        (followsUpstream ? !pin && Boolean(tree) : (pin || ref)?.toLowerCase() === resource.source_ref!.toLowerCase());
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   if (!verified) {
     throw new CatalogError(
-      `GitHub CLI reported a successful installation for ${resource.id}, but no provenance-matched skill at the requested commit was found at ${relativePath}.`,
+      followsUpstream
+        ? `GitHub CLI reported a successful update for ${resource.id}, but no provenance-matched unpinned skill with a tree SHA was found at ${relativePath}.`
+        : `GitHub CLI reported a successful installation for ${resource.id}, but no provenance-matched skill at the requested commit was found at ${relativePath}.`,
     );
   }
 
@@ -502,6 +541,9 @@ function recordSourceInstallation(resource: CatalogResource, target: string, rel
   const files = previous && sameSourceRecord(previous, resource) ? { ...previous.files } : {};
   const skillDirectory = path.posix.dirname(relativePath);
   const destinationPrefix = `${skillDirectory}/`;
+  const checkedTrees = previous && sameSourceRecord(previous, resource) ? { ...previous.checked_catalog_trees } : {};
+  if (followsUpstream && resource.source_tree) checkedTrees[relativePath] = resource.source_tree;
+  else delete checkedTrees[relativePath];
   for (const filePath of Object.keys(files)) if (filePath.startsWith(destinationPrefix)) delete files[filePath];
   for (const filePath of installedSkillFiles(targetRoot, skillDirectory)) {
     const fingerprint = installedFingerprint(targetRoot, filePath);
@@ -514,7 +556,10 @@ function recordSourceInstallation(resource: CatalogResource, target: string, rel
   state.sources[sourceCatalogName(resource)].skills[resource.id] = {
     source_repository: resource.source_repository!,
     source_path: resource.source_path!,
-    source_ref: resource.source_ref!,
+    // Native updates report a tree SHA, not a commit SHA. Keep it in the
+    // installation metadata rather than recording it as a commit in the lock.
+    ...(!followsUpstream ? { source_ref: resource.source_ref! } : {}),
+    ...(Object.keys(checkedTrees).length ? { checked_catalog_trees: checkedTrees } : {}),
     files,
   };
   const plan = new Map<string, InstallPlanEntry>();

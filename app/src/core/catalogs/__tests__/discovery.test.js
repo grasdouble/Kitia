@@ -22,7 +22,20 @@ test('discovers indexed Markdown resources and safely rejects escaping source pa
   execFileSync('git', ['-C', root, 'add', '.']);
   execFileSync('git', ['-C', root, 'commit', '-qm', 'catalog fixture']);
   const index = createSourceIndex('https://github.com/acme/repo', 'team', root);
-  assert.ok(index.resources.some(({ kind, id }) => kind === 'skill' && id === 'demo'));
+  const getSkillTree = (catalog) =>
+    catalog.resources.find(({ kind, id }) => kind === 'skill' && id === 'demo').source_tree;
+  assert.equal(
+    getSkillTree(index),
+    execFileSync('git', ['-C', root, 'rev-parse', 'HEAD:skills/demo'], { encoding: 'utf8' }).trim(),
+  );
+  const reindexAfterWriting = (file) => {
+    fs.writeFileSync(path.join(root, file), 'Support text\n');
+    execFileSync('git', ['-C', root, 'add', '--', file]);
+    execFileSync('git', ['-C', root, 'commit', '-qm', `Add ${file}`]);
+    return createSourceIndex('https://github.com/acme/repo', 'team', root);
+  };
+  assert.equal(getSkillTree(reindexAfterWriting('README.md')), getSkillTree(index));
+  assert.notEqual(getSkillTree(reindexAfterWriting('skills/demo/references.md')), getSkillTree(index));
   assert.equal(sourceMetadata(path.join(root, 'skills/demo/SKILL.md')).get('name'), 'Demo');
   assert.throws(
     () =>

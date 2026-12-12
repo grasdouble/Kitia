@@ -40,6 +40,10 @@
           "source_repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
           "source_path": { "type": "string", "minLength": 1 },
           "source_ref": { "type": "string", "pattern": "^[a-fA-F0-9]{40}$" },
+          "checked_catalog_trees": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "pattern": "^[a-f0-9]{40}$" }
+          },
           "apply_to": { "type": "array", "items": { "type": "string" } },
           "license_status": { "type": "string" },
           "files": { "$ref": "#/definitions/files" }

@@ -62,7 +62,9 @@ test('identical skill IDs from different sources cannot collide in one installat
   );
 });
 
-test('configured source skills use the same pinned install, check, update and uninstall lifecycle', () => {
+test('configured source skills preserve explicit revision replacement and uninstall safeguards', () => {
+  const replace = (installed, target, options, invoke) =>
+    updateSourceResources(installed, target, { ...options, ref: installed[0].resource.source_ref }, invoke);
   const temporary = makeTemporaryDirectory('kitia-source-lifecycle-');
   const target = path.join(temporary, 'target');
   fs.mkdirSync(target);
@@ -126,7 +128,9 @@ test('configured source skills use the same pinned install, check, update and un
   assert.equal(state.sources['team-alpha'].skills['demo-skill'].source_ref, sourceResource.source_ref);
   assert.equal(state.source_skills, undefined);
   assert.equal(readInstalledSourceSkills(target, [sourceResource]).length, 1);
-  const checked = checkInstalledResources(target, [sourceResource], { catalog: 'team-alpha' });
+  const checked = checkInstalledResources(target, [sourceResource], {
+    catalog: 'team-alpha',
+  });
   assert.equal(checked.updateAvailable, false);
   assert.equal(
     checked.resources.find((resource) => resource.id === sourceResource.id).version,
@@ -135,12 +139,12 @@ test('configured source skills use the same pinned install, check, update and un
 
   const updatedResource = { ...sourceResource, source_ref: 'c'.repeat(40) };
   const installed = readInstalledSourceSkills(target, [updatedResource]);
-  assert.match(updateSourceResources(installed, target, {}, invoke).join('\n'), /Updated team-alpha catalog skill/);
+  assert.match(replace(installed, target, {}, invoke).join('\n'), /Updated team-alpha catalog skill/);
   assert.equal(updateArgs.includes('--force'), false, 'the first managed update attempt must not force GH overwrite');
   assert.equal(installedRef, updatedResource.source_ref);
   const failedResource = { ...updatedResource, source_ref: 'd'.repeat(40) };
   let plannedUpdate;
-  updateSourceResources(
+  replace(
     readInstalledSourceSkills(target, [failedResource]),
     target,
     {
@@ -192,7 +196,7 @@ test('configured source skills use the same pinned install, check, update and un
   let forcedArgs;
   assert.throws(
     () =>
-      updateSourceResources(readInstalledSourceSkills(target, [failedResource]), target, { force: true }, (args) => {
+      replace(readInstalledSourceSkills(target, [failedResource]), target, { force: true }, (args) => {
         forcedArgs = args;
         return 1;
       }),
@@ -234,7 +238,7 @@ test('configured source skills use the same pinned install, check, update and un
   let untrackedForcedArgs;
   assert.throws(
     () =>
-      updateSourceResources(readInstalledSourceSkills(target, [failedResource]), target, { force: true }, (args) => {
+      replace(readInstalledSourceSkills(target, [failedResource]), target, { force: true }, (args) => {
         untrackedForcedArgs = args;
         return 1;
       }),
@@ -289,7 +293,7 @@ test('configured source skills use the same pinned install, check, update and un
   let firstAttemptArgs;
   assert.throws(
     () =>
-      updateSourceResources(readInstalledSourceSkills(target, [forceRequiredResource]), target, {}, (args) => {
+      replace(readInstalledSourceSkills(target, [forceRequiredResource]), target, {}, (args) => {
         firstAttemptArgs = args;
         return {
           status: 1,
@@ -316,7 +320,7 @@ test('configured source skills use the same pinned install, check, update and un
     let nearMatchArgs;
     assert.throws(
       () =>
-        updateSourceResources(readInstalledSourceSkills(target, [forceRequiredResource]), target, {}, (args) => {
+        replace(readInstalledSourceSkills(target, [forceRequiredResource]), target, {}, (args) => {
           nearMatchArgs = args;
           return { status: 1, stderr: diagnostic };
         }),
@@ -324,7 +328,7 @@ test('configured source skills use the same pinned install, check, update and un
     );
     assert.equal(nearMatchArgs.includes('--force'), false);
   }
-  updateSourceResources(
+  replace(
     readInstalledSourceSkills(target, [forceRequiredResource]),
     target,
     { ghForce: true, ghForceAgent: 'standard' },
@@ -376,7 +380,7 @@ test('configured source skills use the same pinned install, check, update and un
   let partialCalls = 0;
   assert.throws(
     () =>
-      updateSourceResources(partialInstalled, target, { nonInteractive: true }, (args) => {
+      replace(partialInstalled, target, { nonInteractive: true }, (args) => {
         partialCalls += 1;
         return partialCalls === 1 ? invoke(args) : { status: 1, stderr: 'unexpected failure' };
       }),
@@ -453,13 +457,39 @@ test('an explicit skill ref is installed and recorded without changing the catal
   assert.equal(installedRef, requestedRef);
   assert.equal(catalogResource.source_ref, 'a'.repeat(40));
   assert.equal(readInstallState(target).sources['team-alpha'].skills['demo-skill'].source_ref, requestedRef);
-  assert.deepEqual(updateSourceResources(readInstalledSourceSkills(target, [catalogResource]), target, {}, invoke), [
-    `Updated ${catalogResource.catalog} catalog skill: ${catalogResource.id}`,
-  ]);
-  assert.equal(installedRef, catalogResource.source_ref);
-  assert.equal(
-    readInstallState(target).sources['team-alpha'].skills['demo-skill'].source_ref,
-    catalogResource.source_ref,
+  const skillFile = path.join(target, '.agents/skills/demo-skill/SKILL.md');
+  const nextTree = 'c'.repeat(40);
+  assert.deepEqual(
+    updateSourceResources(readInstalledSourceSkills(target, [catalogResource]), target, {}, (args) => {
+      assert.deepEqual(args, [
+        'skill',
+        'update',
+        '--dir',
+        path.join(fs.realpathSync(target), '.agents/skills'),
+        '--all',
+        '--unpin',
+        '--',
+        'demo-skill',
+      ]);
+      const content = fs.readFileSync(skillFile, 'utf8');
+      fs.writeFileSync(
+        skillFile,
+        content
+          .replace(`  github-pinned: "${requestedRef}"`, `  github-tree-sha: "${nextTree}"`)
+          .replace(`github-ref: "${requestedRef}"`, 'github-ref: main'),
+      );
+      return { status: 0, stdout: 'Updated demo-skill\n' };
+    }),
+    [`Updated ${catalogResource.catalog} catalog skill: ${catalogResource.id}`],
+  );
+  assert.equal(readInstalledSourceSkills(target, [catalogResource])[0].installations[0].ref, nextTree);
+  assert.equal(readInstallState(target).sources['team-alpha'].skills['demo-skill'].source_ref, undefined);
+  assert.deepEqual(
+    updateSourceResources(readInstalledSourceSkills(target, [catalogResource]), target, {}, (args) => {
+      assert.deepEqual(args.slice(-3), ['--all', '--', 'demo-skill']);
+      return { status: 0, stderr: 'All skills are up to date.' };
+    }),
+    ['No source skill updates available.'],
   );
   assert.equal(catalogResource.source_ref, 'a'.repeat(40));
   assert.equal(

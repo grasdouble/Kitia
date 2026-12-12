@@ -111,7 +111,6 @@ for (const order of ['skill-first', 'skill-last']) {
         const checked = checkInstalledResources(target, catalogResources, {
           catalog,
           scope,
-          revisionCache: new Map(),
         });
         assert.equal(checked.resources.length, 1);
         assert.equal(checked.resources[0].kind, 'skill');
@@ -122,9 +121,10 @@ for (const order of ['skill-first', 'skill-last']) {
           relativePath,
           fs.readFileSync(path.join(target, relativePath), 'utf8'),
         ]);
-        updateSourceResources(installed, target, { scope }, () => {
-          assert.fail('a matching pinned skill update must not fetch source content');
-        });
+        updateSourceResources(installed, target, { scope }, () => ({
+          status: 0,
+          stderr: 'All skills are up to date.',
+        }));
         const afterUpdate = readInstalledSourceSkills(target, catalogResources, { catalog });
         assert.equal(afterUpdate.length, 1);
         assert.equal(afterUpdate[0].resource.kind, 'skill');

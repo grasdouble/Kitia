@@ -136,7 +136,8 @@ export async function runResourceAction(
           if (
             record.source_repository !== resource.source_repository ||
             record.source_path !== resource.source_path ||
-            record.source_ref?.toLowerCase() !== resource.source_ref?.toLowerCase()
+            ((resource.kind !== 'skill' || record.source_ref) &&
+              record.source_ref?.toLowerCase() !== resource.source_ref?.toLowerCase())
           ) {
             throw new CatalogError(
               'A different source is already installed in this scope. Update it before adding destinations.',

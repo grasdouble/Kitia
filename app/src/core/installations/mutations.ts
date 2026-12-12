@@ -3,6 +3,7 @@ import type { Dirent, Stats } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { catalogUpdateStatus } from '../inventory/checks.js';
 import type { InstalledSourceResource } from '../inventory/inventory.js';
 import {
   readInstallState,
@@ -21,7 +22,7 @@ import type { InstallState, FileFingerprint } from '../inventory/model.js';
 import { LOCK_PATH } from '../inventory/model.js';
 import { preparePinnedSourceFile, isPreparedPinnedSourceFile, withPinnedSourceFiles } from '../resources/content.js';
 import type { PreparedPinnedSourceFile } from '../resources/content.js';
-import { parseInstruction } from '../resources/frontmatter.js';
+import { parseInstruction, renderInstruction } from '../resources/frontmatter.js';
 import type { CatalogResource } from '../resources/model.js';
 import { CatalogError } from '../resources/model.js';
 import type { InstallationDestination } from './destinations.js';
@@ -45,7 +46,9 @@ import {
   formatGhDiagnostics,
   describeGhFailure,
   isGhOverwriteRequired,
+  ghSkillHasUpdate,
   runGhSkillAsync,
+  sourceSkillUpdateArgs,
 } from './gh-skill.js';
 import type { InstallationScope, PlanAction } from './model.js';
 import type { InstallPlanEntry } from './plan.js';
@@ -163,9 +166,7 @@ function stageSourceFileInstallation(
           (layout) => installationPath(layout, resource.id) === relativePath,
         )?.instructionScope;
         if (!scopeKey) throw new CatalogError(`Unsupported instruction destination: ${relativePath}`);
-        const scopeValue = scopeKey === 'paths' ? instruction.applyTo : instruction.applyTo.join(', ');
-        const runtimeScope = `${scopeKey}: ${JSON.stringify(scopeValue)}`;
-        output = Buffer.from(`---\n${runtimeScope}\n---\n\n${instruction.body}`, 'utf8');
+        output = renderInstruction(instruction, scopeKey);
       }
       const fingerprint = sourceFingerprint ?? fileFingerprint(output, false);
       const actual = installedFingerprint(target, relativePath);
@@ -422,6 +423,7 @@ function updateSourceFileResources(
 interface SourceUpdateOptions extends SourceFileInstallOptions {
   availableSkillsOnly?: boolean;
   preparedSourceFile?: PreparedPinnedSourceFile;
+  ref?: string;
   ghForce?: boolean;
   ghForceAgent?: string;
   nonInteractive?: boolean;
@@ -443,6 +445,7 @@ function* sourceUpdates(
     reviewedConflicts = availableSkillsOnly ? new Map() : undefined,
     ghForce = false,
     ghForceAgent,
+    ref,
     onAction = () => {},
     onProgress = () => {},
     scope = 'project',
@@ -468,21 +471,23 @@ function* sourceUpdates(
     },
   );
   const skills = installed.filter(({ resource }) => resource.kind === 'skill');
-  let hasUpdates = false;
+  const replacingRevision = Boolean(ref);
+  let skillsUpdated = false;
   for (const { installations } of skills) {
     for (const installation of installations) targetPath(targetRoot, installation.path);
   }
   for (const { resource, installations } of skills) {
-    const stale = installations.filter(
-      (installation) =>
-        installation.missing ||
-        installation.modified ||
-        installation.ref?.toLowerCase() !== resource.source_ref!.toLowerCase(),
-    );
-    if (!stale.length) continue;
-    hasUpdates = true;
+    const requested = replacingRevision
+      ? installations.filter(
+          (entry) => entry.missing || entry.modified || entry.ref?.toLowerCase() !== resource.source_ref!.toLowerCase(),
+        )
+      : dryRun && !availableSkillsOnly
+        ? installations.filter(
+            (entry) => force || entry.missing || catalogUpdateStatus(resource, entry) === 'available',
+          )
+        : installations;
     const completed: InstallationDestination[] = [];
-    for (const installation of stale) {
+    for (const installation of requested) {
       const { destination, path: skillPath } = installation;
       const directory = path.join(targetRoot, path.posix.dirname(path.posix.dirname(skillPath)));
       const checkedDestination = (reviewed: ReadonlyMap<string, FileFingerprint>) => {
@@ -502,6 +507,12 @@ function* sourceUpdates(
         }
       };
       let approvedDirectory = false;
+      if (!replacingRevision && !installation.provenanceMatches) {
+        throw new CatalogError(
+          `Cannot update ${resource.id} at ${skillPath}: GitHub CLI needs an installed SKILL.md with matching source metadata. Reinstall the skill or replace it with an explicit revision.`,
+          'STALE_SOURCE',
+        );
+      }
       if (reviewedConflicts) {
         // A previous GitHub CLI call may have yielded while another program changed this copy.
         if (completed.length || (availableSkillsOnly && messages.length)) {
@@ -523,34 +534,30 @@ function* sourceUpdates(
           }
         }
       }
-      const args = buildSourceSkillArgs('install', resource as SourceSkillResource, directory, {
-        scope,
-        force: force || approvedDirectory || (ghForce && destination === ghForceAgent),
-      });
-      if (dryRun) {
-        onAction({
-          action: 'delegate_install',
-          path: installation.path,
-          resource: { catalog: sourceCatalogName(resource), kind: 'skill', id: resource.id },
-          command: { program: 'gh', args },
-        });
-        continue;
-      }
+      const overwrite = force || approvedDirectory;
+      const args = replacingRevision
+        ? buildSourceSkillArgs('install', resource as SourceSkillResource, directory, {
+            scope,
+            force: overwrite || (ghForce && destination === ghForceAgent),
+          })
+        : sourceSkillUpdateArgs(resource.id, directory, {
+            pinned: installation.pinned,
+            force: overwrite || installation.missing,
+          });
       onProgress(`Invoking GitHub CLI to update ${resource.id} for ${destination}...`);
       let result: number | GhSkillResult;
       try {
-        result = yield { args, target: targetRoot };
-        if (
-          availableSkillsOnly &&
-          reviewedConflicts &&
-          typeof result !== 'number' &&
-          result.status !== 0 &&
-          isGhOverwriteRequired(formatGhDiagnostics(result))
-        ) {
-          // Authorize only the same, unchanged tracked copy; never approve local conflicts in a bulk update.
-          checkedDestination(reviewedConflicts);
-          result = yield { args: [...args, '--force'], target: targetRoot };
+        if (dryRun) {
+          onAction({
+            action: replacingRevision ? 'delegate_install' : 'delegate_update',
+            path: skillPath,
+            resource: { catalog: sourceCatalogName(resource), kind: 'skill', id: resource.id },
+            command: { program: 'gh', args },
+          });
+          completed.push(destination);
+          continue;
         }
+        result = yield { args, target: targetRoot };
       } catch (error) {
         const code =
           typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
@@ -568,7 +575,7 @@ function* sourceUpdates(
       const status = typeof result === 'number' ? result : result.status;
       if (status !== 0) {
         const diagnostic = typeof result === 'number' ? '' : formatGhDiagnostics(result);
-        const ghForceRequired = isGhOverwriteRequired(diagnostic);
+        const ghForceRequired = replacingRevision && isGhOverwriteRequired(diagnostic);
         const cause = ghForceRequired
           ? 'GitHub CLI says this skill is already installed and requires --force to overwrite it.'
           : describeGhFailure(diagnostic);
@@ -592,19 +599,28 @@ function* sourceUpdates(
           },
         );
       }
-      recordSourceInstallation(resource, targetRoot, skillPath);
+      if (!replacingRevision) {
+        if (typeof result === 'number') throw new CatalogError('GitHub CLI did not return skill update diagnostics.');
+        const updated = result.stdout
+          ?.toString()
+          .split(/\r?\n/)
+          .some((line) => line === `Updated ${resource.id}`);
+        if (!updated) {
+          if (ghSkillHasUpdate(result))
+            throw new CatalogError(`GitHub CLI did not confirm the update for ${resource.id}.`, 'GH_UPDATE_FAILED');
+          continue;
+        }
+      }
+      recordSourceInstallation(resource, targetRoot, skillPath, { followsUpstream: !replacingRevision });
       completed.push(destination);
     }
-    if (dryRun) {
-      const refs = [...new Set(stale.map(({ ref }) => ref?.slice(0, 7) || 'unknown'))];
-      messages.push(
-        `Would update ${catalogLabel(resource)} skill: ${resource.id} (installed at ${refs.join(', ')}, catalog ${resource.source_ref!.slice(0, 7)})`,
-      );
-    } else {
-      messages.push(`Updated ${catalogLabel(resource)} skill: ${resource.id}`);
+    if (completed.length) {
+      messages.push(`${dryRun ? 'Would update' : 'Updated'} ${catalogLabel(resource)} skill: ${resource.id}`);
+      skillsUpdated = true;
     }
   }
-  if (!hasUpdates && skills.length) messages.push('No source skill updates available.');
+  if (!skillsUpdated && skills.length)
+    messages.push(availableSkillsOnly ? 'No skill updates available.' : 'No source skill updates available.');
   onProgress('Resource update complete.');
   return messages;
 }
@@ -615,8 +631,8 @@ function updateSourceResources(
   options: SourceUpdateOptions = {},
   invokeGhSkill: (args: string[], cwd: string) => number | GhSkillResult = (args, cwd) =>
     runGhSkill(args, cwd, undefined, {
-      nonInteractive: options.nonInteractive,
-      captureOutput: options.nonInteractive,
+      nonInteractive: true,
+      captureOutput: true,
     }),
 ): string[] {
   const updates = sourceUpdates(installed, target, options);
@@ -639,16 +655,14 @@ async function updateSourceResourcesAsync(
   target: string,
   options: SourceUpdateOptions = {},
 ): Promise<string[]> {
-  const transportOptions = { ...options, nonInteractive: options.nonInteractive ?? true };
+  const transportOptions = { ...options, nonInteractive: true };
   const updates = sourceUpdates(installed, target, transportOptions);
   let step = updates.next();
   while (true) {
     if (step.done) return step.value;
     let result: number | GhSkillResult;
     try {
-      result = transportOptions.nonInteractive
-        ? await runGhSkillAsync(step.value.args, step.value.target, transportOptions)
-        : runGhSkill(step.value.args, step.value.target);
+      result = await runGhSkillAsync(step.value.args, step.value.target, transportOptions);
     } catch (error) {
       step = updates.throw(error);
       continue;
