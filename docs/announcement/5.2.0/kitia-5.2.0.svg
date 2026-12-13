@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Kitia v5.2.0 — Your team’s AI skills. Now up to date.</title>
+  <desc id="desc">Illustrated terminal dashboard showing two managed skill updates, a Refresh inventory button, and an Update all button. New: Blender Skills catalog preset. Requires Node.js 26 or newer.</desc>
+  <defs>
+    <radialGradient id="upper" cx="100%" cy="2%" r="78%" gradientTransform="translate(0 .003) scale(1 .84)">
+      <stop stop-color="#1d2b4c"/><stop offset="1" stop-color="#121722" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lower" cx="0%" cy="100%" r="72%">
+      <stop stop-color="#103238"/><stop offset="1" stop-color="#121722" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chrome" x2="1" y2="0">
+      <stop stop-color="#1c2835"/><stop offset="1" stop-color="#171d2b"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="1000" fill="#121722"/>
+  <rect width="800" height="1000" fill="url(#upper)"/>
+  <rect width="800" height="1000" fill="url(#lower)"/>
+  <g transform="translate(43 42) scale(.65625)">
+    <rect width="64" height="64" rx="14" fill="#122235"/>
+    <g fill="none" stroke="#a4ffe8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M17 22l3-11 9 7h5l8-7 3 12c3 8-3 14-14 14s-16-7-14-15Z"/>
+      <path d="M22 35c-5 4-8 9-8 14 0 3 2 5 5 5h24c7 0 12-6 12-14m-15-5c4 5 5 11 3 19M27 45v9m8-9v9M29 30l2 2 2-2"/>
+    </g>
+    <g fill="#a4ffe8"><circle cx="25" cy="26" r="2.25"/><circle cx="37" cy="26" r="2.25"/></g>
+  </g>
+  <g font-family="Arial, sans-serif">
+    <text x="97" y="72" fill="#edf3ff" font-size="28" font-weight="700">Kitia</text>
+    <text x="42" y="170" fill="#edf3ff" font-size="60" font-weight="700" letter-spacing="-2.5">Your team’s AI skills.</text>
+    <text x="42" y="240" fill="#adbeff" font-size="60" font-weight="700" letter-spacing="-2.5">Now up to date.</text>
+    <text x="43" y="288" fill="#c7d1e4" font-size="21">Refresh your inventory and apply available skill updates.</text>
+  </g>
+  <rect x="665" y="47" width="92" height="36" rx="18" fill="#1a2539" stroke="#44526d"/>
+  <text x="711" y="70" text-anchor="middle" fill="#edf3ff" font-family="Menlo, monospace" font-size="14" font-weight="700">v5.2.0</text>
+  <g font-family="Menlo, monospace">
+    <rect x="43" y="326" width="714" height="522" rx="19" fill="#121923" stroke="#35445a" stroke-width="1.5"/>
+    <path d="M62 327H738Q756 327 756 345V364H44V345Q44 327 62 327Z" fill="url(#chrome)"/>
+    <path d="M44 364.5H756" stroke="#35445a"/>
+    <circle cx="61" cy="346" r="3" fill="#a4ffe8"/>
+    <circle cx="73" cy="346" r="3" fill="#637287"/>
+    <circle cx="85" cy="346" r="3" fill="#637287"/>
+    <text x="738" y="350" fill="#c7d1e4" text-anchor="end" font-family="Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1">TERMINAL DASHBOARD · ILLUSTRATED EXAMPLE</text>
+    <text x="64" y="408" fill="#a4ffe8" font-size="17" font-weight="700">INVENTORY</text>
+    <text x="64" y="433" fill="#acbad0" font-size="13">Managed skills · project and user</text>
+    <rect x="548" y="390" width="187" height="37" rx="7" fill="#182333" stroke="#42536d"/>
+    <path d="M573 401a7 7 0 1 0 1.5 9m-1.5-12v5h-5" fill="none" stroke="#a4ffe8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="586" y="413" fill="#e2eafa" font-size="13" font-weight="700">Refresh inventory</text>
+    <rect x="64" y="459" width="671" height="210" rx="8" fill="#151f2c" stroke="#35445a"/>
+    <path d="M72 460H727Q734 460 734 467V502H65V467Q65 460 72 460Z" fill="#1a2636"/>
+    <path d="M65 502H734M65 555H734M65 609H734" stroke="#2c3a50"/>
+    <rect x="71" y="510" width="657" height="38" rx="5" fill="#22344f"/>
+    <g font-size="12" font-weight="700" fill="#aebdd4">
+      <text x="89" y="486">RESOURCE</text><text x="331" y="486">KIND</text><text x="445" y="486">SCOPE</text><text x="557" y="486">STATUS</text>
+    </g>
+    <g font-size="14" fill="#e5edfc">
+      <text x="76" y="534" fill="#a4ffe8">›</text><text x="89" y="534" font-weight="700">pr-review</text><text x="331" y="534">skill</text><text x="445" y="534">project</text>
+      <text x="89" y="588">release-notes</text><text x="331" y="588">skill</text><text x="445" y="588">user</text>
+      <text x="89" y="642">test-plan</text><text x="331" y="642">skill</text><text x="445" y="642">project</text>
+    </g>
+    <g font-size="13" font-weight="700">
+      <circle cx="561" cy="529" r="3" fill="#f7cb80"/><text x="575" y="534" fill="#f7cb80">Update available</text>
+      <circle cx="561" cy="583" r="3" fill="#f7cb80"/><text x="575" y="588" fill="#f7cb80">Update available</text>
+      <circle cx="561" cy="637" r="3" fill="#a3e6cf"/><text x="575" y="642" fill="#b9c9de">Current</text>
+    </g>
+    <text x="64" y="714" fill="#c7d1e4" font-size="13">Based on your last catalog refresh.</text>
+    <rect x="558" y="687" width="177" height="45" rx="8" fill="#a4ffe8"/>
+    <text x="646.5" y="715" text-anchor="middle" fill="#10242a" font-size="14" font-weight="700">UPDATE ALL (2)</text>
+    <path d="M64 758H735" stroke="#2c3a50"/>
+    <rect x="64" y="780" width="48" height="29" rx="6" fill="#20334a"/>
+    <text x="88" y="799" text-anchor="middle" fill="#b3c5ff" font-size="11" font-weight="700">NEW</text>
+    <text x="125" y="799" fill="#e2eafa" font-size="14" font-weight="700">Blender Skills catalog preset</text>
+  </g>
+  <rect x="43" y="879" width="35" height="35" rx="9" fill="#a4ffe8"/>
+  <path d="m57 890 6 6-6 6" fill="none" stroke="#10242a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="90" y="902" fill="#edf3ff" font-family="Menlo, monospace" font-size="17" font-weight="700">npx --yes @grasdouble/kitia@5.2.0</text>
+  <text x="757" y="902" text-anchor="end" fill="#c7d1e4" font-family="Arial, sans-serif" font-size="14">Node.js 26+</text>
+</svg>
