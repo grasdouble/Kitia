@@ -291,26 +291,24 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const isLocalPreview = route.startsWith(localPreviewRoute);
     const isCatalogPreview = route.startsWith(catalogPreviewRoute);
     const isCatalogRevisions = route.startsWith(catalogRevisionsRoute);
-    if (
-      !(
-        route === '/api/inventory' ||
-        route === '/api/session' ||
-        route === '/api/version' ||
-        isSelfUpdate ||
-        isOnboardingComplete ||
-        route === '/api/catalog' ||
-        route === '/api/catalog/freshness' ||
-        route === '/api/catalog/export' ||
-        isCatalogManagement ||
-        isLocalPreview ||
-        isCatalogPreview ||
-        isCatalogRevisions ||
-        isInventoryAction ||
-        isInventoryUpdates ||
-        isCatalogInstall ||
-        isContributionRoute
-      )
-    ) {
+    if (!(
+      route === '/api/inventory' ||
+      route === '/api/session' ||
+      route === '/api/version' ||
+      isSelfUpdate ||
+      isOnboardingComplete ||
+      route === '/api/catalog' ||
+      route === '/api/catalog/freshness' ||
+      route === '/api/catalog/export' ||
+      isCatalogManagement ||
+      isLocalPreview ||
+      isCatalogPreview ||
+      isCatalogRevisions ||
+      isInventoryAction ||
+      isInventoryUpdates ||
+      isCatalogInstall ||
+      isContributionRoute
+    )) {
       sendJson(response, 404, { error: 'Not found.' });
       return;
     }
