@@ -69,8 +69,17 @@ function missingInventory(screen) {
   const missing = requirements
     .filter(([, pattern]) => !lines.some((line) => pattern.test(line)))
     .map(([label]) => label);
-  for (const value of ['MattPucock[engineering]', 'Route repository questions']) {
-    if (!screen.includes(value)) missing.push(`selected ask-matt detail ${JSON.stringify(value)}`);
+  const heading = lines.findIndex((line) => /INSTALLED RESOURCES.*SELECTION DETAILS/.test(line));
+  if (heading >= 0) {
+    const start = lines[heading].indexOf('SELECTION DETAILS');
+    const details = [];
+    for (let index = heading + 2; index < lines.length && lines[index].startsWith('│'); index++) {
+      const row = lines[index];
+      const text = row.slice(start, row.lastIndexOf('│')).trim();
+      if (text) details.push(text);
+    }
+    if (details[0] !== 'skill' || details[1] !== 'ask-matt') missing.push('selected ask-matt detail heading');
+    if (!details[2]?.startsWith('Route repository questions')) missing.push('selected ask-matt detail description');
   }
   return missing;
 }
