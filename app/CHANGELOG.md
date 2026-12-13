@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.2.0
+
+### Minor Changes
+
+- 5e6c00d: Add the Blender Skills catalog preset
+  - **User-Facing**
+    - Add Blender Skills from the terminal dashboard or local web preset picker, or run `kitia catalog add blender-skills`.
+- 5e6c00d: Refresh the installed inventory and apply available skill updates
+  - **User-Facing**
+    - Use Refresh inventory below the filters in the dashboard or local web interface to rescan project and user installations. Press R from the terminal Inventory view to do the same.
+    - Update all shows how many managed skills are eligible, regardless of inventory filters, and stays visible but disabled at zero. Press Shift+U in the dashboard to update both scopes, or use Update all in local web to update the active scope. For scripts, use `kitia update --available-skills`.
+    - Determine update availability in Inventory from the last catalog refresh, without contacting GitHub. Unrelated repository commits no longer affect availability.
+    - Apply managed skill updates with `gh skill update`. Ordinary skill updates follow GitHub CLI's upstream version and release the installation pin when an update is applied. Explicit revision replacements, agents, and instructions still use pinned commits.
+    - Pick up filesystem changes without modifying installed artifacts or refreshing catalog indexes. The refreshed list replaces the old one directly; any scan warnings or failures still appear.
+    - Keep the dashboard's inventory filters and shortcut panel visible around the loading dialog at startup and during a rescan.
+
+### Patch Changes
+
+- d9c478d: Update dependencies.
+  - **Technical**
+    - Refresh workspace dependencies.
+- 5e6c00d: Simplify catalog refresh in the dashboard and local web interface
+  - **User-Facing**
+    - Refresh a catalog directly from its own action, without choosing the catalog again or confirming.
+    - Use the separate Refresh all toolbar action to rebuild every catalog index. In the dashboard, press R for the selected catalog or Shift+R for all catalogs.
+    - Use the mouse to select options and activate buttons in dashboard catalog dialogs, including Close and Show details after a refresh.
+    - Keep the Shortcuts panel visible while catalog operations load, with fewer hints when terminal height is limited.
+- ce673b8: Show the Revisions shortcut in Inventory
+  - **User-Facing**
+    - The terminal dashboard lists `V revisions` when the selected installed resource has a Revisions action.
+
 ## 5.1.0
 
 ### Minor Changes
