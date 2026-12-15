@@ -12,13 +12,14 @@ import { contributionGitEnvironment } from './contribution-github.js';
 import { BASIC_DISCOVERY_ROOTS, createSourceIndex } from './discovery.js';
 import type { SourceConfiguration } from './model.js';
 
-type PreviousBlob = { sha: string; mode: '100644' | '100755' };
+export type PreviousBlob = { sha: string; mode: '100644' | '100755' };
 type ProposedFile = { path: string; content: Buffer; executable: boolean; previous?: PreviousBlob; deleted?: boolean };
 export type InstalledContributionFile = ProposedFile & {
   source: string;
   text: string | null;
   secret: boolean;
   expected?: FileFingerprint;
+  originalIgnore?: PreviousBlob;
 };
 export type StagedContribution = { id: string; baseTree: string; tree: string };
 
@@ -180,16 +181,34 @@ export function createInstalledContributionPlanner(checkout: string) {
     const { kind, copy, instructionScope } = selection;
     const changed: InstalledContributionFile[] = [];
     for (const file of local) {
+      const upstreamChanged = () =>
+        new CatalogError(
+          `The installed baseline does not match ${file.path} on the catalog default branch. Back up your edits, reinstall or update from the current catalog, then reapply them.`,
+        );
+      if (kind === 'skill' && path.posix.basename(file.path) === '.gitignore') {
+        // Ignore rules are intentionally not fingerprinted by the installation inventory.
+        const current = upstreamFile(file.path)?.previous;
+        const baseline = file.originalIgnore;
+        if (!file.deleted) {
+          const localBlob = createHash('sha1')
+            .update(`blob ${file.content.length}\0`)
+            .update(file.content)
+            .digest('hex');
+          if (current?.sha === localBlob || baseline?.sha === localBlob) continue;
+        }
+        if (
+          baseline ? baseline.sha !== current?.sha || baseline.mode !== current.mode : catalogPath(checkout, file.path)
+        )
+          throw upstreamChanged();
+        changed.push(current ? { ...file, executable: current.mode === '100755', previous: current } : file);
+        continue;
+      }
       if (!file.expected) {
         if (catalogPath(checkout, file.path))
           throw new CatalogError(`The catalog already contains ${file.path}. Rename the local addition or exclude it.`);
         changed.push(file);
         continue;
       }
-      const upstreamChanged = () =>
-        new CatalogError(
-          `The installed baseline does not match ${file.path} on the catalog default branch. Back up your edits, reinstall or update from the current catalog, then reapply them.`,
-        );
       const entry = upstreamFile(file.path);
       if (!entry) throw upstreamChanged();
       const { previous, upstream } = entry;
