@@ -103,10 +103,15 @@ The original GitHub catalog must still be configured with the same repository
 and artifact mapping.
 
 Review the exact additions, modifications and deletions before confirmation.
-A skill can include new files inside its own directory. Ignore patterns in
-its own `.gitignore` files apply to both new and tracked files; the project's
-outer rules and global Git ignore do not apply. Agents and instructions affect
-only their mapped file, never other files in the installation directory. Kitia
+A skill can include new files inside its own directory. Kitia uses the skill's
+root and nested `.gitignore` rules for both its lock and installed contributions,
+including tracked files. Project and global Git ignore rules do not apply.
+Hidden paths stay untracked, and the root `SKILL.md` always remains tracked.
+A `.gitignore` file in an eligible visible directory can still be added,
+edited, or deleted after Kitia checks the original installed Git tree or
+revision and verifies the change against the catalog's default branch.
+Agents and instructions affect only their mapped file, never other files in
+the installation directory. Kitia
 does not publish GitHub CLI tracking metadata in skill entry files or native
 installation headers in instructions. Edit a Claude instruction copy to
 propose changes to instruction scope; body edits work in both destinations.

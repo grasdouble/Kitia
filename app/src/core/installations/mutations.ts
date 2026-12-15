@@ -16,9 +16,11 @@ import {
   removeSourceResourceRecord,
   readInstalledSourceSkills,
   removeSourceSkillRecord,
+  cleanSourceSkillInventory,
 } from '../inventory/inventory.js';
 import type { InstallState, FileFingerprint } from '../inventory/model.js';
 import { LOCK_PATH } from '../inventory/model.js';
+import { isHiddenSkillPath, scanSkillPaths } from '../inventory/skill-paths.js';
 import { preparePinnedSourceFile, isPreparedPinnedSourceFile, withPinnedSourceFiles } from '../resources/content.js';
 import type { PreparedPinnedSourceFile } from '../resources/content.js';
 import { parseInstruction, renderInstruction } from '../resources/frontmatter.js';
@@ -79,7 +81,7 @@ function createSourceFileInstallPlan(target: string, dryRun: boolean): SourceFil
   return {
     target,
     inventory: dryRun ? null : installedFingerprint(target, LOCK_PATH),
-    state: readInstallState(target),
+    state: readInstallState(target, { retainExcludedSkillFiles: true }),
     files: new Map(),
   };
 }
@@ -481,6 +483,9 @@ function* sourceUpdates(
           )
         : installations;
     const completed: InstallationDestination[] = [];
+    const unchanged = replacingRevision
+      ? installations.filter((entry) => !requested.includes(entry)).map(({ path: file }) => path.posix.dirname(file))
+      : [];
     for (const installation of requested) {
       const { destination, path: skillPath } = installation;
       const directory = path.join(targetRoot, path.posix.dirname(path.posix.dirname(skillPath)));
@@ -520,9 +525,19 @@ function* sourceUpdates(
             throw new CatalogError(message, 'LOCAL_CONFLICT', { category: error.category, paths: error.paths });
           }
         }
-        const prefix = `${path.posix.dirname(skillPath)}/`;
+        const skillDirectory = path.posix.dirname(skillPath);
+        const prefix = `${skillDirectory}/`;
+        const known = [...reviewedConflicts.keys()].filter((file) => file.startsWith(prefix));
+        const ignored = known.length
+          ? scanSkillPaths(targetRoot, skillDirectory, { known, walk: false }).ignored
+          : undefined;
         for (const [file, approved] of reviewedConflicts) {
-          if (file.startsWith(prefix) && sameFingerprint(installedFingerprint(targetRoot, file), approved)) {
+          if (
+            file.startsWith(prefix) &&
+            !isHiddenSkillPath(file.slice(prefix.length)) &&
+            !ignored?.has(file) &&
+            sameFingerprint(installedFingerprint(targetRoot, file), approved)
+          ) {
             approvedDirectory = true;
             break;
           }
@@ -602,12 +617,14 @@ function* sourceUpdates(
         if (!updated) {
           if (ghSkillHasUpdate(result))
             throw new CatalogError(`GitHub CLI did not confirm the update for ${resource.id}.`, 'GH_UPDATE_FAILED');
+          unchanged.push(path.posix.dirname(skillPath));
           continue;
         }
       }
       yield* finalizeSourceSkill(resource as SourceSkillResource, targetRoot, skillPath, !replacingRevision);
       completed.push(destination);
     }
+    if (!dryRun) cleanSourceSkillInventory(resource, targetRoot, unchanged);
     if (completed.length) {
       messages.push(`${dryRun ? 'Would update' : 'Updated'} ${catalogLabel(resource)} skill: ${resource.id}`);
       skillsUpdated = true;
@@ -700,7 +717,7 @@ function uninstallSourceFileResource(
       },
     );
   }
-  const state = readInstallState(targetRoot);
+  const state = readInstallState(targetRoot, { retainExcludedSkillFiles: true });
   if (dryRun) {
     for (const relativePath of paths)
       onAction({
@@ -726,7 +743,7 @@ function uninstallSourceFileResource(
     : [`Forgot missing ${catalogLabel(resource)} ${resource.kind}: ${resource.id}`];
 }
 
-function pruneEmptySkillDirectory(targetRoot: string, relativeDirectory: string): void {
+function pruneEmptySkillDirectory(targetRoot: string, relativeDirectory: string, ignored: ReadonlySet<string>): void {
   let absolute: string;
   try {
     absolute = targetPath(targetRoot, relativeDirectory);
@@ -752,34 +769,35 @@ function pruneEmptySkillDirectory(targetRoot: string, relativeDirectory: string)
   if (!stat.isDirectory() || stat.isSymbolicLink()) return;
   const entries: Dirent[] = fs.readdirSync(absolute, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      pruneEmptySkillDirectory(targetRoot, path.posix.join(relativeDirectory, entry.name));
-    }
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const relative = `${relativeDirectory}/${entry.name}`;
+    if (!ignored.has(relative)) pruneEmptySkillDirectory(targetRoot, relative, ignored);
   }
   if (fs.readdirSync(absolute).length === 0) fs.rmdirSync(absolute);
 }
 
 function untrackedSkillPaths(targetRoot: string, relativeDirectory: string, managedPaths: Set<string>): string[] {
   const paths: string[] = [];
-  const absolute = targetPath(targetRoot, relativeDirectory);
-  const entries: Dirent[] = fs.readdirSync(absolute, { withFileTypes: true });
-  for (const entry of entries) {
-    const relative = path.posix.join(relativeDirectory, entry.name);
-    if (entry.isSymbolicLink()) paths.push(relative);
-    else if (entry.isDirectory()) paths.push(...untrackedSkillPaths(targetRoot, relative, managedPaths));
-    else if (!managedPaths.has(relative)) paths.push(relative);
+  for (const [file, entry] of scanSkillPaths(targetRoot, relativeDirectory).entries) {
+    if (!entry.isDirectory() && !isHiddenSkillPath(file.slice(relativeDirectory.length + 1)) && !managedPaths.has(file))
+      paths.push(file);
   }
   return paths;
 }
 
-function hasUntrackedSkillContent(targetRoot: string, relativeDirectory: string, managedPaths: Set<string>): boolean {
+function hasUntrackedSkillContent(
+  targetRoot: string,
+  relativeDirectory: string,
+  managedPaths: Set<string>,
+  ignored: ReadonlySet<string>,
+): boolean {
   const absolute = targetPath(targetRoot, relativeDirectory);
   const entries: Dirent[] = fs.readdirSync(absolute, { withFileTypes: true });
   for (const entry of entries) {
     const relative = path.posix.join(relativeDirectory, entry.name);
-    if (entry.isSymbolicLink()) return true;
+    if (entry.name.startsWith('.') || ignored.has(relative) || entry.isSymbolicLink()) return true;
     if (entry.isDirectory()) {
-      if (hasUntrackedSkillContent(targetRoot, relative, managedPaths)) return true;
+      if (hasUntrackedSkillContent(targetRoot, relative, managedPaths, ignored)) return true;
     } else if (!managedPaths.has(relative)) return true;
   }
   return false;
@@ -813,7 +831,7 @@ function uninstallSourceResource(
       `Refusing to remove ${catalogLabel(resource)} skill files with mismatched provenance: ${mismatched.map((entry) => entry.path).join(', ')}`,
     );
   }
-  const state: InstallState = readInstallState(targetRoot);
+  const state = readInstallState(targetRoot, { retainExcludedSkillFiles: true });
   const record = sourceSkillRecord(state, sourceCatalogName(resource), resource.id);
   if (
     !record ||
@@ -823,13 +841,21 @@ function uninstallSourceResource(
     throw new CatalogError(`No tracked ${catalogLabel(resource)} skill installation for ${resource.id}`);
   }
   const skillDirectories = installed.installations.map(({ path: relativePath }) => path.posix.dirname(relativePath));
+  const ignoredByDirectory = new Map<string, Set<string>>();
   const expectedRemovals = new Map<string, FileFingerprint>();
   const modified: string[] = [];
-  for (const [relativePath, expected] of Object.entries(record.files)) {
-    const actual = installedFingerprint(targetRoot, relativePath);
-    if (!actual) continue;
-    expectedRemovals.set(relativePath, actual);
-    if (!sameFingerprint(actual, expected)) modified.push(relativePath);
+  for (const directory of skillDirectories) {
+    const prefix = `${directory}/`;
+    const known = Object.keys(record.files).filter((file) => file.startsWith(prefix));
+    const { ignored } = scanSkillPaths(targetRoot, directory, { known });
+    ignoredByDirectory.set(directory, ignored);
+    for (const file of known) {
+      if (isHiddenSkillPath(file.slice(prefix.length)) || ignored.has(file)) continue;
+      const actual = installedFingerprint(targetRoot, file);
+      if (!actual) continue;
+      expectedRemovals.set(file, actual);
+      if (!sameFingerprint(actual, record.files[file])) modified.push(file);
+    }
   }
   const paths = [...expectedRemovals.keys()];
   if (dryRun) {
@@ -852,7 +878,10 @@ function uninstallSourceResource(
     }
     for (const directory of skillDirectories) {
       const absolute = targetPath(targetRoot, directory);
-      if (fs.existsSync(absolute) && hasUntrackedSkillContent(targetRoot, directory, new Set(paths))) {
+      if (
+        fs.existsSync(absolute) &&
+        hasUntrackedSkillContent(targetRoot, directory, new Set(paths), ignoredByDirectory.get(directory)!)
+      ) {
         messages.push(`Would preserve additional contents in: ${directory}`);
       }
     }
@@ -889,7 +918,7 @@ function uninstallSourceResource(
     );
   }
   for (const directory of skillDirectories) {
-    pruneEmptySkillDirectory(targetRoot, directory);
+    pruneEmptySkillDirectory(targetRoot, directory, ignoredByDirectory.get(directory)!);
     const absolute = targetPath(targetRoot, directory);
     if (fs.existsSync(absolute) && fs.readdirSync(absolute).length) {
       messages.push(`Preserved additional contents in: ${directory}`);

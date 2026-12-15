@@ -18,6 +18,7 @@ import type { CatalogResource } from '../resources/model.js';
 import { CatalogError, rejectUnsupportedVersion, RESOURCE_ID } from '../resources/model.js';
 import type { InstallState, SourceResourceInventoryRecord, FileFingerprint } from './model.js';
 import { LOCK_PATH } from './model.js';
+import { isHiddenSkillPath, scanSkillPaths } from './skill-paths.js';
 import { CURRENT_INVENTORY_VERSION } from './version.js';
 const CATALOG_NAME = 'grasdouble/Kitia';
 const SKILL_LAYOUTS = availableInstallationDestinations('skill');
@@ -50,7 +51,10 @@ const SOURCE_RECORD_FIELDS = new Set([
   'files',
 ]);
 
-function readInstallState(targetRoot: string, { inspectInstalledPaths = true } = {}): InstallState {
+function readInstallState(
+  targetRoot: string,
+  { inspectInstalledPaths = true, retainExcludedSkillFiles = false } = {},
+): InstallState {
   const lockFile = targetPath(targetRoot, LOCK_PATH);
   if (!fs.existsSync(lockFile)) return { lock_version: CURRENT_INVENTORY_VERSION, catalog: CATALOG_NAME, sources: {} };
   let parsed: unknown;
@@ -135,22 +139,45 @@ function readInstallState(targetRoot: string, { inspectInstalledPaths = true } =
         const allowedPaths =
           kind === 'skill' ? null : new Set(FILE_LAYOUTS[kind].map((layout) => installationPath(layout, id)));
         let hasSkillEntryPoint = false;
+        const skillCopies = new Map<string, string[]>();
         for (const [relativePath, file] of Object.entries(files)) {
-          const validSkillFile =
-            kind === 'skill' &&
-            SKILL_LAYOUTS.some(({ directory }) => {
-              const skillPrefix = `${directory}/${id}/`;
-              return (
-                relativePath.startsWith(skillPrefix) &&
-                !/[\\:\0]/.test(relativePath) &&
-                relativePath.split('/').every((part) => part && part !== '.' && part !== '..')
-              );
-            });
-          if ((kind === 'skill' ? !validSkillFile : !allowedPaths?.has(relativePath)) || !isFileFingerprint(file))
-            fail();
-          if (kind === 'skill' && SKILL_LAYOUTS.some((layout) => relativePath === installationPath(layout, id)))
-            hasSkillEntryPoint = true;
-          if (inspectInstalledPaths) targetPath(targetRoot, relativePath);
+          if (!isFileFingerprint(file)) fail();
+          if (kind === 'skill') {
+            const layout = SKILL_LAYOUTS.find(({ directory }) => relativePath.startsWith(`${directory}/${id}/`));
+            if (
+              !layout ||
+              /[\\:\0]/.test(relativePath) ||
+              relativePath.split('/').some((part) => !part || part === '.' || part === '..')
+            )
+              return fail();
+            const relative = relativePath.slice(layout.directory.length + id.length + 2);
+            if (isHiddenSkillPath(relative)) {
+              // Keep legacy entries only when writing a different resource or copy.
+              // Never resolve the on-disk path, even when preserving the lock entry.
+              if (!retainExcludedSkillFiles) delete files[relativePath];
+              continue;
+            }
+            if (relative === 'SKILL.md') hasSkillEntryPoint = true;
+            if (inspectInstalledPaths) {
+              const directory = `${layout.directory}/${id}`;
+              let copy = skillCopies.get(directory);
+              if (!copy) skillCopies.set(directory, (copy = []));
+              copy.push(relativePath);
+            }
+          } else {
+            if (!allowedPaths?.has(relativePath)) fail();
+            if (inspectInstalledPaths) targetPath(targetRoot, relativePath);
+          }
+        }
+        for (const [directory, known] of skillCopies) {
+          const ignored = known.some((file) => file !== `${directory}/SKILL.md`)
+            ? scanSkillPaths(targetRoot, directory, { known, walk: false }).ignored
+            : undefined;
+          for (const file of known) {
+            if (ignored?.has(file)) {
+              if (!retainExcludedSkillFiles) delete files[file];
+            } else targetPath(targetRoot, file);
+          }
         }
         if (kind === 'skill' && !hasSkillEntryPoint) fail();
         for (const trees of [record.checked_catalog_trees, record.installed_skill_trees]) {
@@ -475,28 +502,18 @@ function readInstalledSourceSkills(
 
 export function installedSkillFiles(targetRoot: string, relativeDirectory: string): Map<string, fs.Stats> {
   const files = new Map<string, fs.Stats>();
-  const visit = (directory: string) => {
-    const absolute = targetPath(targetRoot, directory);
-    const stat = fs.lstatSync(absolute);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) {
-      throw new CatalogError(`Refusing to inventory non-directory source skill path: ${directory}`);
-    }
-    for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
-      const relative = path.posix.join(directory, entry.name);
-      const child = targetPath(targetRoot, relative);
-      if (entry.isSymbolicLink())
-        throw new CatalogError(`Refusing to inventory symbolic link in source skill: ${relative}`);
-      if (entry.isDirectory()) {
-        visit(relative);
-      } else {
-        const stat = fs.lstatSync(child);
-        if (!entry.isFile() || !stat.isFile())
-          throw new CatalogError(`Refusing to inventory non-regular source skill file: ${relative}`);
-        files.set(relative, stat);
-      }
-    }
-  };
-  visit(relativeDirectory);
+  const { entries } = scanSkillPaths(targetRoot, relativeDirectory);
+  for (const [relative, entry] of entries) {
+    if (entry.isDirectory() || isHiddenSkillPath(relative.slice(relativeDirectory.length + 1))) continue;
+    if (entry.isSymbolicLink())
+      throw new CatalogError(`Refusing to inventory symbolic link in source skill: ${relative}`);
+    const stat = fs.lstatSync(targetPath(targetRoot, relative));
+    if (!entry.isFile() || !stat.isFile())
+      throw new CatalogError(`Refusing to inventory non-regular source skill file: ${relative}`);
+    files.set(relative, stat);
+  }
+  if (!files.has(`${relativeDirectory}/SKILL.md`))
+    throw new CatalogError(`Installed source skill entry point disappeared: ${relativeDirectory}/SKILL.md`);
   return files;
 }
 function skillProvenance(metadata: unknown, resource: CatalogResource) {
@@ -562,7 +579,7 @@ function recordSourceInstallation(
 ): void {
   const targetRoot = fs.realpathSync(target);
   const installedTree = verifiedInstalledSkillTree(resource, targetRoot, relativePath, followsUpstream);
-  const state: InstallState = readInstallState(targetRoot);
+  const state = readInstallState(targetRoot, { retainExcludedSkillFiles: true });
   const previous = sourceSkillRecord(state, sourceCatalogName(resource), resource.id);
   const files = previous && sameSourceRecord(previous, resource) ? { ...previous.files } : {};
   const skillDirectory = path.posix.dirname(relativePath);
@@ -594,6 +611,28 @@ function recordSourceInstallation(
     ...(Object.keys(installedTrees).length ? { installed_skill_trees: installedTrees } : {}),
     files,
   };
+  const plan = new Map<string, InstallPlanEntry>();
+  addInventoryStateToPlan(plan, state);
+  writeInstallPlan(plan, targetRoot, { force: true });
+}
+
+function cleanSourceSkillInventory(resource: CatalogResource, targetRoot: string, directories: string[]): void {
+  if (!directories.length) return;
+  const state = readInstallState(targetRoot, { retainExcludedSkillFiles: true });
+  const record = sourceSkillRecord(state, sourceCatalogName(resource), resource.id);
+  if (!record || !sameSourceRecord(record, resource)) return;
+  let changed = false;
+  for (const directory of directories) {
+    const prefix = `${directory}/`;
+    const known = Object.keys(record.files).filter((file) => file.startsWith(prefix));
+    const { ignored } = scanSkillPaths(targetRoot, directory, { known, walk: false });
+    for (const file of known) {
+      if (!isHiddenSkillPath(file.slice(prefix.length)) && !ignored.has(file)) continue;
+      delete record.files[file];
+      changed = true;
+    }
+  }
+  if (!changed) return;
   const plan = new Map<string, InstallPlanEntry>();
   addInventoryStateToPlan(plan, state);
   writeInstallPlan(plan, targetRoot, { force: true });
@@ -668,4 +707,5 @@ export {
   readInstalledSourceResources,
   setSourceResourceRecord,
   recordSourceInstallation,
+  cleanSourceSkillInventory,
 };

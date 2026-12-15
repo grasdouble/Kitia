@@ -1,16 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
 
-import { contributionGitEnvironment } from '../catalogs/contribution-github.js';
 import { trackedPaths } from '../installations/files.js';
 import { CatalogError, type ResourceKind } from '../resources/model.js';
 import { findUnmanagedArtifacts } from './discovery.js';
 import { readInstallState } from './inventory.js';
 import type { FileFingerprint } from './model.js';
+import { scanSkillPaths } from './skill-paths.js';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 8 * 1024 * 1024;
@@ -43,48 +42,35 @@ export function unmanagedContributionCopies(root: string, kind: ResourceKind, id
 
 function localPath(root: string, relative: string): string {
   let current = root;
-  for (const part of relative.split('/')) {
+  const parts = relative.split('/');
+  for (const [index, part] of parts.entries()) {
     if (!part || part === '.' || part === '..' || /[\\:\x00-\x1f\x7f-\x9f]/.test(part)) {
       throw new CatalogError(`Unsafe local contribution path: ${JSON.stringify(relative)}`);
     }
     current = path.join(current, part);
-    if (fs.lstatSync(current).isSymbolicLink()) {
+    const stat = fs.lstatSync(current);
+    if (stat.isSymbolicLink()) {
       throw new CatalogError(`Symbolic links cannot be contributed: ${relative}`);
+    }
+    if (index < parts.length - 1 && !stat.isDirectory()) {
+      throw new CatalogError(`Local contribution path is blocked by a non-directory: ${relative}`);
     }
   }
   return current;
 }
 
-function gitIgnored(
-  root: string,
-  sources: string[],
-  env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
-  includeTracked = false,
-): Set<string> {
+function gitIgnored(root: string, sources: string[]): Set<string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   if (!sources.length) return new Set();
   try {
     return new Set(
-      execFileSync(
-        'git',
-        [
-          '-C',
-          root,
-          '-c',
-          'core.fsmonitor=false',
-          ...(includeTracked ? ['-c', `core.excludesFile=${path.join(root, '.git', 'kitia-no-excludes')}`] : []),
-          'check-ignore',
-          '-z',
-          '--stdin',
-          ...(includeTracked ? ['--no-index'] : []),
-        ],
-        {
-          env,
-          encoding: 'utf8',
-          input: `${sources.join('\0')}\0`,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          timeout: 10000,
-        },
-      )
+      execFileSync('git', ['-C', root, '-c', 'core.fsmonitor=false', 'check-ignore', '-z', '--stdin'], {
+        env,
+        encoding: 'utf8',
+        input: `${sources.join('\0')}\0`,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 10000,
+      })
         .split('\0')
         .filter(Boolean),
     );
@@ -169,56 +155,6 @@ function contributionLocalFile(
   };
 }
 
-function skillCandidates(root: string, folder: string, tracked: ReadonlyMap<string, FileFingerprint>) {
-  const sources: string[] = [];
-  const automatic = new Set<string>();
-  const rules: string[] = [];
-  let entries = 0;
-  function visit(directory: string) {
-    for (const entry of fs.readdirSync(localPath(root, directory), { withFileTypes: true })) {
-      const source = `${directory}/${entry.name}`;
-      if (++entries > MAX_ENTRIES)
-        throw new CatalogError(`Skills with more than ${MAX_ENTRIES} entries cannot be contributed.`);
-      if (EXCLUDED.test(entry.name)) automatic.add(source);
-      else if (entry.isDirectory()) visit(source);
-      else if (entry.isFile()) {
-        sources.push(source);
-        if (entry.name === '.gitignore') rules.push(source);
-      } else if (!tracked.has(source)) automatic.add(source);
-    }
-  }
-  try {
-    localPath(root, folder);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { sources, automatic };
-    throw error;
-  }
-  visit(folder);
-  if (rules.length) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-skill-ignore-'));
-    try {
-      const env = contributionGitEnvironment(directory);
-      execFileSync('git', ['init', '--quiet', '--template=', directory], { env, stdio: 'pipe', timeout: 10_000 });
-      const relative = (source: string) => source.slice(folder.length + 1);
-      for (const source of rules) {
-        const file = path.join(directory, relative(source));
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, readRegularFile(root, source, MAX_FILE_SIZE).content);
-      }
-      for (const ignored of gitIgnored(
-        directory,
-        [...new Set([...sources, ...tracked.keys()])].map(relative),
-        env,
-        true,
-      ))
-        automatic.add(`${folder}/${ignored}`);
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  }
-  return { sources, automatic };
-}
-
 export function readTrackedContributionFiles(
   root: string,
   kind: ResourceKind,
@@ -226,28 +162,33 @@ export function readTrackedContributionFiles(
   expected: ReadonlyMap<string, FileFingerprint>,
   excluded: string[],
   tracked: ReadonlySet<string> | undefined,
+  installedIgnoreRules: Iterable<string> | undefined,
 ) {
   const folder = path.posix.dirname(copy);
-  const { sources, automatic } =
-    kind === 'skill' ? skillCandidates(root, folder, expected) : { sources: [copy], automatic: new Set<string>() };
-  const omit = new Set(excluded);
-  const candidates = new Set([...sources, ...expected.keys()]);
+  const knownRules = new Set<string>();
+  if (installedIgnoreRules) {
+    for (const relative of installedIgnoreRules) knownRules.add(`${folder}/${relative}`);
+  }
+  const candidates = new Set([...expected.keys(), ...knownRules]);
+  const sources = new Set<string>();
+  const { entries, ignored: automatic } =
+    kind === 'skill'
+      ? scanSkillPaths(root, folder, { known: candidates, maxEntries: MAX_ENTRIES })
+      : { entries: undefined, ignored: new Set<string>() };
+  if (entries) {
+    for (const [file, entry] of entries) {
+      if (entry.isFile()) sources.add(file);
+      else if (!entry.isDirectory() && !candidates.has(file)) automatic.add(file);
+    }
+  } else sources.add(copy);
+  for (const source of sources) candidates.add(source);
   if (excluded.some((source) => !candidates.has(source) && !automatic.has(source)))
     throw new CatalogError('An excluded file is not in the selected installation.');
-  for (const source of omit) automatic.add(source);
+  for (const source of excluded) automatic.add(source);
   const result: TrackedContributionFile[] = [];
   let remaining = MAX_TOTAL_SIZE;
   for (const source of [...candidates].sort()) {
-    if (
-      automatic.has(source) ||
-      source
-        .split('/')
-        .slice(folder.split('/').length)
-        .some((part) => EXCLUDED.test(part))
-    ) {
-      automatic.add(source);
-      continue;
-    }
+    if (automatic.has(source)) continue;
     const baseline = expected.get(source);
     if (!baseline && tracked?.has(source)) {
       automatic.add(source);
@@ -258,7 +199,8 @@ export function readTrackedContributionFiles(
       bytes = readRegularFile(root, source, remaining);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      if (!baseline) throw new CatalogError(`Local file changed while preparing the contribution: ${source}`);
+      if (!baseline && (!knownRules.has(source) || sources.has(source)))
+        throw new CatalogError(`Local file changed while preparing the contribution: ${source}`);
       const file = contributionLocalFile(source, source.slice(folder.length + 1), Buffer.alloc(0), false);
       result.push({ ...file, secret: false, deleted: true });
       continue;
