@@ -111,6 +111,7 @@ test('available skill updates plan and apply only eligible installations in the 
     const fs = require('node:fs');
     const path = require('node:path');
     const args = process.argv.slice(2);
+    if (args[0] === 'api') { console.log(require(${JSON.stringify(require.resolve('./fixtures/source-catalog-fixtures.js'))}).skillTreeFixture(args).stdout); process.exit(0); }
     fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
     if (args[0] !== 'skill' || args[1] !== 'update' || args.at(-1) !== 'outdated' ||
         args.includes('--dry-run') || args.includes('--force') || args.includes('--pin') || !args.includes('--all')) {

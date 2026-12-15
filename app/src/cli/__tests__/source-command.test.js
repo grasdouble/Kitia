@@ -168,6 +168,7 @@ test('progress-enabled source install preserves the injected GitHub runner', asy
     assert.deepEqual(invoked.args, expectedArgs);
 
     const result = await runSourceOperation(operation, async (args, cwd) => {
+      if (args[0] === 'api') return require('../../../test/fixtures/source-catalog-fixtures.js').skillTreeFixture(args);
       invoked = { args, cwd };
       const skillPath = path.join(skillInstallDirectory(args), resource.id, 'SKILL.md');
       fs.mkdirSync(path.dirname(skillPath), { recursive: true });
@@ -348,6 +349,7 @@ function fixtureSpawn(run) {
     queueMicrotask(() => {
       try {
         const result = run(args, options.cwd);
+        if (result.stdout) child.stdout.write(result.stdout);
         if (result.stderr) child.stderr.write(result.stderr);
         child.emit('close', result.status);
       } catch (error) {
@@ -401,6 +403,8 @@ test('sync and async updates share plans, summaries, no-update results, partial 
           const actions = [];
           const calls = [];
           const run = (args, cwd) => {
+            if (args[0] === 'api')
+              return require('../../../test/fixtures/source-catalog-fixtures.js').skillTreeFixture(args);
             calls.push(relativeSkillArgs(args, cwd));
             if (skillInstallDirectory(args) === path.join(cwd, '.claude', 'skills')) {
               if (scenario === 'spawn') throw Object.assign(new Error('spawn fixture'), { code: 'ENOENT' });
@@ -517,6 +521,8 @@ test('install failures and successful destination records are independent of pro
         const target = fs.mkdtempSync(path.join(directory, 'target-'));
         const messages = [];
         const run = (args, cwd) => {
+          if (args[0] === 'api')
+            return require('../../../test/fixtures/source-catalog-fixtures.js').skillTreeFixture(args);
           if (skillInstallDirectory(args) === path.join(cwd, '.claude', 'skills')) {
             return { status: 1, stderr: 'skills already installed: demo (use --force to overwrite)' };
           }

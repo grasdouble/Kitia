@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -10,9 +11,94 @@ const { readInstalledSourceSkills, readInstallState } = require('../../inventory
 const { runSourceOperation } = require('../lifecycle.ts');
 const { installedFingerprint } = require('../files.ts');
 const { checkInstalledResources } = require('../../inventory/checks.ts');
-const { setupTemporaryDirectory } = require('../../../../test/fixtures/source-catalog-fixtures.js');
+const { setupTemporaryDirectory, skillTreeFixture } = require('../../../../test/fixtures/source-catalog-fixtures.js');
 
 const makeTemporaryDirectory = setupTemporaryDirectory();
+
+test(
+  'source mode repair refuses linked, locally changed or unverifiable files without publishing inventory',
+  { skip: process.platform === 'win32' },
+  () => {
+    const root = makeTemporaryDirectory('kitia-skill-mode-safety-');
+    const outside = path.join(root, 'outside.sh');
+    const pristine = '#!/bin/sh\n';
+    fs.writeFileSync(outside, pristine, { mode: 0o644 });
+    const sha = createHash('sha1')
+      .update(`blob ${Buffer.byteLength(pristine)}\0`)
+      .update(pristine)
+      .digest('hex');
+    const resource = {
+      catalog: 'Fixture',
+      kind: 'skill',
+      id: 'demo',
+      license_status: 'MIT',
+      source_repository: 'example/team',
+      source_path: 'skills/demo',
+      source_ref: 'a'.repeat(40),
+    };
+    const expectedTree = 'b'.repeat(40);
+    for (const [scenario, error] of [
+      ['symlink', /symbolic link/],
+      ['hardlink', /linked or replaced/],
+      ['different bytes', /differs from its source/],
+      ['local edit', { code: 'STALE_SOURCE' }],
+      ['truncated tree', { code: 'GH_SKILL_TREE_FAILED' }],
+      ['wrong tree', { code: 'GH_SKILL_TREE_FAILED' }],
+      ['failed lookup', { code: 'GH_SKILL_TREE_FAILED' }],
+      ['changed entry', { code: 'STALE_SOURCE' }],
+    ]) {
+      const target = path.join(root, scenario);
+      fs.mkdirSync(target);
+      const skill = path.join(target, '.agents/skills/demo');
+      const entry = path.join(skill, 'SKILL.md');
+      const script = path.join(skill, 'run.sh');
+      assert.throws(
+        () =>
+          runSourceOperation({ action: 'install', resource, target }, (args) => {
+            if (args[0] !== 'api') {
+              fs.mkdirSync(skill, { recursive: true });
+              fs.writeFileSync(
+                entry,
+                `---\nname: demo\ndescription: Fixture.\nmetadata:\n  github-repo: ${resource.source_repository}\n  github-path: ${resource.source_path}\n  github-pinned: ${resource.source_ref}\n  github-tree-sha: ${expectedTree}\n---\nFixture.\n`,
+              );
+              if (scenario === 'symlink') fs.symlinkSync(outside, script);
+              else if (scenario === 'hardlink') fs.linkSync(outside, script);
+              else
+                fs.writeFileSync(script, scenario === 'different bytes' ? `${pristine}echo edited\n` : pristine, {
+                  mode: 0o644,
+                });
+              return 0;
+            }
+            if (scenario === 'failed lookup') return { status: 1, stderr: 'Unauthorized' };
+            if (scenario === 'local edit') fs.appendFileSync(script, 'echo edited\n');
+            if (scenario === 'changed entry') fs.appendFileSync(entry, 'Local changes.\n');
+            return {
+              status: 0,
+              stdout: JSON.stringify({
+                sha: scenario === 'wrong tree' ? 'c'.repeat(40) : expectedTree,
+                truncated: scenario === 'truncated tree',
+                tree: [
+                  { type: 'blob', path: 'SKILL.md', mode: '100644', sha },
+                  { type: 'blob', path: 'run.sh', mode: '100755', sha },
+                  { type: 'blob', path: '../../../../outside.sh', mode: '100755', sha },
+                ],
+              }),
+            };
+          }),
+        error,
+        scenario,
+      );
+      assert.equal(fs.statSync(script).mode & 0o111, 0, scenario);
+      assert.equal(
+        fs.readFileSync(script, 'utf8'),
+        ['local edit', 'different bytes'].includes(scenario) ? `${pristine}echo edited\n` : pristine,
+        scenario,
+      );
+      assert.equal(fs.existsSync(path.join(target, '.agents/kitia-lock.json')), false, scenario);
+    }
+    assert.equal(fs.statSync(outside).mode & 0o111, 0);
+  },
+);
 
 test('identical skill IDs from different sources cannot collide in one installation target', () => {
   const temporary = makeTemporaryDirectory('kitia-source-id-collision-');
@@ -81,6 +167,7 @@ test('configured source skills preserve explicit revision replacement and uninst
   let installedRef = sourceResource.source_ref;
   let updateArgs;
   const invoke = (args) => {
+    if (args[0] === 'api') return skillTreeFixture(args);
     if (args[args.indexOf('--pin') + 1] !== sourceResource.source_ref) updateArgs = args;
     assert.deepEqual(args.slice(0, 4), [
       'skill',
@@ -381,6 +468,7 @@ test('configured source skills preserve explicit revision replacement and uninst
   assert.throws(
     () =>
       replace(partialInstalled, target, { nonInteractive: true }, (args) => {
+        if (args[0] === 'api') return invoke(args);
         partialCalls += 1;
         return partialCalls === 1 ? invoke(args) : { status: 1, stderr: 'unexpected failure' };
       }),
@@ -420,6 +508,7 @@ test('an explicit skill ref is installed and recorded without changing the catal
   const requestedRef = 'b'.repeat(40);
   let installedRef;
   const invoke = (args) => {
+    if (args[0] === 'api') return skillTreeFixture(args);
     installedRef = args[args.indexOf('--pin') + 1];
     const skillFile = path.join(target, '.agents/skills/demo-skill/SKILL.md');
     fs.mkdirSync(path.dirname(skillFile), { recursive: true });
@@ -461,6 +550,7 @@ test('an explicit skill ref is installed and recorded without changing the catal
   const nextTree = 'c'.repeat(40);
   assert.deepEqual(
     updateSourceResources(readInstalledSourceSkills(target, [catalogResource]), target, {}, (args) => {
+      if (args[0] === 'api') return skillTreeFixture(args);
       assert.deepEqual(args, [
         'skill',
         'update',
@@ -562,6 +652,7 @@ for (const [scope, destination, directory] of [
     const seen = [];
     const updatedTree = 'c'.repeat(40);
     const invoke = (args) => {
+      if (args[0] === 'api') return skillTreeFixture(args);
       const file = path.join(args[args.indexOf('--dir') + 1], 'demo/SKILL.md');
       seen.push(path.relative(target, file).split(path.sep).join('/'));
       if (args[1] === 'update') {

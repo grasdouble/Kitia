@@ -295,6 +295,7 @@ test('native partial update returns current inventory and preserves the destinat
       'const args = process.argv.slice(2);',
       `const skill = ${JSON.stringify(skill(resource.source_ref))};`,
       'if (args[0] === "api") {',
+      `  if (args.at(-1).includes('/git/trees/')) { console.log(require(${JSON.stringify(require.resolve('../../../test/fixtures/source-catalog-fixtures.js'))}).skillTreeFixture(args).stdout); process.exit(0); }`,
       '  const sha = args.find((arg) => arg.startsWith("sha=")).slice(4);',
       '  console.log(JSON.stringify([{ sha }]));',
       '} else {',

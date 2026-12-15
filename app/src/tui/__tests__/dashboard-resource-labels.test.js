@@ -304,6 +304,7 @@ test('inventory TUI labels a tracked user skill with its custom source folder', 
     `  github-pinned: "${sourceResource.source_ref}"`,
   ];
   const invokeInstall = (args) => {
+    if (args[0] === 'api') return require('../../../test/fixtures/source-catalog-fixtures.js').skillTreeFixture(args);
     assert.deepEqual(args.slice(0, 4), [
       'skill',
       'install',

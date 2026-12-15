@@ -78,6 +78,17 @@ if (command === 'skill' && action === 'preview' && repository === 'example/web-c
       console.log(`Updated ${id}`);
     }
   }
+} else if (command === 'api' && process.argv.at(-1).startsWith('repos/example/web-catalog/git/trees/')) {
+  const object = decodeURIComponent(process.argv.at(-1).split('/').at(-1).split('?')[0]);
+  const sha = git('rev-parse', object).trim();
+  const tree = git('ls-tree', '-r', '-z', sha)
+    .split('\0')
+    .filter(Boolean)
+    .map((line) => {
+      const [, mode, type, sha, path] = /^(\d+) (\w+) ([a-f0-9]+)\t(.+)$/s.exec(line);
+      return { mode, type, sha, path };
+    });
+  console.log(JSON.stringify({ sha, tree, truncated: false }));
 } else if (command === 'api' && process.argv.includes('repos/example/web-catalog/commits')) {
   const file = process.argv.find((argument) => argument.startsWith('path='))?.slice(5);
   const ref = process.argv.find((argument) => argument.startsWith('sha='))?.slice(4) || 'HEAD';

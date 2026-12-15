@@ -5,6 +5,7 @@ import type { CatalogResource } from '../resources/model.js';
 import { CatalogError } from '../resources/model.js';
 import type { InstallationScope } from './model.js';
 const DEFAULT_GH_SKILL_TIMEOUT_MS = 120_000;
+const MAX_GH_API_OUTPUT = 8 * 1024 * 1024;
 
 export type GhSkillResult = {
   status: number;
@@ -121,7 +122,10 @@ function runGhSkillAsync(
       reject(ghSpawnError(error));
       return;
     }
+    const api = args[0] === 'api';
+    if (api) child.stdout?.setEncoding('utf8');
     let stdout = '';
+    let stdoutTooLarge = false;
     let stderr = '';
     let timedOut = false;
     let settled = false;
@@ -181,21 +185,33 @@ function runGhSkillAsync(
     };
     child.stdout?.on('data', (chunk) => {
       const text = chunk.toString();
-      stdout = `${stdout}${text}`.slice(-65_536);
-      consumeProgress(text, 'stdout');
+      if (api) {
+        if (stdoutTooLarge) return;
+        stdout += text;
+        if (stdout.length > MAX_GH_API_OUTPUT) {
+          stdoutTooLarge = true;
+          stdout = '';
+        }
+      } else {
+        stdout = `${stdout}${text}`.slice(-65_536);
+        consumeProgress(text, 'stdout');
+      }
     });
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString();
       stderr = `${stderr}${text}`.slice(-65_536);
-      consumeProgress(text, 'stderr');
+      if (!api) consumeProgress(text, 'stderr');
     });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      onProgress('GitHub CLI timed out; stopping the operation...');
-      child.kill('SIGTERM');
-      const forceTimer = setTimeout(() => child.kill('SIGKILL'), 2_000);
-      forceTimer.unref();
-    }, timeout);
+    const timer = setTimeout(
+      () => {
+        timedOut = true;
+        onProgress('GitHub CLI timed out; stopping the operation...');
+        child.kill('SIGTERM');
+        const forceTimer = setTimeout(() => child.kill('SIGKILL'), 2_000);
+        forceTimer.unref();
+      },
+      api ? Math.min(timeout, 45_000) : timeout,
+    );
     timer.unref();
     child.once('error', (error) => {
       if (settled) return;
@@ -224,7 +240,7 @@ function runGhSkillAsync(
         reject(error);
         return;
       }
-      resolve({ status: status ?? 1, stdout, stderr });
+      resolve({ status: stdoutTooLarge ? 1 : (status ?? 1), stdout, stderr });
     });
   });
 }
@@ -255,6 +271,7 @@ function runGhSkill(
       cwd,
       stdio: captureOutput ? ['ignore', 'pipe', 'pipe'] : nonInteractive ? ['ignore', 'inherit', 'inherit'] : 'inherit',
       ...(captureOutput ? { encoding: 'utf8' } : {}),
+      ...(args[0] === 'api' ? { timeout: 45_000, maxBuffer: MAX_GH_API_OUTPUT } : {}),
       ...(nonInteractive ? { env: { ...process.env, GH_PROMPT_DISABLED: '1' } } : {}),
     });
   } catch (error) {

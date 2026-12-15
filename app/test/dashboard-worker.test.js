@@ -167,6 +167,7 @@ test('real GH update progress and sanitized output reach the TUI through its wor
       'const fs = require("node:fs");',
       'const path = require("node:path");',
       'const args = process.argv.slice(2);',
+      `if (args[0] === 'api') { console.log(require(${JSON.stringify(require.resolve('./fixtures/source-catalog-fixtures.js'))}).skillTreeFixture(args).stdout); process.exit(0); }`,
       'const file = path.join(args[args.indexOf("--dir") + 1], args[3].split("/").at(-1), "SKILL.md");',
       `const output = ${JSON.stringify('\u001b[32mFetching https://user:passsecret@example.invalid/resource?token=querysecret token=verysecretcredential\u001b[0m\n')};`,
       'setTimeout(() => process.stdout.write(output), 500);',
