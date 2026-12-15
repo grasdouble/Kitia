@@ -64,6 +64,7 @@ export interface CliOptions {
   destination?: string;
   exclude?: string[];
   previewOnly?: boolean;
+  installedContribution?: boolean;
   title?: string;
   body?: string;
 }
@@ -205,7 +206,7 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
   if (command === 'contribute') {
     const [kind, id, ...options] = remaining;
     const usage =
-      'Usage: kitia contribute <skill|agent|instruction> <id> [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]';
+      'Usage: kitia contribute <skill|agent|instruction> <id> [--installed] [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]';
     if (!isResourceKind(kind) || !id || id.startsWith('--') || /[\\:\x00-\x1f\x7f]/.test(id)) {
       throw new CatalogError(usage);
     }
@@ -213,6 +214,7 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
     for (let index = 0; index < options.length; index += 1) {
       const option = options[index];
       if (option === '--preview-only') result.previewOnly = true;
+      else if (option === '--installed') result.installedContribution = true;
       else if (
         ['--scope', '--target', '--catalog', '--copy', '--destination', '--exclude', '--title', '--body'].includes(
           option,
@@ -467,7 +469,7 @@ function printHelp() {
   console.log(`Usage:
   Kitia [dashboard] [--non-interactive] (dashboard is the default command)
   Kitia web [--no-open]             Open local inventories and browse catalogs in a browser
-  Kitia contribute <kind> <id> [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]
+  Kitia contribute <kind> <id> [--installed] [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]
   Kitia self-update [--yes]         Update the current global npm or pnpm installation
   Kitia list [--catalog <catalog>] [--kind <kind>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
   Kitia search "<query>" [--catalog <catalog>] [--kind <kind>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
@@ -511,7 +513,8 @@ Options:
                                 User scope cannot be combined with --target
   --destination <standard|copilot|claude|mistral>  Install destination; repeat to install multiple copies
                                 Install defaults: standard for skills, copilot for agents and instructions
-  --destination <dir>           Catalog directory for contribute
+  --destination <dir>           Catalog directory for unmanaged contributions
+  --installed                   Propose changes to the artifact's original catalog
   --copy <path>                 Contribution source copy; select an available copy
   --exclude <path>              Contribution source file to omit; repeatable
   --preview-only                Review contribution without submitting or creating remote state

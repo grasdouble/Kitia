@@ -244,7 +244,14 @@ export function Inventory({
             catalog={labels.get(selected) || '—'}
             onPreview={setPreview}
             onAction={(action) => setMutation({ action, selector: selectorFor(selected, scope) })}
-            onContribute={() => setContribution({ scope, kind: selected.kind, id: selected.id })}
+            onContribute={() =>
+              setContribution({
+                scope,
+                kind: selected.kind,
+                id: selected.id,
+                ...(selected.managed === false ? {} : { installed: true, catalog: selected.catalog }),
+              })
+            }
           />
         ) : null}
       </div>

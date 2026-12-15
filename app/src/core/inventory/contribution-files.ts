@@ -1,13 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
 
+import { contributionGitEnvironment } from '../catalogs/contribution-github.js';
 import { trackedPaths } from '../installations/files.js';
 import { CatalogError, type ResourceKind } from '../resources/model.js';
 import { findUnmanagedArtifacts } from './discovery.js';
 import { readInstallState } from './inventory.js';
+import type { FileFingerprint } from './model.js';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 8 * 1024 * 1024;
@@ -28,6 +31,7 @@ type ContributionLocalFile = {
   text: string | null;
   secret: boolean;
 };
+type TrackedContributionFile = ContributionLocalFile & { deleted?: true };
 
 export function unmanagedContributionCopies(root: string, kind: ResourceKind, id: string): string[] {
   return (
@@ -51,18 +55,36 @@ function localPath(root: string, relative: string): string {
   return current;
 }
 
-function gitIgnored(root: string, sources: string[]): Set<string> {
+function gitIgnored(
+  root: string,
+  sources: string[],
+  env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  includeTracked = false,
+): Set<string> {
   if (!sources.length) return new Set();
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   try {
     return new Set(
-      execFileSync('git', ['-C', root, '-c', 'core.fsmonitor=false', 'check-ignore', '-z', '--stdin'], {
-        env,
-        encoding: 'utf8',
-        input: `${sources.join('\0')}\0`,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: 10000,
-      })
+      execFileSync(
+        'git',
+        [
+          '-C',
+          root,
+          '-c',
+          'core.fsmonitor=false',
+          ...(includeTracked ? ['-c', `core.excludesFile=${path.join(root, '.git', 'kitia-no-excludes')}`] : []),
+          'check-ignore',
+          '-z',
+          '--stdin',
+          ...(includeTracked ? ['--no-index'] : []),
+        ],
+        {
+          env,
+          encoding: 'utf8',
+          input: `${sources.join('\0')}\0`,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          timeout: 10000,
+        },
+      )
         .split('\0')
         .filter(Boolean),
     );
@@ -117,6 +139,140 @@ export function containsContributionSecret(value: string): boolean {
   return SECRET.test(value);
 }
 
+function contributionLocalFile(
+  source: string,
+  relative: string,
+  content: Buffer,
+  executable: boolean,
+  sha256 = createHash('sha256').update(content).digest('hex'),
+) {
+  let text: string | null = null;
+  if (!content.includes(0)) {
+    try {
+      text = decoder.decode(content);
+    } catch {
+      // Binary files are represented by their byte count and digest in the review.
+    }
+  }
+  const secret =
+    SECRET_FILENAME.test(path.posix.basename(source)) ||
+    containsContributionSecret(text ?? content.toString('latin1')) ||
+    (text === null && containsContributionSecret(content.toString('utf16le')));
+  return {
+    source,
+    relative,
+    content,
+    executable,
+    sha256,
+    text: secret ? null : text,
+    secret,
+  };
+}
+
+function skillCandidates(root: string, folder: string, tracked: ReadonlyMap<string, FileFingerprint>) {
+  const sources: string[] = [];
+  const automatic = new Set<string>();
+  const rules: string[] = [];
+  let entries = 0;
+  function visit(directory: string) {
+    for (const entry of fs.readdirSync(localPath(root, directory), { withFileTypes: true })) {
+      const source = `${directory}/${entry.name}`;
+      if (++entries > MAX_ENTRIES)
+        throw new CatalogError(`Skills with more than ${MAX_ENTRIES} entries cannot be contributed.`);
+      if (EXCLUDED.test(entry.name)) automatic.add(source);
+      else if (entry.isDirectory()) visit(source);
+      else if (entry.isFile()) {
+        sources.push(source);
+        if (entry.name === '.gitignore') rules.push(source);
+      } else if (!tracked.has(source)) automatic.add(source);
+    }
+  }
+  try {
+    localPath(root, folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { sources, automatic };
+    throw error;
+  }
+  visit(folder);
+  if (rules.length) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-skill-ignore-'));
+    try {
+      const env = contributionGitEnvironment(directory);
+      execFileSync('git', ['init', '--quiet', '--template=', directory], { env, stdio: 'pipe', timeout: 10_000 });
+      const relative = (source: string) => source.slice(folder.length + 1);
+      for (const source of rules) {
+        const file = path.join(directory, relative(source));
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, readRegularFile(root, source, MAX_FILE_SIZE).content);
+      }
+      for (const ignored of gitIgnored(
+        directory,
+        [...new Set([...sources, ...tracked.keys()])].map(relative),
+        env,
+        true,
+      ))
+        automatic.add(`${folder}/${ignored}`);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  return { sources, automatic };
+}
+
+export function readTrackedContributionFiles(
+  root: string,
+  kind: ResourceKind,
+  copy: string,
+  expected: ReadonlyMap<string, FileFingerprint>,
+  excluded: string[],
+  tracked: ReadonlySet<string> | undefined,
+) {
+  const folder = path.posix.dirname(copy);
+  const { sources, automatic } =
+    kind === 'skill' ? skillCandidates(root, folder, expected) : { sources: [copy], automatic: new Set<string>() };
+  const omit = new Set(excluded);
+  const candidates = new Set([...sources, ...expected.keys()]);
+  if (excluded.some((source) => !candidates.has(source) && !automatic.has(source)))
+    throw new CatalogError('An excluded file is not in the selected installation.');
+  for (const source of omit) automatic.add(source);
+  const result: TrackedContributionFile[] = [];
+  let remaining = MAX_TOTAL_SIZE;
+  for (const source of [...candidates].sort()) {
+    if (
+      automatic.has(source) ||
+      source
+        .split('/')
+        .slice(folder.split('/').length)
+        .some((part) => EXCLUDED.test(part))
+    ) {
+      automatic.add(source);
+      continue;
+    }
+    const baseline = expected.get(source);
+    if (!baseline && tracked?.has(source)) {
+      automatic.add(source);
+      continue;
+    }
+    let bytes;
+    try {
+      bytes = readRegularFile(root, source, remaining);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!baseline) throw new CatalogError(`Local file changed while preparing the contribution: ${source}`);
+      const file = contributionLocalFile(source, source.slice(folder.length + 1), Buffer.alloc(0), false);
+      result.push({ ...file, secret: false, deleted: true });
+      continue;
+    }
+    const sha256 = createHash('sha256').update(bytes.content).digest('hex');
+    if (sha256 === baseline?.sha256 && bytes.executable === baseline.executable) continue;
+    remaining -= bytes.content.length;
+    result.push(
+      contributionLocalFile(source, source.slice(folder.length + 1), bytes.content, bytes.executable, sha256),
+    );
+  }
+  return { files: result, excluded: [...automatic].sort() };
+}
+
 export function readContributionFiles(root: string, kind: ResourceKind, copy: string, excluded: string[]) {
   const omit = new Set(excluded);
   if (omit.has(copy)) throw new CatalogError('The artifact entry file cannot be excluded.');
@@ -159,27 +315,14 @@ export function readContributionFiles(root: string, kind: ResourceKind, copy: st
     }
     const { content, executable } = readRegularFile(root, source, remaining);
     remaining -= content.length;
-    let text: string | null = null;
-    if (!content.includes(0)) {
-      try {
-        text = decoder.decode(content);
-      } catch {
-        // Binary files are represented by their byte count and digest in the review.
-      }
-    }
-    const secret =
-      SECRET_FILENAME.test(path.posix.basename(source)) ||
-      containsContributionSecret(text ?? content.toString('latin1')) ||
-      (text === null && containsContributionSecret(content.toString('utf16le')));
-    files.push({
-      source,
-      relative: folder ? source.slice(folder.length + 1) : path.posix.basename(source),
-      content,
-      executable,
-      sha256: createHash('sha256').update(content).digest('hex'),
-      text: secret ? null : text,
-      secret,
-    });
+    files.push(
+      contributionLocalFile(
+        source,
+        folder ? source.slice(folder.length + 1) : path.posix.basename(source),
+        content,
+        executable,
+      ),
+    );
   }
   return { files, excluded: automatic.sort() };
 }
