@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Kitia v5.1.0 — Your AI toolkit. Now built together.</title>
+  <desc id="desc">Illustrated contribution review in the Kitia terminal dashboard, showing selected files, a source preview, and a Create pull request button. Requires Node.js 26 or newer.</desc>
+  <defs>
+    <radialGradient id="upper" cx="100%" cy="3%" r="78%">
+      <stop stop-color="#1d2b4c"/><stop offset="1" stop-color="#121722" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lower" cx="0%" cy="100%" r="70%">
+      <stop stop-color="#103238"/><stop offset="1" stop-color="#121722" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chrome" x2="1" y2="0">
+      <stop stop-color="#1c2835"/><stop offset="1" stop-color="#171d2b"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="1000" fill="#121722"/>
+  <rect width="800" height="1000" fill="url(#upper)"/>
+  <rect width="800" height="1000" fill="url(#lower)"/>
+  <g transform="translate(43 42) scale(.65625)">
+    <rect width="64" height="64" rx="14" fill="#122235"/>
+    <g fill="none" stroke="#a4ffe8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M17 22l3-11 9 7h5l8-7 3 12c3 8-3 14-14 14s-16-7-14-15Z"/>
+      <path d="M22 35c-5 4-8 9-8 14 0 3 2 5 5 5h24c7 0 12-6 12-14m-15-5c4 5 5 11 3 19M27 45v9m8-9v9M29 30l2 2 2-2"/>
+    </g>
+    <g fill="#a4ffe8"><circle cx="25" cy="26" r="2.25"/><circle cx="37" cy="26" r="2.25"/></g>
+  </g>
+  <g font-family="Arial, sans-serif">
+    <text x="97" y="72" fill="#edf3ff" font-size="28" font-weight="700">Kitia</text>
+    <text x="42" y="172" fill="#edf3ff" font-size="60" font-weight="700" letter-spacing="-2.5">Your AI toolkit.</text>
+    <text x="42" y="242" fill="#adbeff" font-size="60" font-weight="700" letter-spacing="-2.5">Now built together.</text>
+    <text x="43" y="288" fill="#c7d1e4" font-size="21">Share a skill, agent, or instruction with your team.</text>
+  </g>
+  <rect x="665" y="47" width="92" height="36" rx="18" fill="#1a2539" stroke="#44526d"/>
+  <text x="711" y="70" text-anchor="middle" fill="#edf3ff" font-family="Menlo, monospace" font-size="14" font-weight="700">v5.1.0</text>
+  <g font-family="Menlo, monospace">
+    <rect x="43" y="327" width="714" height="524" rx="19" fill="#121923" stroke="#35445a" stroke-width="1.5"/>
+    <path d="M62 328H738Q756 328 756 346V365H44V346Q44 328 62 328Z" fill="url(#chrome)"/>
+    <path d="M44 365H756" stroke="#35445a"/>
+    <circle cx="61" cy="346" r="3" fill="#a4ffe8"/>
+    <circle cx="73" cy="346" r="3" fill="#637287"/>
+    <circle cx="85" cy="346" r="3" fill="#637287"/>
+    <text x="740" y="350" fill="#c7d1e4" text-anchor="end" font-family="Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1">TERMINAL DASHBOARD · ILLUSTRATED EXAMPLE</text>
+    <text x="64" y="402" fill="#a4ffe8" font-size="16" font-weight="700">REVIEW CONTRIBUTION</text>
+    <text x="64" y="427" fill="#acbad0" font-size="13">PROJECT · skill · pr-review</text>
+    <g font-size="12" font-weight="700" text-anchor="middle" fill="#cbd8ef">
+      <rect x="64" y="446" width="64" height="29" rx="5" fill="#243653" stroke="#577098"/>
+      <text x="96" y="465">FILES</text>
+      <rect x="138" y="446" width="103" height="29" rx="5" fill="#182332" stroke="#35445a"/>
+      <text x="189.5" y="465">PR DETAILS</text>
+      <rect x="251" y="446" width="94" height="29" rx="5" fill="#182332" stroke="#35445a"/>
+      <text x="298" y="465">EXCLUDED</text>
+    </g>
+    <rect x="64" y="490" width="673" height="39" rx="5" fill="#1a2333" stroke="#35445a"/>
+    <text x="77" y="514" fill="#c7d1e4" font-size="13">Target catalog</text>
+    <text x="230" y="514" fill="#a4ffe8" font-size="13">your-team/ai-catalog</text>
+    <text x="724" y="514" text-anchor="end" fill="#acbad0" font-size="12">main</text>
+    <rect x="64" y="547" width="257" height="215" rx="7" fill="#151f2c" stroke="#35445a"/>
+    <rect x="333" y="547" width="404" height="215" rx="7" fill="#151f2c" stroke="#35445a"/>
+    <path d="M65 582H320M334 582H736" stroke="#35445a"/>
+    <text x="77" y="570" fill="#a4ffe8" font-size="13" font-weight="700">FILE TREE</text>
+    <text x="348" y="570" fill="#c5d3ff" font-size="13" font-weight="700">File preview</text>
+    <rect x="73" y="594" width="239" height="30" rx="4" fill="#243653"/>
+    <text x="83" y="614" fill="#e2eafa" font-size="13">› ✓ SKILL.md</text>
+    <path d="M86 637v8h19" fill="none" stroke="#a4ffe8" stroke-width="1.25"/>
+    <text x="113" y="649" fill="#a4ffe8" font-size="13">references/</text>
+    <text x="82" y="675" fill="#c7d1e4" font-size="13">✓ checklist.md</text>
+    <g font-size="13">
+      <path d="M367 600v18m0 7v18m0 7v18m0 7v18" stroke="#647992"/>
+      <g fill="#a2b3c9">
+        <text x="348" y="613">1</text><text x="348" y="638">2</text><text x="348" y="663">3</text><text x="348" y="688">4</text>
+      </g>
+      <text x="379" y="613" fill="#c5d3ff"># Pull request review</text>
+      <text x="379" y="663" fill="#d5dff2">Review the diff for regressions.</text>
+      <text x="379" y="688" fill="#d5dff2">Flag missing tests and risky changes.</text>
+    </g>
+    <text x="64" y="812" fill="#c7d1e4" font-size="13">Review first. Kitia opens the PR.</text>
+    <rect x="551" y="786" width="186" height="40" rx="8" fill="#a4ffe8"/>
+    <text x="644" y="811" text-anchor="middle" fill="#10242a" font-size="13" font-weight="700">CREATE PULL REQUEST</text>
+  </g>
+  <rect x="43" y="880" width="35" height="35" rx="9" fill="#a4ffe8"/>
+  <path d="m57 891 6 6-6 6" fill="none" stroke="#10242a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="90" y="903" fill="#edf3ff" font-family="Menlo, monospace" font-size="17" font-weight="700">npx --yes @grasdouble/kitia@5.1.0</text>
+  <text x="757" y="902" text-anchor="end" fill="#c7d1e4" font-family="Arial, sans-serif" font-size="14">Node.js 26+</text>
+</svg>

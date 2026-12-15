@@ -1,0 +1,36 @@
+🚀 Kitia v5.2.0 is here — keep your team’s AI skills up to date.
+
+In v5.1.0, we made it easier to share a skill with your team. In v5.2.0, we’re making it easier for teammates to pick up improvements after they install it.
+
+Say your team improves the skill you use to review pull requests. Refresh your team’s catalog in Kitia, and Inventory shows whether that skill has an update. Commits that don’t change the skill no longer show up as updates. When you’re ready, use Update all to apply the available managed skill updates in one go.
+
+Kitia is an open-source tool for discovering, installing, and updating skills, agents, and instructions from GitHub catalogs.
+
+What’s new in v5.2.0?
+
+🔄 Refresh what you need
+Rescan your project and user installations without changing any files or refreshing your catalogs. To check for upstream changes, refresh one catalog directly or refresh them all with a separate action.
+
+⬆️ Update managed skills in bulk
+See how many skills are eligible for an update, even when your inventory is filtered. In the terminal dashboard, Shift+U updates both project and user installations. In the local web interface, Update all applies to the selected scope.
+
+🎨 Discover the Blender Skills catalog
+Add the new preset from the terminal dashboard or the local web interface, or run `kitia catalog add blender-skills`.
+
+💻 Try Kitia v5.2.0 with Node.js 26+:
+Terminal: npx --yes @grasdouble/kitia@5.2.0
+Local web: npx --yes @grasdouble/kitia@5.2.0 web
+
+🌐 Explore Kitia:
+https://grasdouble.github.io/Kitia/
+
+🖥️ Try the terminal dashboard in your browser — no installation required:
+https://grasdouble.github.io/Kitia/demo/
+
+⭐ If Kitia fits your workflow, give it a star on GitHub:
+https://github.com/grasdouble/Kitia
+
+📋 Full release notes:
+https://github.com/grasdouble/Kitia/releases/tag/%40grasdouble/kitia%405.2.0
+
+#Kitia #OpenSource #DeveloperTools #AgentSkills #GitHub #CLI #Blender

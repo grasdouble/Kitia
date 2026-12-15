@@ -26,8 +26,13 @@ export function safeTerminalText(value: string): string {
 }
 
 const selectorFor = (resource: CatalogResource): ContributionSelector | null =>
-  (resource.scope === 'project' || resource.scope === 'user') && resource.managed === false
-    ? { scope: resource.scope, kind: resource.kind, id: resource.id }
+  resource.scope === 'project' || resource.scope === 'user'
+    ? {
+        scope: resource.scope,
+        kind: resource.kind,
+        id: resource.id,
+        ...(resource.managed === false ? {} : { installed: true, catalog: resource.catalog }),
+      }
     : null;
 
 type SetupField = 'catalog' | 'copy' | 'repository-directory';
@@ -105,9 +110,9 @@ function matchesReviewedProposal(state: FormState, previous: ContributionReview,
   );
   return (
     included.size === next.files.length &&
-    next.files.every(({ source, path, sha256, executable }) => {
+    next.files.every(({ source, path, sha256, executable, change }) => {
       const file = included.get(source);
-      return file?.path === path && file.sha256 === sha256 && file.executable === executable;
+      return file?.path === path && file.sha256 === sha256 && file.executable === executable && file.change === change;
     })
   );
 }
@@ -156,19 +161,29 @@ export function useContribution(actions: DashboardActions, columns: number, rows
     try {
       const options = await callbacks.contributionOptions(selector);
       if (requestId.current !== id) return;
-      update({ options, copyIndex: options.copies.length === 1 ? 0 : -1 });
+      const copyIndex = options.copies.length === 1 && !options.copyWarning ? 0 : -1;
       const catalog = options.catalogs[0];
-      const destinations = catalog ? await callbacks.contributionDestinations(catalog.name, selector.kind) : [];
+      const destinations = options.sourcePath
+        ? [options.sourcePath]
+        : catalog
+          ? await callbacks.contributionDestinations(catalog.name, selector.kind)
+          : [];
       setForm((current) =>
         requestId.current === id && current?.resource === resource
           ? {
               ...current,
               options,
-              copyIndex: options.copies.length === 1 ? 0 : -1,
+              copyIndex,
               destinations,
               destinationIndex: destinations.length === 1 ? 0 : -1,
               loading: false,
-              message: options.catalogs.length ? '' : 'No contribution catalog is available.',
+              message:
+                options.copyWarning ??
+                (selector.installed && !options.copies.length
+                  ? 'No eligible local changes in any installed copy.'
+                  : options.catalogs.length
+                    ? ''
+                    : 'No contribution catalog is available.'),
             }
           : current,
       );
@@ -293,18 +308,30 @@ export function useContribution(actions: DashboardActions, columns: number, rows
     if (!form?.review) return [];
     const matches = fileSearch(picker?.query ?? '');
     const prefix = `${form.destinations[form.destinationIndex]}/`;
-    return form.filePool.flatMap(({ source, path }, index) => {
+    return form.filePool.flatMap(({ source, path, change }, index) => {
       const relative = path.startsWith(prefix) ? path.slice(prefix.length) : path;
       const displayPath =
-        form.selector.kind === 'skill' && relative.includes('/') ? relative.slice(relative.indexOf('/') + 1) : relative;
+        !form.options.sourcePath && form.selector.kind === 'skill' && relative.includes('/')
+          ? relative.slice(relative.indexOf('/') + 1)
+          : relative;
       if (!matches(`${path}\n${source}`)) return [];
       const split = displayPath.lastIndexOf('/');
-      const flag = form.excluded.has(source) ? '○' : form.review?.blocked.includes(source) ? '!' : '✓';
+      const flag = form.excluded.has(source)
+        ? '○'
+        : form.review?.blocked.includes(source)
+          ? '!'
+          : change === 'delete'
+            ? '−'
+            : change === 'add'
+              ? '+'
+              : change === 'modify'
+                ? '~'
+                : '✓';
       return [
         {
           index,
           path: displayPath,
-          title: `${flag} ${safeTerminalText(displayPath.slice(split + 1))}`,
+          title: `${flag} ${change ? `${change.toUpperCase()} ` : ''}${safeTerminalText(displayPath.slice(split + 1))}`,
           detail: split >= 0 ? safeTerminalText(displayPath.slice(0, split)) : undefined,
         },
       ];
@@ -317,6 +344,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
     form?.destinations,
     form?.destinationIndex,
     form?.selector.kind,
+    form?.options.sourcePath,
   ]);
   const fileChoices = picker ? choices : [];
   const tree = useMemo(() => {
@@ -335,7 +363,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
   const paneRows = previewRows;
   const sourceWidth = split ? width - treeWidth - 1 : width;
   const editingBody = details && form.editor === 'body';
-  const previewText = details ? form.body : file?.text;
+  const previewText = details ? form.body : (file?.patch ?? file?.text);
   const previewWidth = details ? width - (spacious ? 4 : 2) : Math.max(1, sourceWidth - 4);
   const sourceContent = useMemo(() => {
     if (previewText == null) return { lines: [] };
@@ -343,8 +371,8 @@ export function useContribution(actions: DashboardActions, columns: number, rows
       .replaceAll('\t', '    ')
       .concat(editingBody ? '▏' : '')
       .split('\n');
-    return { lines, syntax: !details && file ? highlightSource(file.path, lines) : undefined };
-  }, [previewText, editingBody, details, file?.path]);
+    return { lines, syntax: !details && file && !file.patch ? highlightSource(file.path, lines) : undefined };
+  }, [previewText, editingBody, details, file?.path, file?.patch]);
   const numbered = form?.page === 'files' && file?.text != null;
   const wrapped = useMemo(
     () => wrapSource(sourceContent, previewWidth, numbered),
@@ -523,7 +551,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
             }),
       });
     } else if (action === 'toggle' && file && form.page === 'files') {
-      if (file.source === form.options.copies[form.copyIndex]) return;
+      if (!form.options.sourcePath && file.source === form.options.copies[form.copyIndex]) return;
       const excluded = new Set(form.excluded);
       if (excluded.has(file.source)) excluded.delete(file.source);
       else excluded.add(file.source);
@@ -760,13 +788,14 @@ export function useContribution(actions: DashboardActions, columns: number, rows
     const target = () => {
       if (!result) return;
       line(`Published: ${result.id} · ${result.repository}`, accents.label, true);
+      if (result.sourcePath) line(`Source path: ${safeTerminalText(result.sourcePath)}`, accents.label);
       line(`Base: ${result.baseBranch} @ ${result.baseCommit}`, accents.muted);
       line(
         `Push: ${result.pushRepository} · ${result.visibility}${result.createFork ? ' · creates fork' : ''}`,
         accents.label,
       );
     };
-    let heading = 'CONTRIBUTE TO A CATALOG';
+    let heading = form.selector.installed ? 'PROPOSE LOCAL CHANGES' : 'CONTRIBUTE TO A CATALOG';
     line(`${form.selector.scope.toUpperCase()} · ${form.selector.kind} · ${form.selector.id}`, accents.muted);
     if (form.submittedUrl) {
       heading = 'PULL REQUEST CREATED';
@@ -785,15 +814,19 @@ export function useContribution(actions: DashboardActions, columns: number, rows
       );
       gap();
       dropdown(
-        'Local copy',
+        form.options.sourcePath ? 'Changed local copy' : 'Local copy',
         form.options.copies[form.copyIndex] ??
-          (form.options.copies.length ? 'Select one local copy' : 'No local copy available'),
+          (form.options.copies.length
+            ? form.options.sourcePath
+              ? 'Select one changed copy'
+              : 'Select one local copy'
+            : 'No local copy available'),
         'copy',
         Boolean(form.options.copies.length),
       );
       gap();
       dropdown(
-        'Repository directory',
+        form.options.sourcePath ? 'Recorded source path' : 'Repository directory',
         form.destinations[form.destinationIndex] ??
           (form.destinations.length ? 'Select a directory' : 'No supported directory'),
         'repository-directory',
@@ -879,7 +912,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
         const status = form.excluded.has(file.source) ? '○' : result.blocked.includes(file.source) ? '!' : '✓';
         const value = picker
           ? `${picker.query ? picker.query.slice(-(width - 8)) : 'Filter by name or path'}▏ ▴`
-          : `${fitText(`${status} ${file.path}`, width - 6)} ▾`;
+          : `${fitText(`${status} ${file.change ? `${file.change.toUpperCase()} ` : ''}${file.path}`, width - 6)} ▾`;
         field(
           picker ? `Find a file · ${fileChoices.length} ${fileChoices.length === 1 ? 'match' : 'matches'}` : 'File',
           value,
@@ -972,7 +1005,9 @@ export function useContribution(actions: DashboardActions, columns: number, rows
           ...wrapText(safeTerminalText(visibleMessage), width, 2).map((text) => ({ text, color: accents.warning })),
         );
       const fileToggle: [ContributionAction, string][] =
-        form.page === 'files' && file && file.source !== form.options.copies[form.copyIndex]
+        form.page === 'files' &&
+        file &&
+        (form.options.sourcePath || file.source !== form.options.copies[form.copyIndex])
           ? [['toggle', form.excluded.has(file.source) ? 'Include file' : 'Exclude file']]
           : [];
       const footer: [ContributionAction, string][] = [...(!form.editor ? page() : []), ...fileToggle, ['back', 'Back']];
@@ -1022,6 +1057,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
   const confirmation = () => {
     if (!form?.confirming || !form.review || form.submittedUrl || form.loading) return null;
     const { review } = form;
+    const deletions = review.files.filter(({ change }) => change === 'delete').length;
     return modalFrame(
       'CREATE PULL REQUEST',
       [
@@ -1029,7 +1065,12 @@ export function useContribution(actions: DashboardActions, columns: number, rows
         `Catalog: ${review.repository} · ${safeTerminalText(review.baseBranch)}`,
         `Push: ${review.pushRepository} · ${review.visibility}${review.createFork ? ' · creates fork' : ''}`,
         safeTerminalText(form.title),
-        `${review.files.length} files will be sent to GitHub.`,
+        ...(review.sourcePath
+          ? [
+              `Source: ${safeTerminalText(review.sourcePath)}`,
+              `${review.files.length} file change${review.files.length === 1 ? '' : 's'} · ${deletions} deletion${deletions === 1 ? '' : 's'}`,
+            ]
+          : [`${review.files.length} files will be sent to GitHub.`]),
         ...(form.message
           ? [
               {

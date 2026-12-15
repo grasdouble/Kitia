@@ -8,6 +8,7 @@ const { test } = require('node:test');
 
 const { contributionOptions, createContributionWorkflow } = require('../../../application/contribution.ts');
 const { GitHubContributionError } = require('../contribution-github.ts');
+const { parseInstruction, renderInstruction } = require('../../resources/frontmatter.ts');
 
 const REPOSITORY = 'example/catalog';
 const PR_URL = `https://github.com/${REPOSITORY}/pull/42`;
@@ -72,6 +73,7 @@ function fixture(t, options = {}) {
   let fork = false;
   let rejected = false;
   const writes = [];
+  const scans = { reads: [], checkouts: 0 };
   const state = { base, visibility: 'public' };
   const upstreamResponse = () => ({
     full_name: REPOSITORY,
@@ -88,6 +90,7 @@ function fixture(t, options = {}) {
     parent: { full_name: REPOSITORY },
   });
   async function api(endpoint, method = 'GET', body) {
+    if (method === 'GET') scans.reads.push(endpoint);
     if (endpoint === 'graphql')
       return { data: { viewer: { repositories: { nodes: [], pageInfo: { hasNextPage: false } } } } };
     if (method === 'POST') {
@@ -136,6 +139,10 @@ function fixture(t, options = {}) {
         return { tree: { sha: remoteTree }, parents: [{ sha: base }] };
       if (endpoint.endsWith(`/git/commits/${base}`))
         return { tree: { sha: git(upstream, 'rev-parse', `${base}^{tree}`) }, parents: [] };
+      if (endpoint.startsWith(`repos/${REPOSITORY}/contents/`)) {
+        const [file, ref] = endpoint.slice(`repos/${REPOSITORY}/contents/`.length).split('?ref=');
+        return { type: 'file', sha: git(upstream, 'rev-parse', `${ref}:${file}`) };
+      }
       if (endpoint.includes('/git/trees/') && trees.has(endpoint.split('/').at(-1)))
         return { tree: trees.get(endpoint.split('/').at(-1)) };
       if (endpoint.startsWith(`repos/${REPOSITORY}/pulls?`)) return pr ? [pr] : [];
@@ -145,21 +152,22 @@ function fixture(t, options = {}) {
     throw new Error(`Unexpected ${method} ${endpoint}`);
   }
   const workflow = createContributionWorkflow(api, async (_target, callback) => {
+    scans.checkouts++;
     const directory = fs.mkdtempSync(path.join(root, 'checkout-'));
     git(directory, 'clone', '-q', upstream, '.');
     try {
-      const result = callback(directory);
-      stagedTree = git(directory, 'write-tree', '--missing-ok');
       cacheTree(directory, git(directory, 'rev-parse', 'HEAD^{tree}'));
+      const result = await callback(directory);
+      stagedTree = git(directory, 'write-tree', '--missing-ok');
       cacheTree(directory, stagedTree);
       return result;
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
   });
-  const advance = () => {
-    write(upstream, 'README.md', 'Catalog notes.');
-    git(upstream, 'add', 'README.md');
+  const advance = (file = 'README.md', content = 'Catalog notes.') => {
+    write(upstream, file, content);
+    git(upstream, 'add', '--', file);
     git(
       upstream,
       '-c',
@@ -172,7 +180,7 @@ function fixture(t, options = {}) {
     );
     state.base = git(upstream, 'rev-parse', 'HEAD');
   };
-  return { targets: { project, user }, workflow, writes, state, advance };
+  return { targets: { project, user }, workflow, writes, scans, state, advance, upstream, config };
 }
 
 const skillBody = '---\nname: demo\ndescription: Demo skill\n---\nInstructions.\n';
@@ -185,6 +193,396 @@ const skill = {
   exclude: [],
 };
 const submission = (request, review) => ({ request, stamp: review.stamp, title: review.title, body: review.body });
+
+function installedFixture(
+  { targets, state },
+  { kind, id, scope = 'project', destination, files, catalog = 'Catalog', repository = REPOSITORY, tree },
+) {
+  const root = targets[scope];
+  const copy = Object.keys(files)[0];
+  const tracked = Object.fromEntries(
+    Object.entries(files).map(([file, content]) => {
+      write(root, file, content);
+      return [file, { sha256: createHash('sha256').update(content).digest('hex'), executable: false }];
+    }),
+  );
+  write(
+    root,
+    '.agents/kitia-lock.json',
+    JSON.stringify({
+      lock_version: 1,
+      catalog: 'grasdouble/Kitia',
+      sources: {
+        [catalog]: {
+          [`${kind}s`]: {
+            [id]: {
+              source_repository: repository,
+              source_path: destination,
+              source_ref: state.base,
+              ...(tree ? { installed_skill_trees: { [copy]: tree } } : {}),
+              files: tracked,
+            },
+          },
+        },
+      },
+    }),
+  );
+  return { selector: { kind, id, scope, installed: true }, catalog, copy, destination, exclude: [] };
+}
+
+for (const scope of ['project', 'user']) {
+  test(`eligible ${scope} skill copies exclude ignored and metadata-only edits and retain additions and deletions`, async (t) => {
+    const destination = 'skills/demo';
+    const standard = '.agents/skills/demo';
+    const copilot = `${scope === 'project' ? '.github' : '.copilot'}/skills/demo`;
+    const claude = '.claude/skills/demo';
+    const vibe = '.vibe/skills/demo';
+    const copies = [standard, copilot, claude, vibe];
+    const mainFiles = {
+      [`${destination}/SKILL.md`]: skillBody,
+      [`${destination}/notes.md`]: 'Tracked notes.\n',
+      [`${destination}/.gitignore`]: '*.local\n',
+      [`${destination}/scratch.local`]: 'Ignored tracked content.\n',
+    };
+    const setup = fixture(t, { files: mainFiles });
+    const { targets, workflow, scans, writes, state } = setup;
+    const native = skillBody.replace(
+      '\n---\n',
+      `\nmetadata:\n  github-ref: main\n  github-pinned: ${state.base}\n---\n`,
+    );
+    const installation = installedFixture(setup, {
+      kind: 'skill',
+      id: 'demo',
+      scope,
+      destination,
+      files: Object.fromEntries(
+        copies.flatMap((folder) =>
+          Object.entries(mainFiles).map(([file, value]) => [
+            `${folder}/${path.posix.basename(file)}`,
+            file.endsWith('/SKILL.md') ? native : value,
+          ]),
+        ),
+      ),
+    });
+    const root = targets[scope];
+    assert.deepEqual((await workflow.contributionOptions(targets, installation.selector)).copies, []);
+    write(root, `${standard}/scratch.local`, 'Changed but ignored.\n');
+    write(root, `${standard}/new.local`, 'Untracked and ignored.\n');
+    assert.deepEqual((await workflow.contributionOptions(targets, installation.selector)).copies, []);
+    assert.deepEqual(scans, { reads: [], checkouts: 0 });
+    write(root, `${copilot}/SKILL.md`, native.replace('github-ref: main', `github-ref: ghp_${'a'.repeat(36)}`));
+    await assert.rejects(workflow.reviewContribution(targets, { ...installation, copy: `${copilot}/SKILL.md` }), {
+      code: 'NO_CHANGES',
+    });
+    write(root, `${claude}/new.md`, 'Eligible addition in this copy only.\n');
+    fs.unlinkSync(path.join(root, vibe, 'notes.md'));
+    scans.reads.length = 0;
+    scans.checkouts = 0;
+    const inspected = await workflow.contributionOptions(targets, installation.selector);
+    assert.deepEqual(inspected.copies, [`${claude}/SKILL.md`, `${vibe}/SKILL.md`]);
+    assert.equal(inspected.copyWarning, undefined);
+    assert.deepEqual(scans.reads, [`repos/${REPOSITORY}`, `repos/${REPOSITORY}/branches/main`]);
+    assert.equal(scans.checkouts, 1, 'all eligible copies use one default-branch checkout');
+    const deletion = await workflow.reviewContribution(targets, { ...installation, copy: `${vibe}/SKILL.md` });
+    assert.deepEqual(
+      deletion.files.map(({ change, path }) => [change, path]),
+      [['delete', `${destination}/notes.md`]],
+    );
+    assert.deepEqual(writes, []);
+  });
+}
+
+for (const scope of ['project', 'user']) {
+  test(`eligible ${scope} agent copies require explicit selection when both differ or one is uninspectable`, async (t) => {
+    const destination = 'agents/review.agent.md';
+    const content = '---\nname: Review\n---\nOriginal agent.\n';
+    const copilot = `${scope === 'project' ? '.github' : '.copilot'}/agents/review.agent.md`;
+    const claude = '.claude/agents/review.md';
+    const setup = fixture(t, { files: { [destination]: content } });
+    const { targets, scans, writes, workflow } = setup;
+    const request = installedFixture(setup, {
+      kind: 'agent',
+      id: 'review',
+      scope,
+      destination,
+      files: { [copilot]: content, [claude]: content },
+    });
+    assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, []);
+    write(targets[scope], claude, content.replace('Original agent.', 'Claude edit.'));
+    assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, [claude]);
+    write(targets[scope], copilot, content.replace('Original agent.', 'Copilot edit.'));
+    assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, [copilot, claude]);
+    assert.equal((await workflow.reviewContribution(targets, request)).files[0].source, copilot);
+    fs.unlinkSync(path.join(targets[scope], copilot));
+    fs.mkdirSync(path.join(targets[scope], copilot));
+    const mixed = await workflow.contributionOptions(targets, request.selector);
+    assert.deepEqual(mixed.copies, [claude]);
+    assert.match(mixed.copyWarning, /Select a verified changed copy explicitly/);
+    const previousCheckouts = scans.checkouts;
+    assert.deepEqual((await workflow.contributionOptions(targets, request.selector, claude)).copies, [claude]);
+    assert.equal(scans.checkouts, previousCheckouts);
+    const currentRequest = { ...request, copy: claude };
+    const review = await workflow.reviewContribution(targets, currentRequest);
+    assert.match(review.files[0].patch, /\+Claude edit/);
+    assert.doesNotMatch(review.files[0].patch, /Copilot edit/);
+    write(targets[scope], claude, content);
+    await assert.rejects(workflow.submitContribution(targets, submission(currentRequest, review)), {
+      code: 'STALE_SOURCE',
+    });
+    const blocked = await workflow.contributionOptions(targets, request.selector);
+    assert.deepEqual(blocked.copies, []);
+    assert.match(blocked.copyWarning, /No verified change is available/);
+    assert.deepEqual(writes, []);
+  });
+}
+
+test('eligible instructions normalize both native layouts and ignore user-scope copies', async (t) => {
+  const destination = 'instructions/policy.instructions.md';
+  const content = '---\napply_to: ["src/**"]\ndescription: Catalog-only\n---\nOriginal.\n';
+  const copilot = '.github/instructions/policy.instructions.md';
+  const claude = '.claude/rules/policy.md';
+  const parsed = parseInstruction(Buffer.from(content), destination);
+  const localCopilot = renderInstruction(parsed, 'applyTo').toString();
+  const localClaude = renderInstruction(parsed, 'paths').toString();
+  const setup = fixture(t, { files: { [destination]: content } });
+  const { targets, workflow, scans, writes } = setup;
+  const request = installedFixture(setup, {
+    kind: 'instruction',
+    id: 'policy',
+    destination,
+    files: { [copilot]: localCopilot, [claude]: localClaude },
+  });
+  assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, []);
+  write(targets.project, copilot, localCopilot.replace('"src/**"', "'src/**'"));
+  assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, []);
+  write(targets.project, claude, localClaude.replace('Original.', 'Edited Claude body.'));
+  write(targets.user, claude, localClaude.replace('Original.', 'Out-of-scope edit.'));
+  assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, [claude]);
+  write(targets.project, copilot, localCopilot.replace('Original.', 'Edited Copilot body.'));
+  const before = scans.checkouts;
+  assert.deepEqual((await workflow.contributionOptions(targets, request.selector)).copies, [copilot, claude]);
+  assert.equal(scans.checkouts, before + 1);
+  await assert.rejects(
+    workflow.contributionOptions(targets, { ...request.selector, scope: 'user' }),
+    /only installed in project scope/,
+  );
+  const review = await workflow.reviewContribution(targets, { ...request, copy: claude });
+  assert.match(review.files[0].patch, /\+Edited Claude body\./);
+  assert.doesNotMatch(review.files[0].patch, /Out-of-scope edit/);
+  assert.deepEqual(writes, []);
+});
+
+test('proposes only reviewed skill updates, additions, and deletions at the recorded custom source through a fork', async (t) => {
+  const destination = 'contrib/published/demo';
+  const baseText = skillBody;
+  const existing = 'guide.txt';
+  const ignored = 'internal.log';
+  const removed = 'removed.txt';
+  const setup = fixture(t, {
+    fork: true,
+    files: {
+      [`${destination}/SKILL.md`]: baseText,
+      [`${destination}/${existing}`]: 'Original guide\n',
+      [`${destination}/${removed}`]: 'Remove this file\n',
+      [`${destination}/${ignored}`]: 'Original log\n',
+      [`${destination}/.gitignore`]: '*.log\n!important.log\n/private/\n/nested/*.tmp\n',
+    },
+    catalog: { mode: 'custom', entries: [{ kind: 'skill', id: 'demo', path: `${destination}/SKILL.md` }] },
+  });
+  const { targets, workflow, writes, state } = setup;
+  // This fixture represents a lock created before per-copy skill tree recording.
+  const localEntry = baseText.replace(
+    '\n---\n',
+    `\nmetadata:\n  github-repo: https://github.com/${REPOSITORY}\n  github-path: ${destination}\n  github-pinned: ${state.base}\n---\n`,
+  );
+  const folder = path.posix.dirname(skillCopy);
+  const request = installedFixture(setup, {
+    kind: 'skill',
+    id: 'demo',
+    destination,
+    files: {
+      [skillCopy]: localEntry,
+      [`${folder}/${existing}`]: 'Original guide\n',
+      [`${folder}/${removed}`]: 'Remove this file\n',
+      [`${folder}/${ignored}`]: 'Original log\n',
+      [`${folder}/.gitignore`]: '*.log\n!important.log\n/private/\n/nested/*.tmp\n',
+    },
+  });
+  await assert.rejects(workflow.reviewContribution(targets, request), { code: 'NO_CHANGES' });
+  assert.deepEqual(await workflow.contributionOptions(targets, request.selector), {
+    copies: [],
+    catalogs: [{ name: 'Catalog', repository: `https://github.com/${REPOSITORY}` }],
+    sourcePath: destination,
+  });
+  write(targets.project, skillCopy, localEntry.replace('Instructions.', 'Edited instructions.'));
+  write(targets.project, `${folder}/${existing}`, 'New guide\n');
+  fs.unlinkSync(path.join(targets.project, folder, removed));
+  write(targets.project, `${folder}/${ignored}`, 'Changed ignored tracked file\n');
+  write(targets.project, `${folder}/important.log`, 'Negation keeps this file\n');
+  write(targets.project, `${folder}/private/file.md`, 'Ignored directory\n');
+  write(targets.project, `${folder}/nested/cache.tmp`, 'Ignored nested path\n');
+  write(targets.project, `${folder}/nested/.gitignore`, 'draft.md\n');
+  write(targets.project, `${folder}/nested/draft.md`, 'Nested rule excludes this\n');
+  write(targets.project, `${folder}/parent-ignored.txt`, 'Not excluded by parent rules\n');
+  write(targets.project, '.gitignore', 'parent-ignored.txt\n');
+  write(targets.project, '.agents/skills/another/SKILL.md', 'Not the selected skill\n');
+  write(targets.project, `${folder}/.env`, 'password="DoNotSendThisSecret"');
+  const blocked = await workflow.reviewContribution(targets, request);
+  assert.deepEqual(blocked.blocked, [`${folder}/.env`]);
+  request.exclude.push(`${folder}/.env`);
+  const review = await workflow.reviewContribution(targets, request);
+  assert.equal(review.problem, undefined);
+  assert.equal(review.repository, REPOSITORY);
+  assert.equal(review.sourcePath, destination);
+  assert.equal(review.createFork, true);
+  assert.deepEqual(
+    review.files.map(({ path, change }) => [path, change]),
+    [
+      [`${destination}/SKILL.md`, 'modify'],
+      [`${destination}/guide.txt`, 'modify'],
+      [`${destination}/important.log`, 'add'],
+      [`${destination}/nested/.gitignore`, 'add'],
+      [`${destination}/parent-ignored.txt`, 'add'],
+      [`${destination}/removed.txt`, 'delete'],
+    ],
+  );
+  assert.match(review.files[0].patch, /\+Edited instructions\./);
+  assert.doesNotMatch(review.files[0].patch, /github-pinned|github-repo|github-path/);
+  assert.match(review.files.at(-1).patch, /deleted file mode 100644/);
+  for (const relative of [ignored, 'private/file.md', 'nested/cache.tmp', 'nested/draft.md']) {
+    assert.ok(review.excluded.includes(`${folder}/${relative}`), relative);
+  }
+  assert.deepEqual(writes, [], 'preview is read-only, including forks and deletions');
+  assert.equal(await workflow.submitContribution(targets, submission(request, review)), PR_URL);
+  const uploaded = writes.find(([endpoint]) => endpoint === 'repos/contributor/catalog/git/trees')[1].tree;
+  assert.deepEqual(
+    uploaded.map(({ path }) => path),
+    review.files.map(({ path }) => path),
+  );
+  assert.equal(uploaded.at(-1).sha, null);
+  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).length, 5);
+  assert.match(writes.at(-1)[1].head, /^contributor:kitia\/contribute-/);
+  assert.equal(
+    fs.readFileSync(path.join(targets.project, skillCopy), 'utf8'),
+    localEntry.replace('Instructions.', 'Edited instructions.'),
+  );
+  assert.equal(fs.existsSync(path.join(targets.project, folder, removed)), false);
+});
+
+test('rejects unresolved or rebound provenance, colliding additions and upstream edits without remote writes', async (t) => {
+  const destination = 'skills/demo';
+  const setup = fixture(t, {
+    files: { [`${destination}/SKILL.md`]: skillBody, [`${destination}/notes.md`]: 'Original\n' },
+  });
+  const { workflow, targets, writes, config, advance, state, upstream } = setup;
+  const selector = { ...skill.selector, installed: true };
+  await assert.rejects(contributionOptions(targets, selector), /restore.*installation lock/i);
+  const localEntry = skillBody.replace('\n---\n', `\nmetadata:\n  github-pinned: ${state.base}\n---\n`);
+  const request = installedFixture(setup, {
+    kind: 'skill',
+    id: 'demo',
+    destination,
+    tree: git(upstream, 'rev-parse', `HEAD:${destination}`),
+    files: { [skillCopy]: localEntry },
+  });
+  const configFile = path.join(config, 'catalogSources.json');
+  const originalConfig = fs.readFileSync(configFile, 'utf8');
+  fs.writeFileSync(configFile, originalConfig.replace(REPOSITORY, 'someone/different'));
+  await assert.rejects(contributionOptions(targets, selector), /restore that exact GitHub catalog/i);
+  fs.writeFileSync(configFile, originalConfig);
+  await assert.rejects(workflow.reviewContribution(targets, { ...request, destination: 'skills/other' }), {
+    code: 'STALE_SOURCE',
+  });
+  const localNotes = `${path.posix.dirname(skillCopy)}/notes.md`;
+  write(targets.project, localNotes, 'Collision\n');
+  const collision = await workflow.reviewContribution(targets, request);
+  assert.match(collision.problem, /already contains skills\/demo\/notes\.md/);
+  fs.unlinkSync(path.join(targets.project, localNotes));
+  write(targets.project, `${path.posix.dirname(skillCopy)}/new.md`, 'An unignored addition\n');
+  write(targets.project, skillCopy, localEntry.replace('Instructions.', 'Local change.'));
+  const cleanReview = await workflow.reviewContribution(targets, request);
+  assert.equal(cleanReview.problem, undefined);
+  assert.deepEqual(
+    cleanReview.files.map(({ change }) => change),
+    ['modify', 'add'],
+  );
+  advance(`${destination}/SKILL.md`, skillBody.replace('Instructions.', 'Upstream change.'));
+  const conflict = await workflow.reviewContribution(targets, request);
+  assert.match(conflict.problem, /installed baseline does not match/i);
+  await assert.rejects(workflow.submitContribution(targets, submission(request, cleanReview)), {
+    code: 'STALE_SOURCE',
+  });
+  assert.deepEqual(writes, []);
+});
+
+for (const kind of ['agent', 'instruction']) {
+  test(`previews and publishes an installed ${kind} edit at its original path without scanning nearby files`, async (t) => {
+    const isAgent = kind === 'agent';
+    const id = isAgent ? 'review' : 'policy';
+    const scope = isAgent ? 'user' : 'project';
+    const destination = isAgent ? 'catalog/a nested directory/review.md' : 'catalog/policies/policy.md';
+    const original = isAgent
+      ? '---\nname: Review\n---\nOriginal.\n'
+      : '---\napply_to:\n  - src/**\ndescription: Catalog-only metadata\n---\nOriginal.\n';
+    const copy = isAgent ? '.claude/agents/review.md' : '.github/instructions/policy.instructions.md';
+    const installed = isAgent
+      ? original
+      : renderInstruction(parseInstruction(Buffer.from(original), destination), 'applyTo').toString('utf8');
+    const setup = fixture(t, {
+      files: { [destination]: original },
+      catalog: {
+        mode: 'custom',
+        entries: [
+          { kind, id, path: destination },
+          { kind: 'skill', path: 'skills/other' },
+        ],
+      },
+    });
+    const { targets, workflow, writes } = setup;
+    const request = installedFixture(setup, { kind, id, scope, destination, files: { [copy]: installed } });
+    write(targets[scope], copy, installed.replace('Original.', 'Edited.'));
+    write(targets[scope], `${path.posix.dirname(copy)}/private.md`, 'Unrelated content\n');
+    const review = await workflow.reviewContribution(targets, request);
+    assert.equal(review.problem, undefined);
+    assert.deepEqual(
+      review.files.map(({ path, change }) => [path, change]),
+      [[destination, 'modify']],
+    );
+    assert.match(review.files[0].patch, /\+Edited\./);
+    assert.deepEqual(writes, []);
+    assert.equal(await workflow.submitContribution(targets, submission(request, review)), PR_URL);
+    const blobs = writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs'));
+    assert.equal(blobs.length, 1);
+    assert.equal(Buffer.from(blobs[0][1].content, 'base64').toString('utf8'), original.replace('Original.', 'Edited.'));
+  });
+}
+
+test('previews a tracked single-file deletion without proposing its neighboring files', async (t) => {
+  const destination = 'agents/review.agent.md';
+  const original = '---\nname: Review\n---\nOriginal.\n';
+  const setup = fixture(t, { files: { [destination]: original } });
+  const { targets, workflow, writes } = setup;
+  const copy = '.claude/agents/review.md';
+  const request = installedFixture(setup, { kind: 'agent', id: 'review', destination, files: { [copy]: original } });
+  fs.unlinkSync(path.join(targets.project, copy));
+  write(targets.project, '.claude/agents/unrelated.md', 'Private working file');
+  const review = await workflow.reviewContribution(targets, request);
+  assert.equal(review.problem, undefined);
+  assert.deepEqual(
+    review.files.map(({ path, change }) => [path, change]),
+    [[destination, 'delete']],
+  );
+  assert.match(review.files[0].patch, /deleted file mode/);
+  assert.deepEqual(writes, []);
+  assert.equal(await workflow.submitContribution(targets, submission(request, review)), PR_URL);
+  assert.equal(
+    writes.some(([endpoint]) => endpoint.endsWith('/git/blobs')),
+    false,
+  );
+  assert.deepEqual(writes.find(([endpoint]) => endpoint.endsWith('/git/trees'))[1].tree, [
+    { path: destination, mode: '100644', type: 'blob', sha: null },
+  ]);
+});
 
 test('reviews one skill copy, blocks secrets, and retries a branch without reposting bytes', async (t) => {
   const { targets, workflow, writes, advance } = fixture(t, { fork: true, failOnce: true });
@@ -203,7 +601,10 @@ test('reviews one skill copy, blocks secrets, and retries a branch without repos
   write(targets.project, secret, 'TOKEN=abcdefghijlmnopqrstuvwxyz');
   write(targets.project, '.gitignore', 'ignored.txt\n');
   write(targets.project, ignored, 'private data');
-  assert.deepEqual(contributionOptions(targets, skill.selector).copies, [skillCopy, '.claude/skills/demo/SKILL.md']);
+  assert.deepEqual((await contributionOptions(targets, skill.selector)).copies, [
+    skillCopy,
+    '.claude/skills/demo/SKILL.md',
+  ]);
   const blocked = await workflow.reviewContribution(targets, skill);
   assert.deepEqual(blocked.blocked, [secret]);
   assert.equal(blocked.files.find((file) => file.source === secret).text, null);

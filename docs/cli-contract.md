@@ -33,7 +33,7 @@ Press `?` in the dashboard to reopen the getting-started guide.
 | `show`, `preview` | Human-readable inspection; an omitted kind uses the normal ambiguity rules |
 | `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run --json` returns a plan, not an executed operation |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
-| `contribute <kind> <id>` | Review and propose one unmanaged artifact to a configured GitHub catalog; `--preview-only` never sends files |
+| `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
 | `dashboard` | Interactive project/user inventory; `N` adds external catalogs, A/U/Delete request confirmed install/update/uninstall actions |
 | `web [--no-open]` | Start a local browser session to search and inspect inventories and catalog resources |
 | `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
@@ -84,6 +84,39 @@ even if opening the pull request fails. Changes to the proposal require a new
 review. Retry the same proposal if a branch was created but the pull request
 could not be confirmed. Kitia never merges the PR or changes the local copy;
 it remains unmanaged after merge.
+
+### Proposing changes to an installed artifact
+
+Run `kitia contribute <skill|agent|instruction> <id> --installed`, or select
+**Propose local changes** in the dashboard or local web inventory. Use
+`--scope user` for user skills and agents and `--catalog <name>` to disambiguate
+recorded installations. Kitia selects the only changed copy automatically. If
+multiple copies have eligible changes, or one copy cannot be verified,
+explicitly choose a verified changed copy. A non-interactive preview lists
+those choices and requires `--copy <path>`; it also accepts `--copy` to inspect
+a specific recorded copy without inspecting the others. If nothing eligible
+changed, Kitia stops without publishing.
+
+Add `--preview-only` to review without sending anything. The installation lock
+fixes the repository and artifact path; `--destination` cannot override them.
+The original GitHub catalog must still be configured with the same repository
+and artifact mapping.
+
+Review the exact additions, modifications and deletions before confirmation.
+A skill can include new files inside its own directory. Ignore patterns in
+its own `.gitignore` files apply to both new and tracked files; the project's
+outer rules and global Git ignore do not apply. Agents and instructions affect
+only their mapped file, never other files in the installation directory. Kitia
+does not publish GitHub CLI tracking metadata in skill entry files or native
+installation headers in instructions. Edit a Claude instruction copy to
+propose changes to instruction scope; body edits work in both destinations.
+
+Kitia will not overwrite a changed upstream file or guess missing provenance.
+If the original installation baseline cannot be verified, back up your edits,
+install again from the original catalog, and reapply them. GitHub permissions
+determine whether the branch is created in the source repository or a personal
+fork. Confirm to send the reviewed proposal and receive the PR URL. Your
+installed copy and project working tree are not changed.
 
 `kitia web` binds only to `127.0.0.1` on a system-assigned port. It prints a
 private, per-launch session URL and attempts to open it in the default browser

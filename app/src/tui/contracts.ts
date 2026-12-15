@@ -54,7 +54,7 @@ export interface DashboardActions {
   transferCatalogs?: (action: 'import' | 'export', content: string) => Promise<CatalogActionResult>;
   checkCatalogFreshness?: (names?: string[]) => Promise<CatalogFreshnessResult[]>;
   showOnboarding?: boolean;
-  contributionOptions?: (selector: ContributionSelector) => ContributionOptions;
+  contributionOptions?: (selector: ContributionSelector) => ContributionOptions | Promise<ContributionOptions>;
   contributionDestinations?: (catalog: string, kind: CatalogResource['kind']) => Promise<string[]>;
   reviewContribution?: (request: ContributionRequest) => Promise<ContributionReview>;
   submitContribution?: (submission: ContributionSubmission) => Promise<string>;

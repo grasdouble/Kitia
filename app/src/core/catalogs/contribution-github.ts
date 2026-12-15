@@ -39,7 +39,13 @@ type PushTarget = {
   createFork: boolean;
 };
 
-type GitApiFile = { path: string; content: Buffer; executable: boolean };
+type GitApiFile = {
+  path: string;
+  content: Buffer;
+  executable: boolean;
+  deleted?: boolean;
+  previous?: { sha: string; mode: '100644' | '100755' };
+};
 export type ContributionCommit = { baseTree: string; tree: string; branch: string; files: GitApiFile[] };
 
 export class GitHubContributionError extends CatalogError {
@@ -204,7 +210,9 @@ export async function contributionPushTarget(
     return target;
   }
   if (upstream.allow_forking === false || upstream.visibility === 'internal') {
-    throw new CatalogError('Cannot create a fork with verified visibility for this catalog.');
+    throw new CatalogError(
+      `Cannot create a fork with verified visibility for ${repository}. Request write access or arrange a writable personal fork allowed by the catalog owner.`,
+    );
   }
   return {
     ...common,
@@ -260,7 +268,7 @@ export function contributionGitEnvironment(privateDirectory: string): NodeJS.Pro
 
 export async function withContributionCheckout<T>(
   target: { repository: string; baseBranch: string; baseCommit: string },
-  callback: (checkout: string) => T,
+  callback: (checkout: string) => T | Promise<T>,
 ): Promise<T> {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-contribution-'));
   try {
@@ -298,7 +306,7 @@ export async function withContributionCheckout<T>(
     const { stdout } = await exec('git', ['-C', checkout, 'rev-parse', 'HEAD'], options);
     if (stdout.trim() !== target.baseCommit)
       throw new CatalogError('The catalog base changed. Review the contribution again.', 'STALE_SOURCE');
-    return callback(checkout);
+    return await callback(checkout);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }
@@ -315,8 +323,8 @@ async function matchesContributionPatch(
   files: GitApiFile[],
 ) {
   const ancestors = new Set<string>();
-  const additions = new Map(
-    files.map(({ path: file, content, executable }) => {
+  const changes = new Map(
+    files.map(({ path: file, content, executable, previous, deleted }) => {
       const parts = file.split('/');
       for (let count = 1; count < parts.length; count++) ancestors.add(parts.slice(0, count).join('/'));
       return [
@@ -324,6 +332,8 @@ async function matchesContributionPatch(
         {
           mode: executable ? '100755' : '100644',
           sha: createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex'),
+          previous,
+          deleted,
         },
       ] as const;
     }),
@@ -334,8 +344,8 @@ async function matchesContributionPatch(
     if (result.truncated) throw new CatalogError('GitHub truncated the existing contribution tree.');
     return result.tree;
   }
-  async function compare(oldTree: string | undefined, newTree: string, prefix = ''): Promise<boolean> {
-    const [left, right] = await Promise.all([oldTree ? entries(oldTree) : [], entries(newTree)]);
+  async function compare(oldTree: string | undefined, newTree: string | undefined, prefix = ''): Promise<boolean> {
+    const [left, right] = await Promise.all([oldTree ? entries(oldTree) : [], newTree ? entries(newTree) : []]);
     const previous = new Map(left.map((entry) => [entry.path, entry]));
     for (const entry of right) {
       const before = previous.get(entry.path);
@@ -345,15 +355,33 @@ async function matchesContributionPatch(
       if (entry.type === 'tree' && (!before || before.type === 'tree') && ancestors.has(file)) {
         if (!(await compare(before?.sha, entry.sha, `${file}/`))) return false;
       } else {
-        const expected = additions.get(file);
-        if (before || entry.type !== 'blob' || expected?.sha !== entry.sha || expected.mode !== entry.mode)
+        const expected = changes.get(file);
+        if (
+          expected?.deleted ||
+          entry.type !== 'blob' ||
+          expected?.sha !== entry.sha ||
+          expected.mode !== entry.mode ||
+          before?.sha !== expected.previous?.sha ||
+          before?.mode !== expected.previous?.mode
+        )
           return false;
-        additions.delete(file);
+        changes.delete(file);
       }
     }
-    return previous.size === 0;
+    for (const [name, before] of previous) {
+      const file = `${prefix}${name}`;
+      if (before.type === 'tree' && ancestors.has(file)) {
+        if (!(await compare(before.sha, undefined, `${file}/`))) return false;
+        continue;
+      }
+      const expected = changes.get(file);
+      if (!expected?.deleted || expected.previous?.sha !== before.sha || expected.previous?.mode !== before.mode)
+        return false;
+      changes.delete(file);
+    }
+    return true;
   }
-  return (await compare(parentTree, branchTree)) && additions.size === 0;
+  return (await compare(parentTree, branchTree)) && changes.size === 0;
 }
 
 export async function publishContribution(
@@ -432,8 +460,12 @@ export async function publishContribution(
       confirmLocal();
       // The Git data API can reference the upstream base in its fork network and create a ref atomically.
       // Use the same tree Git computed locally, and never update a ref that already exists.
-      const entries: { path: string; mode: string; type: string; sha: string }[] = [];
+      const entries: { path: string; mode: string; type: string; sha: string | null }[] = [];
       for (const file of commit.files) {
+        if (file.deleted) {
+          entries.push({ path: file.path, mode: file.previous!.mode, type: 'blob', sha: null });
+          continue;
+        }
         const { sha } = await api<{ sha: string }>(`${gitRepo}/blobs`, 'POST', {
           encoding: 'base64',
           content: file.content.toString('base64'),

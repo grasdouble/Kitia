@@ -289,8 +289,7 @@ export function Dashboard({
     },
   ];
   const canContribute =
-    selectedResource?.managed === false &&
-    (selectedResource.scope === 'project' || selectedResource.scope === 'user') &&
+    (selectedResource?.scope === 'project' || selectedResource?.scope === 'user') &&
     typeof actions.contributionOptions === 'function' &&
     typeof actions.contributionDestinations === 'function' &&
     typeof actions.reviewContribution === 'function' &&
@@ -324,7 +323,14 @@ export function Dashboard({
           ...(actions.execute && canPreviewInstalledResource(selectedResource)
             ? [{ id: 'preview', label: 'Preview / audit' }]
             : []),
-          ...(canContribute ? [{ id: 'contribute', label: 'Contribute' }] : []),
+          ...(canContribute
+            ? [
+                {
+                  id: 'contribute',
+                  label: selectedResource?.managed === false ? 'Contribute' : 'Propose local changes',
+                },
+              ]
+            : []),
           ...(selectedResource?.managed !== false &&
           selectedResource?.source_repository &&
           selectedResource?.source_path &&

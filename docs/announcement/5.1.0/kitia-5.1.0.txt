@@ -1,0 +1,39 @@
+🚀 Kitia v5.1.0 is here — turn local AI artifacts into shared team resources!
+
+Already have a GitHub catalog for your team’s skills, agents, and instructions? With Contribute, anyone on your team with GitHub access can propose an addition without having to clone the catalog, figure out where the files belong, or open a pull request by hand.
+
+Say you’ve built a skill that helps you review pull requests. Instead of leaving it in your project or sharing it in a chat thread, select it in Kitia, choose your team’s catalog, and review the files. Once you confirm, Kitia opens the pull request in the target repository.
+
+Your local copy stays unchanged, and your team reviews the proposal through its usual GitHub workflow.
+
+That means the people who build useful artifacts can share them directly, and teammates can discover and install them from the same catalog once they’re merged.
+
+Kitia is an open-source tool for discovering, installing, and updating skills, agents, and instructions from GitHub catalogs.
+
+What’s new in v5.1.0?
+ - 🤝 Contribute from the interface you already use
+ Start from the terminal dashboard, the local web inventory, or the CLI. Choose a configured catalog and review exactly what will be sent before Kitia creates the PR.
+
+ - 🔎 Review files before sharing
+ Search the file tree by name or path, preview source with line numbers and syntax highlighting in the dashboard, and include or exclude files before confirming.
+
+ - 📂 Navigate Preview without losing your place
+ Scroll the file tree without changing the open file. Click a file or press Enter to open it. Source and Audit keep their own page positions.
+
+💻 Try Kitia v5.1.0 with Node.js 26+:
+[Terminal version ]npx --yes @grasdouble/kitia@5.1.0
+[Browser version  ]npx --yes @grasdouble/kitia@5.1.0 web
+
+🌐 Explore Kitia and get started:
+https://lnkd.in/eQ9PMNS3
+
+🖥️ Try the terminal dashboard demo in your browser — no installation required:
+https://lnkd.in/eCy7G4Bq
+
+⭐ If Kitia fits your workflow, give it a star on GitHub:
+https://lnkd.in/epZtvNbX
+
+📋 Full release notes:
+https://lnkd.in/e_8z9KDM
+
+#Kitia #OpenSource #DeveloperTools #AgentSkills #GitHub #CLI #ClaudeCode #GitHubCopilot #MistralVibe

@@ -90,17 +90,24 @@ const contributionSubmitRoute = '/api/contribution/submit';
 const jsonBodyLimit = 1024 * 1024;
 
 function contributionSelector(value: unknown): ContributionSelector | undefined {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return undefined;
-  const { scope, kind, id } = value as Record<string, unknown>;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Object.keys(value).some((key) => !['scope', 'kind', 'id', 'installed', 'catalog'].includes(key))
+  )
+    return undefined;
+  const { scope, kind, id, installed, catalog } = value as Record<string, unknown>;
   if (
     (scope !== 'project' && scope !== 'user') ||
     !isResourceKind(kind) ||
     typeof id !== 'string' ||
     !id ||
-    id.length > 200
+    id.length > 200 ||
+    (installed !== undefined && installed !== true) ||
+    (catalog !== undefined && (installed !== true || typeof catalog !== 'string' || !catalog || catalog.length > 200))
   )
     return undefined;
-  return { scope, kind, id };
+  return { scope, kind, id, ...(installed ? { installed, ...(catalog ? { catalog } : {}) } : {}) };
 }
 
 function isResourceKind(value: unknown): value is ResourceKind {
@@ -374,16 +381,16 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
       }
       if (isContributionOptions) {
         const params = new URLSearchParams(route.slice(contributionOptionsRoute.length));
+        const search = Object.fromEntries(params);
         const selector = contributionSelector({
-          scope: params.get('scope'),
-          kind: params.get('kind'),
-          id: params.get('id'),
+          ...search,
+          ...(search.installed === 'true' ? { installed: true } : {}),
         });
-        if (!selector || params.size !== 3) {
+        if (!selector || params.size !== Object.keys(search).length) {
           sendJson(response, 400, { error: 'Invalid contribution selector.' });
           return;
         }
-        await assertUnmanagedTarget(targets, selector);
+        if (!selector.installed) await assertUnmanagedTarget(targets, selector);
         sendJson(response, 200, await contributionOptions(targets, selector));
         return;
       }
@@ -411,7 +418,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
             sendJson(response, 400, { error: 'Invalid contribution review request.' });
             return;
           }
-          await assertUnmanagedTarget(targets, contribution.selector);
+          if (!contribution.selector.installed) await assertUnmanagedTarget(targets, contribution.selector);
           sendJson(response, 200, await reviewContribution(targets, contribution));
           return;
         }
@@ -438,7 +445,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
           sendJson(response, 400, { error: 'Invalid contribution submission.' });
           return;
         }
-        await assertUnmanagedTarget(targets, contribution.selector);
+        if (!contribution.selector.installed) await assertUnmanagedTarget(targets, contribution.selector);
         const submission: ContributionSubmission = {
           request: contribution,
           stamp: submissionInput.stamp,
@@ -683,7 +690,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               : code === 'UNSUPPORTED_MEDIA_TYPE'
                 ? 415
                 : (isCatalogManagement || isContributionRoute || isInventoryUpdates) &&
-                    (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR')
+                    (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR' || code === 'NO_CHANGES')
                   ? 400
                   : 500;
       const detail = error instanceof Error ? error.message : 'Could not complete the request.';
