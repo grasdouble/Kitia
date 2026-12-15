@@ -5,12 +5,7 @@ import path from 'node:path';
 import type { AuditResult } from '../inspection/audit.js';
 import { auditPreparedSourceFile } from '../inspection/pinned-preview.js';
 import { eligibleSkillDestinations } from '../inventory/checks.js';
-import {
-  readInstalledSourceSkills,
-  readInstalledSourceResources,
-  sourceCatalogName,
-  recordSourceInstallation,
-} from '../inventory/inventory.js';
+import { readInstalledSourceSkills, readInstalledSourceResources, sourceCatalogName } from '../inventory/inventory.js';
 import type { InstalledSourceResource } from '../inventory/inventory.js';
 import type { FileFingerprint } from '../inventory/model.js';
 import { preparePinnedSourceFile } from '../resources/content.js';
@@ -41,6 +36,7 @@ import {
   installSourceFileResource,
   catalogLabel,
 } from './mutations.js';
+import { finalizeSourceSkill } from './source-skill.js';
 export interface InstallationMessage {
   level: 'log' | 'error';
   text: string;
@@ -344,7 +340,7 @@ function runSourceOperation(
   invokeGhSkill ||= (args, cwd) =>
     runGhSkill(args, cwd, undefined, {
       nonInteractive: options.nonInteractive,
-      captureOutput: options.captureOutput,
+      captureOutput: options.captureOutput || args[0] === 'api',
     });
   const messages: InstallationResult['messages'] = [];
   const emit = (level: InstallationMessage['level'], text: string) => {
@@ -487,7 +483,7 @@ function runSourceOperation(
           { category: 'github-cli', userMessage, technicalDetail: diagnostic || undefined },
         );
       }
-      recordSourceInstallation(resource, target, relativePath);
+      yield* finalizeSourceSkill(skillResource, target, relativePath, false);
       completed.push(id);
     }
     options.onProgress?.(`Installed ${catalogLabel(resource)} skill ${resource.id} for ${completed.join(', ')}.`);

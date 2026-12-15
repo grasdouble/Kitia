@@ -9,6 +9,13 @@ const { test } = require('node:test');
 const { contributionOptions, createContributionWorkflow } = require('../../../application/contribution.ts');
 const { GitHubContributionError } = require('../contribution-github.ts');
 const { parseInstruction, renderInstruction } = require('../../resources/frontmatter.ts');
+const { runSourceOperation } = require('../../installations/lifecycle.ts');
+const { updateSourceResources } = require('../../installations/mutations.ts');
+const {
+  readInstallState,
+  readInstalledSourceSkills,
+  recordSourceInstallation,
+} = require('../../inventory/inventory.ts');
 
 const REPOSITORY = 'example/catalog';
 const PR_URL = `https://github.com/${REPOSITORY}/pull/42`;
@@ -43,6 +50,7 @@ function fixture(t, options = {}) {
   write(upstream, 'skills/other/SKILL.md', '---\nname: other\ndescription: Other skill\n---\nOther.\n');
   for (const [file, content] of Object.entries(options.files ?? {})) write(upstream, file, content);
   git(upstream, 'add', '.');
+  for (const file of options.executable ?? []) git(upstream, 'update-index', '--chmod=+x', file);
   git(upstream, '-c', 'user.name=Kitia Test', '-c', 'user.email=kitia@example.invalid', 'commit', '-qm', 'initial');
   const base = git(upstream, 'rev-parse', 'HEAD');
   write(
@@ -193,6 +201,138 @@ const skill = {
   exclude: [],
 };
 const submission = (request, review) => ({ request, stamp: review.stamp, title: review.title, body: review.body });
+
+test(
+  'repairs Git executable modes on pinned install and native update before contribution',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const destination = 'skills/demo';
+    const runnable = 'scripts/run.sh';
+    const helper = 'scripts/helper.sh';
+    const contents = {
+      'SKILL.md': skillBody,
+      [runnable]: '#!/bin/sh\necho run\n',
+      [helper]: '#!/bin/sh\necho helper\n',
+    };
+    const { upstream, targets, workflow, state, writes, advance } = fixture(t, {
+      files: Object.fromEntries(Object.entries(contents).map(([file, text]) => [`${destination}/${file}`, text])),
+      executable: [`${destination}/${runnable}`],
+    });
+    const pinned = state.base;
+    const pinnedTree = git(upstream, 'rev-parse', `${pinned}:${destination}`);
+    // The new default branch makes the helper executable instead. Both revisions use identical bytes.
+    const env = ['-c', 'user.name=Kitia Test', '-c', 'user.email=kitia@example.invalid'];
+    git(upstream, 'update-index', '--chmod=-x', `${destination}/${runnable}`);
+    git(upstream, 'update-index', '--chmod=+x', `${destination}/${helper}`);
+    git(upstream, ...env, 'commit', '-qm', 'switch executable');
+    const nativeRef = git(upstream, 'rev-parse', 'HEAD');
+    const nativeTree = git(upstream, 'rev-parse', `${nativeRef}:${destination}`);
+    advance();
+    const resource = {
+      kind: 'skill',
+      id: 'demo',
+      catalog: 'Catalog',
+      license_status: 'MIT',
+      source_repository: REPOSITORY,
+      source_path: destination,
+      source_ref: pinned,
+      source_tree: nativeTree,
+    };
+    const folder = path.posix.dirname(skillCopy);
+    const apiRequests = [];
+    const delegate = (args) => {
+      if (args[0] === 'api') {
+        const match = /^repos\/example\/catalog\/git\/trees\/(.+)\?recursive=1$/.exec(args.at(-1));
+        assert.ok(match);
+        const object = decodeURIComponent(match[1]);
+        apiRequests.push(object);
+        const sha = git(upstream, 'rev-parse', object);
+        const tree = git(upstream, 'ls-tree', '-r', '-z', sha)
+          .split('\0')
+          .filter(Boolean)
+          .map((line) => {
+            const [, mode, type, sha, path] = /^(\d+) (\w+) ([a-f0-9]+)\t(.+)$/s.exec(line);
+            return { mode, type, sha, path };
+          });
+        return { status: 0, stdout: JSON.stringify({ sha, tree, truncated: false }) };
+      }
+      const installing = args[1] === 'install';
+      if (installing) assert.equal(args[args.indexOf('--pin') + 1], pinned);
+      else assert.ok(args.includes('--unpin'));
+      const tree = installing ? pinnedTree : nativeTree;
+      const metadata = [
+        `  github-repo: ${REPOSITORY}`,
+        `  github-path: ${destination}`,
+        `  github-tree-sha: ${tree}`,
+        installing ? `  github-pinned: ${pinned}` : '  github-ref: main',
+      ].join('\n');
+      for (const [file, text] of Object.entries(contents)) {
+        const relative = `${folder}/${file}`;
+        write(
+          targets.project,
+          relative,
+          file === 'SKILL.md' ? text.replace('\n---\n', `\nmetadata:\n${metadata}\n---\n`) : text,
+        );
+        fs.chmodSync(path.join(targets.project, relative), 0o644);
+      }
+      return { status: 0, stdout: installing ? '' : 'Updated demo\n' };
+    };
+    const request = { ...skill, selector: { ...skill.selector, installed: true }, destination };
+    const record = () => readInstallState(targets.project).sources.Catalog.skills.demo;
+    const installed = () => readInstalledSourceSkills(targets.project, [resource]);
+    const checkModes = (executables) => {
+      for (const [file, text] of Object.entries(contents)) {
+        const relative = `${folder}/${file}`;
+        const absolute = path.join(targets.project, relative);
+        const bytes = fs.readFileSync(absolute);
+        if (file !== 'SKILL.md') assert.equal(bytes.toString(), text);
+        const executable = executables.includes(file);
+        assert.equal(Boolean(fs.statSync(absolute).mode & 0o111), executable, relative);
+        assert.deepEqual(
+          record().files[relative],
+          {
+            executable,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+          },
+          relative,
+        );
+      }
+    };
+
+    runSourceOperation({ target: targets.project, action: 'install', resource }, delegate);
+    checkModes([runnable]);
+    assert.deepEqual(apiRequests, [`${pinned}:${destination}`]);
+    assert.equal(record().source_ref, pinned);
+
+    // Recreate a historical installation whose on-disk mode and inventory were both wrong.
+    fs.chmodSync(path.join(targets.project, folder, runnable), 0o644);
+    recordSourceInstallation(resource, targets.project, skillCopy);
+    checkModes([]);
+    updateSourceResources(installed(), targets.project, {}, delegate);
+
+    assert.deepEqual(apiRequests, [`${pinned}:${destination}`, nativeTree]);
+    checkModes([helper]);
+    assert.equal(record().source_ref, undefined);
+    assert.equal(record().installed_skill_trees[skillCopy], nativeTree);
+    const edit = `${contents[helper]}echo edited\n`;
+    write(targets.project, `${folder}/${helper}`, edit);
+    assert.throws(
+      () =>
+        updateSourceResources(installed(), targets.project, {}, () => {
+          assert.fail('an update must not overwrite edits before consent');
+        }),
+      { code: 'LOCAL_CONFLICT' },
+    );
+    assert.equal(fs.readFileSync(path.join(targets.project, folder, helper), 'utf8'), edit);
+    const review = await workflow.reviewContribution(targets, request);
+    assert.deepEqual(
+      review.files.map(({ path, executable }) => [path, executable]),
+      [[`${destination}/${helper}`, true]],
+    );
+    assert.match(review.files[0].patch, /\+echo edited/);
+    assert.deepEqual(writes, []);
+  },
+);
 
 function installedFixture(
   { targets, state },

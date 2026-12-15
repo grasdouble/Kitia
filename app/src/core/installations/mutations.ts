@@ -12,7 +12,6 @@ import {
   sourceSkillKey,
   sourceSkillRecords,
   sourceSkillRecord,
-  recordSourceInstallation,
   readInstalledSourceResources,
   removeSourceResourceRecord,
   readInstalledSourceSkills,
@@ -52,6 +51,7 @@ import {
 } from './gh-skill.js';
 import type { InstallationScope, PlanAction } from './model.js';
 import type { InstallPlanEntry } from './plan.js';
+import { finalizeSourceSkill } from './source-skill.js';
 
 const INSTRUCTION_LAYOUTS = availableInstallationDestinations('instruction');
 
@@ -430,14 +430,9 @@ interface SourceUpdateOptions extends SourceFileInstallOptions {
   spawnProcess?: typeof spawn;
 }
 
-interface SkillUpdateTask {
-  args: string[];
-  target: string;
-}
-
 function* sourceUpdates(
   installed: InstalledSourceResource[],
-  target: string,
+  targetRoot: string,
   {
     dryRun = false,
     force = false,
@@ -451,9 +446,8 @@ function* sourceUpdates(
     scope = 'project',
     preparedSourceFile,
   }: SourceUpdateOptions,
-): Generator<SkillUpdateTask, string[], number | GhSkillResult> {
+): Generator<string[], string[], number | GhSkillResult> {
   onProgress('Validating installed resource and local file state...');
-  const targetRoot = fs.realpathSync(target);
   if (ghForce && !ghForceAgent) {
     throw new CatalogError('A GitHub force retry must identify the failed agent.', 'INVALID_ARGUMENT');
   }
@@ -557,7 +551,7 @@ function* sourceUpdates(
           completed.push(destination);
           continue;
         }
-        result = yield { args, target: targetRoot };
+        result = yield args;
       } catch (error) {
         const code =
           typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
@@ -611,7 +605,7 @@ function* sourceUpdates(
           continue;
         }
       }
-      recordSourceInstallation(resource, targetRoot, skillPath, { followsUpstream: !replacingRevision });
+      yield* finalizeSourceSkill(resource as SourceSkillResource, targetRoot, skillPath, !replacingRevision);
       completed.push(destination);
     }
     if (completed.length) {
@@ -635,13 +629,14 @@ function updateSourceResources(
       captureOutput: true,
     }),
 ): string[] {
-  const updates = sourceUpdates(installed, target, options);
+  const targetRoot = fs.realpathSync(target);
+  const updates = sourceUpdates(installed, targetRoot, options);
   let step = updates.next();
   while (true) {
     if (step.done) return step.value;
     let result: number | GhSkillResult;
     try {
-      result = invokeGhSkill(step.value.args, step.value.target);
+      result = invokeGhSkill(step.value, targetRoot);
     } catch (error) {
       step = updates.throw(error);
       continue;
@@ -656,13 +651,14 @@ async function updateSourceResourcesAsync(
   options: SourceUpdateOptions = {},
 ): Promise<string[]> {
   const transportOptions = { ...options, nonInteractive: true };
-  const updates = sourceUpdates(installed, target, transportOptions);
+  const targetRoot = fs.realpathSync(target);
+  const updates = sourceUpdates(installed, targetRoot, transportOptions);
   let step = updates.next();
   while (true) {
     if (step.done) return step.value;
     let result: number | GhSkillResult;
     try {
-      result = await runGhSkillAsync(step.value.args, step.value.target, transportOptions);
+      result = await runGhSkillAsync(step.value, targetRoot, transportOptions);
     } catch (error) {
       step = updates.throw(error);
       continue;

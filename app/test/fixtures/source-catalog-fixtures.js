@@ -66,4 +66,20 @@ const nodeScriptSpawn = (script) => (command, args, options) => {
   return spawn(process.execPath, [script, ...args], options);
 };
 
-module.exports = { createSource, nodeScriptSpawn, setupTemporaryDirectory, writeJson };
+function skillTreeFixture(args) {
+  const match = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^?]+)\?recursive=1$/.exec(args.at(-1));
+  assert.deepEqual(args.slice(0, -1), ['api', '--hostname', 'github.com']);
+  assert.ok(match, `Expected an exact Git tree lookup: ${args.join(' ')}`);
+  const [sha] = decodeURIComponent(match[1]).split(':');
+  assert.match(sha, /^[a-f0-9]{40}$/);
+  return {
+    status: 0,
+    stdout: JSON.stringify({
+      sha,
+      truncated: false,
+      tree: [{ type: 'blob', mode: '100644', path: 'SKILL.md', sha: 'f'.repeat(40) }],
+    }),
+  };
+}
+
+module.exports = { createSource, nodeScriptSpawn, setupTemporaryDirectory, skillTreeFixture, writeJson };

@@ -473,8 +473,8 @@ function readInstalledSourceSkills(
   return installed;
 }
 
-function installedSkillFiles(targetRoot: string, relativeDirectory: string): string[] {
-  const files: string[] = [];
+export function installedSkillFiles(targetRoot: string, relativeDirectory: string): Map<string, fs.Stats> {
+  const files = new Map<string, fs.Stats>();
   const visit = (directory: string) => {
     const absolute = targetPath(targetRoot, directory);
     const stat = fs.lstatSync(absolute);
@@ -486,13 +486,18 @@ function installedSkillFiles(targetRoot: string, relativeDirectory: string): str
       const child = targetPath(targetRoot, relative);
       if (entry.isSymbolicLink())
         throw new CatalogError(`Refusing to inventory symbolic link in source skill: ${relative}`);
-      if (entry.isDirectory()) visit(relative);
-      else if (entry.isFile() && fs.lstatSync(child).isFile()) files.push(relative);
-      else throw new CatalogError(`Refusing to inventory non-regular source skill file: ${relative}`);
+      if (entry.isDirectory()) {
+        visit(relative);
+      } else {
+        const stat = fs.lstatSync(child);
+        if (!entry.isFile() || !stat.isFile())
+          throw new CatalogError(`Refusing to inventory non-regular source skill file: ${relative}`);
+        files.set(relative, stat);
+      }
     }
   };
   visit(relativeDirectory);
-  return files.sort();
+  return files;
 }
 function skillProvenance(metadata: unknown, resource: CatalogResource) {
   const values = metadata instanceof Map ? metadata : undefined;
@@ -511,13 +516,12 @@ function skillProvenance(metadata: unknown, resource: CatalogResource) {
   };
 }
 
-function recordSourceInstallation(
+export function verifiedInstalledSkillTree(
   resource: CatalogResource,
-  target: string,
+  targetRoot: string,
   relativePath: string,
-  { followsUpstream = false }: { followsUpstream?: boolean } = {},
-): void {
-  const targetRoot = fs.realpathSync(target);
+  followsUpstream: boolean,
+): string | undefined {
   const skillFile = targetPath(targetRoot, relativePath);
   let verified = false;
   let installedTree: string | undefined;
@@ -541,6 +545,23 @@ function recordSourceInstallation(
     );
   }
 
+  return installedTree;
+}
+
+function recordSourceInstallation(
+  resource: CatalogResource,
+  target: string,
+  relativePath: string,
+  {
+    followsUpstream = false,
+    beforeFingerprint,
+  }: {
+    followsUpstream?: boolean;
+    beforeFingerprint?: (files: ReadonlyMap<string, fs.Stats>, installedTree: string | undefined) => void;
+  } = {},
+): void {
+  const targetRoot = fs.realpathSync(target);
+  const installedTree = verifiedInstalledSkillTree(resource, targetRoot, relativePath, followsUpstream);
   const state: InstallState = readInstallState(targetRoot);
   const previous = sourceSkillRecord(state, sourceCatalogName(resource), resource.id);
   const files = previous && sameSourceRecord(previous, resource) ? { ...previous.files } : {};
@@ -553,7 +574,9 @@ function recordSourceInstallation(
   if (followsUpstream && resource.source_tree) checkedTrees[relativePath] = resource.source_tree;
   else delete checkedTrees[relativePath];
   for (const filePath of Object.keys(files)) if (filePath.startsWith(destinationPrefix)) delete files[filePath];
-  for (const filePath of installedSkillFiles(targetRoot, skillDirectory)) {
+  const installedFiles = installedSkillFiles(targetRoot, skillDirectory);
+  beforeFingerprint?.(installedFiles, installedTree);
+  for (const filePath of [...installedFiles.keys()].sort()) {
     const fingerprint = installedFingerprint(targetRoot, filePath);
     if (!fingerprint) throw new CatalogError(`Installed source file disappeared: ${filePath}`);
     files[filePath] = fingerprint;

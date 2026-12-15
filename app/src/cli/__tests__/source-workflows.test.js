@@ -18,6 +18,7 @@ const {
   writeJson,
   createSource,
   nodeScriptSpawn,
+  skillTreeFixture,
 } = require('../../../test/fixtures/source-catalog-fixtures.js');
 
 const makeTemporaryDirectory = setupTemporaryDirectory();
@@ -121,6 +122,7 @@ test('dashboard refreshes its source catalog set before rebuilding installed ski
         destinations: ['standard'],
       },
       (args) => {
+        if (args[0] === 'api') return skillTreeFixture(args);
         const skillFile = path.join(args[args.indexOf('--dir') + 1], resource.id, 'SKILL.md');
         fs.mkdirSync(path.dirname(skillFile), { recursive: true });
         fs.writeFileSync(
@@ -237,6 +239,7 @@ test('CLI install --ref replaces only the selected scope and retains skill updat
       '#!/usr/bin/env node',
       'const fs = require("node:fs");',
       'const path = require("node:path");',
+      `if (process.argv[2] === 'api') { console.log(require(${JSON.stringify(require.resolve('../../../test/fixtures/source-catalog-fixtures.js'))}).skillTreeFixture(process.argv.slice(2)).stdout); process.exit(0); }`,
       'const dir = process.argv[process.argv.indexOf("--dir") + 1];',
       'const file = path.join(dir, "demo-skill", "SKILL.md");',
       'const ref = process.argv[process.argv.indexOf("--pin") + 1];',
