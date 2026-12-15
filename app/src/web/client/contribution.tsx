@@ -10,7 +10,12 @@ import type {
 import { postSessionJson, readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
-const selectorParams = (selector: ContributionSelector) => new URLSearchParams(selector);
+function selectorParams({ scope, kind, id, installed, catalog }: ContributionSelector) {
+  const params = new URLSearchParams({ scope, kind, id });
+  if (installed) params.set('installed', 'true');
+  if (catalog) params.set('catalog', catalog);
+  return params;
+}
 
 type State =
   | { step: 'loading' }
@@ -37,6 +42,7 @@ export function ContributionDialog({
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const [scan, setScan] = useState(0);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -47,18 +53,22 @@ export function ContributionDialog({
       controller.signal,
     )
       .then((options) => {
+        if (controller.signal.aborted) return;
         const initialCatalog = options.catalogs.length === 1 ? options.catalogs[0].name : '';
-        const initialCopy = options.copies.length === 1 ? options.copies[0] : '';
+        const initialCopy = options.copies.length === 1 && !options.copyWarning ? options.copies[0] : '';
         setCatalog(initialCatalog);
         setCopy(initialCopy);
-        if (initialCatalog && options.copies.length) void loadDestinations(initialCatalog, options);
+        if (options.sourcePath) {
+          setDestination(options.sourcePath);
+          setState({ step: 'form', options, destinations: [options.sourcePath] });
+        } else if (initialCatalog && options.copies.length) void loadDestinations(initialCatalog, options);
         else setState({ step: 'form', options, destinations: [] });
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setState({ step: 'error', message: message(cause) });
       });
     return () => controller.abort();
-  }, [selector.scope, selector.kind, selector.id, token]);
+  }, [selector.scope, selector.kind, selector.id, selector.installed, selector.catalog, token, scan]);
 
   function message(cause: unknown) {
     return cause instanceof Error ? cause.message : 'Could not prepare this contribution.';
@@ -137,7 +147,12 @@ export function ContributionDialog({
     state.step === 'form' || state.step === 'review' || state.step === 'stale' ? state.options : undefined;
   const destinations =
     state.step === 'form' || state.step === 'review' || state.step === 'stale' ? state.destinations : [];
-  const titleText = state.step === 'sent' ? 'Contribution submitted' : 'Contribute unmanaged resource';
+  const titleText =
+    state.step === 'sent'
+      ? 'Contribution submitted'
+      : selector.installed
+        ? 'Propose local changes'
+        : 'Contribute unmanaged resource';
   return (
     <SessionDialog
       title={titleText}
@@ -148,6 +163,20 @@ export function ContributionDialog({
     >
       {state.step === 'loading' ? <p role="status">Loading contribution options…</p> : null}
       {state.step === 'error' ? <p role="alert">{state.message}</p> : null}
+      {selector.installed && (state.step === 'form' || state.step === 'error' || state.step === 'stale') ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setExclude([]);
+            setError(undefined);
+            setState({ step: 'loading' });
+            setScan((attempt) => attempt + 1);
+          }}
+        >
+          Scan installed copies again
+        </button>
+      ) : null}
       {error && state.step !== 'review' ? <p role="alert">{error}</p> : null}
       {state.step === 'sent' ? (
         <p role="status">
@@ -160,13 +189,20 @@ export function ContributionDialog({
       {options ? (
         <div className="catalog-form">
           {!options.catalogs.length ? <p>No GitHub catalog is available for contributions.</p> : null}
-          {!options.copies.length ? <p>No contribution files are available for this resource.</p> : null}
+          {options.copyWarning ? <p role="alert">{options.copyWarning}</p> : null}
+          {!options.copies.length && !options.copyWarning ? (
+            <p>
+              {options.sourcePath
+                ? 'No eligible local changes in any installed copy.'
+                : 'No contribution files are available for this resource.'}
+            </p>
+          ) : null}
           {options.catalogs.length && options.copies.length ? (
             <>
               <label>
                 Catalog
                 <select
-                  disabled={busy}
+                  disabled={busy || Boolean(options.sourcePath)}
                   value={catalog}
                   onChange={(event) => void loadDestinations(event.target.value, options)}
                 >
@@ -179,7 +215,7 @@ export function ContributionDialog({
                 </select>
               </label>
               <label>
-                File to contribute
+                {options.sourcePath ? 'Changed local copy' : 'File to contribute'}
                 <select
                   disabled={busy}
                   value={copy}
@@ -190,7 +226,7 @@ export function ContributionDialog({
                     setState({ step: 'form', options, destinations });
                   }}
                 >
-                  <option value="">Select a local copy</option>
+                  <option value="">{options.sourcePath ? 'Select one changed copy' : 'Select a local copy'}</option>
                   {options.copies.map((item) => (
                     <option key={item} value={item}>
                       {item}
@@ -199,9 +235,9 @@ export function ContributionDialog({
                 </select>
               </label>
               <label>
-                Repository directory
+                {options.sourcePath ? 'Recorded source path' : 'Repository directory'}
                 <select
-                  disabled={busy || !catalog}
+                  disabled={busy || !catalog || Boolean(options.sourcePath)}
                   value={destination}
                   onChange={(event) => {
                     setDestination(event.target.value);
@@ -243,23 +279,31 @@ export function ContributionDialog({
             <strong>Push repository:</strong> {state.review.pushRepository} · {state.review.visibility}
             {state.review.createFork ? ' · fork will be created' : ''}
           </p>
+          {state.review.sourcePath ? (
+            <p>
+              <strong>Source path:</strong> <code>{state.review.sourcePath}</code>
+            </p>
+          ) : null}
           <h3>Files</h3>
           <ul>
             {state.review.files.map((file) => (
               <li key={file.source}>
-                {file.source} → {file.path} ({file.size} bytes{file.executable ? ', executable' : ''}
-                {file.sha256 ? ` · SHA-256 ${file.sha256}` : ''})
-                {file.text !== null ? (
+                {file.change ? `${file.change.toUpperCase()} ` : ''}
+                {file.source} → {file.path}
+                {file.change !== 'delete'
+                  ? ` (${file.size} bytes${file.executable ? ', executable' : ''}${file.sha256 ? ` · SHA-256 ${file.sha256}` : ''})`
+                  : ''}
+                {file.patch !== undefined || file.text !== null ? (
                   <details>
-                    <summary>Inspect file</summary>
-                    <pre>{file.text}</pre>
+                    <summary>{file.patch !== undefined ? 'Inspect change' : 'Inspect file'}</summary>
+                    <pre>{file.patch ?? file.text}</pre>
                   </details>
                 ) : state.review.blocked.includes(file.source) ? (
                   <p>Text withheld because a potential secret was detected.</p>
                 ) : (
                   <p>Binary file; inspect size and hash above.</p>
                 )}
-                {file.source !== copy ? (
+                {options?.sourcePath || file.source !== copy ? (
                   <button type="button" disabled={busy} onClick={() => void review([...exclude, file.source])}>
                     Exclude this optional file
                   </button>

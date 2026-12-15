@@ -1161,6 +1161,171 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
   }
 });
 
+test('dashboard requires explicit installed copy selection when another copy is unreadable or edited', async () => {
+  const repository = 'example/catalog';
+  const id = 'reviewer';
+  const sourcePath = 'agents/reviewer.agent.md';
+  const claude = '.claude/agents/reviewer.md';
+  const copilot = '.github/agents/reviewer.agent.md';
+  let copies = [];
+  let copyWarning;
+  const reviewed = [];
+  const dashboard = await startInteractiveDashboard(
+    [{ kind: 'agent', id, scope: 'project', catalog: 'Team', source_path: sourcePath, source_repository: repository }],
+    {
+      contributionOptions: async () => ({ copies, copyWarning, catalogs: [{ name: 'Team', repository }], sourcePath }),
+      contributionDestinations: async () => assert.fail('an installed contribution cannot change destinations'),
+      reviewContribution: async (request) => {
+        reviewed.push(request.copy);
+        throw new Error('Review stopped by fixture');
+      },
+      submitContribution: async () => assert.fail('copy selection does not authorize submission'),
+    },
+    { columns: 120, rows: 42 },
+  );
+  try {
+    await dashboard.wait((frame) => frame.includes('Propose local changes'), 'managed contribution action is visible');
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'contribute',
+      'Propose local changes',
+    );
+    const clean = await dashboard.wait(
+      (frame) => frame.includes('No eligible local changes'),
+      'clean installed copies',
+    );
+    assert.doesNotMatch(clean, /REVIEW FILES/);
+    copies = [claude, copilot];
+    dashboard.input.write('r');
+    const multiple = await dashboard.wait(
+      (frame) => frame.includes('Select one changed copy'),
+      'two edits require a choice',
+    );
+    assert.doesNotMatch(multiple, /REVIEW FILES/);
+    copies = [claude];
+    copyWarning = `Could not verify every installed copy. Select a verified changed copy explicitly. ${copilot}: unreadable`;
+    dashboard.input.write('r');
+    const mixed = await dashboard.wait(
+      (frame) => frame.includes('Could not verify every installed copy'),
+      'mixed copy warning',
+    );
+    assert.doesNotMatch(mixed, /REVIEW FILES/);
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'modal-select' && target.group === 'copy' && target.action === 'toggle',
+      'Select one changed copy',
+    );
+    const menu = await dashboard.wait((frame) => frame.includes(`› ${claude}`), 'verified choice is offered');
+    assert.doesNotMatch(menu, /\.github\/agents\/reviewer\.agent\.md.*▾/);
+    clickRenderedTarget(dashboard, (target) => target.type === 'modal-option' && target.group === 'copy', claude);
+    await dashboard.wait((frame) => frame.includes('REVIEW FILES'), 'explicit choice enables review');
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'contribution-action' && target.action === 'review',
+      'REVIEW FILES',
+    );
+    await dashboard.wait(
+      (frame) => frame.includes('Review stopped by fixture'),
+      'only the explicit choice is reviewed',
+    );
+    assert.deepEqual(reviewed, [claude]);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test('dashboard previews an installed artifact deletion and publishes only after confirmation', async () => {
+  const repository = 'example/catalog';
+  const id = 'reviewer';
+  const copy = '.claude/agents/reviewer.md';
+  const sourcePath = 'private-tools/peer-review.md';
+  const submissions = [];
+  const dashboard = await startInteractiveDashboard(
+    [{ kind: 'agent', id, scope: 'project', catalog: 'Team', source_path: sourcePath, source_repository: repository }],
+    {
+      contributionOptions: () => ({ copies: [copy], catalogs: [{ name: 'Team', repository }], sourcePath }),
+      contributionDestinations: async () => assert.fail('installed artifacts must use the recorded path'),
+      reviewContribution: async (request) => {
+        assert.deepEqual(request, {
+          selector: { kind: 'agent', id, scope: 'project', installed: true, catalog: 'Team' },
+          copy,
+          catalog: 'Team',
+          destination: sourcePath,
+          exclude: [],
+        });
+        return {
+          id,
+          repository,
+          sourcePath,
+          stamp: 'a'.repeat(64),
+          baseBranch: 'main',
+          baseCommit: 'b'.repeat(40),
+          pushRepository: repository,
+          visibility: 'private',
+          createFork: false,
+          excluded: [],
+          blocked: [],
+          title: 'fix(agent): update reviewer',
+          body: 'Remove the reviewer agent.',
+          files: [
+            {
+              source: copy,
+              path: sourcePath,
+              change: 'delete',
+              size: 0,
+              sha256: 'c'.repeat(64),
+              text: '',
+              patch: 'deleted file mode 100644\n-Original reviewer text',
+              executable: false,
+            },
+          ],
+        };
+      },
+      submitContribution: async (submission) => {
+        submissions.push(submission);
+        return `https://github.com/${repository}/pull/98`;
+      },
+    },
+    { columns: 120, rows: 42 },
+  );
+  try {
+    await dashboard.wait((frame) => frame.includes('Propose local changes'), 'managed contribution action is visible');
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'contribute',
+      'Propose local changes',
+    );
+    await dashboard.wait(
+      (frame) => frame.includes('Recorded source path') && frame.includes(sourcePath),
+      'the recorded destination is shown',
+    );
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'contribution-action' && target.action === 'review',
+      'REVIEW FILES',
+    );
+    await dashboard.wait(
+      (frame) => frame.includes('DELETE') && frame.includes('Original reviewer text'),
+      'the deletion is visible in review',
+    );
+    dashboard.input.write('s');
+    await dashboard.wait(
+      (frame) => frame.includes('Confirm publication') && frame.includes('1 deletion'),
+      'publication separately confirms deletion',
+    );
+    assert.deepEqual(submissions, []);
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'contribution-action' && target.action === 'create',
+      'CREATE PR',
+    );
+    await dashboard.wait((frame) => frame.includes('/pull/98'), 'the provider PR URL is displayed');
+    assert.equal(submissions.length, 1);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 for (const dimensions of [
   { columns: 120, rows: 56 },
   { columns: 100, rows: 32 },

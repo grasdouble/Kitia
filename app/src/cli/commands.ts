@@ -9,6 +9,7 @@ import {
   reviewContribution,
   submitContribution,
   type ContributionReview,
+  type ContributionSelector,
 } from '../application/contribution.js';
 import type { InstallationTargets } from '../application/snapshot.js';
 import { loadUserSourceConfiguration } from '../core/catalogs/config.js';
@@ -74,8 +75,20 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     user: fs.realpathSync(os.homedir()),
   };
   const scope = options.scope || 'project';
-  const selector = { scope, kind: options.kind!, id: options.id! };
-  const available = contributionOptions(targets, selector);
+  if (options.installedContribution && options.destination)
+    throw new CatalogError(
+      '--installed uses the recorded source path and cannot be combined with --destination.',
+      'INVALID_ARGUMENT',
+    );
+  const selector: ContributionSelector = {
+    scope,
+    kind: options.kind!,
+    id: options.id!,
+    ...(options.installedContribution ? { installed: true, catalog: options.catalog } : {}),
+  };
+  const available = await contributionOptions(targets, selector, options.copy);
+  if (selector.installed && !available.copies.length)
+    throw new CatalogError(available.copyWarning ?? 'No eligible local changes in any installed copy.', 'NO_CHANGES');
   const prompt = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
   const choose = async (label: string, values: string[], selected?: string): Promise<string> => {
     if (!values.length) throw new CatalogError(`No ${label.toLowerCase()} choices are available.`);
@@ -99,14 +112,24 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     return value;
   };
   try {
+    if (available.copyWarning) output.log(safeTerminalText(available.copyWarning));
     const catalog = await choose(
       'Catalog',
       available.catalogs.map(({ name }) => name),
-      options.catalog,
+      available.sourcePath ? available.catalogs[0].name : options.catalog,
     );
-    const copy = await choose('Copy', available.copies, options.copy);
-    const destinations = await contributionDestinations(catalog, options.kind!);
-    const destination = await choose('Destination', destinations, options.destination);
+    const automaticCopy =
+      available.sourcePath && !available.copyWarning && available.copies.length === 1 ? available.copies[0] : undefined;
+    if (available.sourcePath && !options.copy && !automaticCopy && !interactive) {
+      throw new CatalogError(
+        `Choose one changed copy with --copy <path>: ${available.copies.map(safeTerminalText).join(', ')}`,
+        'INVALID_ARGUMENT',
+      );
+    }
+    const copy = await choose('Copy', available.copies, options.copy ?? automaticCopy);
+    const destination =
+      available.sourcePath ??
+      (await choose('Destination', await contributionDestinations(catalog, options.kind!), options.destination));
     const request = {
       selector,
       catalog,
@@ -125,11 +148,12 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
       output.log('Files:');
       for (const file of value.files) {
         output.log(
-          `  ${safeTerminalText(file.source)} -> ${safeTerminalText(file.path)} (${file.size} bytes, sha256 ${file.sha256}${file.executable ? ', executable' : ''})`,
+          `  ${file.change ? `${file.change.toUpperCase()} ` : ''}${safeTerminalText(file.source)} -> ${safeTerminalText(file.path)}${file.change === 'delete' ? '' : ` (${file.size} bytes, sha256 ${file.sha256}${file.executable ? ', executable' : ''})`}`,
         );
-        if (file.text !== null)
+        const preview = file.patch ?? file.text;
+        if (preview !== null)
           output.log(
-            file.text
+            preview
               .split('\n')
               .map((line) => `    ${safeTerminalText(line)}`)
               .join('\n'),
@@ -147,7 +171,7 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     output.log(`Suggested PR title: ${safeTerminalText(options.title ?? review.title)}`);
     output.log(`Suggested PR body:\n${safeTerminalText(options.body ?? review.body)}`);
     if (options.previewOnly || !prompt) return 0;
-    const optional = review.files.filter((file) => file.source !== copy);
+    const optional = review.files.filter((file) => available.sourcePath || file.source !== copy);
     if (optional.length) {
       output.log(
         `Optional files: ${optional.map(({ source }, index) => `${index + 1}) ${safeTerminalText(source)}`).join('  ')}`,

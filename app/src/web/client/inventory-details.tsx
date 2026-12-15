@@ -81,6 +81,9 @@ export function InventoryDetails({
                 Update
               </button>
             ) : null}
+            <button type="button" onClick={onContribute}>
+              Propose local changes
+            </button>
             <button type="button" onClick={() => onAction('uninstall')}>
               Uninstall
             </button>

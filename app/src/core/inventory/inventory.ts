@@ -44,12 +44,13 @@ const SOURCE_RECORD_FIELDS = new Set([
   'source_path',
   'source_ref',
   'checked_catalog_trees',
+  'installed_skill_trees',
   'apply_to',
   'license_status',
   'files',
 ]);
 
-function readInstallState(targetRoot: string): InstallState {
+function readInstallState(targetRoot: string, { inspectInstalledPaths = true } = {}): InstallState {
   const lockFile = targetPath(targetRoot, LOCK_PATH);
   if (!fs.existsSync(lockFile)) return { lock_version: CURRENT_INVENTORY_VERSION, catalog: CATALOG_NAME, sources: {} };
   let parsed: unknown;
@@ -141,6 +142,7 @@ function readInstallState(targetRoot: string): InstallState {
               const skillPrefix = `${directory}/${id}/`;
               return (
                 relativePath.startsWith(skillPrefix) &&
+                !/[\\:\0]/.test(relativePath) &&
                 relativePath.split('/').every((part) => part && part !== '.' && part !== '..')
               );
             });
@@ -148,23 +150,24 @@ function readInstallState(targetRoot: string): InstallState {
             fail();
           if (kind === 'skill' && SKILL_LAYOUTS.some((layout) => relativePath === installationPath(layout, id)))
             hasSkillEntryPoint = true;
-          targetPath(targetRoot, relativePath);
+          if (inspectInstalledPaths) targetPath(targetRoot, relativePath);
         }
         if (kind === 'skill' && !hasSkillEntryPoint) fail();
-        const checkedTrees = record.checked_catalog_trees;
-        if (
-          checkedTrees !== undefined &&
-          (kind !== 'skill' ||
-            !isJsonObject(checkedTrees) ||
-            Object.entries(checkedTrees).some(
-              ([file, tree]) =>
-                !Object.hasOwn(files, file) ||
-                !SKILL_LAYOUTS.some((layout) => file === installationPath(layout, id)) ||
-                typeof tree !== 'string' ||
-                !/^[a-f0-9]{40}$/.test(tree),
-            ))
-        )
-          fail();
+        for (const trees of [record.checked_catalog_trees, record.installed_skill_trees]) {
+          if (
+            trees !== undefined &&
+            (kind !== 'skill' ||
+              !isJsonObject(trees) ||
+              Object.entries(trees).some(
+                ([file, tree]) =>
+                  !Object.hasOwn(files, file) ||
+                  !SKILL_LAYOUTS.some((layout) => file === installationPath(layout, id)) ||
+                  typeof tree !== 'string' ||
+                  !/^[a-f0-9]{40}$/.test(tree),
+              ))
+          )
+            fail();
+        }
       }
     }
   }
@@ -517,6 +520,7 @@ function recordSourceInstallation(
   const targetRoot = fs.realpathSync(target);
   const skillFile = targetPath(targetRoot, relativePath);
   let verified = false;
+  let installedTree: string | undefined;
   try {
     if (fs.lstatSync(skillFile).isFile()) {
       const metadata = parseFrontmatter(readUtf8(skillFile, 'Installed source skill'), skillFile).get('metadata');
@@ -524,6 +528,7 @@ function recordSourceInstallation(
       verified =
         matches &&
         (followsUpstream ? !pin && Boolean(tree) : (pin || ref)?.toLowerCase() === resource.source_ref!.toLowerCase());
+      installedTree = tree?.toLowerCase();
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -542,6 +547,9 @@ function recordSourceInstallation(
   const skillDirectory = path.posix.dirname(relativePath);
   const destinationPrefix = `${skillDirectory}/`;
   const checkedTrees = previous && sameSourceRecord(previous, resource) ? { ...previous.checked_catalog_trees } : {};
+  const installedTrees = previous && sameSourceRecord(previous, resource) ? { ...previous.installed_skill_trees } : {};
+  if (installedTree) installedTrees[relativePath] = installedTree;
+  else delete installedTrees[relativePath];
   if (followsUpstream && resource.source_tree) checkedTrees[relativePath] = resource.source_tree;
   else delete checkedTrees[relativePath];
   for (const filePath of Object.keys(files)) if (filePath.startsWith(destinationPrefix)) delete files[filePath];
@@ -560,6 +568,7 @@ function recordSourceInstallation(
     // installation metadata rather than recording it as a commit in the lock.
     ...(!followsUpstream ? { source_ref: resource.source_ref! } : {}),
     ...(Object.keys(checkedTrees).length ? { checked_catalog_trees: checkedTrees } : {}),
+    ...(Object.keys(installedTrees).length ? { installed_skill_trees: installedTrees } : {}),
     files,
   };
   const plan = new Map<string, InstallPlanEntry>();
