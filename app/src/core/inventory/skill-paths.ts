@@ -54,12 +54,17 @@ function copyIgnoreRules(source: string, observed: fs.Stats, dest: string): void
   }
 }
 
-// A scratch tree contains only verified rule files from this skill. Git never
-// inspects installed data or finds project, user, system or repository rules.
+// Git sees only the supplied defaults and verified rules from this skill, never
+// installed data or project, user, system or repository rules.
 export function scanSkillPaths(
   root: string,
   directory: string,
-  { known = [], walk = true, maxEntries }: { known?: Iterable<string>; walk?: boolean; maxEntries?: number } = {},
+  {
+    known = [],
+    walk = true,
+    maxEntries,
+    defaultExcludes,
+  }: { known?: Iterable<string>; walk?: boolean; maxEntries?: number; defaultExcludes?: string } = {},
 ) {
   const absolute = targetPath(root, directory);
   const prefix = `${directory}/`;
@@ -89,6 +94,17 @@ export function scanSkillPaths(
   }
   let scratch: string | undefined;
   let env: NodeJS.ProcessEnv | undefined;
+  let excludesFile: string | undefined;
+  function initializeScratch() {
+    if (!scratch) {
+      scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-skill-ignore-'));
+      env = contributionGitEnvironment(scratch);
+      execFileSync('git', ['init', '--quiet', '--template=', scratch], { env, stdio: 'pipe', timeout: 10_000 });
+      excludesFile = path.join(scratch, '.git', 'kitia-excludes');
+      if (defaultExcludes) fs.writeFileSync(excludesFile, defaultExcludes);
+    }
+    return scratch;
+  }
   function match(candidates: string[]) {
     if (!scratch || !candidates.length) return;
     try {
@@ -98,7 +114,7 @@ export function scanSkillPaths(
           '-C',
           scratch,
           '-c',
-          `core.excludesFile=${path.join(scratch, '.git', 'kitia-no-excludes')}`,
+          `core.excludesFile=${excludesFile}`,
           '-c',
           'core.fsmonitor=false',
           'check-ignore',
@@ -123,6 +139,7 @@ export function scanSkillPaths(
     }
   }
   try {
+    if (defaultExcludes) initializeScratch();
     let level = [''];
     let count = 0;
     while (level.length) {
@@ -134,14 +151,7 @@ export function scanSkillPaths(
         if (!stat?.isDirectory() || stat.isSymbolicLink()) continue;
         const rule = path.join(folder, '.gitignore');
         const observed = statIfPresent(rule);
-        if (observed?.isFile()) {
-          if (!scratch) {
-            scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-skill-ignore-'));
-            env = contributionGitEnvironment(scratch);
-            execFileSync('git', ['init', '--quiet', '--template=', scratch], { env, stdio: 'pipe', timeout: 10_000 });
-          }
-          copyIgnoreRules(rule, observed, path.join(scratch, relative, '.gitignore'));
-        }
+        if (observed?.isFile()) copyIgnoreRules(rule, observed, path.join(initializeScratch(), relative, '.gitignore'));
         if (!walk) {
           for (const child of knownChildren.get(relative) ?? []) next.push(child);
           continue;

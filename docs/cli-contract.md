@@ -111,9 +111,13 @@ verified without changing local files. If verification fails, Kitia leaves the
 lock unchanged and recommends backing up edits before reinstalling.
 
 Shipped files can be edited or deleted in a proposal, including `.gitignore`.
-For additions, Kitia uses the skill's root and nested `.gitignore` rules, not
-project or global Git ignore rules. Local-only hidden paths are excluded except
-for new `.gitignore` files in eligible directories.
+For installed skill additions, Kitia defaults to ignoring `node_modules/`,
+`.DS_Store`, and `__pycache__/` at any depth. The skill's root and nested
+`.gitignore` rules take precedence; Git negation cannot re-include a file
+without re-including its ignored parent directory. Project and global ignore
+rules do not apply. Local-only hidden paths remain excluded except for new
+`.gitignore` files in eligible directories, even if a rule tries to re-include
+another hidden path.
 Agents and instructions affect only their mapped file, never other files in
 the installation directory. Kitia
 does not publish GitHub CLI tracking metadata in skill entry files or native

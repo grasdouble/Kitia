@@ -15,6 +15,7 @@ import { isSkillIgnoreRule, scanSkillPaths } from './skill-paths.js';
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 8 * 1024 * 1024;
 const MAX_ENTRIES = 512;
+const SKILL_ADDITION_EXCLUDES = 'node_modules/\n.DS_Store\n__pycache__/\n';
 const EXCLUDED = /^(?:\.git|\.hg|\.svn|\.DS_Store|\.cache|\.pytest_cache|__pycache__|node_modules)$/i;
 const SECRET =
   /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\b(?:github_pat_[\w]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{10,}|sk-(?:proj-)?[\w-]{20,}|AIza[\w-]{35})\b|\b(?:[\w-]*(?:api[_-]?key|token|secret|password|credential))\s*["']?\s*[:=]\s*["'][^\s"'${}<>]{12,}["']/i;
@@ -179,7 +180,7 @@ export function readTrackedContributionFiles(
   const sources = new Set<string>();
   const { entries, ignored: automatic } =
     kind === 'skill'
-      ? scanSkillPaths(root, folder, { known: legacyDeletions, maxEntries: MAX_ENTRIES })
+      ? scanSkillPaths(root, folder, { maxEntries: MAX_ENTRIES, defaultExcludes: SKILL_ADDITION_EXCLUDES })
       : { entries: undefined, ignored: new Set<string>() };
   if (entries) {
     for (const [file, entry] of entries) {
@@ -196,6 +197,7 @@ export function readTrackedContributionFiles(
   for (const source of excluded) automatic.add(source);
   const result: TrackedContributionFile[] = [];
   let remaining = MAX_TOTAL_SIZE;
+  let ignoredLegacyDeletions: ReadonlySet<string> | undefined;
   for (const source of [...candidates].sort()) {
     const baseline = expected.get(source);
     const relative = source.slice(folder.length + 1);
@@ -212,7 +214,15 @@ export function readTrackedContributionFiles(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       if (sources.has(source)) throw new CatalogError(`Local file changed while preparing the contribution: ${source}`);
-      if (!baseline && (!legacyDeletions.has(source) || ignored)) continue;
+      if (!baseline) {
+        if (!legacyDeletions.has(source)) continue;
+        // The historical exception applies to shipped rules, not local additions.
+        ignoredLegacyDeletions ??= scanSkillPaths(root, folder, { known: legacyDeletions, walk: false }).ignored;
+        if (ignoredLegacyDeletions.has(source)) {
+          automatic.add(source);
+          continue;
+        }
+      }
       automatic.delete(source);
       const file = contributionLocalFile(source, relative, Buffer.alloc(0), false);
       result.push({ ...file, secret: false, deleted: true });
