@@ -11,6 +11,7 @@ const fixture = require('../../../../test/fixtures/inventory-v1-source-only.json
 const { CATALOG_PRESETS } = require('../../catalogs/presets.ts');
 const { readInstallState, recordSourceInstallation } = require('../inventory.ts');
 const { LOCK_PATH } = require('../model.ts');
+const { installedFingerprint } = require('../../installations/files.ts');
 
 const validate = new Ajv({ allErrors: true, strict: true }).compile(schema);
 
@@ -41,10 +42,13 @@ test('v1 schema accepts inventory written for the Anthropics preset and a catalo
       installed,
       `---\nname: ${id}\ndescription: A fixture skill.\nmetadata:\n  github-repo: ${repository}\n  github-path: ${sourcePath}\n  github-pinned: ${sourceRef}\n---\nFixture body.\n`,
     );
+    const relative = `.agents/skills/${id}/SKILL.md`;
     recordSourceInstallation(
       { catalog, kind: 'skill', id, source_repository: repository, source_path: sourcePath, source_ref: sourceRef },
       target,
-      `.agents/skills/${id}/SKILL.md`,
+      relative,
+      new Map([[relative, installedFingerprint(target, relative)]]),
+      { followsUpstream: false, installedTree: 'c'.repeat(40) },
     );
   }
   const written = JSON.parse(fs.readFileSync(path.join(target, LOCK_PATH), 'utf8'));

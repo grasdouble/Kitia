@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
 
+import type { SkillTreeBlob } from '../catalogs/skill-tree.js';
 import { trackedPaths } from '../installations/files.js';
 import { CatalogError, type ResourceKind } from '../resources/model.js';
 import { findUnmanagedArtifacts } from './discovery.js';
 import { readInstallState } from './inventory.js';
 import type { FileFingerprint } from './model.js';
-import { scanSkillPaths } from './skill-paths.js';
+import { isSkillIgnoreRule, scanSkillPaths } from './skill-paths.js';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 8 * 1024 * 1024;
@@ -162,35 +163,46 @@ export function readTrackedContributionFiles(
   expected: ReadonlyMap<string, FileFingerprint>,
   excluded: string[],
   tracked: ReadonlySet<string> | undefined,
-  installedIgnoreRules: Iterable<string> | undefined,
+  legacyTree: ReadonlyMap<string, SkillTreeBlob> | undefined,
 ) {
   const folder = path.posix.dirname(copy);
-  const knownRules = new Set<string>();
-  if (installedIgnoreRules) {
-    for (const relative of installedIgnoreRules) knownRules.add(`${folder}/${relative}`);
+  const candidates = new Set(expected.keys());
+  const legacyDeletions = new Set<string>();
+  if (legacyTree) {
+    for (const relative of legacyTree.keys()) {
+      if (relative === 'SKILL.md') continue;
+      const file = `${folder}/${relative}`;
+      candidates.add(file);
+      if (isSkillIgnoreRule(relative)) legacyDeletions.add(file);
+    }
   }
-  const candidates = new Set([...expected.keys(), ...knownRules]);
   const sources = new Set<string>();
   const { entries, ignored: automatic } =
     kind === 'skill'
-      ? scanSkillPaths(root, folder, { known: candidates, maxEntries: MAX_ENTRIES })
+      ? scanSkillPaths(root, folder, { known: legacyDeletions, maxEntries: MAX_ENTRIES })
       : { entries: undefined, ignored: new Set<string>() };
   if (entries) {
     for (const [file, entry] of entries) {
       if (entry.isFile()) sources.add(file);
       else if (!entry.isDirectory() && !candidates.has(file)) automatic.add(file);
     }
-  } else sources.add(copy);
+  }
   for (const source of sources) candidates.add(source);
+  if (candidates.size > MAX_ENTRIES)
+    throw new CatalogError(`Skills with more than ${MAX_ENTRIES} entries cannot be contributed.`);
+  const omit = new Set(excluded);
   if (excluded.some((source) => !candidates.has(source) && !automatic.has(source)))
     throw new CatalogError('An excluded file is not in the selected installation.');
   for (const source of excluded) automatic.add(source);
   const result: TrackedContributionFile[] = [];
   let remaining = MAX_TOTAL_SIZE;
   for (const source of [...candidates].sort()) {
-    if (automatic.has(source)) continue;
     const baseline = expected.get(source);
-    if (!baseline && tracked?.has(source)) {
+    const relative = source.slice(folder.length + 1);
+    const historical = legacyTree?.get(relative);
+    const ignored = automatic.has(source);
+    if (omit.has(source) || (ignored && !baseline && !historical)) continue;
+    if (!baseline && !historical && tracked?.has(source)) {
       automatic.add(source);
       continue;
     }
@@ -199,18 +211,27 @@ export function readTrackedContributionFiles(
       bytes = readRegularFile(root, source, remaining);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      if (!baseline && (!knownRules.has(source) || sources.has(source)))
-        throw new CatalogError(`Local file changed while preparing the contribution: ${source}`);
-      const file = contributionLocalFile(source, source.slice(folder.length + 1), Buffer.alloc(0), false);
+      if (sources.has(source)) throw new CatalogError(`Local file changed while preparing the contribution: ${source}`);
+      if (!baseline && (!legacyDeletions.has(source) || ignored)) continue;
+      automatic.delete(source);
+      const file = contributionLocalFile(source, relative, Buffer.alloc(0), false);
       result.push({ ...file, secret: false, deleted: true });
       continue;
     }
+    automatic.delete(source);
+    if (historical && baseline === undefined) {
+      const blob = createHash('sha1').update(`blob ${bytes.content.length}\0`).update(bytes.content).digest('hex');
+      if (
+        blob === historical.sha &&
+        (process.platform === 'win32' || bytes.executable === (historical.mode === '100755'))
+      )
+        continue;
+    }
     const sha256 = createHash('sha256').update(bytes.content).digest('hex');
-    if (sha256 === baseline?.sha256 && bytes.executable === baseline.executable) continue;
+    if (sha256 === baseline?.sha256 && (process.platform === 'win32' || bytes.executable === baseline.executable))
+      continue;
     remaining -= bytes.content.length;
-    result.push(
-      contributionLocalFile(source, source.slice(folder.length + 1), bytes.content, bytes.executable, sha256),
-    );
+    result.push(contributionLocalFile(source, relative, bytes.content, bytes.executable, sha256));
   }
   return { files: result, excluded: [...automatic].sort() };
 }

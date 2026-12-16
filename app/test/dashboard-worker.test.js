@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { createSourceIndex } = require('../dist/core/catalogs/discovery.js');
+const { installedFingerprint } = require('../dist/core/installations/files.js');
 const { recordSourceInstallation } = require('../dist/core/inventory/inventory.js');
 const { runOperation } = require('../dist/application/worker-client.js');
 const { presentResourceAction } = require('../dist/tui/native-actions.js');
@@ -150,7 +151,13 @@ test('real GH update progress and sanitized output reach the TUI through its wor
     ].join('\n');
   fs.mkdirSync(path.dirname(skillFile), { recursive: true });
   fs.writeFileSync(skillFile, makeSkill(oldRef));
-  recordSourceInstallation({ ...newResource, source_ref: oldRef }, target, skillPath);
+  recordSourceInstallation(
+    { ...newResource, source_ref: oldRef },
+    target,
+    skillPath,
+    new Map([[skillPath, installedFingerprint(target, skillPath)]]),
+    { followsUpstream: false, installedTree: oldRef },
+  );
   writeJson(path.join(configDirectory, 'catalogSources.json'), {
     catalog_version: 1,
     sources: [{ name: 'Test', repository }],

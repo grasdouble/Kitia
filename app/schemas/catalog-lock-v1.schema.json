@@ -48,6 +48,12 @@
             "type": "object",
             "additionalProperties": { "type": "string", "pattern": "^[a-f0-9]{40}$" }
           },
+          "verified_skill_copies": {
+            "type": "array",
+            "items": { "type": "string" },
+            "uniqueItems": true,
+            "minItems": 1
+          },
           "apply_to": { "type": "array", "items": { "type": "string" } },
           "license_status": { "type": "string" },
           "files": { "$ref": "#/definitions/files" }

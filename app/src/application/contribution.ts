@@ -23,6 +23,7 @@ import {
   type StagedContribution,
 } from '../core/catalogs/contribution-plan.js';
 import { catalogNameKey, type SourceConfiguration } from '../core/catalogs/model.js';
+import { parseSkillTree } from '../core/catalogs/skill-tree.js';
 import { availableInstallationDestinations, installationPath } from '../core/installations/destinations.js';
 import { trackedPaths } from '../core/installations/files.js';
 import {
@@ -33,7 +34,6 @@ import {
 } from '../core/inventory/contribution-files.js';
 import { readInstallState, sourceResourceRecords, verifiedInstalledSkillTree } from '../core/inventory/inventory.js';
 import type { SourceResourceInventoryRecord } from '../core/inventory/model.js';
-import { isSkillIgnoreRule } from '../core/inventory/skill-paths.js';
 import { parseFrontmatter } from '../core/resources/frontmatter.js';
 import { CatalogError, type ResourceKind } from '../core/resources/model.js';
 import type { InstallationTargets } from './snapshot.js';
@@ -166,19 +166,23 @@ function snapshotInstalledCopy(
   { record, tracked }: InstalledContribution,
   selected: InstalledCopy,
   exclude: string[],
-  ignoreRules?: ReadonlyMap<string, PreviousBlob>,
+  legacyTree?: ReadonlyMap<string, PreviousBlob>,
 ) {
   const { copy } = selected;
   const prefix = `${path.posix.dirname(copy)}/`;
   const expected = new Map(
-    Object.entries(record.files).filter(([file]) => (kind === 'skill' ? file.startsWith(prefix) : file === copy)),
+    Object.entries(record.files).filter(([file]) =>
+      kind === 'skill'
+        ? file.startsWith(prefix) && (!legacyTree || file === copy || legacyTree.has(file.slice(prefix.length)))
+        : file === copy,
+    ),
   );
-  const local = readTrackedContributionFiles(root, kind, copy, expected, exclude, tracked, ignoreRules?.keys());
+  const local = readTrackedContributionFiles(root, kind, copy, expected, exclude, tracked, legacyTree);
   const proposed: InstalledContributionFile[] = local.files.map((file) => ({
     ...file,
     path: kind === 'skill' ? `${record.source_path}/${file.relative}` : record.source_path,
     expected: expected.get(file.source),
-    originalIgnore: ignoreRules?.get(file.relative),
+    originalBlob: file.source !== copy ? legacyTree?.get(file.relative) : undefined,
   }));
   return { local, proposed, selected };
 }
@@ -222,9 +226,9 @@ function snapshotDigest(local: {
     .digest('hex');
 }
 
-function unverifiedSkillIgnoreRules() {
+function unverifiedSkillPayload() {
   return new CatalogError(
-    'The original skill ignore rules cannot be verified. Back up your edits, reinstall from the source catalog, and reapply them.',
+    'The original skill payload cannot be verified. Back up your edits, reinstall from the source catalog, and reapply them.',
     'RESOURCE_NOT_FOUND',
   );
 }
@@ -253,50 +257,34 @@ function installedSkillTreeObject(
       !pin,
     );
   } catch {
-    throw unverifiedSkillIgnoreRules();
+    throw unverifiedSkillPayload();
   }
   if (pin) return `${pin}:${record.source_path}`;
   if (tree && tree === record.checked_catalog_trees?.[copy]) return tree;
-  throw unverifiedSkillIgnoreRules();
+  throw unverifiedSkillPayload();
 }
 
-function skillIgnoreTrees(repository: string, api: ContributionGitHubApi) {
-  type TreeEntry = { path: string; type: string; sha: string; mode: string };
+function legacySkillTrees(repository: string, api: ContributionGitHubApi) {
   const verified = new Map<string, Promise<ReadonlyMap<string, PreviousBlob>>>();
   async function load(object: string) {
-    let result: { sha: string; truncated: boolean; tree: TreeEntry[] };
+    let result: unknown;
     try {
       result = await api(`repos/${repository}/git/trees/${encodeURIComponent(object)}?recursive=1`);
     } catch (error) {
       if (!(error instanceof GitHubContributionError) || error.status !== 404) throw error;
-      throw unverifiedSkillIgnoreRules();
+      throw unverifiedSkillPayload();
     }
-    if (
-      result.truncated !== false ||
-      !/^[a-f0-9]{40}$/.test(result.sha) ||
-      (!object.includes(':') && result.sha !== object) ||
-      !Array.isArray(result.tree) ||
-      !result.tree.some(
-        ({ path, type, mode }) => path === 'SKILL.md' && type === 'blob' && (mode === '100644' || mode === '100755'),
-      )
-    )
-      throw unverifiedSkillIgnoreRules();
-    const rules = new Map<string, PreviousBlob>();
-    for (const { path, type, sha, mode } of result.tree) {
-      if (!isSkillIgnoreRule(path)) continue;
-      if (type !== 'blob' || (mode !== '100644' && mode !== '100755') || !/^[a-f0-9]{40}$/.test(sha) || rules.has(path))
-        throw unverifiedSkillIgnoreRules();
-      rules.set(path, { sha, mode });
-    }
-    return rules;
+    const tree = parseSkillTree(result, object.includes(':') ? undefined : object);
+    if (!tree) throw unverifiedSkillPayload();
+    return tree.files;
   }
   return (object: string) => {
-    let rules = verified.get(object);
-    if (!rules) {
-      rules = load(object);
-      verified.set(object, rules);
+    let files = verified.get(object);
+    if (!files) {
+      files = load(object);
+      verified.set(object, files);
     }
-    return rules;
+    return files;
   };
 }
 
@@ -406,15 +394,15 @@ export function createContributionWorkflow(
 
     const problems: string[] = [];
     const kind = selector.kind;
-    const ignoreTrees = skillIgnoreTrees(source.repositoryId, api);
+    const legacyTrees = legacySkillTrees(source.repositoryId, api);
     async function* candidates() {
       for (const selected of installed.copies) {
         try {
-          const ignoreRules =
-            kind === 'skill'
-              ? await ignoreTrees(installedSkillTreeObject(root, selector, record, selected.copy))
+          const legacyTree =
+            kind === 'skill' && !record.verified_skill_copies?.includes(selected.copy)
+              ? await legacyTrees(installedSkillTreeObject(root, selector, record, selected.copy))
               : undefined;
-          const snapshot = snapshotInstalledCopy(root, kind, installed, selected, [], ignoreRules);
+          const snapshot = snapshotInstalledCopy(root, kind, installed, selected, [], legacyTree);
           if (snapshot.proposed.length) yield snapshot;
         } catch (error) {
           if (!(error instanceof CatalogError) && !(error instanceof Error && 'code' in error)) throw error;
@@ -466,11 +454,12 @@ export function createContributionWorkflow(
     const root = inventoryRoot(targets, selector);
     const installed = selector.installed ? installedSelection(root, request) : undefined;
     const source = installed?.source ?? configuredCatalog(catalog);
-    const ignoreObject =
-      installed && kind === 'skill' ? installedSkillTreeObject(root, selector, installed.record, copy) : undefined;
-    const ignoreRules = ignoreObject ? await skillIgnoreTrees(source.repositoryId, api)(ignoreObject) : undefined;
-    const snapshot =
-      installed && snapshotInstalledCopy(root, kind, installed, installed.selected, exclude, ignoreRules);
+    const legacyObject =
+      installed && kind === 'skill' && !installed.record.verified_skill_copies?.includes(copy)
+        ? installedSkillTreeObject(root, selector, installed.record, copy)
+        : undefined;
+    const legacyTree = legacyObject ? await legacySkillTrees(source.repositoryId, api)(legacyObject) : undefined;
+    const snapshot = installed && snapshotInstalledCopy(root, kind, installed, installed.selected, exclude, legacyTree);
     const local = snapshot?.local ?? contributionSnapshot(targets, request);
     if (installed && !local.files.length)
       throw new CatalogError(
@@ -535,7 +524,7 @@ export function createContributionWorkflow(
         if (!(error instanceof CatalogError) || error.code === 'STALE_SOURCE' || error.code === 'NO_CHANGES')
           throw error;
         problem = error.message;
-        changed = changed.filter((file) => !file.deleted || !file.originalIgnore);
+        changed = changed.filter((file) => !file.deleted || !file.originalBlob || file.expected);
       }
       const scoped = changed;
       const blocked = scoped.filter((file) => file.secret).map((file) => file.source);
@@ -620,8 +609,8 @@ export function createContributionWorkflow(
         source,
         localDigest,
         installedRecord: installed?.record,
-        ignoreObject,
-        ignoreRules,
+        legacyObject,
+        legacyTree,
         commit: staged && branch ? { baseTree: staged.baseTree, tree: staged.tree, branch, files: scoped } : null,
       };
     });
@@ -676,17 +665,17 @@ export function createContributionWorkflow(
       const { selector, copy, exclude } = request;
       const root = inventoryRoot(targets, selector);
       const installed = selector.installed ? installedSelection(root, request) : undefined;
-      const ignoreObject =
-        installed && selector.kind === 'skill'
+      const legacyObject =
+        installed && selector.kind === 'skill' && !installed.record.verified_skill_copies?.includes(copy)
           ? installedSkillTreeObject(root, selector, installed.record, copy)
           : undefined;
       const local = installed
-        ? snapshotInstalledCopy(root, selector.kind, installed, installed.selected, exclude, plan.ignoreRules).local
+        ? snapshotInstalledCopy(root, selector.kind, installed, installed.selected, exclude, plan.legacyTree).local
         : contributionSnapshot(targets, request);
       if (
         JSON.stringify(installed?.source ?? configuredCatalog(request.catalog)) !== JSON.stringify(plan.source) ||
         JSON.stringify(installed?.record) !== JSON.stringify(plan.installedRecord) ||
-        ignoreObject !== plan.ignoreObject ||
+        legacyObject !== plan.legacyObject ||
         snapshotDigest(local) !== plan.localDigest
       ) {
         throw new CatalogError('The contribution changed. Review the new proposal before sending.', 'STALE_SOURCE');

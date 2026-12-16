@@ -41,6 +41,7 @@ test(
       ['symlink', /symbolic link/],
       ['hardlink', /linked or replaced/],
       ['different bytes', /differs from its source/],
+      ['missing file', { code: 'STALE_SOURCE' }],
       ['local edit', { code: 'STALE_SOURCE' }],
       ['truncated tree', { code: 'GH_SKILL_TREE_FAILED' }],
       ['wrong tree', { code: 'GH_SKILL_TREE_FAILED' }],
@@ -63,7 +64,7 @@ test(
               );
               if (scenario === 'symlink') fs.symlinkSync(outside, script);
               else if (scenario === 'hardlink') fs.linkSync(outside, script);
-              else
+              else if (scenario !== 'missing file')
                 fs.writeFileSync(script, scenario === 'different bytes' ? `${pristine}echo edited\n` : pristine, {
                   mode: 0o644,
                 });
@@ -88,20 +89,23 @@ test(
         error,
         scenario,
       );
-      assert.equal(fs.statSync(script).mode & 0o111, 0, scenario);
-      assert.equal(
-        fs.readFileSync(script, 'utf8'),
-        ['local edit', 'different bytes'].includes(scenario) ? `${pristine}echo edited\n` : pristine,
-        scenario,
-      );
+      if (scenario === 'missing file') assert.equal(fs.existsSync(script), false);
+      else {
+        assert.equal(fs.statSync(script).mode & 0o111, 0, scenario);
+        assert.equal(
+          fs.readFileSync(script, 'utf8'),
+          ['local edit', 'different bytes'].includes(scenario) ? `${pristine}echo edited\n` : pristine,
+          scenario,
+        );
+      }
       assert.equal(fs.existsSync(path.join(target, '.agents/kitia-lock.json')), false, scenario);
     }
     assert.equal(fs.statSync(outside).mode & 0o111, 0);
   },
 );
 
-test('reinstall and update clean only the selected skill copies without touching excluded paths', () => {
-  const target = fs.realpathSync(makeTemporaryDirectory('kitia-skill-lock-hygiene-'));
+test('install, reinstall, update and uninstall own only the exact shipped payload of each skill copy', () => {
+  const target = fs.realpathSync(makeTemporaryDirectory('kitia-skill-lock-payload-'));
   const resource = {
     catalog: 'Fixture',
     kind: 'skill',
@@ -110,110 +114,80 @@ test('reinstall and update clean only the selected skill copies without touching
     source_repository: 'example/team',
     source_path: 'skills/demo',
     source_ref: 'a'.repeat(40),
+    source_tree: 'd'.repeat(40),
   };
   const standard = '.agents/skills/demo';
   const copilot = '.github/skills/demo';
   const lock = path.join(target, '.agents/kitia-lock.json');
   const readLock = () => JSON.parse(fs.readFileSync(lock, 'utf8'));
-  const files = (state) => state.sources.Fixture.skills.demo.files;
+  const record = (state = readLock()) => state.sources.Fixture.skills.demo;
   const installed = () => readInstalledSourceSkills(target, [resource]);
+  const selected = () =>
+    installed().map((entry) => ({
+      ...entry,
+      installations: entry.installations.filter(({ destination }) => destination === 'standard'),
+    }));
   const write = (file, content) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, content);
   };
-  const rules = '/root.only\n*.tmp\n!keep.tmp\n/private/\n!private/open.txt\n__pycache__/\nnode_modules/\nSKILL.md\n';
-  const nestedRules = '/local.md\n*.draft\n!keep.draft\n';
-  const visible = {
-    'keep.tmp': 'Negated by the root rules.\n',
-    'nested/root.only': 'A root-anchored rule does not apply here.\n',
-    'nested/keep.draft': 'Negated by a nested rule.\n',
-    'local.md': 'A nested anchor does not apply at the root.\n',
-    'linked/visible.txt': 'A symlink cannot supply ignore rules.\n',
+  const pinnedFiles = {
+    '.gitignore': '*.local\n__pycache__/\n',
+    '.team/settings.json': '{"shared":true}\n',
+    'shipped.local': 'An intentionally shipped file that matches an ignore rule.\n',
+    'nested/.gitignore': '*.draft\n',
+    'nested/shipped.draft': 'Intentionally shipped under a nested ignore rule.\n',
+    '__pycache__/shipped.txt': 'Intentionally shipped in an ignored directory.\n',
+    'obsolete.md': 'Shipped only in the pinned revision.\n',
   };
-  const withoutRules = {
-    '__pycache__/module.pyc': 'Tracked without a matching rule.\n',
-    'node_modules/package/index.js': 'Tracked without a matching rule.\n',
-  };
-  const excluded = {
-    '.profile': 'Root dotfile.\n',
+  const { 'obsolete.md': retained, ...updatedFiles } = pinnedFiles;
+  updatedFiles['.team/version'] = 'Native update only.\n';
+  const extras = {
     '.local/config.json': 'Local settings.\n',
-    'scripts/.profile': 'Nested dotfile.\n',
-    'scripts/.private/data.md': 'Nested hidden directory.\n',
-    'scripts/python/__pycache__/module.pyc': 'Nested cache.\n',
-    'node_modules/package/index.js': 'Ignored dependency.\n',
-    'draft.tmp': 'Ignored unrelated local file.\n',
-    'root.only': 'Ignored by a root anchor.\n',
-    'nested/local.md': 'Ignored by a nested anchor.\n',
-    'nested/notes.draft': 'Ignored by a nested rule.\n',
-    'private/open.txt': 'A negation cannot reopen an excluded parent.\n',
-    'private/.gitignore': '!open.txt\n',
+    '.profile': 'Local dotfile.\n',
+    'private.local': 'Ignored local data.\n',
+    '__pycache__/private.pyc': 'Local cache.\n',
+    'visible.txt': 'Visible local data.\n',
   };
-  write(path.join(target, '.gitignore'), '*\n');
-  write(path.join(target, 'outside-ignore'), '*\n');
+  const hiddenLink = `${standard}/.local-link`;
+  if (process.platform !== 'win32') {
+    fs.mkdirSync(path.join(target, standard), { recursive: true });
+    fs.symlinkSync('missing-target', path.join(target, hiddenLink));
+  }
   const install = (destinations, force = false) =>
     runSourceOperation({ action: 'install', resource, target, destinations, force }, (args) => {
-      if (args[0] === 'api') return skillTreeFixture(args);
-      const folder = path.join(args[args.indexOf('--dir') + 1], 'demo');
-      write(
-        path.join(folder, 'SKILL.md'),
-        `---\nname: demo\ndescription: Fixture.\nmetadata:\n  github-repo: ${resource.source_repository}\n  github-path: ${resource.source_path}\n  github-pinned: ${resource.source_ref}\n---\nFixture.\n`,
+      if (args[0] === 'api')
+        return skillTreeFixture(args, pinnedFiles, `${resource.source_ref}:${resource.source_path}`);
+      writePayload(
+        path.join(args[args.indexOf('--dir') + 1], 'demo'),
+        pinnedFiles,
+        `github-pinned: ${resource.source_ref}`,
       );
-      write(path.join(folder, 'guide.md'), 'Public guide.\n');
-      if (folder === path.join(target, standard)) {
-        write(path.join(folder, '.gitignore'), rules);
-        write(path.join(folder, 'nested/.gitignore'), nestedRules);
-        for (const [file, text] of Object.entries(visible)) write(path.join(folder, file), text);
-      } else {
-        write(path.join(folder, '.gitignore'), '*.log\n');
-        for (const [file, text] of Object.entries(withoutRules)) write(path.join(folder, file), text);
-      }
       return 0;
     });
-  const expectedFiles = [
-    `${standard}/SKILL.md`,
-    `${standard}/guide.md`,
-    ...Object.keys(visible).map((file) => `${standard}/${file}`),
-    `${copilot}/SKILL.md`,
-    `${copilot}/guide.md`,
-    ...Object.keys(withoutRules).map((file) => `${copilot}/${file}`),
-  ];
-  install(['standard', 'copilot']);
-  assert.deepEqual(Object.keys(files(readLock())).sort(), expectedFiles.toSorted());
-  for (const [file, text] of Object.entries(excluded)) write(path.join(target, standard, file), text);
-  const hiddenLink = `${standard}/.local-link`;
-  if (process.platform !== 'win32') fs.symlinkSync('missing-target', path.join(target, hiddenLink));
-  const linkedRules = path.join(target, standard, 'linked/.gitignore');
-  if (process.platform !== 'win32') fs.symlinkSync(path.join(target, 'outside-ignore'), linkedRules);
-  const emptyCache = path.join(target, standard, 'scripts/empty/__pycache__');
-  fs.mkdirSync(emptyCache, { recursive: true });
+  const writePayload = (folder, payload, provenance) => {
+    write(
+      path.join(folder, 'SKILL.md'),
+      `---\nname: demo\ndescription: Fixture.\nmetadata:\n  github-repo: ${resource.source_repository}\n  github-path: ${resource.source_path}\n  ${provenance}\n---\nFixture.\n`,
+    );
+    for (const [file, text] of Object.entries(payload)) write(path.join(folder, file), text);
+  };
+  const assertPayload = (folder, payload) => {
+    const expected = ['SKILL.md', ...Object.keys(payload)].map((file) => `${folder}/${file}`).sort();
+    const files = record().files;
+    assert.deepEqual(
+      Object.keys(files)
+        .filter((file) => file.startsWith(`${folder}/`))
+        .sort(),
+      expected,
+    );
+    for (const file of expected) assert.deepEqual(files[file], installedFingerprint(target, file), file);
+  };
 
-  const otherCopy = `${copilot}/.gitignore`;
-  const legacyPaths = [
-    ...Object.keys(excluded).map((file) => `${standard}/${file}`),
-    hiddenLink,
-    `${standard}/.missing`,
-    `${standard}/missing.tmp`,
-    `${standard}/.gitignore`,
-    otherCopy,
-  ];
-  const pollute = () => {
-    const state = readLock();
-    for (const file of legacyPaths) files(state)[file] = files(state)[`${standard}/guide.md`];
-    fs.writeFileSync(lock, JSON.stringify(state));
-  };
-  const assertPreserved = () => {
-    for (const [file, text] of Object.entries(excluded))
-      assert.equal(fs.readFileSync(path.join(target, standard, file), 'utf8'), text);
-    if (process.platform !== 'win32') {
-      assert.equal(fs.readlinkSync(path.join(target, hiddenLink)), 'missing-target');
-      assert.equal(fs.readlinkSync(linkedRules), path.join(target, 'outside-ignore'));
-    }
-    assert.equal(fs.readFileSync(path.join(target, standard, '.gitignore'), 'utf8'), rules);
-    assert.equal(fs.readFileSync(path.join(target, standard, 'nested/.gitignore'), 'utf8'), nestedRules);
-    assert.ok(fs.statSync(emptyCache).isDirectory());
-  };
-  pollute();
-  const polluted = fs.readFileSync(lock, 'utf8');
+  for (const [file, content] of Object.entries(extras)) write(path.join(target, standard, file), content);
+  install(['standard', 'copilot'], true);
+  assertPayload(standard, pinnedFiles);
+  assertPayload(copilot, pinnedFiles);
   assert.deepEqual(
     installed()[0].installations.map(({ missing, modified }) => [missing, modified]),
     [
@@ -221,61 +195,107 @@ test('reinstall and update clean only the selected skill copies without touching
       [false, false],
     ],
   );
-  assert.equal(fs.readFileSync(lock, 'utf8'), polluted);
 
+  const legacyLock = (folders) => {
+    const state = readLock();
+    const skill = record(state);
+    skill.verified_skill_copies = skill.verified_skill_copies.filter(
+      (copy) => !folders.some((folder) => copy === `${folder}/SKILL.md`),
+    );
+    if (!skill.verified_skill_copies.length) delete skill.verified_skill_copies;
+    for (const folder of folders) {
+      for (const file of [
+        '.gitignore',
+        '.team/settings.json',
+        'shipped.local',
+        'nested/.gitignore',
+        'nested/shipped.draft',
+        '__pycache__/shipped.txt',
+      ])
+        delete skill.files[`${folder}/${file}`];
+      for (const file of Object.keys(extras)) {
+        const relative = `${folder}/${file}`;
+        write(path.join(target, relative), extras[file]);
+        skill.files[relative] = installedFingerprint(target, relative);
+      }
+    }
+    fs.writeFileSync(lock, JSON.stringify(state));
+  };
+
+  legacyLock([standard, copilot]);
+  const otherCopy = (state) => Object.entries(record(state).files).filter(([file]) => file.startsWith(`${copilot}/`));
+  const otherLegacy = otherCopy(readLock());
   install(['standard'], true);
-  assert.deepEqual(Object.keys(files(readLock())).sort(), [...expectedFiles, otherCopy].sort());
-  assertPreserved();
+  assertPayload(standard, pinnedFiles);
+  assert.deepEqual(otherCopy(readLock()), otherLegacy);
 
-  pollute();
+  legacyLock([standard]);
   const noUpdate = (args) => {
+    if (args[0] === 'api') return skillTreeFixture(args, pinnedFiles, `${resource.source_ref}:${resource.source_path}`);
     assert.equal(args[1], 'update');
     assert.ok(!args.includes('--force'));
     return { status: 0, stdout: 'All skills are up to date.\n' };
   };
   const beforeDryRun = fs.readFileSync(lock, 'utf8');
-  updateSourceResources(installed(), target, { dryRun: true }, () => assert.fail('dry run must not invoke gh'));
+  updateSourceResources(selected(), target, { dryRun: true }, () => assert.fail('dry run must not invoke gh'));
   assert.equal(fs.readFileSync(lock, 'utf8'), beforeDryRun);
-  const [skill] = installed();
-  const selected = [
-    { ...skill, installations: skill.installations.filter(({ destination }) => destination === 'standard') },
-  ];
-  assert.deepEqual(updateSourceResources(selected, target, {}, noUpdate), ['No source skill updates available.']);
-  assert.deepEqual(Object.keys(files(readLock())).sort(), [...expectedFiles, otherCopy].sort());
-  assertPreserved();
+  const legacyEntry = record().files[`${standard}/SKILL.md`];
+  assert.deepEqual(updateSourceResources(selected(), target, {}, noUpdate), ['No source skill updates available.']);
+  assertPayload(standard, pinnedFiles);
+  assert.deepEqual(record().files[`${standard}/SKILL.md`], legacyEntry);
+  assert.deepEqual(otherCopy(readLock()), otherLegacy);
 
-  pollute();
-  const newTree = 'b'.repeat(40);
-  updateSourceResources(
-    selected,
-    target,
-    {
-      reviewedConflicts: new Map([
-        [hiddenLink, files(readLock())[hiddenLink]],
-        [`${standard}/draft.tmp`, installedFingerprint(target, `${standard}/draft.tmp`)],
-      ]),
-    },
-    (args) => {
-      if (args[0] === 'api') return skillTreeFixture(args);
-      assert.equal(args[1], 'update');
-      assert.ok(!args.includes('--force'), 'excluded paths cannot authorize overwrite');
-      const entry = path.join(target, standard, 'SKILL.md');
-      write(
-        entry,
-        fs.readFileSync(entry, 'utf8').replace(`github-pinned: ${resource.source_ref}`, `github-tree-sha: ${newTree}`),
-      );
-      return { status: 0, stdout: 'Updated demo\n' };
-    },
-  );
-  assert.deepEqual(Object.keys(files(readLock())).sort(), [...expectedFiles, otherCopy].sort());
-  assertPreserved();
+  for (const [file, edit] of [
+    ['.gitignore', `${pinnedFiles['.gitignore']}*.edited\n`],
+    ['.team/settings.json', undefined],
+  ]) {
+    legacyLock([standard]);
+    const absolute = path.join(target, standard, file);
+    if (edit) write(absolute, edit);
+    else fs.unlinkSync(absolute);
+    const baseline = fs.readFileSync(lock, 'utf8');
+    assert.match(updateSourceResources(selected(), target, {}, noUpdate).join('\n'), /Back up any edits and reinstall/);
+    assert.equal(fs.readFileSync(lock, 'utf8'), baseline);
+    if (edit) assert.equal(fs.readFileSync(absolute, 'utf8'), edit);
+    else assert.ok(!fs.existsSync(absolute));
+    write(absolute, pinnedFiles[file]);
+    updateSourceResources(selected(), target, {}, noUpdate);
+  }
 
-  pollute();
+  updateSourceResources(selected(), target, { force: true }, (args) => {
+    assert.equal(args[1], 'update', 'a verified lock needs no tree lookup after a native no-op');
+    return { status: 0, stdout: 'All skills are up to date.\n' };
+  });
+
+  const nativeTree = 'b'.repeat(40);
+  updateSourceResources(selected(), target, { force: true }, (args) => {
+    if (args[0] === 'api') return skillTreeFixture(args, updatedFiles, nativeTree);
+    assert.equal(args[1], 'update');
+    writePayload(path.join(target, standard), updatedFiles, `github-tree-sha: ${nativeTree}`);
+    return { status: 0, stdout: 'Updated demo\n' };
+  });
+  assertPayload(standard, updatedFiles);
+  assert.deepEqual(otherCopy(readLock()), otherLegacy);
+  assert.equal(record().installed_skill_trees[`${standard}/SKILL.md`], nativeTree);
+  assert.equal(fs.readFileSync(path.join(target, standard, 'obsolete.md'), 'utf8'), retained);
+  write(path.join(target, standard, '.gitignore'), '*.edited\n');
+  assert.equal(installed()[0].installations[0].modified, true);
+  assert.throws(() => uninstallSourceResource(resource, target), /Refusing to remove locally modified/);
+  write(path.join(target, standard, '.gitignore'), updatedFiles['.gitignore']);
+  // Finish migrating the second copy before checking exact-payload uninstall for both.
+  install(['copilot'], true);
   uninstallSourceResource(resource, target);
   assert.deepEqual(readLock().sources, {});
-  for (const file of expectedFiles) assert.ok(!fs.existsSync(path.join(target, file)));
-  assertPreserved();
-  assert.equal(fs.readFileSync(path.join(target, otherCopy), 'utf8'), '*.log\n');
+  for (const [folder, files] of [
+    [standard, updatedFiles],
+    [copilot, pinnedFiles],
+  ]) {
+    for (const file of Object.keys(files)) assert.ok(!fs.existsSync(path.join(target, folder, file)), file);
+    for (const [file, content] of Object.entries(extras))
+      assert.equal(fs.readFileSync(path.join(target, folder, file), 'utf8'), content);
+  }
+  assert.equal(fs.readFileSync(path.join(target, standard, 'obsolete.md'), 'utf8'), retained);
+  if (process.platform !== 'win32') assert.equal(fs.readlinkSync(path.join(target, hiddenLink)), 'missing-target');
 });
 
 test('identical skill IDs from different sources cannot collide in one installation target', () => {
@@ -345,7 +365,7 @@ test('configured source skills preserve explicit revision replacement and uninst
   let installedRef = sourceResource.source_ref;
   let updateArgs;
   const invoke = (args) => {
-    if (args[0] === 'api') return skillTreeFixture(args);
+    if (args[0] === 'api') return skillTreeFixture(args, { 'reference.md': 'Supporting file.' });
     if (args[args.indexOf('--pin') + 1] !== sourceResource.source_ref) updateArgs = args;
     assert.deepEqual(args.slice(0, 4), [
       'skill',

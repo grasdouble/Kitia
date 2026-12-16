@@ -103,13 +103,17 @@ The original GitHub catalog must still be configured with the same repository
 and artifact mapping.
 
 Review the exact additions, modifications and deletions before confirmation.
-A skill can include new files inside its own directory. Kitia uses the skill's
-root and nested `.gitignore` rules for both its lock and installed contributions,
-including tracked files. Project and global Git ignore rules do not apply.
-Hidden paths stay untracked, and the root `SKILL.md` always remains tracked.
-A `.gitignore` file in an eligible visible directory can still be added,
-edited, or deleted after Kitia checks the original installed Git tree or
-revision and verifies the change against the catalog's default branch.
+Kitia records all safely installed regular files from the exact catalog skill
+revision, including shipped dotfiles and files matched by `.gitignore`. Files
+left in the destination that are not in that revision stay out of the lock.
+A no-op update repairs an older lock only when the installed payload can be
+verified without changing local files. If verification fails, Kitia leaves the
+lock unchanged and recommends backing up edits before reinstalling.
+
+Shipped files can be edited or deleted in a proposal, including `.gitignore`.
+For additions, Kitia uses the skill's root and nested `.gitignore` rules, not
+project or global Git ignore rules. Local-only hidden paths are excluded except
+for new `.gitignore` files in eligible directories.
 Agents and instructions affect only their mapped file, never other files in
 the installation directory. Kitia
 does not publish GitHub CLI tracking metadata in skill entry files or native

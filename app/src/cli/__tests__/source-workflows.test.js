@@ -201,7 +201,14 @@ test('CLI install --ref replaces only the selected scope and retains skill updat
         '',
       ].join('\n'),
     );
-    recordSourceInstallation(catalogResource, target, '.agents/skills/demo-skill/SKILL.md');
+    const relative = '.agents/skills/demo-skill/SKILL.md';
+    recordSourceInstallation(
+      catalogResource,
+      target,
+      relative,
+      new Map([[relative, installedFingerprint(target, relative)]]),
+      { followsUpstream: false, installedTree: 'c'.repeat(40) },
+    );
   };
   for (const target of [projectTarget, userTarget, modifiedTarget, untrackedTarget]) seedTarget(target);
   fs.mkdirSync(oppositeOnlyTarget);

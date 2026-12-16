@@ -38,7 +38,7 @@ function targetPath(
       throw error;
     }
     if (stat.isSymbolicLink()) {
-      if (parts[1] === 'skills' && index === 2) {
+      if (parts[1] === 'skills' && (index === 2 || (index > 2 && index < parts.length - 1))) {
         throw new CatalogError(`Refusing to use symbolic link as a managed skill directory: ${current}`);
       }
       const finalPart = index === parts.length - 1;

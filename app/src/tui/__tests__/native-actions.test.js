@@ -257,7 +257,13 @@ test('native partial update returns current inventory and preserves the destinat
   };
   for (const relativePath of Object.values(paths)) {
     writeFile(project, relativePath, skill('a'.repeat(40)));
-    recordSourceInstallation({ ...resource, source_ref: 'a'.repeat(40) }, project, relativePath);
+    recordSourceInstallation(
+      { ...resource, source_ref: 'a'.repeat(40) },
+      project,
+      relativePath,
+      new Map([[relativePath, installedFingerprint(project, relativePath)]]),
+      { followsUpstream: false, installedTree: 'a'.repeat(40) },
+    );
   }
   const registry = {
     catalog_version: 1,
