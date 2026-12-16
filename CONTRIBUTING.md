@@ -76,9 +76,10 @@ fixtures; never install or run third-party plugins for verification.
 
 The browser demo does not check the package registry or offer Kitia self-update. Verify that flow in the native dashboard with an isolated global npm or pnpm installation.
 
-The public demo does not offer catalog contribution: creating GitHub pull
-requests requires the native CLI, dashboard, or local web session and an
-authenticated GitHub CLI.
+The public demo does not offer catalog or plugin marketplace contribution:
+creating GitHub pull requests requires the native CLI, dashboard, or local web
+session and an authenticated GitHub CLI. Verify plugin contribution previews and
+submission safeguards against isolated repository and GitHub API fixtures.
 
 ## Versioning and releases
 

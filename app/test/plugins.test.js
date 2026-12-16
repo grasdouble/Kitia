@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { test } = require('node:test');
 const { createPluginManager } = require('../dist/application/plugins.js');
+const { fixtureTools, setupMarketplace } = require('./fixtures/plugin-marketplace.cjs');
 
 const output = (value) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
 
@@ -107,6 +108,104 @@ async function isolatedNative(t) {
 
 const executable = path.resolve(__dirname, '../dist/kitia.js');
 const platform = { skip: process.platform === 'win32' && 'Native command fixtures use POSIX shebangs.' };
+test('Claude market registrations with custom paths, sparse paths or direct URLs cannot fall back to the default catalog', async () => {
+  for (const fields of [
+    { source: 'github', path: 'special/marketplace.json' },
+    { source: 'github', sparsePaths: ['other'] },
+    { source: 'url' },
+  ]) {
+    const manager = createPluginManager('/fixture', async (client, args) => {
+      assert.deepEqual([client, args], ['claude', ['marketplace', 'list', '--json']]);
+      return output([{ name: 'fixture', url: 'https://github.com/example/kitia-marketplace-fixture', ...fields }]);
+    });
+    await assert.rejects(
+      manager.prepareContribution({
+        client: 'claude',
+        action: 'add',
+        source: './new',
+        marketplace: 'fixture',
+        destination: 'plugins/fresh',
+      }),
+      /select one configured github repository marketplace/i,
+    );
+  }
+});
+
+test('CLI and local Web can preview a marketplace plugin without any remote or native writes', platform, async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-plugins-')));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  setupMarketplace(dir);
+  const env = fixtureTools(dir);
+  const addArgs = [
+    'plugin',
+    'contribute',
+    'add',
+    './new',
+    '--client',
+    'claude',
+    '--marketplace',
+    'fixture',
+    '--destination',
+    'plugins/fresh',
+  ];
+  const callCli = (flags) =>
+    spawnSync(process.execPath, [executable, ...addArgs, ...flags], { cwd: dir, env, encoding: 'utf8' });
+  assert.match(callCli([]).stderr, /requires an interactive TTY/);
+  const preview = callCli(['--preview-only']);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /ADD Package: README.md -> plugins\/fresh\/README.md/);
+  assert.match(preview.stdout, /MODIFY Manifest: \.claude-plugin\/marketplace.json/);
+  assert.match(preview.stdout, /Suggested PR title: feat\(plugin\): add fresh/);
+
+  const child = spawn(process.execPath, [executable, 'web', '--no-open'], {
+    cwd: dir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    child.kill();
+    await exited;
+  });
+  const stdout = createInterface({ input: child.stdout });
+  const [line] = await Promise.race([
+    once(stdout, 'line'),
+    exited.then(([code]) => assert.fail(`Kitia exited with ${code}`)),
+  ]);
+  const url = new URL(line.replace('Kitia web: ', ''));
+  const headers = {
+    origin: url.origin,
+    authorization: `Bearer ${url.hash.slice(9)}`,
+    'content-type': 'application/json',
+  };
+  const request = (route, payload, requestHeaders = headers) =>
+    fetch(new URL(`/api/plugins/contribution/${route}`, url), {
+      method: 'POST',
+      headers: requestHeaders,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(6000),
+    });
+  const update = { client: 'claude', marketplace: 'fixture', action: 'update', source: './edit', plugin: 'review' };
+  assert.equal((await request('review', update, { ...headers, origin: 'https://example.invalid' })).status, 403);
+  const response = await request('review', update);
+  assert.equal(response.status, 200);
+  const { ticket, review } = await response.json();
+  assert.ok(review.files.some(({ path, change }) => path.endsWith('/removed.txt') && change === 'delete'));
+  assert.ok(review.files.some(({ path, patch }) => path.endsWith('/script.sh') && patch.includes('+exit 5')));
+  assert.equal(
+    (await request('submit', { ticket, title: review.title, body: review.body, request: update })).status,
+    400,
+  );
+  const notReviewed = { ticket: 'unreviewed', title: review.title, body: review.body };
+  assert.equal((await request('submit', notReviewed)).status, 409);
+  await fs.writeFile(path.join(dir, 'edit/script.sh'), '#!/bin/sh\nexit 8\n');
+  const stale = await request('submit', { ...notReviewed, ticket });
+  assert.equal(stale.status, 409);
+  assert.match((await stale.json()).error, /source or marketplace changed/);
+  assert.equal((await request('submit', { ...notReviewed, ticket })).status, 409);
+  await assert.rejects(fs.stat(path.join(dir, 'publication-attempts')), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(path.join(dir, 'operations')), { code: 'ENOENT' });
+});
 test(
   'the CLI reports native inventory without changing state and refuses noninteractive installation',
   platform,

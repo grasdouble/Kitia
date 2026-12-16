@@ -33,6 +33,7 @@ export interface NativeMarketplace {
   name: string;
   source: string;
   builtIn?: boolean;
+  unsupportedContributionSource?: true;
 }
 
 export interface PluginInventory {

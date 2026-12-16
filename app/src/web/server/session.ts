@@ -17,6 +17,10 @@ import {
 import type { InventoryMutation, InventoryMutationRetry } from '../../application/inventory-mutation.js';
 import type { InstalledResourceSelector } from '../../application/inventory-preview.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../../application/onboarding.js';
+import {
+  readPluginContributionRequest,
+  type PreparedPluginContribution,
+} from '../../application/plugin-contribution.js';
 import { createPluginManager, readPluginRequest, type AppliedPlugin } from '../../application/plugins.js';
 import type { ResourceActionResult } from '../../application/resource-actions.js';
 import { manualUpdateInstructions, prepareSelfUpdate } from '../../application/self-update.js';
@@ -232,6 +236,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
   let catalogWrite = false;
   const plugins = createPluginManager(targets.project);
   let pluginReview: { ticket: string; expires: number; apply: () => Promise<AppliedPlugin> } | undefined;
+  let pluginContribution: { ticket: string; expires: number; submit: PreparedPluginContribution['submit'] } | undefined;
   let pluginWrite = false;
   const version = process.env.KITIA_INSTALLED_VERSION || 'unknown';
   let activeRequests = 0;
@@ -276,13 +281,23 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const isCatalogManagement = route === '/api/catalog/manage';
     const isPluginReview = route === '/api/plugins/review';
     const isPluginApply = route === '/api/plugins/apply';
+    const isPluginContributionReview = route === '/api/plugins/contribution/review';
+    const isPluginContributionSubmit = route === '/api/plugins/contribution/submit';
     const isPluginBrowse = route.startsWith('/api/plugins/browse?');
-    const isPluginRoute = route === '/api/plugins' || isPluginReview || isPluginApply || isPluginBrowse;
+    const isPluginRoute =
+      route === '/api/plugins' ||
+      isPluginReview ||
+      isPluginApply ||
+      isPluginBrowse ||
+      isPluginContributionReview ||
+      isPluginContributionSubmit;
     const isSelfUpdate = route === '/api/self-update';
     const isOnboardingComplete = route === '/api/onboarding/complete';
     const mutation =
       isPluginReview ||
       isPluginApply ||
+      isPluginContributionReview ||
+      isPluginContributionSubmit ||
       isCatalogInstall ||
       isCatalogManagement ||
       isSelfUpdate ||
@@ -663,6 +678,40 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
             throw new CatalogError('The project directory changed. Restart the web session.', 'STALE_SOURCE');
           }
           const payload = await readJsonPayload(request, 'Plugin');
+          if (isPluginContributionReview) {
+            pluginContribution = undefined;
+            const prepared = await plugins.prepareContribution(readPluginContributionRequest(payload));
+            const ticket = randomBytes(24).toString('hex');
+            if (!prepared.review.blocked.length)
+              pluginContribution = { ticket, expires: Date.now() + 300_000, submit: prepared.submit };
+            sendJson(response, 200, { ticket, review: prepared.review });
+            return;
+          }
+          if (isPluginContributionSubmit) {
+            const input =
+              payload && typeof payload === 'object' && !Array.isArray(payload)
+                ? (payload as Record<string, unknown>)
+                : {};
+            const { ticket, title, body } = input;
+            if (
+              Object.keys(input).length !== 3 ||
+              typeof ticket !== 'string' ||
+              typeof title !== 'string' ||
+              typeof body !== 'string'
+            )
+              throw new CatalogError('Invalid plugin contribution confirmation.', 'INVALID_ARGUMENT');
+            if (
+              !pluginContribution ||
+              pluginContribution.ticket !== ticket ||
+              Date.now() >= pluginContribution.expires
+            ) {
+              throw new CatalogError('Review the plugin contribution again before confirming.', 'STALE_SOURCE');
+            }
+            const { submit } = pluginContribution;
+            pluginContribution = undefined;
+            sendJson(response, 200, { url: await submit(title, body) });
+            return;
+          }
           if (isPluginReview) {
             pluginReview = undefined;
             const prepared = await plugins.prepare(readPluginRequest(payload));

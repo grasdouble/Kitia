@@ -15,6 +15,7 @@ import {
   type PluginScope,
 } from '../../core/plugins/model.js';
 import { PageLoader } from './page-loader.js';
+import { PluginContributionDialog } from './plugin-contribution.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
@@ -35,6 +36,7 @@ type Result = PluginResult & { ticket?: string };
 
 export function PluginManagement({ token }: { token: string }) {
   const [inventory, setInventory] = useState<PluginInventory>();
+  const [contribution, setContribution] = useState<NativeMarketplace>();
   const [market, setMarket] = useState<NativeMarketplace>();
   const [available, setAvailable] = useState<NativePlugin[]>([]);
   const [source, setSource] = useState('');
@@ -228,6 +230,9 @@ export function PluginManagement({ token }: { token: string }) {
                   <button type="button" disabled={busy} onClick={() => void handle(() => browse(entry))}>
                     Browse
                   </button>
+                  <button type="button" disabled={busy} onClick={() => setContribution(entry)}>
+                    Contribute plugin
+                  </button>
                   <button
                     type="button"
                     disabled={busy}
@@ -259,6 +264,9 @@ export function PluginManagement({ token }: { token: string }) {
             ) : null}
           </section>
         </>
+      ) : null}
+      {contribution ? (
+        <PluginContributionDialog token={token} marketplace={contribution} onClose={() => setContribution(undefined)} />
       ) : null}
       {selection ? (
         <SessionDialog

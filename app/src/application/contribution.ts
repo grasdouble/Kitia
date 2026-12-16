@@ -357,6 +357,29 @@ function installedChangePlanner(
     });
 }
 
+export function validateContributionMessage(title: string, body: string) {
+  if (
+    !title.trim() ||
+    title.length > 256 ||
+    /[\x00-\x1f\x7f]/.test(title) ||
+    body.length > 65_536 ||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body)
+  ) {
+    throw new CatalogError(
+      'The pull request needs a non-empty single-line title of at most 256 characters and a body of at most 65,536 characters.',
+    );
+  }
+  if (!/^[a-z][a-z0-9-]*(?:\([^()\s](?:[^()]*[^()\s])?\))?!?: \S/i.test(title)) {
+    throw new CatalogError(
+      'Use a Conventional Commit title (for example, feat(skill): add review). The title is also used as the commit subject.',
+      'INVALID_ARGUMENT',
+    );
+  }
+  if (containsContributionSecret(title) || containsContributionSecret(body)) {
+    throw new CatalogError('The pull request title or body contains a possible secret. Remove it and try again.');
+  }
+}
+
 export function createContributionWorkflow(
   api: ContributionGitHubApi = contributionGitHubApi,
   withCheckout: ContributionCheckout = withContributionCheckout,
@@ -625,26 +648,7 @@ export function createContributionWorkflow(
 
   async function submitContribution(targets: InstallationTargets, submission: ContributionSubmission): Promise<string> {
     const { request, stamp, title, body } = submission;
-    if (
-      !title.trim() ||
-      title.length > 256 ||
-      /[\x00-\x1f\x7f]/.test(title) ||
-      body.length > 65_536 ||
-      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body)
-    ) {
-      throw new CatalogError(
-        'The pull request needs a non-empty single-line title of at most 256 characters and a body of at most 65,536 characters.',
-      );
-    }
-    if (!/^[a-z][a-z0-9-]*(?:\([^()\s](?:[^()]*[^()\s])?\))?!?: \S/i.test(title)) {
-      throw new CatalogError(
-        'Use a Conventional Commit title (for example, feat(skill): add review). The title is also used as the commit subject.',
-        'INVALID_ARGUMENT',
-      );
-    }
-    if (containsContributionSecret(title) || containsContributionSecret(body)) {
-      throw new CatalogError('The pull request title or body contains a possible secret. Remove it and try again.');
-    }
+    validateContributionMessage(title, body);
     const plan = await prepare(targets, request).catch((error: unknown) => {
       if (error instanceof CatalogError && error.code === 'NO_CHANGES') {
         throw new CatalogError(

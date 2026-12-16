@@ -236,6 +236,55 @@ saved data; removing an Oh My Pi marketplace retains installed plugins.
 Copilot CLI can refuse removal while plugins from that marketplace remain.
 Native sessions may need a reload or restart to apply changes.
 
+### Contribute a plugin to a marketplace
+
+```sh
+kitia plugin contribute add ./review-tools --client claude --marketplace team-tools \
+  --destination plugins/review-tools --preview-only
+kitia plugin contribute update ./review-tools --client claude --marketplace team-tools \
+  --plugin review-tools --preview-only
+```
+
+Select an editable package directory, not an installed copy or marketplace cache.
+For a new package, select an unused repository-relative package path. For an
+update, select the existing marketplace entry by name; its repository directory
+and package identity must already be verifiable. The edited directory is the
+complete replacement tree, so an upstream file missing locally appears as a
+deletion. Use a copy of the complete current package before editing. Files are
+not extracted, built, loaded, or run.
+
+Use a configured GitHub repository marketplace on its default branch and an
+in-repository package. Kitia does not change pinned marketplace registrations,
+sparse or custom-path registrations, local marketplaces, direct catalog URLs,
+external package sources, repositories whose root is the plugin, submodules,
+or manifestless packages.
+
+| Client | Marketplace manifest (in discovery order) | Editable package manifest |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/plugins/marketplace-reference) | `.claude-plugin/marketplace.json` | `.claude-plugin/plugin.json` |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference) | `marketplace.json`, `.plugin/marketplace.json`, `.github/plugin/marketplace.json`, `.claude-plugin/marketplace.json` | Agent Plugins 1.0/1.1 at root `plugin.json`; legacy `.plugin/plugin.json`, `plugin.json`, `.github/plugin/plugin.json`, `.claude-plugin/plugin.json` |
+| [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/marketplace.md) | `.omp-plugin/marketplace.json`, `.claude-plugin/marketplace.json` | `.claude-plugin/plugin.json`, `plugin.json`, `package.json` |
+
+Review additions, modifications, deletions, and the target GitHub revision
+and repository. A new plugin adds a marketplace entry; an update preserves the
+entry's source and other metadata and updates an explicit catalog version to
+match the package version. Unrelated entries are left untouched. If another
+client uses that same package directory, its manifest is not edited. Binary
+files are identified by their size and SHA-256. Symlinks, unsafe paths,
+Git-ignored files, installed dependencies, and empty directories must be
+resolved locally instead of omitting parts of a package. A detected potential
+secret blocks submission; review is not an exhaustive audit.
+
+An authenticated `gh` session is required even for preview. `--preview-only`
+does not create remote state. Omit it in an interactive terminal to review
+and explicitly confirm the pull request. In the dashboard, open Plugins (`G`),
+switch to Marketplaces (`Tab`), and press `C` on the selected marketplace.
+In local Web, select **Contribute plugin** for the marketplace. The dashboard
+uses the displayed suggested PR title and description; the CLI and Web let
+you edit them. A stale package, target, or base requires a new review. Kitia
+opens a pull request using the catalog repository or a verified fork; it never
+merges, installs, updates, or activates a native plugin as part of this flow.
+
 ## Resource installation
 
 The installation target defaults to the current directory; `--target <dir>`

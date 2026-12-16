@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 
+import { readPluginContributionRequest } from '../application/plugin-contribution.js';
 import { createPluginManager } from '../application/plugins.js';
 import {
   isPluginClient,
@@ -11,6 +12,7 @@ import {
   type PluginScope,
 } from '../core/plugins/model.js';
 import { CatalogError } from '../core/resources/model.js';
+import { contributionReviewLines, safeContributionTerminalText } from '../presentation/contribution-format.js';
 
 const usage = `Usage:
   kitia plugin list [--client <claude|copilot|omp>] [--json]
@@ -18,9 +20,65 @@ const usage = `Usage:
   kitia plugin marketplace browse <name> --client <client> [--json]
   kitia plugin marketplace <add|update|remove> <source-or-name> --client <client> [--scope <scope>]
   kitia plugin <install|update|enable|disable|uninstall> <plugin> --client <client> [--scope <scope>]
+  kitia plugin contribute add <source-dir> --client <client> --marketplace <name> --destination <repo-path> [--preview-only]
+  kitia plugin contribute update <source-dir> --client <client> --marketplace <name> --plugin <name> [--preview-only]
 Mutations require interactive confirmation. Claude and Oh My Pi use their native scopes where supported.`;
 
+async function contributePlugin(args: string[]) {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
+    return 0;
+  }
+  const [action, source, ...rest] = args;
+  const targetOption = action === 'add' ? '--destination' : '--plugin';
+  const options = new Map<string, string>();
+  for (let i = 0; i < rest.length; i++) {
+    const key = rest[i];
+    if (options.has(key)) throw new CatalogError(usage, 'INVALID_ARGUMENT');
+    if (key === '--preview-only') options.set(key, 'true');
+    else if (['--client', '--marketplace', targetOption].includes(key) && rest[i + 1] && !rest[i + 1].startsWith('-'))
+      options.set(key, rest[++i]);
+    else throw new CatalogError(usage, 'INVALID_ARGUMENT');
+  }
+  const request = readPluginContributionRequest({
+    action,
+    source,
+    client: options.get('--client'),
+    marketplace: options.get('--marketplace'),
+    [action === 'add' ? 'destination' : 'plugin']: options.get(targetOption),
+  });
+  const previewOnly = options.has('--preview-only');
+  if (!previewOnly && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    throw new CatalogError(
+      'Submitting a contribution requires an interactive TTY; use --preview-only to review without submitting.',
+    );
+  }
+  const { review, submit } = await createPluginManager(process.cwd()).prepareContribution(request);
+  for (const line of contributionReviewLines(review)) console.log(line);
+  console.log(`Suggested PR title: ${review.title}\nSuggested PR body:\n${review.body}`);
+  if (previewOnly) return 0;
+  if (review.blocked.length)
+    throw new CatalogError('Remove potential secrets from the editable package and review again.');
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const title = (await prompt.question('PR title (Enter keeps suggested text): ')) || review.title;
+    const body = (await prompt.question('PR body (Enter keeps suggested text): ')) || review.body;
+    console.log(
+      `Proposed title: ${safeContributionTerminalText(title)}\nProposed body:\n${safeContributionTerminalText(body)}`,
+    );
+    if ((await prompt.question('Submit this pull request? [y/N] ')).trim().toLowerCase() !== 'y') {
+      console.log('Contribution not submitted.');
+      return 0;
+    }
+    console.log(`Contribution submitted: ${await submit(title, body)}`);
+    return 0;
+  } finally {
+    prompt.close();
+  }
+}
+
 export async function runPluginCommand(args: string[]) {
+  if (args[0] === 'contribute') return contributePlugin(args.slice(1));
   const positional: string[] = [];
   const options = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {

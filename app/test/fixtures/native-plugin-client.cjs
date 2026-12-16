@@ -35,7 +35,12 @@ if (process.argv.includes('--help')) {
     print([{ name: 'existing', marketplace: 'fixture', enabled: true, source: 'marketplace', version: '3.0' }]);
   }
 } else if (subcommand === 'marketplace' && target === 'list') {
-  if (client === 'omp') console.log('Configured Marketplaces:\n\n  fixture  /fixtures/.agents');
+  const repository = process.env.KITIA_PLUGIN_FIXTURE_GITHUB;
+  if (repository) {
+    if (client === 'omp') console.log(`Configured Marketplaces:\n\n  fixture  https://github.com/${repository}.git`);
+    else
+      print([{ name: 'fixture', source: client === 'claude' ? 'github' : `GitHub: ${repository}`, repo: repository }]);
+  } else if (client === 'omp') console.log('Configured Marketplaces:\n\n  fixture  /fixtures/.agents');
   else
     print([
       {

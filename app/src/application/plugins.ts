@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import type { PluginContributionRequest } from '../core/plugins/contribution.js';
 import {
   isPluginClient,
   pluginClients,
@@ -18,6 +19,7 @@ import {
   type PluginScope,
 } from '../core/plugins/model.js';
 import { CatalogError } from '../core/resources/model.js';
+import { createPluginContributionWorkflow, type PreparedPluginContribution } from './plugin-contribution.js';
 
 type NativeOutput = { stdout: string; stderr: string; ok: boolean };
 type Run = (client: PluginClient, args: string[], cwd: string) => Promise<NativeOutput>;
@@ -192,6 +194,13 @@ function marketplaces(client: PluginClient, value: string): NativeMarketplace[] 
             .join(' # ')
         : field(item.source),
     builtIn: item.isDefault === true,
+    ...(client === 'claude' &&
+    ((item.source !== 'github' && item.source !== 'git') ||
+      (item.path != null && item.path !== '.claude-plugin/marketplace.json') ||
+      (item.sparsePaths != null && (!Array.isArray(item.sparsePaths) || item.sparsePaths.length > 0)) ||
+      item.sha != null)
+      ? { unsupportedContributionSource: true as const }
+      : {}),
   }));
 }
 
@@ -259,6 +268,7 @@ export interface PluginManager {
   inventory(client?: PluginClient): Promise<PluginInventory>;
   browse(client: PluginClient, name: string): Promise<NativePlugin[]>;
   prepare(input: PluginRequest): Promise<PreparedPlugin>;
+  prepareContribution(input: PluginContributionRequest): Promise<PreparedPluginContribution>;
 }
 export function createPluginManager(cwd: string, run: Run = runNative): PluginManager {
   async function read(client: PluginClient, args: string[]) {
@@ -466,7 +476,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     }
     return { review, apply: makeApply() };
   }
-  return { inventory, browse, prepare };
+  return { inventory, browse, prepare, prepareContribution: createPluginContributionWorkflow(cwd, listMarkets) };
 }
 
 export interface AppliedPlugin {

@@ -1,5 +1,5 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 import type { PluginManager, AppliedPlugin } from '../application/plugins.js';
 import {
@@ -13,6 +13,7 @@ import {
   type PluginRequest,
   type PluginScope,
 } from '../core/plugins/model.js';
+import { contributionReviewLines } from '../presentation/contribution-format.js';
 import { DASHBOARD_THEME } from './colors.js';
 import { DashboardHeader } from './sections/header.mjs';
 
@@ -20,9 +21,16 @@ const h = React.createElement;
 const clients = Object.keys(pluginClients) as PluginClient[];
 const tabs = ['Installed', 'Marketplaces', 'Available'] as const;
 type Tab = (typeof tabs)[number];
-type Sheet =
-  | { lines: string[]; apply: () => Promise<AppliedPlugin>; native?: boolean }
-  | { lines: string[]; apply?: undefined; native?: undefined };
+type Sheet = {
+  lines: string[];
+  apply?: () => Promise<AppliedPlugin>;
+  publish?: () => Promise<string>;
+  native?: boolean;
+};
+type ContributionInput =
+  | { stage: 'action'; market: NativeMarketplace }
+  | { stage: 'source'; market: NativeMarketplace; action: 'add' | 'update' }
+  | { stage: 'target'; market: NativeMarketplace; action: 'add' | 'update'; source: string };
 
 export function PluginScreen({
   manager,
@@ -44,6 +52,7 @@ export function PluginScreen({
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<'filter' | 'source'>();
   const [source, setSource] = useState('');
+  const [contribution, setContribution] = useState<ContributionInput>();
   const [targetClient, setTargetClient] = useState<PluginClient>('claude');
   const [choice, setChoice] = useState<{ request: PluginRequest; scopes: readonly PluginScope[]; index: number }>();
   const [sheet, setSheet] = useState<Sheet>();
@@ -140,17 +149,25 @@ export function PluginScreen({
       }
     });
   }
-  const lines = sheet?.lines
-    .flatMap((line) => line.split(/\r?\n/))
-    .flatMap((line) => {
-      const characters = Array.from(line.replace(/[\x00-\x1f\x7f-\x9f]/g, ' '));
-      const width = Math.max(10, columns - 5);
-      return Array.from({ length: Math.max(1, Math.ceil(characters.length / width)) }, (_, i) =>
-        characters.slice(i * width, (i + 1) * width).join(''),
-      );
-    });
+  const lines = useMemo(() => {
+    const width = Math.max(10, columns - 5);
+    const lines: string[] = [];
+    for (const block of sheet?.lines ?? []) {
+      for (const raw of block.split(/\r?\n/)) {
+        const line = raw.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
+        if (line.length <= width) lines.push(line);
+        else {
+          const characters = Array.from(line);
+          for (let offset = 0; offset < characters.length; offset += width) {
+            lines.push(characters.slice(offset, offset + width).join(''));
+          }
+        }
+      }
+    }
+    return lines;
+  }, [columns, sheet]);
   const reviewHeight = Math.max(1, rows - 12);
-  const maxOffset = Math.max(0, (lines?.length ?? 0) - reviewHeight);
+  const maxOffset = Math.max(0, lines.length - reviewHeight);
   useInput((input, key) => {
     if (key.ctrl && input === 'c') return onQuit();
     if (busy) return;
@@ -161,7 +178,49 @@ export function PluginScreen({
       } else if (key.downArrow || key.pageDown)
         setOffset(Math.min(maxOffset, offset + (key.pageDown ? reviewHeight : 1)));
       else if (key.upArrow || key.pageUp) setOffset(Math.max(0, offset - (key.pageUp ? reviewHeight : 1)));
-      else if (input === 'y' && offset >= maxOffset && sheet.apply) apply(sheet.apply);
+      else if (input === 'y' && offset >= maxOffset) {
+        if (sheet.apply) apply(sheet.apply);
+        else if (sheet.publish) {
+          const publish = sheet.publish;
+          setSheet(undefined);
+          void handle(async () => setNotice({ message: `Contribution submitted: ${await publish()}`, ok: true }));
+        }
+      }
+      return;
+    }
+    if (contribution) {
+      if (key.escape) setContribution(undefined);
+      else if (contribution.stage === 'action') {
+        if (input === 'a' || input === 'u')
+          setContribution({ ...contribution, stage: 'source', action: input === 'a' ? 'add' : 'update' });
+      } else if (key.return && source.trim()) {
+        const input = source.trim();
+        setSource('');
+        if (contribution.stage === 'source') setContribution({ ...contribution, stage: 'target', source: input });
+        else {
+          const { market, action, source } = contribution;
+          setContribution(undefined);
+          void handle(async () => {
+            const { review, submit } = await manager.prepareContribution({
+              marketplace: market.name,
+              client: market.client,
+              source,
+              ...(action === 'add' ? { action, destination: input } : { action, plugin: input }),
+            });
+            setSheet({
+              lines: [
+                `Editable package: ${source}`,
+                ...contributionReviewLines(review),
+                `PR title: ${review.title}`,
+                `PR body: ${review.body}`,
+              ],
+              publish: review.blocked.length ? undefined : () => submit(review.title, review.body),
+            });
+            setOffset(0);
+          });
+        }
+      } else if (key.backspace || key.delete) setSource(Array.from(source).slice(0, -1).join(''));
+      else if (input && !key.ctrl && !key.meta && input >= ' ') setSource((source + input).slice(0, 4096));
       return;
     }
     if (choice) {
@@ -216,6 +275,11 @@ export function PluginScreen({
     }
     if (!current) return;
     if (!('id' in current)) {
+      if (input === 'c') {
+        setSource('');
+        setContribution({ stage: 'action', market: current });
+        return;
+      }
       if (key.return)
         void handle(async () => {
           setAvailable(await manager.browse(current.client, current.name));
@@ -262,7 +326,7 @@ export function PluginScreen({
   const start = Math.max(0, Math.min(index, visible.length - pageSize));
   const instructions =
     tab === 'Marketplaces'
-      ? 'Enter Browse · A Add · U Refresh marketplace · D Remove'
+      ? 'Enter Browse · A Register · U Refresh · D Remove · C Contribute'
       : tab === 'Available'
         ? 'Enter Install'
         : 'U Update · E Enable · D Disable · X Uninstall';
@@ -274,7 +338,7 @@ export function PluginScreen({
       Box,
       { flexDirection: 'column', paddingX: 1 },
       h(Text, { bold: true }, `Plugins / ${tab}${tab === 'Available' && market ? ` / ${market.name}` : ''}`),
-      sheet && lines
+      sheet
         ? h(
             React.Fragment,
             null,
@@ -282,9 +346,11 @@ export function PluginScreen({
             display(
               offset < maxOffset
                 ? '↓ / Page Down to read remaining details · Esc Back'
-                : sheet.apply
-                  ? 'Y Confirm · Esc Cancel'
-                  : 'Esc Back',
+                : sheet.publish
+                  ? 'Y Create pull request · Esc Cancel'
+                  : sheet.apply
+                    ? 'Y Confirm · Esc Cancel'
+                    : 'Esc Back',
             ),
           )
         : choice
@@ -301,58 +367,74 @@ export function PluginScreen({
               ),
               display('↑ ↓ Select · Enter Continue · Esc Cancel'),
             )
-          : editing === 'source'
+          : contribution
             ? h(
                 React.Fragment,
                 null,
-                display(`Client: ${pluginClients[targetClient]} (Tab changes client)`),
-                display(`Marketplace URL, repository or directory (e.g. ./.agents): ${source}`),
-                display('Enter Review · Esc Cancel'),
-              )
-            : h(
-                React.Fragment,
-                null,
+                display(`Contribute to ${contribution.market.name} · ${pluginClients[contribution.market.client]}`),
                 display(
-                  `Tab Switch view · / Filter · R Refresh inventory · Esc Back${editing === 'filter' ? ` · Filter: ${query}` : ''}`,
+                  contribution.stage === 'action'
+                    ? 'A Propose a new plugin · U Propose a plugin update'
+                    : contribution.stage === 'source'
+                      ? `Editable plugin directory (not installed cache): ${source}`
+                      : contribution.action === 'add'
+                        ? `New repository package path (e.g. plugins/my-plugin): ${source}`
+                        : `Existing marketplace plugin name: ${source}`,
                 ),
-                display(instructions),
-                ...(busy ? [display('Reading native clients…')] : []),
-                ...(notice
-                  ? notice.message
-                      .split(/\r?\n/)
-                      .slice(0, 3)
-                      .map((line, i) =>
-                        display(
-                          `${i === 0 ? 'V Details · ' : ''}${line}`,
-                          `notice:${i}`,
-                          notice.ok ? undefined : DASHBOARD_THEME.semantic.accents.error,
-                        ),
-                      )
-                  : []),
-                ...(inventory?.clients.flatMap((entry) =>
-                  entry.issues.map((message, i) =>
-                    display(
-                      `${pluginClients[entry.client]}: ${message}`,
-                      `issue:${entry.client}:${i}`,
-                      DASHBOARD_THEME.semantic.accents.error,
-                    ),
+                display(contribution.stage === 'action' ? 'Esc Cancel' : 'Enter Continue · Esc Cancel'),
+              )
+            : editing === 'source'
+              ? h(
+                  React.Fragment,
+                  null,
+                  display(`Client: ${pluginClients[targetClient]} (Tab changes client)`),
+                  display(`Marketplace URL, repository or directory (e.g. ./.agents): ${source}`),
+                  display('Enter Review · Esc Cancel'),
+                )
+              : h(
+                  React.Fragment,
+                  null,
+                  display(
+                    `Tab Switch view · / Filter · R Refresh inventory · Esc Back${editing === 'filter' ? ` · Filter: ${query}` : ''}`,
                   ),
-                ) ?? []),
-                ...visible
-                  .slice(start, start + pageSize)
-                  .map((entry, i) =>
-                    display(
-                      'id' in entry
-                        ? `${start + i === index ? '›' : ' '} ${pluginClients[entry.client]} · ${entry.id} · ${entry.scope ?? '—'}${entry.enabled === undefined ? '' : entry.enabled ? ' · Enabled' : ' · Disabled'}${entry.status ? ` · ${entry.status}` : ''}`
-                        : `${start + i === index ? '›' : ' '} ${pluginClients[entry.client]} · ${entry.name} · ${entry.source}`,
-                      start + i,
-                      start + i === index ? DASHBOARD_THEME.semantic.selected : undefined,
+                  display(instructions),
+                  ...(busy ? [display('Reading native clients…')] : []),
+                  ...(notice
+                    ? notice.message
+                        .split(/\r?\n/)
+                        .slice(0, 3)
+                        .map((line, i) =>
+                          display(
+                            `${i === 0 ? 'V Details · ' : ''}${line}`,
+                            `notice:${i}`,
+                            notice.ok ? undefined : DASHBOARD_THEME.semantic.accents.error,
+                          ),
+                        )
+                    : []),
+                  ...(inventory?.clients.flatMap((entry) =>
+                    entry.issues.map((message, i) =>
+                      display(
+                        `${pluginClients[entry.client]}: ${message}`,
+                        `issue:${entry.client}:${i}`,
+                        DASHBOARD_THEME.semantic.accents.error,
+                      ),
                     ),
-                  ),
-                ...(!visible.length && !busy
-                  ? [display(tab === 'Available' && !market ? 'Browse a marketplace first.' : 'No entries.')]
-                  : []),
-              ),
+                  ) ?? []),
+                  ...visible
+                    .slice(start, start + pageSize)
+                    .map((entry, i) =>
+                      display(
+                        'id' in entry
+                          ? `${start + i === index ? '›' : ' '} ${pluginClients[entry.client]} · ${entry.id} · ${entry.scope ?? '—'}${entry.enabled === undefined ? '' : entry.enabled ? ' · Enabled' : ' · Disabled'}${entry.status ? ` · ${entry.status}` : ''}`
+                          : `${start + i === index ? '›' : ' '} ${pluginClients[entry.client]} · ${entry.name} · ${entry.source}`,
+                        start + i,
+                        start + i === index ? DASHBOARD_THEME.semantic.selected : undefined,
+                      ),
+                    ),
+                  ...(!visible.length && !busy
+                    ? [display(tab === 'Available' && !market ? 'Browse a marketplace first.' : 'No entries.')]
+                    : []),
+                ),
     ),
   );
 }

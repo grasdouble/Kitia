@@ -25,6 +25,10 @@ import { listSourceVersions, uniqueSourceVersionPrefixes } from '../core/resourc
 import { CatalogError, type CatalogResource } from '../core/resources/model.js';
 import { catalogEntries, listCatalogResources } from '../core/resources/queries.js';
 import { resolveCatalogResource } from '../core/resources/selection.js';
+import {
+  contributionReviewLines,
+  safeContributionTerminalText as safeTerminalText,
+} from '../presentation/contribution-format.js';
 import { formatAuditLines } from '../presentation/inspection-format.js';
 import { formatCatalogTable } from '../presentation/resource-tables.js';
 import { parseArguments, printHelp, webHelp, type ParsedCliOptions } from './arguments.js';
@@ -53,13 +57,6 @@ function selectedSourceResource(
           );
         }
       : selectCatalogResource,
-  );
-}
-
-function safeTerminalText(value: string): string {
-  return value.replace(
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
-    (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, '0')}`,
   );
 }
 
@@ -140,32 +137,7 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     let review = await reviewContribution(targets, request);
     const printReview = (value: ContributionReview) => {
       output.log(`Local resource: ${scope}:${options.kind}:${safeTerminalText(options.id!)}`);
-      output.log(`Published resource: ${value.repository}:${safeTerminalText(value.id)}`);
-      output.log(`Base: ${value.baseBranch} @ ${value.baseCommit}`);
-      output.log(
-        `Push repository: ${value.pushRepository} (${value.visibility}; ${value.createFork ? 'create a fork' : value.repository === value.pushRepository ? 'use catalog repository' : 'use existing fork'})`,
-      );
-      output.log('Files:');
-      for (const file of value.files) {
-        output.log(
-          `  ${file.change ? `${file.change.toUpperCase()} ` : ''}${safeTerminalText(file.source)} -> ${safeTerminalText(file.path)}${file.change === 'delete' ? '' : ` (${file.size} bytes, sha256 ${file.sha256}${file.executable ? ', executable' : ''})`}`,
-        );
-        const preview = file.patch ?? file.text;
-        if (preview !== null)
-          output.log(
-            preview
-              .split('\n')
-              .map((line) => `    ${safeTerminalText(line)}`)
-              .join('\n'),
-          );
-        else output.log('    [binary or blocked content; see size and hash]');
-      }
-      if (value.excluded.length) output.log(`Excluded: ${value.excluded.map(safeTerminalText).join(', ')}`);
-      if (value.blocked.length)
-        output.log(
-          `Blocked (detected secrets; must be resolved before submission): ${value.blocked.map(safeTerminalText).join(', ')}`,
-        );
-      if (value.problem) output.log(`Blocked (catalog validation): ${safeTerminalText(value.problem)}`);
+      for (const line of contributionReviewLines(value)) output.log(line);
     };
     printReview(review);
     output.log(`Suggested PR title: ${safeTerminalText(options.title ?? review.title)}`);
