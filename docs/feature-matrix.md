@@ -70,6 +70,14 @@ This matrix tracks what is implemented in this checkout, not what has shipped or
 | Strict catalog validation and environment diagnostics | Yes — `validate`, `doctor` | N/A | N/A | Intentionally CLI-only. Interactive inventories still surface relevant errors. |
 | Stable machine-readable discovery and maintenance reports | Yes — `--json` | N/A | N/A | The local web API is not a public automation contract. |
 
+## Native plugin packages
+
+| Feature | CLI | TUI | Web | Notes |
+| --- | --- | --- | --- | --- |
+| Inspect installed plugins across native clients | Yes — `plugin list` | Yes — Plugins (`G`) | Yes — Plugins | Claude Code, GitHub Copilot CLI, and Oh My Pi. Native records and reported state stay separate by client and scope; unavailable output is reported, not treated as an empty inventory. |
+| Register, browse, refresh, or remove native marketplaces | Yes — `plugin marketplace` | Yes — Marketplaces | Yes — Plugin marketplaces | One selected client per action. An explicitly registered local directory can live under `.agents` if it contains a manifest the selected client accepts. No automatic registration, installation, or activation. |
+| Install, update, enable, disable, or uninstall a plugin package | Yes — `plugin` with interactive confirmation | Yes — Plugins | Yes — Plugins | Supports the [native operation and scope matrix](cli-contract.md#native-plugin-packages). Each mutation targets one client. Install, update, and enable present a review, not a package audit. Native policy and separate approval still apply. The public website demo does not connect to native clients or expose these actions. |
+
 ## Maintaining this matrix
 
 When adding, changing, or removing a capability, update its row in the same change. Review all three interfaces, record applicable scope and artifact-kind limits, and explain any **Partial**, **Missing**, or **N/A** entry. Keep feature availability separate from release and CI status.

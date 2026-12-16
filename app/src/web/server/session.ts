@@ -17,6 +17,7 @@ import {
 import type { InventoryMutation, InventoryMutationRetry } from '../../application/inventory-mutation.js';
 import type { InstalledResourceSelector } from '../../application/inventory-preview.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../../application/onboarding.js';
+import { createPluginManager, readPluginRequest, type AppliedPlugin } from '../../application/plugins.js';
 import type { ResourceActionResult } from '../../application/resource-actions.js';
 import { manualUpdateInstructions, prepareSelfUpdate } from '../../application/self-update.js';
 import type { InstallationTargets, InventoryWorkspace } from '../../application/snapshot.js';
@@ -27,6 +28,7 @@ import {
   isInstallationDestination,
   type InstallationDestination,
 } from '../../core/installations/destinations.js';
+import { isPluginClient } from '../../core/plugins/model.js';
 import { CatalogError, type ResourceKind } from '../../core/resources/model.js';
 import type { SessionInfo, VersionStatus } from '../maintenance-contract.js';
 import { readCatalogCommand, runCatalogCommand } from './catalog-management.js';
@@ -146,7 +148,7 @@ function contributionRequest(value: unknown): ContributionRequest | undefined {
 
 async function readJsonPayload(
   request: IncomingMessage,
-  subject: 'Contribution' | 'Inventory update',
+  subject: 'Contribution' | 'Inventory update' | 'Plugin',
 ): Promise<unknown> {
   if (request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json')
     throw new CatalogError(`${subject} requests must use application/json.`, 'UNSUPPORTED_MEDIA_TYPE');
@@ -228,6 +230,9 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     }
   >();
   let catalogWrite = false;
+  const plugins = createPluginManager(targets.project);
+  let pluginReview: { ticket: string; expires: number; apply: () => Promise<AppliedPlugin> } | undefined;
+  let pluginWrite = false;
   const version = process.env.KITIA_INSTALLED_VERSION || 'unknown';
   let activeRequests = 0;
   let applyUpdate: (() => Promise<string>) | undefined;
@@ -269,9 +274,15 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const isContributionMutation = isContributionReview || isContributionSubmit;
     const isContributionRoute = isContributionOptions || isContributionDestinations || isContributionMutation;
     const isCatalogManagement = route === '/api/catalog/manage';
+    const isPluginReview = route === '/api/plugins/review';
+    const isPluginApply = route === '/api/plugins/apply';
+    const isPluginBrowse = route.startsWith('/api/plugins/browse?');
+    const isPluginRoute = route === '/api/plugins' || isPluginReview || isPluginApply || isPluginBrowse;
     const isSelfUpdate = route === '/api/self-update';
     const isOnboardingComplete = route === '/api/onboarding/complete';
     const mutation =
+      isPluginReview ||
+      isPluginApply ||
       isCatalogInstall ||
       isCatalogManagement ||
       isSelfUpdate ||
@@ -308,6 +319,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
       route === '/api/catalog/freshness' ||
       route === '/api/catalog/export' ||
       isCatalogManagement ||
+      isPluginRoute ||
       isLocalPreview ||
       isCatalogPreview ||
       isCatalogRevisions ||
@@ -626,6 +638,56 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
         sendJson(response, 200, { targets, ...(await inventoryRead) });
         return;
       }
+      if (isPluginRoute) {
+        if (route === '/api/plugins') {
+          sendJson(response, 200, await plugins.inventory());
+          return;
+        }
+        if (isPluginBrowse) {
+          const params = new URLSearchParams(route.slice('/api/plugins/browse?'.length));
+          const client = params.get('client');
+          const name = params.get('marketplace');
+          if (params.size !== 2 || !isPluginClient(client) || !name) {
+            throw new CatalogError('Choose a native marketplace.', 'INVALID_ARGUMENT');
+          }
+          sendJson(response, 200, await plugins.browse(client, name));
+          return;
+        }
+        if (pluginWrite) {
+          sendJson(response, 409, { error: 'Another plugin operation is running.' });
+          return;
+        }
+        pluginWrite = true;
+        try {
+          if ((await realpath(targets.project)) !== targets.project) {
+            throw new CatalogError('The project directory changed. Restart the web session.', 'STALE_SOURCE');
+          }
+          const payload = await readJsonPayload(request, 'Plugin');
+          if (isPluginReview) {
+            pluginReview = undefined;
+            const prepared = await plugins.prepare(readPluginRequest(payload));
+            const ticket = randomBytes(24).toString('hex');
+            pluginReview = { ticket, expires: Date.now() + 300_000, apply: prepared.apply };
+            sendJson(response, 200, { ticket, review: prepared.review });
+            return;
+          }
+          const ticket = payload && typeof payload === 'object' && 'ticket' in payload ? payload.ticket : undefined;
+          if (!pluginReview || pluginReview.ticket !== ticket || Date.now() >= pluginReview.expires) {
+            throw new CatalogError('Review the plugin action again before confirming.', 'STALE_SOURCE');
+          }
+          const { apply } = pluginReview;
+          pluginReview = undefined;
+          const { result, retry } = await apply();
+          if (retry && result.approval) {
+            const ticket = randomBytes(24).toString('hex');
+            pluginReview = { ticket, expires: Date.now() + 300_000, apply: retry };
+            sendJson(response, 200, { ...result, ticket });
+          } else sendJson(response, 200, result);
+        } finally {
+          pluginWrite = false;
+        }
+        return;
+      }
       if (route === '/api/catalog') {
         sendJson(response, 200, await runOperation({ task: 'catalog-read' }));
         return;
@@ -689,7 +751,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               ? 413
               : code === 'UNSUPPORTED_MEDIA_TYPE'
                 ? 415
-                : (isCatalogManagement || isContributionRoute || isInventoryUpdates) &&
+                : (isCatalogManagement || isContributionRoute || isInventoryUpdates || isPluginRoute) &&
                     (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR' || code === 'NO_CHANGES')
                   ? 400
                   : 500;

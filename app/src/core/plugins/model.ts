@@ -1,0 +1,104 @@
+export const pluginClients = { claude: 'Claude Code', copilot: 'GitHub Copilot CLI', omp: 'Oh My Pi' } as const;
+export type PluginClient = keyof typeof pluginClients;
+export type PluginScope = 'user' | 'project' | 'local' | 'managed';
+export const pluginOperations = [
+  'install',
+  'update',
+  'enable',
+  'disable',
+  'uninstall',
+  'marketplace-add',
+  'marketplace-update',
+  'marketplace-remove',
+] as const;
+export type PluginOperation = (typeof pluginOperations)[number];
+
+export interface NativePlugin {
+  client: PluginClient;
+  id: string;
+  marketplace?: string;
+  provenance?: string;
+  version?: string;
+  scope?: string;
+  enabled?: boolean;
+  status?: string;
+  components?: string[];
+  installed: boolean;
+  description?: string;
+  operations: PluginOperation[];
+}
+
+export interface NativeMarketplace {
+  client: PluginClient;
+  name: string;
+  source: string;
+  builtIn?: boolean;
+}
+
+export interface PluginInventory {
+  plugins: NativePlugin[];
+  marketplaces: NativeMarketplace[];
+  clients: { client: PluginClient; issues: string[] }[];
+}
+
+export interface PluginRequest {
+  client: PluginClient;
+  operation: PluginOperation;
+  target: string;
+  scope?: PluginScope;
+}
+
+export interface PluginReview extends PluginRequest {
+  provenance: string;
+  components?: string[];
+  notice?: string;
+}
+
+export interface NativeApproval {
+  command: string;
+  digest: string;
+}
+export interface PluginResult {
+  ok: boolean;
+  message: string;
+  approval?: NativeApproval;
+}
+
+export function isPluginClient(value: unknown): value is PluginClient {
+  return typeof value === 'string' && Object.hasOwn(pluginClients, value);
+}
+
+export function pluginScopes(
+  client: PluginClient,
+  operation: PluginOperation,
+  plugin?: NativePlugin,
+): readonly PluginScope[] {
+  if (client === 'copilot' || operation === 'marketplace-update') return [];
+  if (client === 'claude') {
+    if (plugin?.marketplace === 'synced') return [];
+    if (plugin?.installed && operation !== 'install') {
+      return (['user', 'project', 'local', 'managed'] as const).filter((scope) => scope === plugin.scope);
+    }
+    return ['user', 'project', 'local'];
+  }
+  if (operation.startsWith('marketplace-') || (plugin && !plugin.marketplace)) return [];
+  if (plugin?.installed && operation !== 'install')
+    return (['user', 'project'] as const).filter((scope) => scope === plugin.scope);
+  return ['user', 'project'];
+}
+
+export function pluginReviewLines(review: PluginReview): string[] {
+  return [
+    `${review.operation}: ${review.target}`,
+    `Provenance: ${review.provenance}`,
+    `Client: ${pluginClients[review.client]}`,
+    `Scope: ${review.scope ?? 'No selectable scope for this action'}`,
+    ...(review.operation.startsWith('marketplace-')
+      ? []
+      : [
+          `Components: ${review.components?.join(', ') || 'Unknown'}`,
+          'Review only; not a security audit. Plugins can run code with your permissions.',
+        ]),
+    ...(review.notice ? [review.notice] : []),
+  ];
+}

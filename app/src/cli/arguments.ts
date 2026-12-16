@@ -493,6 +493,7 @@ function printHelp() {
   Kitia catalog refresh --all
   Kitia catalog list
   Kitia catalog remove <name>
+  Kitia plugin --help              Manage native plugin packages and marketplaces
 
 Kinds: skill, agent, instruction
 
@@ -522,7 +523,7 @@ Options:
   --dry-run                     Preview files without writing
   --ref <sha-or-prefix>         Install/update a source skill, agent, or instruction at a specific commit
   --force                       Overwrite files or remove modified/untracked source skills
-  I / B / M                     Dashboard only: Inventory / Browse resources / Manage catalogs
+  I / B / M / G                 Dashboard only: Inventory / Browse resources / Manage catalogs / Plugins
   Omit <kind> when the resource ID is unique; ambiguous IDs open a selector.
   -h, --help                    Show this help`);
 }

@@ -5,6 +5,7 @@ import type {
   ContributionSelector,
   ContributionSubmission,
 } from '../application/contribution.js';
+import type { PluginManager } from '../application/plugins.js';
 import type { ResourceAction, ResourceActionOptions } from '../application/resource-actions.js';
 import type { SkillUpdatesResult } from '../application/skill-updates.js';
 import type { InventorySnapshot } from '../application/snapshot.js';
@@ -37,6 +38,7 @@ export type SourceVersionOption = { sha: string; prefix: string; date: string; s
 export type DashboardSelfUpdate = { manager: 'npm' | 'pnpm'; request: () => void };
 
 export interface DashboardActions {
+  plugins?: PluginManager;
   catalogResources?: CatalogResource[];
   refreshInventory?: () => Promise<InventorySnapshot>;
   updateSkills?: (onProgress?: (message: string) => void) => Promise<SkillUpdatesResult>;

@@ -11,6 +11,7 @@ import { BrowseCatalog } from './catalog.js';
 import { Inventory, InventorySummary } from './inventory.js';
 import { GettingStarted, guideSteps, MigrationNotice, VersionMaintenance } from './maintenance.js';
 import { PageLoader } from './page-loader.js';
+import { PluginManagement } from './plugins.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 
 import './style.css';
@@ -21,6 +22,10 @@ const sections = {
   inventory: { label: 'Inventory', description: 'Review resources installed for this project or your user account.' },
   browse: { label: 'Browse resources', description: 'Discover skills, agents, and instructions from your catalogs.' },
   catalogs: { label: 'Catalogs', description: 'Manage the sources that make resources available to Kitia.' },
+  plugins: {
+    label: 'Plugins',
+    description: 'Manage whole packages through Claude Code, GitHub Copilot CLI, and Oh My Pi.',
+  },
 } as const;
 
 function App() {
@@ -170,6 +175,8 @@ function App() {
           <p role="alert">{error}</p>
         ) : !data ? (
           <PageLoader label="Loading inventory…" />
+        ) : section === 'plugins' ? (
+          <PluginManagement token={data.token} />
         ) : section === 'catalogs' ? (
           <CatalogManagement token={data.token} onChanged={reloadInventory} />
         ) : section === 'browse' ? (

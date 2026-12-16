@@ -250,6 +250,11 @@ button.primary-action:not(:disabled):hover {
   background: var(--primary);
 }
 
+.plugin-native-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .panel {
   min-width: 0;
   padding: 1.15rem;

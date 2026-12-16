@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import manifest from '../package.json';
 import { parseArguments } from './cli/arguments.js';
+import { runPluginCommand } from './cli/plugins.js';
 import type { CliReport } from './cli/report.js';
 import { CLI_REPORT_SCHEMA_VERSION } from './cli/schema-versions.js';
 import { acquireOperationLock } from './core/installations/lock.js';
@@ -30,6 +31,7 @@ async function main(args: string[] = process.argv.slice(2)): Promise<number> {
   let release: (() => void) | undefined;
   let report: CliReport | undefined;
   try {
+    if (args[0] === 'plugin') return await runPluginCommand(args.slice(1));
     const options = parseArguments(args);
     if (options.command === 'web') return await runWebCommand(!options.noOpen);
     if (options.command === 'dashboard') {

@@ -184,6 +184,60 @@ This command updates Kitia itself, not installed skills, agents, or instructions
 
 
 
+## Native plugin packages
+
+`kitia plugin list [--client <claude|copilot|omp>] [--json]` shows installed
+packages and marketplace information. Each client remains authoritative for
+its registry and installed/enabled state. The JSON inventory includes per-client
+issues; read failures do not imply that a client has no installations. The
+command exits with status 2 if one or more requested reads fail. An enabled
+setting does not guarantee that the current native session has loaded the package.
+
+```sh
+kitia plugin marketplace list
+kitia plugin marketplace add ./.agents --client claude --scope project
+kitia plugin marketplace browse team-tools --client claude
+kitia plugin install review-tools@team-tools --client claude --scope project
+```
+
+Registration requires an existing native marketplace manifest at the selected
+source. `.agents` is a possible source directory, never a package install
+destination; Kitia does not require a plugin subdirectory layout, rewrite a
+catalog, extract components, or register or activate anything automatically.
+`plugin marketplace update <name>` refreshes only the catalog, while
+`plugin update <plugin>` updates one installed package. The CLI requires a
+terminal and an explicit confirmation for every mutation; no unattended
+approval or `--force` is provided. Dashboard Plugins (`G`) and local Web Plugins
+offer the same native operations. The public website demo has no native plugin
+access.
+
+| Native client | Marketplace add / remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
+| --- | --- | --- | --- |
+| Claude Code | Explicit `user`, `project`, or `local` | Named marketplace, no scope | Marketplace install and maintenance at `user`, `project`, or `local`; `managed` is update-only. Synced plugins may support native toggles without a selectable scope. Inline and built-in entries do not expose package actions. |
+| GitHub Copilot CLI | No selectable scope; built-in marketplace removal unavailable | Named marketplace, no scope | No selectable scope. Kitia refuses ambiguous installed names rather than guessing which native plugin a name-based action would affect. Built-in plugins expose toggles only. |
+| Oh My Pi | No selectable scope | Named marketplace, no scope | Native marketplace packages use `user` or `project`. Installed npm, Git, and linked packages have no selectable scope. Marketplace package update uses native `upgrade`. |
+
+Install uses a plugin offered by a registered marketplace. Unmanaged package
+linking and temporary `--plugin-dir` session loads are not installation
+workflows. GitHub Copilot CLI expects a registered marketplace for new installs;
+Kitia does not use its deprecated direct-install syntax. Client versions
+without the required output or flags report the unsupported read/action
+instead of reporting an empty or successful result. Native command shapes
+were verified with Claude Code 2.1.332, GitHub Copilot CLI 1.0.127, and Oh My Pi
+19.7.0; these are verified versions, not minimum-version claims.
+
+Before installation, update, or activation, Kitia shows provenance, client,
+scope, and reported components or an unknown indicator. This is not a security
+audit. If Claude requires approval for a particular command, Kitia shows the
+command separately and accepts only its native digest after a second explicit
+confirmation. Kitia does not bypass policy refusals. Removing the last
+Claude marketplace declaration can uninstall its plugins and delete their
+saved data; removing an Oh My Pi marketplace retains installed plugins.
+Copilot CLI can refuse removal while plugins from that marketplace remain.
+Native sessions may need a reload or restart to apply changes.
+
+## Resource installation
+
 The installation target defaults to the current directory; `--target <dir>`
 overrides that base directory at project scope. A **destination** determines
 where Kitia writes an artifact, not which clients can discover it. Skills

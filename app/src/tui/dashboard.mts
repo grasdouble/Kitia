@@ -44,6 +44,7 @@ import {
 } from './input-transport.mjs';
 import { createDashboardInputTransport } from './input-transport.mjs';
 import { ModalOverlay, loadingModal, modalFrame } from './modals.mjs';
+import { PluginScreen } from './plugin-screen.mjs';
 import { CatalogManagementScreen, CatalogScreen, InspectionScreen, InventoryScreen, ScreenFrame } from './screens.mjs';
 import { DASHBOARD_HEADER_ROWS, DashboardHeader } from './sections/header.mjs';
 
@@ -98,6 +99,7 @@ export function Dashboard({
     };
   }, [installedVersion, prepareSelfUpdate, startup]);
   const [screenMode, setScreenMode] = useState('inventory');
+  const [showPlugins, setShowPlugins] = useState(false);
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState(false);
   const [showDetails, setShowDetails] = useState(true);
@@ -302,6 +304,7 @@ export function Dashboard({
     controlSection === 'inventory'
       ? [
           ...(actions.refreshInventory ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }] : []),
+          ...(actions.plugins ? [{ id: 'plugins', label: 'Plugins (G)' }] : []),
           ...(actions.updateSkills
             ? [{ id: 'update-all', label: `Update all (${skillUpdateCount})`, disabled: skillUpdateCount === 0 }]
             : []),
@@ -466,7 +469,8 @@ export function Dashboard({
   };
   const activateControlAction = (action: string) => {
     if (controlSection === 'inventory') {
-      if (action === 'refresh-inventory') void operations.refreshInventory();
+      if (action === 'plugins' && actions.plugins) setShowPlugins(true);
+      else if (action === 'refresh-inventory') void operations.refreshInventory();
       else if (action === 'update-all') {
         if (skillUpdateCount) void operations.updateSkills();
       } else if (action === 'preview' && selectedResource)
@@ -505,7 +509,7 @@ export function Dashboard({
     }
   };
   const handleMouseTarget = (target: DashboardMouseTarget) => {
-    if (startup) return;
+    if (startup || showPlugins) return;
     if (contribution.active) {
       contribution.handleMouse(target);
       return;
@@ -591,6 +595,7 @@ export function Dashboard({
 
   useInput((input, key) => {
     const character = input.toLocaleLowerCase();
+    if (showPlugins) return;
     if (startup) {
       if (character === 'q' || (key.ctrl && character === 'c')) onFinish(startup.status === 'loading');
       return;
@@ -716,6 +721,10 @@ export function Dashboard({
     }
 
     if (!activeFilter) {
+      if (character === 'g' && actions.plugins) {
+        setShowPlugins(true);
+        return;
+      }
       if (character === 'i' && screenMode !== 'inventory') {
         navigateToSection('inventory');
         return;
@@ -890,6 +899,18 @@ export function Dashboard({
     }
   });
 
+  if (showPlugins && actions.plugins) {
+    return h(
+      ScreenFrame,
+      { columns, rows },
+      h(PluginScreen, {
+        manager: actions.plugins,
+        versionLabel,
+        onBack: () => setShowPlugins(false),
+        onQuit: () => onFinish(!lastActionFailed),
+      }),
+    );
+  }
   let baseScreen;
   const contributionScreen = contribution.screen();
   const contributionConfirmation = contribution.confirmation();
