@@ -281,7 +281,14 @@ test('dashboard update reaches the production CLI and reports a safe local-confl
   );
 
   try {
-    recordSourceInstallation(resource, target, '.agents/skills/demo-skill/SKILL.md');
+    const relative = '.agents/skills/demo-skill/SKILL.md';
+    recordSourceInstallation(
+      resource,
+      target,
+      relative,
+      new Map([[relative, installedFingerprint(target, relative)]]),
+      { followsUpstream: false, installedTree: resource.source_tree },
+    );
     fs.writeFileSync(skillFile, 'Locally modified content that the updater must protect.\n');
     await assert.rejects(
       executeInstallationOperation(

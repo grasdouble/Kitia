@@ -11,6 +11,7 @@ export interface SourceResourceInventoryRecord {
   source_ref?: string;
   checked_catalog_trees?: Record<string, string>;
   installed_skill_trees?: Record<string, string>;
+  verified_skill_copies?: string[];
   apply_to?: string[];
   license_status?: string;
   files: Record<string, FileFingerprint>;

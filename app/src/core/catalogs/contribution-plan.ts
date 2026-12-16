@@ -19,7 +19,7 @@ export type InstalledContributionFile = ProposedFile & {
   text: string | null;
   secret: boolean;
   expected?: FileFingerprint;
-  originalIgnore?: PreviousBlob;
+  originalBlob?: PreviousBlob;
 };
 export type StagedContribution = { id: string; baseTree: string; tree: string };
 
@@ -185,22 +185,14 @@ export function createInstalledContributionPlanner(checkout: string) {
         new CatalogError(
           `The installed baseline does not match ${file.path} on the catalog default branch. Back up your edits, reinstall or update from the current catalog, then reapply them.`,
         );
-      if (kind === 'skill' && path.posix.basename(file.path) === '.gitignore') {
-        // Ignore rules are intentionally not fingerprinted by the installation inventory.
-        const current = upstreamFile(file.path)?.previous;
-        const baseline = file.originalIgnore;
-        if (!file.deleted) {
-          const localBlob = createHash('sha1')
-            .update(`blob ${file.content.length}\0`)
-            .update(file.content)
-            .digest('hex');
-          if (current?.sha === localBlob || baseline?.sha === localBlob) continue;
-        }
-        if (
-          baseline ? baseline.sha !== current?.sha || baseline.mode !== current.mode : catalogPath(checkout, file.path)
-        )
-          throw upstreamChanged();
-        changed.push(current ? { ...file, executable: current.mode === '100755', previous: current } : file);
+      if (!file.expected && file.originalBlob) {
+        const entry = upstreamFile(file.path);
+        const { sha, mode } = file.originalBlob;
+        const executable = process.platform === 'win32' ? mode === '100755' : file.executable;
+        if (!file.deleted && entry?.upstream.equals(file.content) && executable === (entry.previous.mode === '100755'))
+          continue;
+        if (sha !== entry?.previous.sha || mode !== entry.previous.mode) throw upstreamChanged();
+        changed.push({ ...file, executable, previous: entry.previous });
         continue;
       }
       if (!file.expected) {
@@ -213,7 +205,10 @@ export function createInstalledContributionPlanner(checkout: string) {
       if (!entry) throw upstreamChanged();
       const { previous, upstream } = entry;
       const upstreamExecutable = previous.mode === '100755';
-      const executable = file.executable === file.expected.executable ? upstreamExecutable : file.executable;
+      const executable =
+        process.platform === 'win32' || file.executable === file.expected.executable
+          ? upstreamExecutable
+          : file.executable;
       let { content, text, secret } = file;
       const skillEntry = kind === 'skill' && file.source === copy;
       if (skillEntry) {
@@ -266,7 +261,10 @@ export function createInstalledContributionPlanner(checkout: string) {
           secret = containsContributionSecret(text);
         }
         if (!file.deleted && content.equals(upstream) && executable === upstreamExecutable && !secret) continue;
-        if (upstreamExecutable !== file.expected.executable || !(await sourceEntryIsCurrent(previous.sha, file)))
+        if (
+          (process.platform !== 'win32' && upstreamExecutable !== file.expected.executable) ||
+          !(await sourceEntryIsCurrent(previous.sha, file))
+        )
           throw upstreamChanged();
       } else {
         const original = instructionScope ? parseInstruction(upstream, file.path) : undefined;
@@ -274,7 +272,8 @@ export function createInstalledContributionPlanner(checkout: string) {
           original && instructionScope ? renderInstruction(original, instructionScope) : upstream;
         if (
           createHash('sha256').update(installedBaseline).digest('hex') !== file.expected.sha256 ||
-          (kind === 'skill' && upstreamExecutable !== file.expected.executable) ||
+          (kind === 'skill' && process.platform !== 'win32' && upstreamExecutable !== file.expected.executable) ||
+          (file.originalBlob && (file.originalBlob.sha !== previous.sha || file.originalBlob.mode !== previous.mode)) ||
           (kind === 'instruction' && file.deleted && !(await sourceEntryIsCurrent(previous.sha, file)))
         )
           throw upstreamChanged();

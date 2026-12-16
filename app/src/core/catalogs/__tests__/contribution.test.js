@@ -10,12 +10,9 @@ const { contributionOptions, createContributionWorkflow } = require('../../../ap
 const { GitHubContributionError } = require('../contribution-github.ts');
 const { parseInstruction, renderInstruction } = require('../../resources/frontmatter.ts');
 const { runSourceOperation } = require('../../installations/lifecycle.ts');
+const { installedFingerprint } = require('../../installations/files.ts');
 const { updateSourceResources } = require('../../installations/mutations.ts');
-const {
-  readInstallState,
-  readInstalledSourceSkills,
-  recordSourceInstallation,
-} = require('../../inventory/inventory.ts');
+const { readInstallState, readInstalledSourceSkills } = require('../../inventory/inventory.ts');
 
 const REPOSITORY = 'example/catalog';
 const PR_URL = `https://github.com/${REPOSITORY}/pull/42`;
@@ -156,6 +153,7 @@ function fixture(t, options = {}) {
       const recursive = /\/git\/trees\/([^?]+)\?recursive=1$/.exec(endpoint);
       if (recursive) {
         const sha = git(upstream, 'rev-parse', decodeURIComponent(recursive[1]));
+        cacheTree(upstream, sha);
         const tree = git(upstream, 'ls-tree', '-r', '-t', '-z', sha)
           .split('\0')
           .filter(Boolean)
@@ -217,7 +215,7 @@ const skill = {
 const submission = (request, review) => ({ request, stamp: review.stamp, title: review.title, body: review.body });
 
 test(
-  'repairs Git executable modes on pinned install and native update before contribution',
+  'installs exact Git modes and keeps shipped default-ignored files eligible for contribution',
   { skip: process.platform === 'win32' },
   async (t) => {
     const destination = 'skills/demo';
@@ -227,6 +225,9 @@ test(
       'SKILL.md': skillBody,
       [runnable]: '#!/bin/sh\necho run\n',
       [helper]: '#!/bin/sh\necho helper\n',
+      '.DS_Store': 'Shipped hidden fixture.\n',
+      '__pycache__/example.txt': 'Shipped under a cache directory.\n',
+      'nested/node_modules/example.txt': 'Shipped under a dependency directory.\n',
     };
     const { upstream, targets, workflow, state, writes, advance } = fixture(t, {
       files: Object.fromEntries(Object.entries(contents).map(([file, text]) => [`${destination}/${file}`, text])),
@@ -320,8 +321,14 @@ test(
 
     // Recreate a historical installation whose on-disk mode and inventory were both wrong.
     fs.chmodSync(path.join(targets.project, folder, runnable), 0o644);
-    recordSourceInstallation(resource, targets.project, skillCopy);
-    checkModes([]);
+    const legacy = readInstallState(targets.project);
+    delete legacy.sources.Catalog.skills.demo.verified_skill_copies;
+    legacy.sources.Catalog.skills.demo.files[`${folder}/${runnable}`] = installedFingerprint(
+      targets.project,
+      `${folder}/${runnable}`,
+    );
+    write(targets.project, '.agents/kitia-lock.json', JSON.stringify(legacy));
+    assert.equal(record().files[`${folder}/${runnable}`].executable, false);
     updateSourceResources(installed(), targets.project, {}, delegate);
 
     assert.deepEqual(apiRequests, [`${pinned}:${destination}`, nativeTree]);
@@ -338,19 +345,38 @@ test(
       { code: 'LOCAL_CONFLICT' },
     );
     assert.equal(fs.readFileSync(path.join(targets.project, folder, helper), 'utf8'), edit);
+    write(targets.project, `${folder}/.DS_Store`, 'Shipped fixture changed.\n');
+    fs.unlinkSync(path.join(targets.project, folder, '__pycache__/example.txt'));
+    write(targets.project, `${folder}/nested/node_modules/example.txt`, 'Shipped dependency fixture changed.\n');
+    write(targets.project, `${folder}/nested/node_modules/private.txt`, 'Local dependency data.\n');
     const review = await workflow.reviewContribution(targets, request);
     assert.deepEqual(
-      review.files.map(({ path, executable }) => [path, executable]),
-      [[`${destination}/${helper}`, true]],
+      review.files.map(({ path, change, executable }) => [path, change, executable]),
+      [
+        [`${destination}/.DS_Store`, 'modify', false],
+        [`${destination}/__pycache__/example.txt`, 'delete', false],
+        [`${destination}/nested/node_modules/example.txt`, 'modify', false],
+        [`${destination}/${helper}`, 'modify', true],
+      ],
     );
-    assert.match(review.files[0].patch, /\+echo edited/);
+    assert.match(review.files.at(-1).patch, /\+echo edited/);
     assert.deepEqual(writes, []);
   },
 );
 
 function installedFixture(
   { targets, state },
-  { kind, id, scope = 'project', destination, files, catalog = 'Catalog', repository = REPOSITORY, tree },
+  {
+    kind,
+    id,
+    scope = 'project',
+    destination,
+    files,
+    catalog = 'Catalog',
+    repository = REPOSITORY,
+    tree,
+    verifiedCopies,
+  },
 ) {
   const root = targets[scope];
   const copy = Object.keys(files)[0];
@@ -374,6 +400,7 @@ function installedFixture(
               source_path: destination,
               source_ref: state.base,
               ...(tree ? { installed_skill_trees: { [copy]: tree } } : {}),
+              ...(verifiedCopies ? { verified_skill_copies: verifiedCopies } : {}),
               files: tracked,
             },
           },
@@ -385,7 +412,7 @@ function installedFixture(
 }
 
 for (const scope of ['project', 'user']) {
-  test(`eligible ${scope} skill copies exclude ignored and metadata-only edits and retain additions and deletions`, async (t) => {
+  test(`eligible ${scope} skill copies include shipped ignored files but exclude ignored additions and metadata-only edits`, async (t) => {
     const destination = 'skills/demo';
     const standard = '.agents/skills/demo';
     const copilot = `${scope === 'project' ? '.github' : '.copilot'}/skills/demo`;
@@ -396,7 +423,7 @@ for (const scope of ['project', 'user']) {
       [`${destination}/SKILL.md`]: skillBody,
       [`${destination}/notes.md`]: 'Tracked notes.\n',
       [`${destination}/.gitignore`]: '*.local\n',
-      [`${destination}/scratch.local`]: 'Ignored tracked content.\n',
+      [`${destination}/scratch.local`]: 'Ignored shipped content.\n',
     };
     const setup = fixture(t, { files: mainFiles });
     const { targets, workflow, scans, writes, state } = setup;
@@ -409,6 +436,7 @@ for (const scope of ['project', 'user']) {
       id: 'demo',
       scope,
       destination,
+      verifiedCopies: copies.map((folder) => `${folder}/SKILL.md`),
       files: Object.fromEntries(
         copies.flatMap((folder) =>
           Object.entries(mainFiles).map(([file, value]) => [
@@ -420,10 +448,16 @@ for (const scope of ['project', 'user']) {
     });
     const root = targets[scope];
     assert.deepEqual((await workflow.contributionOptions(targets, installation.selector)).copies, []);
-    write(root, `${standard}/scratch.local`, 'Changed but ignored.\n');
+    write(root, `${standard}/scratch.local`, 'Changed shipped file.\n');
     write(root, `${standard}/new.local`, 'Untracked and ignored.\n');
-    assert.deepEqual((await workflow.contributionOptions(targets, installation.selector)).copies, []);
-    assert.equal(scans.checkouts, 2, 'unfingerprinted ignore rules are checked against the default branch');
+    assert.deepEqual((await workflow.contributionOptions(targets, installation.selector)).copies, [
+      `${standard}/SKILL.md`,
+    ]);
+    assert.deepEqual(
+      (await workflow.reviewContribution(targets, installation)).files.map(({ path, change }) => [path, change]),
+      [[`${destination}/scratch.local`, 'modify']],
+    );
+    write(root, `${standard}/scratch.local`, mainFiles[`${destination}/scratch.local`]);
     write(root, `${copilot}/SKILL.md`, native.replace('github-ref: main', `github-ref: ghp_${'a'.repeat(36)}`));
     await assert.rejects(workflow.reviewContribution(targets, { ...installation, copy: `${copilot}/SKILL.md` }), {
       code: 'NO_CHANGES',
@@ -435,11 +469,7 @@ for (const scope of ['project', 'user']) {
     const inspected = await workflow.contributionOptions(targets, installation.selector);
     assert.deepEqual(inspected.copies, [`${claude}/SKILL.md`, `${vibe}/SKILL.md`]);
     assert.equal(inspected.copyWarning, undefined);
-    assert.deepEqual(scans.reads, [
-      `repos/${REPOSITORY}/git/trees/${encodeURIComponent(`${state.base}:${destination}`)}?recursive=1`,
-      `repos/${REPOSITORY}`,
-      `repos/${REPOSITORY}/branches/main`,
-    ]);
+    assert.deepEqual(scans.reads, [`repos/${REPOSITORY}`, `repos/${REPOSITORY}/branches/main`]);
     assert.equal(scans.checkouts, 1, 'all eligible copies use one default-branch checkout');
     const deletion = await workflow.reviewContribution(targets, { ...installation, copy: `${vibe}/SKILL.md` });
     assert.deepEqual(
@@ -530,6 +560,114 @@ test('eligible instructions normalize both native layouts and ignore user-scope 
   assert.deepEqual(writes, []);
 });
 
+test('installed skill contribution defaults prune local artifacts and let skill rules re-include visible files', async (t) => {
+  const destination = 'skills/demo';
+  const folder = path.posix.dirname(skillCopy);
+  const setup = fixture(t, { files: { [`${destination}/SKILL.md`]: skillBody } });
+  const {
+    targets: { project },
+    workflow,
+    targets,
+  } = setup;
+  const request = installedFixture(setup, {
+    kind: 'skill',
+    id: 'demo',
+    destination,
+    verifiedCopies: [skillCopy],
+    files: { [skillCopy]: skillBody },
+  });
+  const localFiles = [
+    '.DS_Store',
+    'node_modules/root.txt',
+    '__pycache__/root.txt',
+    'nested/.DS_Store',
+    'nested/node_modules/child.txt',
+    'nested/__pycache__/child.txt',
+    'plain/node_modules',
+    'plain/__pycache__',
+    '.private/note.txt',
+  ];
+  for (const relative of localFiles) write(project, `${folder}/${relative}`, 'Local fixture.\n');
+  const prunedRule = path.join(project, folder, 'nested/node_modules/.gitignore');
+  fs.closeSync(fs.openSync(prunedRule, 'wx'));
+  fs.truncateSync(prunedRule, 2 * 1024 * 1024 + 1);
+  const paths = async () => {
+    const review = await workflow.reviewContribution(targets, request);
+    assert.equal(review.problem, undefined);
+    return review.files.map(({ path }) => path.slice(destination.length + 1));
+  };
+  assert.deepEqual(await paths(), ['plain/__pycache__', 'plain/node_modules']);
+
+  write(
+    project,
+    `${folder}/.gitignore`,
+    ['!/node_modules/', '!/nested/node_modules/child.txt', '!.DS_Store', '!/.private/', '!/.private/note.txt', ''].join(
+      '\n',
+    ),
+  );
+  write(project, `${folder}/nested/.gitignore`, '!/__pycache__/\n');
+  assert.deepEqual(await paths(), [
+    '.gitignore',
+    'nested/.gitignore',
+    'nested/__pycache__/child.txt',
+    'node_modules/root.txt',
+    'plain/__pycache__',
+    'plain/node_modules',
+  ]);
+  for (const relative of localFiles)
+    assert.equal(fs.readFileSync(path.join(project, folder, relative), 'utf8'), 'Local fixture.\n');
+  assert.equal(fs.statSync(prunedRule).size, 2 * 1024 * 1024 + 1);
+});
+
+test('verified shipped dotfiles use ordinary contribution baselines for edits and deletions', async (t) => {
+  const destination = 'skills/demo';
+  const folder = path.posix.dirname(skillCopy);
+  const shipped = {
+    'SKILL.md': skillBody,
+    '.gitignore': '*.local\n',
+    '.team/settings.json': '{"shared":true}\n',
+    'shipped.local': 'Shipped despite the rule.\n',
+  };
+  const setup = fixture(t, {
+    files: Object.fromEntries(Object.entries(shipped).map(([file, value]) => [`${destination}/${file}`, value])),
+  });
+  const { targets, workflow, scans, writes } = setup;
+  const request = installedFixture(setup, {
+    kind: 'skill',
+    id: 'demo',
+    destination,
+    verifiedCopies: [skillCopy],
+    files: Object.fromEntries(Object.entries(shipped).map(([file, value]) => [`${folder}/${file}`, value])),
+  });
+  const root = targets.project;
+  write(root, `${folder}/.gitignore`, '*.local\n*.draft\n');
+  fs.unlinkSync(path.join(root, folder, '.team/settings.json'));
+  write(root, `${folder}/shipped.local`, 'Changed shipped contents.\n');
+  write(root, `${folder}/private.local`, 'Untracked ignored contents.\n');
+  write(root, `${folder}/.hidden`, 'Untracked hidden contents.\n');
+  write(root, `${folder}/nested/.gitignore`, '*.txt\n');
+  write(root, `${folder}/nested/private.txt`, 'Ignored by a new rule.\n');
+  const review = await workflow.reviewContribution(targets, request);
+  assert.equal(review.problem, undefined);
+  assert.deepEqual(
+    review.files.map(({ path, change }) => [path, change]),
+    [
+      [`${destination}/.gitignore`, 'modify'],
+      [`${destination}/.team/settings.json`, 'delete'],
+      [`${destination}/nested/.gitignore`, 'add'],
+      [`${destination}/shipped.local`, 'modify'],
+    ],
+  );
+  fs.unlinkSync(path.join(root, folder, '.gitignore'));
+  const deletion = await workflow.reviewContribution(targets, { ...request, exclude: [`${folder}/private.local`] });
+  assert.equal(deletion.files.find(({ path }) => path === `${destination}/.gitignore`)?.change, 'delete');
+  assert.ok(
+    !scans.reads.some((endpoint) => endpoint.endsWith('?recursive=1')),
+    'verified auxiliary baselines do not need a tree lookup',
+  );
+  assert.deepEqual(writes, []);
+});
+
 test('installed skill ignore rules can be edited without a lock fingerprint, but cannot overwrite an upstream change', async (t) => {
   const destination = 'skills/demo';
   const upstreamRules = `${destination}/.gitignore`;
@@ -578,6 +716,7 @@ test('a deletion-only skill contribution removes only eligible ignore files from
     'ignored/__pycache__/.gitignore',
     'ignored/node_modules/.gitignore',
     'nested/.other',
+    'missing.local',
   ];
   const setup = fixture(t, {
     files: {
@@ -760,6 +899,7 @@ test('proposes only reviewed skill updates, additions, and deletions at the reco
       [`${destination}/SKILL.md`, 'modify'],
       [`${destination}/guide.txt`, 'modify'],
       [`${destination}/important.log`, 'add'],
+      [`${destination}/internal.log`, 'modify'],
       [`${destination}/nested/.gitignore`, 'add'],
       [`${destination}/parent-ignored.txt`, 'add'],
       [`${destination}/removed.txt`, 'delete'],
@@ -769,7 +909,6 @@ test('proposes only reviewed skill updates, additions, and deletions at the reco
   assert.doesNotMatch(review.files[0].patch, /github-pinned|github-repo|github-path/);
   assert.match(review.files.at(-1).patch, /deleted file mode 100644/);
   for (const relative of [
-    ignored,
     'private',
     'nested/cache.tmp',
     'nested/draft.md',
@@ -786,7 +925,7 @@ test('proposes only reviewed skill updates, additions, and deletions at the reco
     review.files.map(({ path }) => path),
   );
   assert.equal(uploaded.at(-1).sha, null);
-  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).length, 5);
+  assert.equal(writes.filter(([endpoint]) => endpoint.endsWith('/git/blobs')).length, 6);
   assert.match(writes.at(-1)[1].head, /^contributor:kitia\/contribute-/);
   assert.equal(
     fs.readFileSync(path.join(targets.project, skillCopy), 'utf8'),
@@ -797,9 +936,7 @@ test('proposes only reviewed skill updates, additions, and deletions at the reco
 
 test('rejects unresolved or rebound provenance, colliding additions and upstream edits without remote writes', async (t) => {
   const destination = 'skills/demo';
-  const setup = fixture(t, {
-    files: { [`${destination}/SKILL.md`]: skillBody, [`${destination}/notes.md`]: 'Original\n' },
-  });
+  const setup = fixture(t, { files: { [`${destination}/SKILL.md`]: skillBody } });
   const { workflow, targets, writes, config, advance, state, upstream } = setup;
   const selector = { ...skill.selector, installed: true };
   await assert.rejects(contributionOptions(targets, selector), /restore.*installation lock/i);
@@ -820,6 +957,7 @@ test('rejects unresolved or rebound provenance, colliding additions and upstream
     code: 'STALE_SOURCE',
   });
   const localNotes = `${path.posix.dirname(skillCopy)}/notes.md`;
+  advance(`${destination}/notes.md`, 'Added upstream after installation.\n');
   write(targets.project, localNotes, 'Collision\n');
   const collision = await workflow.reviewContribution(targets, request);
   assert.match(collision.problem, /already contains skills\/demo\/notes\.md/);

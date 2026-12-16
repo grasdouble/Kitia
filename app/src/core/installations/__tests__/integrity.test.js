@@ -161,7 +161,13 @@ test('audited selected replacements block incomplete coverage before touching ei
           location,
           `${skillHeader}metadata:\n  github-repo: ${repository}\n  github-path: ${resource.source_path}\n  github-pinned: ${initialRef}\n---\nSkill body.\n`,
         );
-        recordSourceInstallation(resource, target, location);
+        recordSourceInstallation(
+          resource,
+          target,
+          location,
+          new Map([[location, installedFingerprint(target, location)]]),
+          { followsUpstream: false, installedTree: resource.source_tree },
+        );
       }
     } else {
       await repo.operate('install', target, initial, { resource });

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -66,18 +67,31 @@ const nodeScriptSpawn = (script) => (command, args, options) => {
   return spawn(process.execPath, [script, ...args], options);
 };
 
-function skillTreeFixture(args) {
+function skillTreeFixture(args, files = {}, expectedObject) {
   const match = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^?]+)\?recursive=1$/.exec(args.at(-1));
   assert.deepEqual(args.slice(0, -1), ['api', '--hostname', 'github.com']);
   assert.ok(match, `Expected an exact Git tree lookup: ${args.join(' ')}`);
-  const [sha] = decodeURIComponent(match[1]).split(':');
+  const object = decodeURIComponent(match[1]);
+  if (expectedObject) assert.equal(object, expectedObject);
+  const [sha] = object.split(':');
   assert.match(sha, /^[a-f0-9]{40}$/);
   return {
     status: 0,
     stdout: JSON.stringify({
       sha,
       truncated: false,
-      tree: [{ type: 'blob', mode: '100644', path: 'SKILL.md', sha: 'f'.repeat(40) }],
+      tree: [
+        { type: 'blob', mode: '100644', path: 'SKILL.md', sha: 'f'.repeat(40) },
+        ...Object.entries(files).map(([path, text]) => ({
+          type: 'blob',
+          mode: '100644',
+          path,
+          sha: createHash('sha1')
+            .update(`blob ${Buffer.byteLength(text)}\0`)
+            .update(text)
+            .digest('hex'),
+        })),
+      ],
     }),
   };
 }

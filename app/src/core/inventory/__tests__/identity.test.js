@@ -7,6 +7,7 @@ const path = require('node:path');
 const { afterEach, test } = require('node:test');
 const { checkInstalledResources } = require('../checks.ts');
 const { recordSourceInstallation, readInstalledSourceSkills } = require('../inventory.ts');
+const { installedFingerprint } = require('../../installations/files.ts');
 const { updateSourceResources } = require('../../installations/mutations.ts');
 
 const pinnedRef = 'a'.repeat(40);
@@ -84,7 +85,13 @@ for (const order of ['skill-first', 'skill-last']) {
               '',
             ].join('\n'),
           );
-          recordSourceInstallation(resource, target, relativePath);
+          recordSourceInstallation(
+            resource,
+            target,
+            relativePath,
+            new Map([[relativePath, installedFingerprint(target, relativePath)]]),
+            { followsUpstream: false, installedTree: 'c'.repeat(40) },
+          );
         }
 
         const catalogResources =

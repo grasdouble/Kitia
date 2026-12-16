@@ -125,11 +125,13 @@ async function seedShowcase(directory) {
 
   await writeManagedSkill(project, resources[0]);
   await writeManagedSkill(home, resources[1]);
+  const { installedFingerprint } = require('@grasdouble/kitia/dist/core/installations/files.js');
   const { recordSourceInstallation } = require('@grasdouble/kitia/dist/core/inventory/inventory.js');
   for (const [target, resource] of [
     [project, resources[0]],
     [home, resources[1]],
   ]) {
+    const skillPath = `.agents/skills/${resource.id}/SKILL.md`;
     recordSourceInstallation(
       {
         ...resource,
@@ -138,7 +140,9 @@ async function seedShowcase(directory) {
         source_ref: sourceRef,
       },
       target,
-      `.agents/skills/${resource.id}/SKILL.md`,
+      skillPath,
+      new Map([[skillPath, installedFingerprint(target, skillPath)]]),
+      { followsUpstream: false, installedTree: resource.source_tree },
     );
   }
 
