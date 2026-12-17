@@ -479,7 +479,7 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
     };
     const frames = [];
     for (const [component, props] of [
-      [CatalogScreen, { candidates: resources, resources: [], catalogs: [],
+      [CatalogScreen, { candidates: resources, visible: resources, resources: [], catalogs: [],
         licenseFilter: "all", controls: { columns: 120, section: "browse", focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],
       [InventoryScreen, { resources, errors: [], actionMessage: "", catalogAvailable: true, canExecute: true, showUnmanaged: true,
         controls: { columns: 120, section: "inventory", focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],

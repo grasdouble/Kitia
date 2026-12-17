@@ -15,18 +15,10 @@ import {
   type ContributionLocalFile,
 } from '../inventory/contribution-files.js';
 import { CatalogError } from '../resources/model.js';
+import { marketplaceManifests } from './catalog.js';
 import type { PluginClient } from './model.js';
+import { githubMarketplaceRepository } from './repository.js';
 
-const marketplaceManifests: Record<PluginClient, string[]> = {
-  claude: ['.claude-plugin/marketplace.json'],
-  copilot: [
-    'marketplace.json',
-    '.plugin/marketplace.json',
-    '.github/plugin/marketplace.json',
-    '.claude-plugin/marketplace.json',
-  ],
-  omp: ['.omp-plugin/marketplace.json', '.claude-plugin/marketplace.json'],
-};
 const pluginManifests: Record<PluginClient, string[]> = {
   claude: ['.claude-plugin/plugin.json'],
   copilot: ['.plugin/plugin.json', 'plugin.json', '.github/plugin/plugin.json', '.claude-plugin/plugin.json'],
@@ -34,7 +26,6 @@ const pluginManifests: Record<PluginClient, string[]> = {
 };
 const identifier = /^[a-z\d][a-z\d._-]{0,63}$/i;
 const versionPattern = /^[a-z\d][a-z\d._+-]{0,127}$/i;
-const repositoryPattern = /^([a-z\d][a-z\d-]*\/[a-z\d_.-]+?)(?:\.git)?\/?$/i;
 const normalize = (value: string) => value.normalize('NFC').toLowerCase();
 const overlaps = (a: string, b: string) => !a || !b || a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 const MAX_FILE = 2 * 1024 * 1024;
@@ -48,15 +39,6 @@ export type PluginContributionRequest = {
 
 function invalid(message: string): never {
   throw new CatalogError(message, 'INVALID_ARGUMENT');
-}
-
-export function githubMarketplaceRepository(source: string): string | undefined {
-  const value = source.replace(/^GitHub:\s+/i, '');
-  const url = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)(.+)$/i.exec(value);
-  if (!url && /\.json$/i.test(value)) return undefined;
-  const repository = repositoryPattern.exec(url?.[1] ?? value)?.[1];
-  if (!repository || /\/\.{1,2}$/.test(repository)) return undefined;
-  return repository;
 }
 
 function safePath(value: string) {

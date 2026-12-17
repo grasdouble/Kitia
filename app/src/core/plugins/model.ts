@@ -1,6 +1,20 @@
 export const pluginClients = { claude: 'Claude Code', copilot: 'GitHub Copilot CLI', omp: 'Oh My Pi' } as const;
 export type PluginClient = keyof typeof pluginClients;
 export type PluginScope = 'user' | 'project' | 'local' | 'managed';
+export type CatalogPluginEntry = {
+  client: PluginClient;
+  marketplace: string;
+  id: string;
+  description?: string;
+  version?: string;
+  sourcePath?: string;
+};
+export type CatalogPlugin = CatalogPluginEntry & {
+  kind: 'plugin';
+  catalog: string;
+  repository: string;
+  ref: string;
+};
 export const pluginOperations = [
   'install',
   'update',
@@ -40,6 +54,7 @@ export interface PluginInventory {
   plugins: NativePlugin[];
   marketplaces: NativeMarketplace[];
   clients: { client: PluginClient; issues: string[] }[];
+  copilotProjectPlugins?: string[];
 }
 
 export interface PluginRequest {
@@ -53,6 +68,7 @@ export interface PluginReview extends PluginRequest {
   provenance: string;
   components?: string[];
   notice?: string;
+  projectSettings?: string;
 }
 
 export interface NativeApproval {
@@ -74,7 +90,8 @@ export function pluginScopes(
   operation: PluginOperation,
   plugin?: NativePlugin,
 ): readonly PluginScope[] {
-  if (client === 'copilot' || operation === 'marketplace-update') return [];
+  if (client === 'copilot') return operation === 'install' ? ['user', 'project'] : [];
+  if (operation === 'marketplace-update') return [];
   if (client === 'claude') {
     if (plugin?.marketplace === 'synced') return [];
     if (plugin?.installed && operation !== 'install') {
@@ -94,12 +111,14 @@ export function pluginReviewLines(review: PluginReview): string[] {
     `Provenance: ${review.provenance}`,
     `Client: ${pluginClients[review.client]}`,
     `Scope: ${review.scope ?? 'No selectable scope for this action'}`,
-    ...(review.operation.startsWith('marketplace-')
-      ? []
-      : [
-          `Components: ${review.components?.join(', ') || 'Unknown'}`,
-          'Review only; not a security audit. Plugins can run code with your permissions.',
-        ]),
+    ...(review.projectSettings
+      ? [`Repository settings: ${review.projectSettings}`]
+      : review.operation.startsWith('marketplace-')
+        ? []
+        : [
+            `Components: ${review.components?.join(', ') || 'Unknown'}`,
+            'Review only; not a security audit. Plugins can run code with your permissions.',
+          ]),
     ...(review.notice ? [review.notice] : []),
   ];
 }

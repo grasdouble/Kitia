@@ -1,13 +1,18 @@
 import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
+import { access, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 import type { PluginContributionRequest } from '../core/plugins/contribution.js';
+import { prepareCopilotProjectActivation, readCopilotProjectDeclarations } from '../core/plugins/copilot-project.js';
 import {
   isPluginClient,
   pluginClients,
   pluginOperations,
   pluginScopes,
+  type CatalogPlugin,
   type NativeMarketplace,
   type NativePlugin,
   type PluginClient,
@@ -18,7 +23,9 @@ import {
   type PluginReview,
   type PluginScope,
 } from '../core/plugins/model.js';
+import { githubMarketplaceRepository } from '../core/plugins/repository.js';
 import { CatalogError } from '../core/resources/model.js';
+import { requireCurrentCatalogPlugin } from './catalog-plugins.js';
 import { createPluginContributionWorkflow, type PreparedPluginContribution } from './plugin-contribution.js';
 
 type NativeOutput = { stdout: string; stderr: string; ok: boolean };
@@ -26,8 +33,8 @@ type Run = (client: PluginClient, args: string[], cwd: string) => Promise<Native
 type Row = Record<string, unknown>;
 
 const execNative = promisify(execFile);
-const runNative: Run = async (client, args, cwd) => {
-  const child = execNative(client, ['plugin', ...args], {
+async function executeNative(binary: string, args: string[], cwd: string): Promise<NativeOutput> {
+  const child = execNative(binary, ['plugin', ...args], {
     cwd,
     encoding: 'utf8',
     windowsHide: true,
@@ -43,6 +50,43 @@ const runNative: Run = async (client, args, cwd) => {
     if (typeof failure.code !== 'number') throw error;
     return { ok: false, stdout: failure.stdout ?? '', stderr: failure.stderr ?? '' };
   }
+}
+
+async function nativeFallback(client: PluginClient, cwd: string): Promise<string | undefined> {
+  if (process.platform === 'win32') return undefined;
+  const shimDir = path.resolve(cwd, process.env.ASDF_DATA_DIR || path.join(os.homedir(), '.asdf'), 'shims');
+  const search = (process.env.PATH ?? '/usr/bin:/bin').split(path.delimiter);
+  if (process.platform === 'darwin') search.push(process.arch === 'arm64' ? '/opt/homebrew/bin' : '/usr/local/bin');
+  let blockedByAsdf = false;
+  for (const dir of search) {
+    const absolute = path.resolve(cwd, dir);
+    if (blockedByAsdf && (!path.isAbsolute(dir) || absolute === shimDir)) continue;
+    const file = path.join(absolute, client);
+    try {
+      if (!(await stat(file)).isFile()) continue;
+      await access(file, constants.X_OK);
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
+      throw error;
+    }
+    if (blockedByAsdf) return file;
+    if (absolute !== shimDir) return undefined;
+    blockedByAsdf = true;
+  }
+  return undefined;
+}
+
+const runNative: Run = async (client, args, cwd) => {
+  const result = await executeNative(client, args, cwd);
+  // Only retry a shim that rejected dispatch, not a command that the native client ran.
+  if (
+    result.ok ||
+    result.stdout.trim() ||
+    !result.stderr.trimStart().startsWith(`No version is set for command ${client}\n`)
+  )
+    return result;
+  const fallback = await nativeFallback(client, cwd);
+  return fallback ? executeNative(fallback, args, cwd) : result;
 };
 
 const qualified = /^[a-z\d][a-z\d._-]*@[a-z\d][a-z\d._-]*$/i;
@@ -268,6 +312,7 @@ export interface PluginManager {
   inventory(client?: PluginClient): Promise<PluginInventory>;
   browse(client: PluginClient, name: string): Promise<NativePlugin[]>;
   prepare(input: PluginRequest): Promise<PreparedPlugin>;
+  prepareCatalogInstall(plugin: CatalogPlugin, scope?: PluginScope): Promise<PreparedPlugin>;
   prepareContribution(input: PluginContributionRequest): Promise<PreparedPluginContribution>;
 }
 export function createPluginManager(cwd: string, run: Run = runNative): PluginManager {
@@ -285,6 +330,11 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     if (!namePattern.test(name)) invalid('Select a named native marketplace.');
     const market = (await listMarkets(client)).find((candidate) => candidate.name === name);
     if (!market) return invalid('This marketplace is not registered in the selected client.');
+    return browseMarket(market);
+  }
+
+  async function browseMarket(market: NativeMarketplace) {
+    const { client, name } = market;
     return available(
       market,
       await read(
@@ -296,6 +346,62 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
             : ['marketplace', 'browse', name, '--json'],
       ),
     );
+  }
+
+  async function verifyCopilotMarketplace(name: string, repository: string, required: boolean) {
+    const matches = (await listMarkets('copilot')).filter((market) => market.name.toLowerCase() === name.toLowerCase());
+    if (!matches.length) {
+      if (required) return invalid('The Copilot marketplace is no longer registered.');
+      return;
+    }
+    const [market] = matches;
+    if (
+      matches.length !== 1 ||
+      market.name !== name ||
+      githubMarketplaceRepository(market.source)?.toLowerCase() !== repository.toLowerCase()
+    )
+      return invalid(`The native Copilot marketplace ${name} conflicts with https://github.com/${repository}.`);
+    return market;
+  }
+
+  function projectActivation(
+    id: string,
+    marketplace: string,
+    repository: string,
+    verify: () => Promise<unknown>,
+  ): PreparedPlugin {
+    const reviewed = prepareCopilotProjectActivation(cwd, id, marketplace, repository);
+    let used = false;
+    return {
+      review: {
+        client: 'copilot',
+        operation: 'install',
+        target: id,
+        scope: 'project',
+        provenance: `https://github.com/${repository}`,
+        projectSettings: reviewed.file,
+        notice: [
+          reviewed.addMarketplace ? `Add marketplace ${marketplace} to the repository settings.` : undefined,
+          'Copilot will resolve the plugin when you open this project. Kitia does not change user activation, other repositories, or the installed version.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      },
+      async apply() {
+        if (used) return invalid('This plugin confirmation has already been used. Review the action again.');
+        used = true;
+        await verify();
+        reviewed.apply();
+        return {
+          result: {
+            ok: true,
+            message: reviewed.alreadyConfigured
+              ? 'Plugin is already declared in the Copilot repository settings.'
+              : 'Plugin declared in the Copilot repository settings. Start a new Copilot session in this project to apply it.',
+          },
+        };
+      },
+    };
   }
 
   async function inventory(client?: PluginClient): Promise<PluginInventory> {
@@ -313,19 +419,47 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
             return [];
           }),
         ]);
-        return { plugins, marketplaces, client, issues };
+        let copilotProjectPlugins: string[] | undefined;
+        if (client === 'copilot') {
+          try {
+            copilotProjectPlugins = readCopilotProjectDeclarations(cwd);
+          } catch (error) {
+            issues.push(`Project plugin declarations unavailable: ${readable(error)}`);
+          }
+        }
+        return { plugins, marketplaces, client, issues, copilotProjectPlugins };
       }),
     );
     return {
       plugins: results.flatMap((r) => r.plugins),
       marketplaces: results.flatMap((r) => r.marketplaces),
       clients: results.map(({ client, issues }) => ({ client, issues })),
+      copilotProjectPlugins: results.find(({ client }) => client === 'copilot')?.copilotProjectPlugins,
     };
   }
 
-  async function prepare(input: PluginRequest) {
+  async function prepare(input: PluginRequest, verifiedMarket?: NativeMarketplace) {
     const request = readPluginRequest(input);
     const { client, operation, target, scope } = request;
+    const copilotInstall = client === 'copilot' && operation === 'install';
+    if (copilotInstall && scope === 'project') {
+      if (!qualified.test(target)) return invalid('Select a plugin as name@marketplace.');
+      const marketplace = target.split('@')[1];
+      const market = (await listMarkets(client)).find((candidate) => candidate.name === marketplace);
+      const repository = market && githubMarketplaceRepository(market.source);
+      if (!market || !repository)
+        return invalid(
+          'Copilot Project scope requires a registered GitHub marketplace. Use Browse for a catalog offer.',
+        );
+      await verifyCopilotMarketplace(marketplace, repository, true);
+      if (!(await browseMarket(market)).some((plugin) => plugin.id === target))
+        return invalid('This plugin is not offered by the selected marketplace.');
+      return projectActivation(target, marketplace, repository, async () => {
+        const current = await verifyCopilotMarketplace(marketplace, repository, true);
+        if (!current || !(await browseMarket(current)).some((plugin) => plugin.id === target))
+          return invalid('This plugin is no longer offered by the selected marketplace.');
+      });
+    }
     let source: string | undefined;
     let plugin: NativePlugin | undefined;
     let notice: string | undefined;
@@ -352,7 +486,9 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     } else if (operation === 'install') {
       if (!qualified.test(target)) return invalid('Select a plugin as name@marketplace.');
       const market = target.split('@')[1];
-      plugin = (await browse(client, market)).find((entry) => entry.id === target);
+      plugin = (await (verifiedMarket ? browseMarket(verifiedMarket) : browse(client, market))).find(
+        (entry) => entry.id === target,
+      );
       if (!plugin && client === 'claude') {
         const existing = (await listInstalled(client)).find(
           (entry) => entry.id === target && entry.operations.includes('update'),
@@ -396,8 +532,9 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
       }
       if (operation === 'uninstall' && client === 'claude') notice = 'Native uninstall can delete saved plugin data.';
     }
+    const selectedScope = copilotInstall ? (scope ?? 'user') : scope;
     const scopes = pluginScopes(client, operation, plugin);
-    if (scopes.length ? !scopes.some((option) => option === scope) : scope !== undefined) {
+    if (scopes.length ? !scopes.some((option) => option === selectedScope) : selectedScope !== undefined) {
       return invalid(
         scopes.length ? `Select a native scope: ${scopes.join(', ')}.` : 'This action does not accept a scope.',
       );
@@ -405,7 +542,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     const args = operation.startsWith('marketplace-')
       ? ['marketplace', operation.slice(12), nativeTarget]
       : [operation === 'update' && client === 'omp' ? 'upgrade' : operation, nativeTarget];
-    if (scope) args.push('--scope', scope);
+    if (scope && !copilotInstall) args.push('--scope', scope);
     if (client === 'claude') {
       const help = await read(client, [...args.slice(0, operation.startsWith('marketplace-') ? 2 : 1), '--help']);
       if (!help.includes('--json') || (scope && !help.includes('--scope'))) {
@@ -416,6 +553,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     const review: PluginReview = {
       ...request,
       target,
+      scope: selectedScope,
       provenance: safe(source ?? plugin?.marketplace ?? 'Unknown (not reported by client)'),
       ...(operation !== 'update' && plugin?.components ? { components: plugin.components } : {}),
       notice,
@@ -476,10 +614,115 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     }
     return { review, apply: makeApply() };
   }
-  return { inventory, browse, prepare, prepareContribution: createPluginContributionWorkflow(cwd, listMarkets) };
+  async function prepareCatalogInstall(input: CatalogPlugin, scope?: PluginScope): Promise<PreparedPlugin> {
+    const indexed = requireCurrentCatalogPlugin(input);
+    const { client, id, marketplace, repository, catalog } = indexed;
+    const target = `https://github.com/${repository}`;
+    if (client === 'copilot' && scope === 'project') {
+      await verifyCopilotMarketplace(marketplace, repository, false);
+      return projectActivation(id, marketplace, repository, async () => {
+        requireCurrentCatalogPlugin(indexed);
+        await verifyCopilotMarketplace(marketplace, repository, false);
+      });
+    }
+    const selectedScope = client === 'copilot' ? (scope ?? 'user') : scope;
+    const scopes = pluginScopes(client, 'install');
+    if (scopes.length ? !scopes.some((option) => option === selectedScope) : selectedScope !== undefined) {
+      return invalid(
+        scopes.length ? `Select a native scope: ${scopes.join(', ')}.` : 'This action does not accept a scope.',
+      );
+    }
+
+    async function registered() {
+      const matches = (await listMarkets(client)).filter(
+        ({ name }) => name.toLowerCase() === marketplace.toLowerCase(),
+      );
+      if (!matches.length) return undefined;
+      const [market] = matches;
+      if (
+        matches.length !== 1 ||
+        market.name !== marketplace ||
+        market.unsupportedContributionSource ||
+        githubMarketplaceRepository(market.source)?.toLowerCase() !== repository.toLowerCase()
+      ) {
+        return invalid(`The native marketplace ${marketplace} conflicts with the catalog source ${target}.`);
+      }
+      return market;
+    }
+
+    async function verifyRegistration() {
+      requireCurrentCatalogPlugin(indexed);
+      const market = await registered();
+      if (!market) return invalid(`The native marketplace ${marketplace} is no longer registered.`);
+      return market;
+    }
+
+    function bindApply(apply: PreparedPlugin['apply']): PreparedPlugin['apply'] {
+      return async () => {
+        await verifyRegistration();
+        const outcome = await apply();
+        if (outcome.retry) return { ...outcome, retry: bindApply(outcome.retry) };
+        return outcome;
+      };
+    }
+
+    async function install(market: NativeMarketplace) {
+      const prepared = await prepare({ client, operation: 'install', target: id, scope: selectedScope }, market);
+      return {
+        review: {
+          ...prepared.review,
+          notice: `Catalog: ${catalog} (${target}). The native client selects the package version.`,
+        },
+        apply: bindApply(prepared.apply),
+      };
+    }
+
+    const market = await registered();
+    if (market) return install(market);
+    const registration = await prepare({
+      client,
+      operation: 'marketplace-add',
+      target,
+      scope: client === 'claude' ? scope : undefined,
+    });
+    let applied = false;
+    return {
+      review: {
+        ...registration.review,
+        notice: `Register ${marketplace} for ${id} from ${catalog}${client === 'claude' ? '' : ' in the native client configuration'}. Installation requires a separate confirmation.`,
+      },
+      async apply() {
+        if (applied) return invalid('This plugin confirmation has already been used. Review the action again.');
+        applied = true;
+        requireCurrentCatalogPlugin(indexed);
+        if (await registered())
+          return invalid(`The native marketplace ${marketplace} was registered. Review the install again.`);
+        const outcome = await registration.apply();
+        if (!outcome.result.ok) return outcome;
+        try {
+          return { ...outcome, next: await install(await verifyRegistration()) };
+        } catch (error) {
+          return {
+            result: {
+              ok: false,
+              message: `Marketplace registration succeeded, but installation could not be prepared: ${readable(error)}`,
+            },
+          };
+        }
+      },
+    };
+  }
+  return {
+    inventory,
+    browse,
+    prepare,
+    prepareCatalogInstall,
+    prepareContribution: createPluginContributionWorkflow(cwd, listMarkets),
+  };
 }
 
 export interface AppliedPlugin {
   result: PluginResult;
   retry?: () => Promise<AppliedPlugin>;
+  next?: PreparedPlugin;
 }

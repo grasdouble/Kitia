@@ -12,12 +12,9 @@ import {
   type ContributionGitHubApi,
 } from '../core/catalogs/contribution-github.js';
 import { readPluginPackageFiles } from '../core/inventory/contribution-files.js';
-import {
-  githubMarketplaceRepository,
-  planPluginContribution,
-  type PluginContributionRequest,
-} from '../core/plugins/contribution.js';
+import { planPluginContribution, type PluginContributionRequest } from '../core/plugins/contribution.js';
 import { isPluginClient, type NativeMarketplace, type PluginClient } from '../core/plugins/model.js';
+import { githubMarketplaceRepository } from '../core/plugins/repository.js';
 import { CatalogError } from '../core/resources/model.js';
 import { validateContributionMessage, type ContributionReview } from './contribution.js';
 

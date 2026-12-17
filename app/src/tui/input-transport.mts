@@ -11,6 +11,7 @@ export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'actio
 type ScrollDirection = -1 | 1;
 export type ModalSelectGroup =
   | 'scope'
+  | 'plugin-client'
   | 'destination'
   | 'catalog'
   | 'copy'

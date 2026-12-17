@@ -186,6 +186,91 @@ This command updates Kitia itself, not installed skills, agents, or instructions
 
 ## Native plugin packages
 
+See the [native plugin guide](native-plugins.md) for the distinction between
+catalogs and native marketplaces, scope behavior, version pins, and the
+AI-Kit-Test walkthrough.
+
+Preview a catalog plugin at its indexed commit with
+`kitia preview plugin <name|name@marketplace> --catalog <catalog> [--path <package-path>] [--audit]`.
+A package shared by several clients needs no client selection. If a name refers
+to different packages in the same catalog, select the repository-relative
+package directory with `--path`. The optional `--client` filter is still accepted.
+In the dashboard and local Web, select a plugin under **Browse resources**
+and choose **Preview / audit** directly. Choose the client only when installing.
+The preview reads the verified package directory, not the native installation
+or a floating branch. Choose **Revisions** from Browse (`V` in the dashboard)
+to see the commit date, SHA, and versions declared in the package or its
+marketplace entries. Selecting a revision opens a read-only preview and audit.
+The history follows the indexed package directory and first parent for up to
+256 repository commits ending at the index pin. It does not follow directory
+renames or inspect newer commits until the catalog is refreshed.
+
+```sh
+kitia versions plugin exemple-all --catalog AI-Kit-Test
+kitia preview plugin exemple-all --catalog AI-Kit-Test --version 1.1.0 --audit
+kitia preview plugin exemple-all --catalog AI-Kit-Test --ref 482231e --audit
+```
+
+`--version` matches a declaration, not a Git tag or an installed version. If
+different package contents declare the same version, use `--ref` to choose
+the displayed commit. A revision never changes the catalog pin or the native
+installation target. The preview does not register a marketplace, install a
+plugin, run code, or fetch dependencies. External and unresolved package paths
+are not previewable.
+Refresh an older index to collect package paths. Static audit warnings flag
+configuration and code to review; binary or oversized files, symlinks, and
+submodules can limit coverage. This report does not certify safety or attest
+to the version a native client will install.
+
+In the terminal dashboard, **Install** from **Browse resources** opens the
+standard **Install Options** dialog. Use `Tab` to move between controls and
+`Enter` or `Space` to activate them. Select one client and, where available,
+a native scope. **Validate** opens a review without making changes. If the
+marketplace is not registered, confirm registration before reviewing and
+confirming installation separately.
+
+Kitia catalogs discover supported native marketplace manifests alongside
+standalone skills, agents, and instructions. Catalog add and refresh only
+index metadata. The CLI lists each native offer separately so that scripts can
+select its client and marketplace. Dashboard and local Web Browse views group
+offers that resolve to the same package path and name in the same catalog
+revision. The details show each client's installation state, scope, and
+activation, or report that the native inventory is unavailable. Choose a client
+before reviewing an install. Identical names alone do not group packages.
+Refresh catalogs indexed before this feature to collect their package paths.
+A package's bundled skills and agents are not copied as standalone Kitia installations.
+
+```sh
+kitia list --kind plugin --catalog ai-kit-test
+kitia install plugin exemple-claude --catalog ai-kit-test --client claude --scope project
+kitia check --kind plugin --client claude
+```
+
+For a native installation, if the selected client has not registered the
+marketplace, Kitia first asks to register its GitHub repository, then separately
+reviews the selected package installation. Canceling the second step leaves
+the confirmed registration in place. Copilot Project activation uses
+[repository settings](#copilot-repository-activation) instead. Kitia refuses
+to reuse a same-named marketplace pointing elsewhere. The index describes
+the catalog revision; the native client selects and installs the package
+version.
+
+From the installed inventory, use the native plugin's client and scope with
+`update plugin`, `uninstall plugin`, `enable plugin`, or `disable plugin`.
+These actions use the installed plugin ID (for example
+`exemple-claude@ai-kit-test-claude`), without requiring a Kitia catalog.
+`check --kind plugin --json` reports native plugin inventory and client errors,
+not the standalone resource inventory report.
+There is no bulk update, forced mutation, or Kitia revision pin for plugins.
+The `plugin` subcommands below also work with native marketplaces and
+packages that are not in a Kitia catalog.
+
+On macOS and Linux, if the selected asdf shim reports that no version is set,
+Kitia tries the next native executable on `PATH` (or the default Homebrew
+binary directory on macOS). A working shim keeps priority; other native
+errors and policy refusals are not retried. Kitia does not change `.tool-versions`
+or install another runtime.
+
 `kitia plugin list [--client <claude|copilot|omp>] [--json]` shows installed
 packages and marketplace information. Each client remains authoritative for
 its registry and installed/enabled state. The JSON inventory includes per-client
@@ -214,10 +299,30 @@ access.
 | Native client | Marketplace add / remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
 | --- | --- | --- | --- |
 | Claude Code | Explicit `user`, `project`, or `local` | Named marketplace, no scope | Marketplace install and maintenance at `user`, `project`, or `local`; `managed` is update-only. Synced plugins may support native toggles without a selectable scope. Inline and built-in entries do not expose package actions. |
-| GitHub Copilot CLI | No selectable scope; built-in marketplace removal unavailable | Named marketplace, no scope | No selectable scope. Kitia refuses ambiguous installed names rather than guessing which native plugin a name-based action would affect. Built-in plugins expose toggles only. |
+| GitHub Copilot CLI | No selectable scope; built-in marketplace removal unavailable | Named marketplace, no scope | Install defaults to `user`; `project` declares repository activation for a GitHub marketplace. Native maintenance affects the shared installation; it does not take a scope. Kitia refuses ambiguous installed names. Built-in plugins expose toggles only. |
 | Oh My Pi | No selectable scope | Named marketplace, no scope | Native marketplace packages use `user` or `project`. Installed npm, Git, and linked packages have no selectable scope. Marketplace package update uses native `upgrade`. |
 
-Install uses a plugin offered by a registered marketplace. Unmanaged package
+### Copilot repository activation
+
+```sh
+kitia install plugin exemple-copilot --catalog AI-Kit-Test --client copilot --scope project
+```
+
+**Project** reviews a change to `.github/copilot/settings.json` at the root of
+the current Git working tree. On confirmation, Kitia adds the plugin under
+`enabledPlugins` and declares its GitHub marketplace in the same file if
+needed. The change is shareable with collaborators. Copilot resolves and
+activates the plugin on the next session in that project, subject to its own
+policy. Kitia does not run a global install or change an existing user
+activation. A project declaration does not create a separate installed copy or
+pin a version. Repeat the action from each project that needs the plugin.
+
+This works from catalog Browse in the dashboard and local Web. The native
+marketplace install route also supports Project for a registered GitHub
+marketplace. To remove a repository activation, remove its `enabledPlugins`
+entry; native uninstall is a separate action on the shared installation.
+
+Native installation otherwise uses a plugin offered by a registered marketplace. Unmanaged package
 linking and temporary `--plugin-dir` session loads are not installation
 workflows. GitHub Copilot CLI expects a registered marketplace for new installs;
 Kitia does not use its deprecated direct-install syntax. Client versions
@@ -689,11 +794,14 @@ local definition and index. Installed artifacts from that source stay in place.
   in `agents/`, `.agents/agents/`, `.claude/agents/`, `.github/agents/`,
   `.copilot/agents/`, `instructions/`, `.agents/instructions/`, `.claude/rules/`,
   and `.github/instructions/`. Agent and instruction IDs come from the basename.
-  Basic and Custom instructions without scope frontmatter apply globally
-  (`["**"]`); `apply_to`, `applyTo`, or `paths` narrows that scope. **Custom**
-  indexes only user-added entries with an explicit kind and repository-relative
-  path. Skills use the directory containing `SKILL.md`; agents and instructions
-  use a Markdown file. IDs come from the basename.
+  Basic and Custom also discover supported native marketplace manifests at
+  the repository root or the applicable native metadata path, independently
+  of the standalone resource mappings. Instructions without scope frontmatter
+  apply globally (`["**"]`); `apply_to`, `applyTo`, or `paths` narrows that scope.
+  For standalone artifacts, **Custom** indexes only user-added entries with
+  an explicit kind and repository-relative path. Skills use the directory
+  containing `SKILL.md`; agents and instructions use a Markdown file. IDs come
+  from the basename.
 
 The dashboard inventory scans the project and user installation locations
 listed above, plus `.agents/agents/` and `.agents/instructions/` for unmanaged

@@ -20,7 +20,10 @@ type SessionInventory = InventoryWorkspace & { targets: InstallationTargets };
 
 const sections = {
   inventory: { label: 'Inventory', description: 'Review resources installed for this project or your user account.' },
-  browse: { label: 'Browse resources', description: 'Discover skills, agents, and instructions from your catalogs.' },
+  browse: {
+    label: 'Browse resources',
+    description: 'Discover skills, agents, instructions, and native plugins from your catalogs.',
+  },
   catalogs: { label: 'Catalogs', description: 'Manage the sources that make resources available to Kitia.' },
   plugins: {
     label: 'Plugins',

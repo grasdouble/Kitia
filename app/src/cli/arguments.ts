@@ -11,6 +11,7 @@ import {
   type InstallationDestination,
 } from '../core/installations/destinations.js';
 import type { PlanAction, InstallationScope } from '../core/installations/model.js';
+import { isPluginClient, type PluginClient } from '../core/plugins/model.js';
 import {
   CatalogError,
   RESOURCE_ID,
@@ -27,6 +28,8 @@ export interface CliOptions {
   catalog?: string;
   ref?: string;
   kind?: ResourceKind;
+  pluginKind?: boolean;
+  pluginClient?: PluginClient;
   id?: string;
   scope?: InstallationScope;
   destinations?: readonly InstallationDestination[];
@@ -155,8 +158,8 @@ function parseArguments(args: string[]): ParsedCliOptions {
         if (options.kind && !USER_INSTALLABLE_KINDS.has(options.kind)) {
           throw new CatalogError('--scope user only supports skills and agents');
         }
-        extras.target = os.homedir();
-        if (!extras.target || !path.isAbsolute(extras.target)) {
+        if (!options.pluginKind) extras.target = os.homedir();
+        if (!options.pluginKind && (!extras.target || !path.isAbsolute(extras.target))) {
           throw new CatalogError('Cannot resolve an absolute user home directory');
         }
       }
@@ -173,6 +176,9 @@ function parseArguments(args: string[]): ParsedCliOptions {
       !['show', 'preview', 'install', 'update', 'uninstall', 'check', 'validate', 'versions'].includes(command)
     ) {
       throw new CatalogError('--catalog is not supported for this command');
+    }
+    if (action === 'check' && options.pluginKind && extras.catalog) {
+      throw new CatalogError('Native plugin inventory is independent of Kitia catalogs; omit --catalog.');
     }
     return { ...options, ...extras };
   } catch (error) {
@@ -356,8 +362,10 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
         throw new CatalogError(`Unknown status: ${value}`);
       }
       if (option === '--kind') {
-        if (!isResourceKind(value)) throw new CatalogError(`Unknown kind: ${value}`);
-        options.kind = value;
+        if (value !== 'plugin' && !isResourceKind(value)) throw new CatalogError(`Unknown kind: ${value}`);
+        if (options.kind || options.pluginKind) throw new CatalogError('--kind may only be specified once');
+        if (value === 'plugin') options.pluginKind = true;
+        else options.kind = value;
       } else if (option === '--tag') options.tag = value;
       else if (option === '--status') options.status = value;
       else if (option === '--license') options.license = value;
@@ -399,14 +407,38 @@ function parseCommandArguments(args: string[]): ParsedCliOptions {
   }
   if (command === 'check') {
     let target = '.';
+    let kind: ResourceKind | undefined;
+    let pluginKind = false;
+    let pluginClient: PluginClient | undefined;
     for (let index = 0; index < remaining.length; index += 1) {
-      if (remaining[index] !== '--target') throw new CatalogError(`Unknown option: ${remaining[index]}`);
-      const value = remaining[index + 1];
-      if (!value || value.startsWith('--')) throw new CatalogError('--target requires a value');
-      target = value;
-      index += 1;
+      const option = remaining[index];
+      if (option === '--target') {
+        const value = remaining[index + 1];
+        if (!value || value.startsWith('--')) throw new CatalogError('--target requires a value');
+        target = value;
+        index += 1;
+      } else if (option === '--kind') {
+        const value = remaining[++index];
+        if (!value || (value !== 'plugin' && !isResourceKind(value)))
+          throw new CatalogError('--kind must be skill, agent, instruction, or plugin');
+        if (kind || pluginKind) throw new CatalogError('--kind may only be specified once');
+        if (value === 'plugin') pluginKind = true;
+        else kind = value;
+      } else if (option === '--client') {
+        const value = remaining[++index];
+        if (pluginClient || !isPluginClient(value))
+          throw new CatalogError('--client must select claude, copilot, or omp once');
+        pluginClient = value;
+      } else throw new CatalogError(`Unknown option: ${option}`);
     }
-    return { command, target };
+    if (pluginClient && !pluginKind) throw new CatalogError('--client requires --kind plugin');
+    return {
+      command,
+      target,
+      ...(kind ? { kind } : {}),
+      ...(pluginKind ? { pluginKind } : {}),
+      ...(pluginClient ? { pluginClient } : {}),
+    };
   }
   if (!['install', 'update', 'uninstall'].includes(command)) {
     throw new CatalogError(`Unknown command: ${command}`);
@@ -471,18 +503,22 @@ function printHelp() {
   Kitia web [--no-open]             Open local inventories and browse catalogs in a browser
   Kitia contribute <kind> <id> [--installed] [--scope <project|user>] [--target <dir>] [--catalog <catalog>] [--copy <path>] [--destination <dir>] [--exclude <path>] [--preview-only]
   Kitia self-update [--yes]         Update the current global npm or pnpm installation
-  Kitia list [--catalog <catalog>] [--kind <kind>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
-  Kitia search "<query>" [--catalog <catalog>] [--kind <kind>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
+  Kitia list [--catalog <catalog>] [--kind <kind|plugin>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
+  Kitia search "<query>" [--catalog <catalog>] [--kind <kind|plugin>] [--tag <tag>] [--status <status>] [--license <value>] [--json]
   Kitia show [<kind>] <id>
   Kitia preview [<kind>] <id>
+  Kitia preview plugin <id> --catalog <catalog> [--path <package-path>] [--version <version> | --ref <sha>] [--audit]
   Kitia validate [--catalog <catalog>]
-  Kitia check [--target <dir>] [--catalog <catalog>] [--json]
+  Kitia check [--target <dir>] [--kind plugin [--client <client>]] [--json]
   Kitia doctor [--target <dir>] [--network] [--json]
   Kitia versions <kind> <id> [--catalog <catalog>]
+  Kitia versions plugin <id> --catalog <catalog> [--path <package-path>] [--json]
   Kitia install [<kind>] <id> [--ref <full-sha>] [--target <dir>] [options]
   Kitia update [<kind> <id>] [--ref <full-sha>] [--target <dir>] [--dry-run] [--force]
   Kitia update --available-skills [--scope <project|user>] [--target <dir>] [--dry-run]
   Kitia uninstall [<kind>] <id> [--target <dir>] [--dry-run] [--force]
+  Kitia install plugin <name> --catalog <catalog> --client <client> [--scope <scope>]
+  Kitia <update|uninstall|enable|disable> plugin <name@marketplace> --client <client> [--scope <scope>]
   Kitia catalog add <name> <https-github-url>
   ${catalogPresetCommands.map((preset) => `Kitia catalog add ${preset}`).join('\n  ')}
   Kitia catalog import <file>
@@ -495,7 +531,7 @@ function printHelp() {
   Kitia catalog remove <name>
   Kitia plugin --help              Manage native plugin packages and marketplaces
 
-Kinds: skill, agent, instruction
+Kinds: skill, agent, instruction, plugin
 
 Options:
   --catalog <catalog>           Select a user-managed catalog
@@ -523,6 +559,8 @@ Options:
   --dry-run                     Preview files without writing
   --ref <sha-or-prefix>         Install/update a source skill, agent, or instruction at a specific commit
   --force                       Overwrite files or remove modified/untracked source skills
+  Kitia install plugin <id> --catalog <name> --client <claude|copilot|omp> [--scope <scope>]
+  Kitia update|uninstall|enable|disable plugin <id> --catalog <name> --client <client> [--scope <scope>]
   I / B / M / G                 Dashboard only: Inventory / Browse resources / Manage catalogs / Plugins
   Omit <kind> when the resource ID is unique; ambiguous IDs open a selector.
   -h, --help                    Show this help`);

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { ContributionSelector } from '../../application/contribution.js';
 import type { InventoryMutation } from '../../application/inventory-mutation.js';
@@ -12,13 +12,15 @@ import {
   isSkillUpdateAvailable,
   summarizeInventory,
 } from '../../core/inventory/view.js';
+import { pluginClients, pluginScopes, type PluginInventory, type PluginRequest } from '../../core/plugins/model.js';
 import type { CatalogResource } from '../../core/resources/model.js';
 import { ContributionDialog } from './contribution.js';
 import { InspectionDialog } from './inspection.js';
 import { InventoryActionDialog } from './inventory-action.js';
 import { InventoryDetails, installationStatus } from './inventory-details.js';
+import { PluginActionDialog } from './plugin-action.js';
 import { ResourceFilters, resourceFilterOptions, useResourceFilters } from './resource-filters.js';
-import { runSessionMutation } from './session-api.js';
+import { readSessionJson, runSessionMutation } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
 
 export function InventorySummary({ inventory }: { inventory: InventorySnapshot }) {
@@ -100,6 +102,9 @@ export function Inventory({
   const [selection, setSelection] = useState<string>();
   const [preview, setPreview] = useState<CatalogResource>();
   const [contribution, setContribution] = useState<ContributionSelector>();
+  const [pluginInventory, setPluginInventory] = useState<PluginInventory>();
+  const [pluginError, setPluginError] = useState<string>();
+  const [pluginAction, setPluginAction] = useState<PluginRequest>();
   const [mutation, setMutation] = useState<{ action: InventoryMutation; selector: InstalledResourceSelector }>();
   const [updates, setUpdates] = useState<
     | { step: 'running'; progress?: string }
@@ -108,11 +113,34 @@ export function Inventory({
   >();
   const { inventory, catalogs } = data;
   const labels = useMemo(() => inventoryCatalogLabels(inventory.resources, catalogs), [inventory.resources, catalogs]);
+  const nativeScope = (value: string | undefined) => {
+    if (value === 'project' || value === 'local') return 'project';
+    return 'user';
+  };
+  const pluginResources = (pluginInventory?.plugins ?? []).filter((plugin) => nativeScope(plugin.scope) === scope);
+  const visiblePlugins = pluginResources.filter((plugin) => {
+    const query = filters.query.trim().toLowerCase();
+    return (
+      (filters.kind === 'all' || filters.kind === 'plugin') &&
+      filters.catalog === 'all' &&
+      filters.license === 'all' &&
+      (!query ||
+        [plugin.id, plugin.description, plugin.marketplace, plugin.version, plugin.scope]
+          .filter(Boolean)
+          .some((value) => value!.toLowerCase().includes(query)))
+    );
+  });
   const resources = useMemo(
     () => inventory.resources.filter((resource) => resource.scope === scope),
     [inventory.resources, scope],
   );
-  const options = useMemo(() => resourceFilterOptions(resources, labels), [resources, labels]);
+  const options = useMemo(() => {
+    const base = resourceFilterOptions(resources, labels);
+    return {
+      ...base,
+      kind: [...new Set([...base.kind, ...(pluginResources.length ? ['plugin'] : [])])].sort(),
+    };
+  }, [resources, labels, pluginResources.length]);
   const issues = inventory.errors.filter((issue) => issue.scope === scope || issue.scope === 'catalog');
   const visible = filterInventory(
     resources,
@@ -124,6 +152,17 @@ export function Inventory({
     filters.license,
     showUnmanaged,
   );
+  useEffect(() => {
+    const controller = new AbortController();
+    void readSessionJson<PluginInventory>('/api/plugins', token, controller.signal).then(
+      setPluginInventory,
+      (failure: unknown) => {
+        if (!controller.signal.aborted)
+          setPluginError(failure instanceof Error ? failure.message : 'Could not load native plugins.');
+      },
+    );
+    return () => controller.abort();
+  }, [token]);
   const selected = visible.find((resource) => resourceKey(resource) === selection) ?? visible[0];
   const onlyHiddenResources =
     !showUnmanaged && resources.length > 0 && resources.every(({ managed }) => managed === false);
@@ -148,6 +187,14 @@ export function Inventory({
         step: 'error',
         message: error instanceof Error ? error.message : 'The inventory update could not be completed.',
       });
+    }
+  }
+  async function refreshPlugins() {
+    try {
+      setPluginInventory(await readSessionJson<PluginInventory>('/api/plugins', token, AbortSignal.timeout(55_000)));
+      setPluginError(undefined);
+    } catch (failure) {
+      setPluginError(failure instanceof Error ? failure.message : 'Could not refresh native plugins.');
     }
   }
   return (
@@ -255,6 +302,70 @@ export function Inventory({
           />
         ) : null}
       </div>
+      <section className="panel resource-list" aria-labelledby="native-installed-heading">
+        <h2 id="native-installed-heading">Installed native plugins</h2>
+        <button type="button" disabled={refreshing} onClick={() => void refreshPlugins()}>
+          Refresh plugin inventory
+        </button>
+        {pluginError ? <p role="alert">{pluginError}</p> : null}
+        {!pluginInventory && !pluginError ? <p role="status">Reading native plugin inventories…</p> : null}
+        {pluginInventory?.clients.flatMap((status) =>
+          status.issues.map((message) => (
+            <p role="alert" key={`${status.client}:${message}`}>
+              {pluginClients[status.client]}: {message}
+            </p>
+          )),
+        )}
+        <p role="status" className="result-count">
+          {visiblePlugins.length} of {pluginResources.length} plugins
+        </p>
+        {visiblePlugins.length ? (
+          <ul>
+            {visiblePlugins.map((plugin) => (
+              <li key={`${plugin.client}:${plugin.id}:${plugin.scope ?? ''}`}>
+                <p>
+                  <strong>{plugin.id}</strong> · {pluginClients[plugin.client]}
+                  {plugin.scope ? ` · ${plugin.scope}` : ' · native scope not reported'}
+                  {plugin.version ? ` · ${plugin.version}` : ''}
+                  {plugin.enabled === undefined ? '' : plugin.enabled ? ' · Enabled' : ' · Disabled'}
+                </p>
+                {plugin.description ? <p>{plugin.description}</p> : null}
+                {plugin.operations.map((operation) => (
+                  <button
+                    key={operation}
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() =>
+                      setPluginAction({
+                        client: plugin.client,
+                        operation,
+                        target: plugin.id,
+                        scope: pluginScopes(plugin.client, operation, plugin).find((scope) => scope === plugin.scope),
+                      })
+                    }
+                  >
+                    {operation}
+                  </button>
+                ))}
+              </li>
+            ))}
+          </ul>
+        ) : pluginInventory ? (
+          <p>
+            {pluginResources.length
+              ? 'No plugins match the current filters.'
+              : 'No installed native plugins in this scope.'}
+          </p>
+        ) : null}
+      </section>
+      {pluginAction ? (
+        <PluginActionDialog
+          request={pluginAction}
+          token={token}
+          onChanged={() => void refreshPlugins()}
+          onClose={() => setPluginAction(undefined)}
+        />
+      ) : null}
       {preview ? (
         <InspectionDialog
           title={preview.id}

@@ -127,7 +127,7 @@ async function execute(data: OperationTask) {
         data.task === 'catalog-add'
           ? addCatalog(name, repository, { mode, entries })
           : updateCatalog(data.originalName, name, repository, { mode, entries });
-      return { catalog: name, count: index.resources.length, ...readCatalogSnapshot() };
+      return { catalog: name, count: index.resources.length + (index.plugins?.length ?? 0), ...readCatalogSnapshot() };
     }
     case 'catalog-remove':
       removeCatalog(data.name);

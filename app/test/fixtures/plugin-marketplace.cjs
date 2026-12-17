@@ -98,6 +98,11 @@ if (require.main === module) {
       if (args.at(-2) !== `https://github.com/${repository}.git`) process.exit(1);
       args.splice(0, args.length, 'clone', '-q', '--', path.join(dir, 'upstream'), args.at(-1));
     }
+    const fetch = args.indexOf('fetch');
+    if (fetch !== -1) {
+      if (args.at(-2) !== `https://github.com/${repository}.git`) process.exit(1);
+      args[args.length - 2] = path.join(dir, 'upstream');
+    }
     const result = child.spawnSync(process.env.KITIA_FIXTURE_GIT, args, { stdio: 'inherit' });
     process.exit(result.status ?? 1);
   }

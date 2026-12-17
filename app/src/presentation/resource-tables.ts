@@ -26,8 +26,12 @@ function fitColumn(value: unknown, width: number): string {
 
 type TerminalOutput = NodeJS.WriteStream;
 
-function catalogColumnWidths(resources: CatalogResource[], width: number | undefined, markerWidth = 0): number[] {
-  const contentWidth = (header: string, value: (resource: CatalogResource) => unknown) =>
+type CatalogTableRow = Pick<CatalogResource, 'catalog' | 'id' | 'status' | 'description' | 'source_repository'> & {
+  kind: CatalogResource['kind'] | 'plugin';
+};
+
+function catalogColumnWidths(resources: CatalogTableRow[], width: number | undefined, markerWidth = 0): number[] {
+  const contentWidth = (header: string, value: (resource: CatalogTableRow) => unknown) =>
     resources.reduce((maximum, resource) => Math.max(maximum, String(value(resource) || '').length), header.length);
   const kindWidth = contentWidth('KIND', (resource) => resource.kind);
   const catalogWidth = contentWidth('CATALOG', (resource) => resource.catalog);
@@ -65,7 +69,7 @@ function formatCatalogHeader(columns: number[], markerWidth = 0, color = support
   );
 }
 
-function formatCatalogRow(resource: CatalogResource, columns: number[], marker = '', color = supportsColor()): string {
+function formatCatalogRow(resource: CatalogTableRow, columns: number[], marker = '', color = supportsColor()): string {
   const statusColor =
     resource.status === 'experimental'
       ? TERMINAL_RESOURCE_COLORS.catalogStatus.experimental
@@ -88,7 +92,7 @@ function formatCatalogRow(resource: CatalogResource, columns: number[], marker =
   return `${prefix}${values.join(' ')}`;
 }
 
-function formatCatalogTable(resources: CatalogResource[], output: TerminalOutput = process.stdout): string {
+function formatCatalogTable(resources: CatalogTableRow[], output: TerminalOutput = process.stdout): string {
   const color = supportsColor(output);
   const width = output.isTTY ? output.columns || 100 : undefined;
   const columns = catalogColumnWidths(resources, width);

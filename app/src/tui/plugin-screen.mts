@@ -26,6 +26,7 @@ type Sheet = {
   apply?: () => Promise<AppliedPlugin>;
   publish?: () => Promise<string>;
   native?: boolean;
+  projectDeclaration?: boolean;
 };
 type ContributionInput =
   | { stage: 'action'; market: NativeMarketplace }
@@ -61,7 +62,12 @@ export function PluginScreen({
   const [notice, setNotice] = useState<{ message: string; ok: boolean }>();
   const showing = tab === 'Installed' ? (inventory?.plugins ?? []) : available;
   const visible = (tab === 'Marketplaces' ? (inventory?.marketplaces ?? []) : showing).filter((entry) =>
-    ('id' in entry ? entry.id : entry.name).toLowerCase().includes(query.toLowerCase()),
+    ('id' in entry
+      ? `${entry.id} ${entry.scope ?? ''} ${pluginClients[entry.client]}`
+      : `${entry.name} ${pluginClients[entry.client]}`
+    )
+      .toLowerCase()
+      .includes(query.toLowerCase()),
   );
   const index = Math.min(selected, Math.max(0, visible.length - 1));
   const current = visible[index];
@@ -81,19 +87,18 @@ export function PluginScreen({
   useEffect(() => {
     let active = true;
     setBusy(true);
-    void manager
-      .inventory()
-      .then(
-        (data) => {
-          if (active) setInventory(data);
-        },
-        (error: unknown) => {
-          if (active) setNotice({ message: String(error), ok: false });
-        },
-      )
-      .finally(() => {
-        if (active) setBusy(false);
-      });
+    void manager.inventory().then(
+      (data) => {
+        if (!active) return;
+        setBusy(false);
+        setInventory(data);
+      },
+      (error: unknown) => {
+        if (!active) return;
+        setBusy(false);
+        setNotice({ message: String(error), ok: false });
+      },
+    );
     return () => {
       active = false;
     };
@@ -119,7 +124,16 @@ export function PluginScreen({
     setChoice(undefined);
     void handle(async () => {
       const prepared = await manager.prepare(request);
-      setSheet({ lines: pluginReviewLines(prepared.review), apply: prepared.apply });
+      const projectDeclaration = Boolean(
+        prepared.review.operation === 'install' &&
+        prepared.review.scope === 'project' &&
+        prepared.review.projectSettings,
+      );
+      setSheet({
+        lines: pluginReviewLines(prepared.review),
+        apply: prepared.apply,
+        projectDeclaration,
+      });
       setOffset(0);
     });
   }
@@ -224,13 +238,16 @@ export function PluginScreen({
       return;
     }
     if (choice) {
-      if (key.escape) setChoice(undefined);
-      else if (key.upArrow || key.downArrow)
+      if (key.escape) {
+        setChoice(undefined);
+      } else if (key.upArrow || key.downArrow)
         setChoice({
           ...choice,
           index: (choice.index + choice.scopes.length + (key.downArrow ? 1 : -1)) % choice.scopes.length,
         });
-      else if (key.return) review({ ...choice.request, scope: choice.scopes[choice.index] });
+      else if (key.return) {
+        review({ ...choice.request, scope: choice.scopes[choice.index] });
+      }
       return;
     }
     if (editing) {
@@ -258,7 +275,7 @@ export function PluginScreen({
     }
     if (key.escape) return onBack();
     if (input === 'q') return onQuit();
-    if (key.tab) return selectTab(tabs[(tabs.indexOf(tab) + (key.shift ? 2 : 1)) % tabs.length]);
+    if (key.tab) return selectTab(tabs[(tabs.indexOf(tab) + (key.shift ? tabs.length - 1 : 1)) % tabs.length]);
     if (key.upArrow || key.downArrow)
       return setSelected(Math.max(0, Math.min(visible.length - 1, index + (key.downArrow ? 1 : -1))));
     if (input === '/') return setEditing('filter');
@@ -337,7 +354,11 @@ export function PluginScreen({
     h(
       Box,
       { flexDirection: 'column', paddingX: 1 },
-      h(Text, { bold: true }, `Plugins / ${tab}${tab === 'Available' && market ? ` / ${market.name}` : ''}`),
+      h(
+        Text,
+        { bold: true },
+        `Inventory / Plugins · ${tab}${tab === 'Available' && market ? ` / ${market.name}` : ''}`,
+      ),
       sheet
         ? h(
             React.Fragment,
@@ -357,14 +378,17 @@ export function PluginScreen({
           ? h(
               React.Fragment,
               null,
-              h(Text, null, 'Choose native scope:'),
+              h(Text, null, 'Choose install scope:'),
               ...choice.scopes.map((scope, i) =>
                 display(
-                  `${i === choice.index ? '›' : ' '} ${scope}`,
+                  `${i === choice.index ? '›' : ' '} ${scope[0].toUpperCase()}${scope.slice(1)}`,
                   i,
                   i === choice.index ? DASHBOARD_THEME.semantic.selected : undefined,
                 ),
               ),
+              ...(choice.request.client === 'copilot' && choice.scopes[choice.index] === 'project'
+                ? [display('Project writes a repository declaration; Copilot reads it next session.')]
+                : []),
               display('↑ ↓ Select · Enter Continue · Esc Cancel'),
             )
           : contribution

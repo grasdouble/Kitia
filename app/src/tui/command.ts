@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
+import { readCatalogPlugins } from '../application/catalog-plugins.js';
 import {
   contributionDestinations,
   contributionOptions,
@@ -8,6 +9,7 @@ import {
   submitContribution,
 } from '../application/contribution.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../application/onboarding.js';
+import { inspectCatalogPlugin, listCatalogPluginRevisions } from '../application/plugin-preview.js';
 import { createPluginManager } from '../application/plugins.js';
 import { prepareSelfUpdate, restartKitia } from '../application/self-update.js';
 import { listResourceRevisions, readCatalogSnapshot, readInventory } from '../application/snapshot.js';
@@ -42,6 +44,9 @@ export async function runDashboardCommand({
   let applySelfUpdate: (() => Promise<string>) | undefined;
   const actions: DashboardActions = {
     plugins: createPluginManager(targets.project),
+    loadCatalogPlugins: () => readCatalogPlugins(),
+    previewPlugin: (selector) => inspectCatalogPlugin(selector, true),
+    listCatalogPluginRevisions,
     prepareSelfUpdate: async () => {
       const update = await prepareSelfUpdate();
       if (!update) return null;

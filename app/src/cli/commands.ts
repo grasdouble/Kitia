@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
+import { readCatalogPlugins } from '../application/catalog-plugins.js';
 import {
   contributionDestinations,
   contributionOptions,
@@ -11,6 +12,7 @@ import {
   type ContributionReview,
   type ContributionSelector,
 } from '../application/contribution.js';
+import { createPluginManager } from '../application/plugins.js';
 import type { InstallationTargets } from '../application/snapshot.js';
 import { loadUserSourceConfiguration } from '../core/catalogs/config.js';
 import type { CatalogLoadWarning } from '../core/catalogs/indexes.js';
@@ -21,14 +23,13 @@ import { diagnose } from '../core/diagnostics/doctor.js';
 import type { AuditResult } from '../core/inspection/audit.js';
 import { executeInstallationOperation, type InstallationMessage } from '../core/installations/lifecycle.js';
 import { checkInstalledResources } from '../core/inventory/checks.js';
+import { pluginClients } from '../core/plugins/model.js';
 import { listSourceVersions, uniqueSourceVersionPrefixes } from '../core/resources/history.js';
 import { CatalogError, type CatalogResource } from '../core/resources/model.js';
 import { catalogEntries, listCatalogResources } from '../core/resources/queries.js';
+import { matchesSearch } from '../core/resources/search.js';
 import { resolveCatalogResource } from '../core/resources/selection.js';
-import {
-  contributionReviewLines,
-  safeContributionTerminalText as safeTerminalText,
-} from '../presentation/contribution-format.js';
+import { contributionReviewLines, safeContributionTerminalText } from '../presentation/contribution-format.js';
 import { formatAuditLines } from '../presentation/inspection-format.js';
 import { formatCatalogTable } from '../presentation/resource-tables.js';
 import { parseArguments, printHelp, webHelp, type ParsedCliOptions } from './arguments.js';
@@ -92,15 +93,17 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     if (selected) {
       if (!values.includes(selected))
         throw new CatalogError(
-          `${label} '${safeTerminalText(selected)}' is not available. Choose from: ${values.map(safeTerminalText).join(', ')}`,
+          `${label} '${safeContributionTerminalText(selected)}' is not available. Choose from: ${values.map(safeContributionTerminalText).join(', ')}`,
         );
       return selected;
     }
     if (!prompt) {
-      throw new CatalogError(`${label} is required; choose one of: ${values.map(safeTerminalText).join(', ')}`);
+      throw new CatalogError(
+        `${label} is required; choose one of: ${values.map(safeContributionTerminalText).join(', ')}`,
+      );
     }
     output.log(
-      `${label} choices: ${values.map((value, index) => `${index + 1}) ${safeTerminalText(value)}`).join('  ')}`,
+      `${label} choices: ${values.map((value, index) => `${index + 1}) ${safeContributionTerminalText(value)}`).join('  ')}`,
     );
     const answer = await prompt.question(`${label}: `);
     const numeric = Number(answer);
@@ -109,7 +112,7 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     return value;
   };
   try {
-    if (available.copyWarning) output.log(safeTerminalText(available.copyWarning));
+    if (available.copyWarning) output.log(safeContributionTerminalText(available.copyWarning));
     const catalog = await choose(
       'Catalog',
       available.catalogs.map(({ name }) => name),
@@ -119,7 +122,7 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
       available.sourcePath && !available.copyWarning && available.copies.length === 1 ? available.copies[0] : undefined;
     if (available.sourcePath && !options.copy && !automaticCopy && !interactive) {
       throw new CatalogError(
-        `Choose one changed copy with --copy <path>: ${available.copies.map(safeTerminalText).join(', ')}`,
+        `Choose one changed copy with --copy <path>: ${available.copies.map(safeContributionTerminalText).join(', ')}`,
         'INVALID_ARGUMENT',
       );
     }
@@ -136,17 +139,17 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
     };
     let review = await reviewContribution(targets, request);
     const printReview = (value: ContributionReview) => {
-      output.log(`Local resource: ${scope}:${options.kind}:${safeTerminalText(options.id!)}`);
+      output.log(`Local resource: ${scope}:${options.kind}:${safeContributionTerminalText(options.id!)}`);
       for (const line of contributionReviewLines(value)) output.log(line);
     };
     printReview(review);
-    output.log(`Suggested PR title: ${safeTerminalText(options.title ?? review.title)}`);
-    output.log(`Suggested PR body:\n${safeTerminalText(options.body ?? review.body)}`);
+    output.log(`Suggested PR title: ${safeContributionTerminalText(options.title ?? review.title)}`);
+    output.log(`Suggested PR body:\n${safeContributionTerminalText(options.body ?? review.body)}`);
     if (options.previewOnly || !prompt) return 0;
     const optional = review.files.filter((file) => available.sourcePath || file.source !== copy);
     if (optional.length) {
       output.log(
-        `Optional files: ${optional.map(({ source }, index) => `${index + 1}) ${safeTerminalText(source)}`).join('  ')}`,
+        `Optional files: ${optional.map(({ source }, index) => `${index + 1}) ${safeContributionTerminalText(source)}`).join('  ')}`,
       );
       const extra = await prompt.question('Optional file numbers to exclude (comma separated; Enter to keep all): ');
       if (extra.trim()) {
@@ -166,18 +169,19 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
       );
     if (review.problem) throw new CatalogError(review.problem);
     let title =
-      options.title ?? ((await prompt.question(`PR title [${safeTerminalText(review.title)}]: `)) || review.title);
+      options.title ??
+      ((await prompt.question(`PR title [${safeContributionTerminalText(review.title)}]: `)) || review.title);
     let body = options.body ?? ((await prompt.question('PR body (Enter keeps suggested text): ')) || review.body);
     while (true) {
-      output.log(`Proposed title: ${safeTerminalText(title)}`);
-      output.log(`Proposed body:\n${safeTerminalText(body)}`);
+      output.log(`Proposed title: ${safeContributionTerminalText(title)}`);
+      output.log(`Proposed body:\n${safeContributionTerminalText(body)}`);
       if ((await prompt.question('Submit this pull request? [y/N] ')).trim().toLowerCase() !== 'y') {
         output.log('Contribution not submitted.');
         return 0;
       }
       try {
         const url = await submitContribution(targets, { request, stamp: review.stamp, title, body });
-        output.log(`Contribution submitted: ${safeTerminalText(url)}`);
+        output.log(`Contribution submitted: ${safeContributionTerminalText(url)}`);
         return 0;
       } catch (error) {
         if (!(error instanceof CatalogError) || error.code !== 'STALE_SOURCE') throw error;
@@ -187,7 +191,8 @@ async function runContribution(options: ParsedCliOptions, output: Pick<Console, 
         if (review.blocked.length) throw new CatalogError('The refreshed review is blocked by detected secrets.');
         if (review.problem) throw new CatalogError(review.problem);
         title =
-          options.title ?? ((await prompt.question(`PR title [${safeTerminalText(review.title)}]: `)) || review.title);
+          options.title ??
+          ((await prompt.question(`PR title [${safeContributionTerminalText(review.title)}]: `)) || review.title);
         body =
           options.body ?? ((await prompt.question('PR body (Enter keeps refreshed suggested text): ')) || review.body);
       }
@@ -275,6 +280,23 @@ async function executeCommand(options: ParsedCliOptions, report?: CliReport): Pr
     return result.attention ? (report ? 2 : 1) : 0;
   }
 
+  if (options.command === 'check' && options.pluginKind) {
+    const inventory = await createPluginManager(path.resolve(options.target ?? '.')).inventory(options.pluginClient);
+    if (options.scope) inventory.plugins = inventory.plugins.filter((plugin) => plugin.scope === options.scope);
+    if (options.json) console.log(JSON.stringify(inventory, null, 2));
+    else {
+      for (const plugin of inventory.plugins) {
+        output.log(
+          `${pluginClients[plugin.client]} · ${safeContributionTerminalText(plugin.id)} · ${safeContributionTerminalText(plugin.scope ?? 'No selectable scope')} · ${plugin.enabled === undefined ? 'Enabled state unknown' : plugin.enabled ? 'Enabled' : 'Disabled'}${plugin.version ? ` · ${safeContributionTerminalText(plugin.version)}` : ''}${plugin.status ? ` · ${safeContributionTerminalText(plugin.status)}` : ''}`,
+        );
+      }
+      for (const client of inventory.clients)
+        for (const issue of client.issues) output.log(`${client.client}: ${issue}`);
+      if (!inventory.plugins.length && !inventory.clients.some((client) => client.issues.length))
+        output.log('No native plugins found.');
+    }
+    return inventory.clients.some((client) => client.issues.length) ? 2 : 0;
+  }
   const { sourceResources, unavailable }: LoadedCatalogs = loadCommandCatalogs(
     options,
     (warning: CatalogLoadWarning) => {
@@ -290,18 +312,35 @@ async function executeCommand(options: ParsedCliOptions, report?: CliReport): Pr
     return unavailable.length ? 1 : 0;
   }
   if (options.command === 'list' || options.command === 'search') {
-    const matches: CatalogResource[] = listCatalogResources(sourceResources, options);
+    const resourceMatches = options.pluginKind ? [] : listCatalogResources(sourceResources, options);
+    const pluginMatches =
+      options.kind || options.tag || options.status || options.license
+        ? []
+        : readCatalogPlugins(options.catalog ? [options.catalog] : undefined).filter((plugin) =>
+            matchesSearch(
+              {
+                ...plugin,
+                source_repository: plugin.repository,
+                owner: `${plugin.client} ${pluginClients[plugin.client]}`,
+              },
+              options.query,
+            ),
+          );
     if (options.json) {
-      console.log(
-        JSON.stringify(
-          matches.map(({ source, applyTo, ...entry }: CatalogResource & { source?: unknown }) => entry),
-          null,
-          2,
-        ),
+      const resources = resourceMatches.map(
+        ({ source, applyTo, ...entry }: CatalogResource & { source?: unknown }) => entry,
       );
+      console.log(JSON.stringify([...resources, ...pluginMatches], null, 2));
     } else {
-      console.log(formatCatalogTable(matches, process.stdout));
-      if (!matches.length) console.log('No matching resources.');
+      const pluginRows = pluginMatches.map((plugin) => ({
+        kind: plugin.kind,
+        id: plugin.id,
+        catalog: safeContributionTerminalText(plugin.catalog),
+        source_repository: plugin.repository,
+        description: [pluginClients[plugin.client], plugin.version, plugin.description].filter(Boolean).join(' · '),
+      }));
+      console.log(formatCatalogTable([...resourceMatches, ...pluginRows], process.stdout));
+      if (!resourceMatches.length && !pluginMatches.length) console.log('No matching resources.');
     }
     return unavailable.length ? 1 : 0;
   }

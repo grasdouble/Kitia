@@ -1,7 +1,8 @@
 import type { Key } from 'ink';
 import { useMemo, useState } from 'react';
 
-import type { CatalogResource } from '../../../core/resources/model.js';
+import type { SourceInspection } from '../../../application/catalog-preview.js';
+import { formatAuditLines } from '../../../presentation/inspection-format.js';
 import type { DashboardActionResult } from '../../action-result.js';
 import { adjacentTreeFile, treeWindowStart } from '../../preview-tree.js';
 import {
@@ -9,11 +10,12 @@ import {
   inspectionLayout,
   inspectionTree,
   type InspectionFocus,
+  type InspectionResource,
 } from '../../screens/inspection.mjs';
 
 export function useInspection(columns: number, rows: number) {
   const [state, setState] = useState<{
-    resource: CatalogResource;
+    resource: InspectionResource;
     model: ReturnType<typeof inspectionContent>;
     focus: InspectionFocus;
     selectedFile: number;
@@ -35,7 +37,7 @@ export function useInspection(columns: number, rows: number) {
   const searchIndex = search ? (search.index ?? adjacentTreeFile(tree, -1, 1) ?? -1) : -1;
   const inspection =
     state && layout ? { ...state, search: search ? { ...search, index: searchIndex } : null, layout, tree } : null;
-  const open = (resource: CatalogResource, result: DashboardActionResult) => {
+  const open = (resource: InspectionResource, result: DashboardActionResult) => {
     setState({
       resource,
       model: inspectionContent(
@@ -53,6 +55,16 @@ export function useInspection(columns: number, rows: number) {
       search: null,
     });
   };
+  const openPlugin = (resource: Extract<InspectionResource, { kind: 'plugin' }>, result: SourceInspection) =>
+    open(resource, {
+      code: 0,
+      messages: [],
+      resources: [],
+      errors: [],
+      previewFiles: result.files,
+      previewTree: { root: result.root, entries: result.treeEntries },
+      previewAuditLines: result.audit ? formatAuditLines(result.audit) : undefined,
+    });
   const select = (index: number, showSource: boolean) => {
     setState((current) =>
       !current?.model.files[index]
@@ -150,6 +162,7 @@ export function useInspection(columns: number, rows: number) {
   return {
     inspection,
     open,
+    openPlugin,
     handleInput,
     scroll,
     scrollTree,

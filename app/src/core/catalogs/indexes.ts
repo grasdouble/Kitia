@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { catalogPluginsFromIndex } from '../plugins/catalog.js';
+import type { CatalogPlugin } from '../plugins/model.js';
 import { readUtf8 } from '../resources/content.js';
 import { validateSourceCatalog } from '../resources/manifest.js';
 import type { CatalogResource } from '../resources/model.js';
@@ -77,20 +79,22 @@ function indexPaths(
   };
 }
 
-function loadSourceCatalogFromDirectory(
-  directory: string,
-  source: SourceConfiguration,
-  snapshot: SourceDirectorySnapshot = sourceDirectorySnapshot(directory),
-): CatalogResource[] {
+function readSourceIndex(directory: string, source: SourceConfiguration, snapshot: SourceDirectorySnapshot) {
   const { canonical, legacy, selected } = indexPaths(directory, source, snapshot);
   if (!fs.existsSync(selected)) throw new CatalogError(`Catalog index not found for ${source.name}`);
   if (canonical !== legacy && fs.existsSync(canonical) && fs.existsSync(legacy)) {
     throw new CatalogError(`Catalog ${source.name} has both canonical and legacy index files`);
   }
-  const resources = validateSourceCatalog(readIndex(selected), {
-    ...source,
-    label: path.relative(directory, selected),
-  }) as CatalogResource[];
+  return { index: readIndex(selected), label: path.relative(directory, selected) };
+}
+
+function loadSourceCatalogFromDirectory(
+  directory: string,
+  source: SourceConfiguration,
+  snapshot: SourceDirectorySnapshot = sourceDirectorySnapshot(directory),
+): CatalogResource[] {
+  const { index, label } = readSourceIndex(directory, source, snapshot);
+  const resources = validateSourceCatalog(index, { ...source, label });
   return resources.map((resource) => ({ ...resource, catalog: source.name }));
 }
 
@@ -249,4 +253,20 @@ function loadCatalogs(
   }
   return loaded;
 }
-export { MAX_INDEX_BYTES, validateCatalogSet, loadSourceCatalogsFromDirectory, loadCatalogs };
+function loadCatalogPlugins(names?: string[], allowUnavailable = true): CatalogPlugin[] {
+  const sources = loadUserSourceConfiguration().filter((source) => !names || names.includes(source.name));
+  if (!sources.length) return [];
+  const directory = userCatalogIndexDirectory();
+  const snapshot = sourceDirectorySnapshot(directory);
+  return sources.flatMap((source) => {
+    try {
+      const { index } = readSourceIndex(directory, source, snapshot);
+      return catalogPluginsFromIndex(index, source.name, source.repositoryId);
+    } catch (error) {
+      if (!allowUnavailable) throw error;
+      return [];
+    }
+  });
+}
+
+export { MAX_INDEX_BYTES, validateCatalogSet, loadSourceCatalogsFromDirectory, loadCatalogs, loadCatalogPlugins };

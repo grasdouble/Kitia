@@ -1,6 +1,7 @@
 import { render, useInput, useWindowSize } from 'ink';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { CatalogPluginPreviewSelector, CatalogPluginRevision } from '../application/plugin-preview.js';
 import type { WorkspaceSnapshot } from '../application/snapshot.js';
 import { checkInstalledVersion, type VersionNotice } from '../application/version-check.js';
 import type { ScanError } from '../core/inventory/checks.js';
@@ -11,8 +12,11 @@ import {
   filterInventory,
   inventoryCatalogLabels,
 } from '../core/inventory/view.js';
+import type { PluginInventory } from '../core/plugins/model.js';
 import { filterCatalogResources } from '../core/resources/catalog-view.js';
 import type { CatalogResource } from '../core/resources/model.js';
+import { groupCatalogPlugins, matchesCatalogPlugin, type CatalogPluginGroup } from '../presentation/catalog-plugins.js';
+import { safeContributionTerminalText } from '../presentation/contribution-format.js';
 import { DASHBOARD_THEME } from './colors.js';
 import { dashboardControlsLayout } from './components/controls/control-layout-plan.mjs';
 import type {
@@ -26,6 +30,7 @@ import { useCatalogManagement } from './features/catalog-management/workflow.mjs
 import { useContribution } from './features/contribution.mjs';
 import { useInspection } from './features/inspection/workflow.mjs';
 import { inventoryMigrationModal, onboardingModal, versionAvailableModal } from './features/notices/modals.mjs';
+import { useCatalogPluginInstall } from './features/plugin-install.mjs';
 import { useResourceWorkflow } from './features/resources/workflow.mjs';
 import {
   catalogFilterOptions,
@@ -33,6 +38,7 @@ import {
   cycleFilter,
   cycleIndex,
   cycleInventoryLicense,
+  fitText,
   inventoryFilterOptions,
 } from './helpers.mjs';
 import {
@@ -100,6 +106,15 @@ export function Dashboard({
   }, [installedVersion, prepareSelfUpdate, startup]);
   const [screenMode, setScreenMode] = useState('inventory');
   const [showPlugins, setShowPlugins] = useState(false);
+  const [pluginPreviewError, setPluginPreviewError] = useState<string>();
+  const [pluginRevisions, setPluginRevisions] = useState<{
+    selector: CatalogPluginPreviewSelector;
+    revisions: CatalogPluginRevision[];
+    selectedIndex: number;
+  } | null>(null);
+  const [pluginInventory, setPluginInventory] = useState<PluginInventory | null>();
+  const [pluginInventoryRevision, setPluginInventoryRevision] = useState(0);
+  const pluginInventoryRequest = useRef(0);
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState(false);
   const [showDetails, setShowDetails] = useState(true);
@@ -122,6 +137,13 @@ export function Dashboard({
   const [catalogLicenseFilter, setCatalogLicenseFilter] = useState('all');
   const activity = useDashboardActivity();
   const { actionPending, actionMessage, setActionMessage, lastActionFailed } = activity;
+  const pluginInstall = useCatalogPluginInstall(
+    actions.plugins,
+    activity,
+    () => setPluginInventoryRevision((revision) => revision + 1),
+    columns,
+    rows,
+  );
   const inspector = useInspection(columns, rows);
   const { inspection } = inspector;
   const operations = useResourceWorkflow(actions, resources, errors, activity, setScreenMode, inspector.open, {
@@ -196,22 +218,45 @@ export function Dashboard({
   const activeInventoryIndex = Math.min(selectedIndex, Math.max(0, visibleInventory.length - 1));
   const selectedResource = visibleInventory[activeInventoryIndex];
   const candidates = catalogCandidates;
+  const catalogPlugins = useMemo(
+    () => (!startup && actions.plugins ? (actions.loadCatalogPlugins?.() ?? []) : []),
+    [startup, actions.plugins, actions.loadCatalogPlugins, candidates, userCatalogs],
+  );
+  const catalogPluginGroups = useMemo(() => groupCatalogPlugins(catalogPlugins), [catalogPlugins]);
+  useEffect(() => {
+    if (screenMode !== 'catalog' || startup || !actions.plugins || !catalogPluginGroups.length) return;
+    const request = ++pluginInventoryRequest.current;
+    let active = true;
+    void actions.plugins.inventory().then(
+      (inventory) => {
+        if (active && request === pluginInventoryRequest.current) setPluginInventory(inventory);
+      },
+      () => {
+        if (active && request === pluginInventoryRequest.current) setPluginInventory(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [screenMode, startup, actions.plugins, pluginInventoryRevision, catalogPlugins]);
   const catalogFilters = {
     catalog: catalogSourceFilter,
     kind: catalogKindFilter,
     license: catalogLicenseFilter,
   };
   const resetCatalogLicenseFilter = () => setCatalogLicenseFilter('all');
-  const visibleCatalog = filterCatalogResources(
-    candidates,
-    catalogQuery,
-    catalogSourceFilter,
-    catalogKindFilter,
-    userCatalogs,
-    {
+  const visibleCatalog = [
+    ...filterCatalogResources(candidates, catalogQuery, catalogSourceFilter, catalogKindFilter, userCatalogs, {
       license: catalogLicenseFilter === 'all' ? undefined : catalogLicenseFilter,
-    },
-  );
+    }),
+    ...((catalogKindFilter === 'all' || catalogKindFilter === 'plugin') && catalogLicenseFilter === 'all'
+      ? catalogPluginGroups.filter(
+          (group) =>
+            (catalogSourceFilter === 'all' || catalogSourceFilter === group.catalog) &&
+            matchesCatalogPlugin(group, catalogQuery),
+        )
+      : []),
+  ];
   const activeCatalogIndex = Math.min(catalogIndex, Math.max(0, visibleCatalog.length - 1));
   const controlSection: DashboardSection =
     screenMode === 'catalog-management'
@@ -219,7 +264,10 @@ export function Dashboard({
       : screenMode === 'catalog' || screenMode === 'install-options'
         ? 'browse'
         : 'inventory';
-  const selectedCandidate = visibleCatalog[activeCatalogIndex];
+  const catalogSelection = visibleCatalog[activeCatalogIndex];
+  const selectedPlugin =
+    catalogSelection?.kind === 'plugin' && 'targets' in catalogSelection ? catalogSelection : undefined;
+  const selectedCandidate = catalogSelection?.kind === 'plugin' ? undefined : catalogSelection;
   const candidateInstallations = selectedCandidate
     ? installedResources.filter(
         (resource) =>
@@ -273,16 +321,34 @@ export function Dashboard({
       options: ['Shown', 'Hidden'],
     },
   ];
+  const browseOptions = (filter: 'kind' | 'catalog' | 'license') => {
+    const standard = catalogFilterOptions(candidates, filter, catalogFilters, userCatalogs);
+    const extra =
+      filter === 'kind'
+        ? catalogPluginGroups.some(({ catalog }) => catalogSourceFilter === 'all' || catalog === catalogSourceFilter)
+          ? ['plugin']
+          : []
+        : filter === 'catalog' && (catalogKindFilter === 'all' || catalogKindFilter === 'plugin')
+          ? catalogPluginGroups.map(({ catalog }) => catalog)
+          : [];
+    return extra.length
+      ? ['all', ...[...new Set([...standard.slice(1), ...extra])].sort((a, b) => a.localeCompare(b))]
+      : standard;
+  };
+  const cycleBrowseFilter = (filter: 'kind' | 'catalog') => {
+    const options = browseOptions(filter);
+    return options[cycleIndex(options.length, options.indexOf(catalogFilters[filter]), 1)] ?? 'all';
+  };
   const browseControlsFilters: DashboardControlFilter[] = [
     {
       id: 'kind',
       value: catalogKindFilter,
-      options: catalogFilterOptions(candidates, 'kind', catalogFilters, userCatalogs),
+      options: browseOptions('kind'),
     },
     {
       id: 'catalog',
       value: catalogSourceFilter,
-      options: catalogFilterOptions(candidates, 'catalog', catalogFilters, userCatalogs),
+      options: browseOptions('catalog'),
     },
     {
       id: 'license',
@@ -344,6 +410,11 @@ export function Dashboard({
         ]
       : controlSection === 'browse'
         ? [
+            ...(selectedPlugin && actions.previewPlugin ? [{ id: 'browse-plugin', label: 'Preview / audit' }] : []),
+            ...(selectedPlugin?.sourcePath && actions.listCatalogPluginRevisions
+              ? [{ id: 'plugin-revisions', label: 'Revisions' }]
+              : []),
+            ...(selectedPlugin ? [{ id: 'install', label: 'Install plugin' }] : []),
             ...(selectedCandidate && actions.execute ? [{ id: 'install', label: 'Install resource' }] : []),
             ...(selectedCandidate && actions.execute ? [{ id: 'preview', label: 'Preview / audit' }] : []),
             ...(selectedCandidate?.source_repository &&
@@ -390,7 +461,7 @@ export function Dashboard({
     section: controlSection,
     sectionCounts: {
       inventory: installedResources.length,
-      browse: candidates.length,
+      browse: candidates.length + catalogPluginGroups.length,
       catalogs: userCatalogs.length,
     },
     focus: controlFocus,
@@ -467,6 +538,42 @@ export function Dashboard({
     const installed = candidateInstallations.length === 1 ? candidateInstallations[0] : undefined;
     void openSourceVersions(installed ?? selectedCandidate, installed ? 'update' : 'install');
   };
+  const pluginSelector = (group: CatalogPluginGroup): CatalogPluginPreviewSelector => ({
+    catalog: group.catalog,
+    id: group.id,
+    ref: group.ref,
+    sourcePath: group.sourcePath ?? '',
+  });
+  const openCatalogPluginRevisions = async (group: CatalogPluginGroup) => {
+    if (!actions.listCatalogPluginRevisions || actionPending || !group.sourcePath) return;
+    const selector = pluginSelector(group);
+    activity.setActionPending(true);
+    setActionMessage('Loading plugin revisions...');
+    try {
+      const revisions = await actions.listCatalogPluginRevisions(selector);
+      if (revisions.length) setPluginRevisions({ selector, revisions, selectedIndex: 0 });
+      else setPluginPreviewError('No verified plugin revisions were found.');
+    } catch (error) {
+      setPluginPreviewError(error instanceof Error ? error.message : String(error));
+    } finally {
+      activity.setActionPending(false);
+      setActionMessage('');
+    }
+  };
+  const openCatalogPlugin = async (selector: CatalogPluginPreviewSelector) => {
+    if (!actions.previewPlugin || actionPending) return;
+    activity.setActionPending(true);
+    setActionMessage('Loading plugin source...');
+    try {
+      const result = await actions.previewPlugin(selector);
+      inspector.openPlugin({ catalog: selector.catalog, kind: 'plugin', id: selector.id }, result);
+    } catch (error) {
+      setPluginPreviewError(error instanceof Error ? error.message : String(error));
+    } finally {
+      activity.setActionPending(false);
+      setActionMessage('');
+    }
+  };
   const activateControlAction = (action: string) => {
     if (controlSection === 'inventory') {
       if (action === 'plugins' && actions.plugins) setShowPlugins(true);
@@ -491,6 +598,18 @@ export function Dashboard({
       } else if (action === 'contribute' && selectedResource && canContribute) void contribution.open(selectedResource);
       return;
     }
+    if (controlSection === 'browse' && action === 'install' && selectedPlugin) {
+      pluginInstall.open(selectedPlugin);
+      return;
+    }
+    if (controlSection === 'browse' && action === 'browse-plugin' && selectedPlugin && actions.previewPlugin) {
+      void openCatalogPlugin(pluginSelector(selectedPlugin));
+      return;
+    }
+    if (controlSection === 'browse' && action === 'plugin-revisions' && selectedPlugin) {
+      void openCatalogPluginRevisions(selectedPlugin);
+      return;
+    }
     if (controlSection === 'browse' && selectedCandidate) {
       if (action === 'install') openInstallOptions(selectedCandidate);
       else if (action === 'preview') void runConfirmedAction({ action: 'preview', resource: selectedCandidate });
@@ -508,8 +627,19 @@ export function Dashboard({
       setVersionNotice(null);
     }
   };
+  const choosePluginRevision = (index: number) => {
+    const revision = pluginRevisions?.revisions[index];
+    if (!pluginRevisions || !revision) return;
+    setPluginRevisions(null);
+    void openCatalogPlugin({ ...pluginRevisions.selector, revision: revision.sha });
+  };
   const handleMouseTarget = (target: DashboardMouseTarget) => {
-    if (startup || showPlugins) return;
+    if (startup || showPlugins || pluginPreviewError) return;
+    if (pluginInstall.active) return pluginInstall.handleMouse(target);
+    if (pluginRevisions) {
+      if (target.type === 'modal-choice') choosePluginRevision(target.index);
+      return;
+    }
     if (contribution.active) {
       contribution.handleMouse(target);
       return;
@@ -596,6 +726,15 @@ export function Dashboard({
   useInput((input, key) => {
     const character = input.toLocaleLowerCase();
     if (showPlugins) return;
+    if (pluginInstall.active) {
+      if (!actionPending && ((key.ctrl && character === 'c') || character === 'q')) onFinish(!lastActionFailed);
+      else pluginInstall.handleInput(input, key);
+      return;
+    }
+    if (pluginPreviewError) {
+      if (key.escape || key.return) setPluginPreviewError(undefined);
+      return;
+    }
     if (startup) {
       if (character === 'q' || (key.ctrl && character === 'c')) onFinish(startup.status === 'loading');
       return;
@@ -607,6 +746,20 @@ export function Dashboard({
     if (actionPending) return;
     if (sourceVersionPicker) {
       operations.handleVersionInput(input, key);
+      return;
+    }
+    if (pluginRevisions) {
+      if (key.escape) setPluginRevisions(null);
+      else if (key.upArrow || key.downArrow) {
+        setPluginRevisions((current) =>
+          current
+            ? {
+                ...current,
+                selectedIndex: cycleIndex(current.revisions.length, current.selectedIndex, key.downArrow ? 1 : -1),
+              }
+            : null,
+        );
+      } else if (key.return || input === ' ') choosePluginRevision(pluginRevisions.selectedIndex);
       return;
     }
     if (inspection) {
@@ -765,13 +918,11 @@ export function Dashboard({
         setCatalogFilterMode(true);
         setControlFocus('search');
       } else if (character === 'c') {
-        setCatalogSourceFilter(
-          cycleCatalogFilter(catalogSourceFilter, candidates, 'catalog', catalogFilters, userCatalogs),
-        );
+        setCatalogSourceFilter(cycleBrowseFilter('catalog'));
         resetCatalogLicenseFilter();
         setCatalogIndex(0);
       } else if (character === 'k') {
-        setCatalogKindFilter(cycleCatalogFilter(catalogKindFilter, candidates, 'kind', catalogFilters, userCatalogs));
+        setCatalogKindFilter(cycleBrowseFilter('kind'));
         setCatalogLicenseFilter('all');
         setCatalogIndex(0);
       } else if (character === 'l') {
@@ -780,16 +931,14 @@ export function Dashboard({
         );
         setCatalogIndex(0);
       } else if (character === 'v') {
-        openCandidateVersions();
+        if (selectedPlugin?.sourcePath && actions.listCatalogPluginRevisions)
+          void openCatalogPluginRevisions(selectedPlugin);
+        else openCandidateVersions();
       } else if (character === 'p') {
-        const resource = visibleCatalog[activeCatalogIndex];
-        if (resource) void runConfirmedAction({ action: 'preview', resource });
+        activateControlAction(selectedPlugin ? 'browse-plugin' : 'preview');
       } else if (key.upArrow) setCatalogIndex(cycleIndex(visibleCatalog.length, activeCatalogIndex, -1));
       else if (key.downArrow) setCatalogIndex(cycleIndex(visibleCatalog.length, activeCatalogIndex, 1));
-      else if (key.return && visibleCatalog[activeCatalogIndex]) {
-        const resource = visibleCatalog[activeCatalogIndex];
-        openInstallOptions(resource);
-      }
+      else if (key.return) activateControlAction('install');
       return;
     }
 
@@ -921,6 +1070,35 @@ export function Dashboard({
     modal = catalogs.modal(columns);
   } else if (contribution.active) {
     modal = contributionConfirmation;
+  } else if (pluginInstall.active) {
+    modal = pluginInstall.modal();
+  } else if (pluginRevisions) {
+    const { revisions, selectedIndex } = pluginRevisions;
+    const count = Math.max(1, Math.min(12, rows - 9, revisions.length));
+    const first = Math.max(0, Math.min(selectedIndex - Math.floor(count / 2), revisions.length - count));
+    modal = modalFrame(
+      'PLUGIN REVISIONS',
+      [
+        ...revisions.slice(first, first + count).map((revision, offset) => {
+          const index = first + offset;
+          return {
+            text: fitText(
+              `${index === selectedIndex ? '›' : ' '} ${revision.date.slice(0, 10)}  ${revision.prefix}  ${revision.versions.join(', ') || 'No declared version'}  ${safeContributionTerminalText(revision.subject)}`,
+              Math.max(20, Math.min(64, columns - 4)) - 4,
+            ),
+            mouseTarget: { type: 'modal-choice' as const, index },
+            color: index === selectedIndex ? DASHBOARD_THEME.semantic.selected : undefined,
+            bold: index === selectedIndex,
+          };
+        }),
+        ...(revisions.length > count
+          ? [`Showing ${first + 1}-${first + count} of ${revisions.length} revisions.`]
+          : []),
+        '↑↓ SELECT · ENTER PREVIEW / AUDIT · ESC BACK',
+      ],
+      columns,
+      DASHBOARD_THEME.semantic.selected,
+    );
   } else {
     modal = operations.modal(screenMode === 'install-options');
   }
@@ -928,6 +1106,8 @@ export function Dashboard({
     startup ||
     modal ||
     versionNotice ||
+    pluginPreviewError ||
+    pluginRevisions ||
     tourStep !== null ||
     actionPending ||
     inspection ||
@@ -982,6 +1162,8 @@ export function Dashboard({
   } else if (screenMode === 'catalog' || screenMode === 'install-options') {
     baseScreen = h(CatalogScreen, {
       candidates,
+      visible: visibleCatalog,
+      pluginInventory,
       resources: installedResources,
       catalogs: userCatalogs,
       query: catalogQuery,
@@ -1040,6 +1222,13 @@ export function Dashboard({
       inventoryLoading || catalogManagementLoading
         ? null
         : loadingModal({ message: loaderMessage, frame: loadingFrame, columns });
+  } else if (pluginPreviewError) {
+    modal = modalFrame(
+      'PLUGIN PREVIEW FAILED',
+      [{ text: pluginPreviewError }, { text: 'Press Enter or Esc to close.' }],
+      columns,
+      DASHBOARD_THEME.semantic.accents.error,
+    );
   } else if (versionNotice && !contribution.active && !migrationScopes.length && !actionFailure) {
     modal = versionAvailableModal(
       versionNotice.installed,

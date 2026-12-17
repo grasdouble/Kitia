@@ -6,6 +6,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import type { PreviewTreeEntry } from '../../core/inspection/model.js';
 import { decodeSourcePreview } from '../../core/inspection/source-preview.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { safeContributionTerminalText } from '../../presentation/contribution-format.js';
 import { highlightSource, type SyntaxLine } from '../../presentation/source-highlighting.mjs';
 import type { DashboardActionResult } from '../action-result.js';
 import { DASHBOARD_THEME } from '../colors.js';
@@ -63,6 +64,7 @@ function chunkInspectionLines(
   }));
 }
 
+export type InspectionResource = CatalogResource | { catalog: string; kind: 'plugin'; id: string };
 type InspectionFile = { path: string; content?: string };
 type InspectionContent = { auditLines: string[]; root: string; entries: PreviewTreeEntry[]; files: InspectionFile[] };
 
@@ -72,12 +74,31 @@ function inspectionFiles(entries: PreviewTreeEntry[], files: InspectionFile[]) {
 }
 
 export function inspectionContent(
-  resource: CatalogResource,
+  resource: InspectionResource,
   content: string,
   localFiles?: DashboardActionResult['previewFiles'],
   localTree?: DashboardActionResult['previewTree'],
   localAuditLines?: string[],
 ): InspectionContent {
+  if (resource.kind === 'plugin') {
+    const safe = safeContributionTerminalText;
+    const root = safe(localTree?.root ?? resource.id);
+    const entries = (localTree?.entries ?? localFiles?.map(({ path }) => ({ path, type: 'file' as const })) ?? []).map(
+      (entry) => ({ ...entry, path: safe(entry.path) }),
+    );
+    const files = (localFiles ?? []).map(({ path, content: fileContent }) => ({
+      path: safe(path),
+      content: safe(fileContent),
+    }));
+    return {
+      auditLines: localAuditLines?.length
+        ? localAuditLines.map(safe)
+        : ['Audit report unavailable; no result was returned.'],
+      root,
+      entries,
+      files: inspectionFiles(entries, files),
+    };
+  }
   if (localFiles?.length) {
     const root = localTree?.root ?? resource.id;
     const entries = localTree?.entries ?? localFiles.map(({ path }) => ({ path, type: 'file' as const }));
@@ -220,7 +241,7 @@ export function InspectionScreen({
   rows,
   mouse,
 }: {
-  resource: CatalogResource;
+  resource: InspectionResource;
   page: number;
   auditPage: number;
   focus: InspectionFocus;
@@ -364,7 +385,10 @@ export function InspectionScreen({
     h(
       Text,
       { bold: true, wrap: 'truncate-end' },
-      fitText(`SOURCE PREVIEW · ${resource.catalog || 'source'} / ${resource.kind}:${resource.id}`, columns - 2),
+      fitText(
+        `SOURCE PREVIEW · ${safeContributionTerminalText(resource.catalog || 'source')} / ${safeContributionTerminalText(resource.kind)}:${safeContributionTerminalText(resource.id)}`,
+        columns - 2,
+      ),
     ),
     h(
       Box,

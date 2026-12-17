@@ -7,7 +7,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { test } = require('node:test');
 const { createPluginManager } = require('../dist/application/plugins.js');
-const { fixtureTools, setupMarketplace } = require('./fixtures/plugin-marketplace.cjs');
+const { fixtureTools, git, repository, setupMarketplace } = require('./fixtures/plugin-marketplace.cjs');
 
 const output = (value) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
 
@@ -108,6 +108,40 @@ async function isolatedNative(t) {
 
 const executable = path.resolve(__dirname, '../dist/kitia.js');
 const platform = { skip: process.platform === 'win32' && 'Native command fixtures use POSIX shebangs.' };
+
+test('only an unresolved asdf shim yields to the next native client on PATH', platform, async (t) => {
+  const { dir, env } = await isolatedNative(t);
+  const asdf = path.join(dir, 'asdf');
+  const shims = path.join(asdf, 'shims');
+  await fs.mkdir(shims, { recursive: true });
+  const guarded = path.join(shims, 'copilot');
+  const inventory = () =>
+    spawnSync(process.execPath, [executable, 'check', '--kind', 'plugin', '--client', 'copilot', '--json'], {
+      env: { ...env, ASDF_DATA_DIR: asdf, PATH: `${shims}${path.delimiter}${env.PATH}` },
+      cwd: dir,
+      encoding: 'utf8',
+    });
+
+  await fs.writeFile(
+    guarded,
+    '#!/bin/sh\nprintf \"No version is set for command copilot\\nConsider adding a version\\n\" >&2\nexit 1\n',
+    { mode: 0o755 },
+  );
+  const recovered = inventory();
+  assert.equal(recovered.status, 0, recovered.stderr || recovered.stdout);
+  assert.equal(JSON.parse(recovered.stdout).plugins[0].id, 'existing@fixture');
+
+  await fs.writeFile(guarded, '#!/bin/sh\nprintf \"Native policy refused plugin access\\n\" >&2\nexit 1\n');
+  const refused = inventory();
+  assert.equal(refused.status, 2, refused.stderr || refused.stdout);
+  assert.match(JSON.parse(refused.stdout).clients[0].issues.join('\n'), /Native policy refused plugin access/);
+
+  await fs.writeFile(guarded, '#!/bin/sh\nprintf \"[]\\n\"\n');
+  const configured = inventory();
+  assert.equal(configured.status, 0, configured.stderr || configured.stdout);
+  assert.deepEqual(JSON.parse(configured.stdout).plugins, []);
+});
+
 test('Claude market registrations with custom paths, sparse paths or direct URLs cannot fall back to the default catalog', async () => {
   for (const fields of [
     { source: 'github', path: 'special/marketplace.json' },
@@ -134,8 +168,19 @@ test('Claude market registrations with custom paths, sparse paths or direct URLs
 test('CLI and local Web can preview a marketplace plugin without any remote or native writes', platform, async (t) => {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'kitia-plugins-')));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  setupMarketplace(dir);
+  const { base } = setupMarketplace(dir);
+  git(dir, 'init', '-q');
   const env = fixtureTools(dir);
+  const catalog = spawnSync(
+    process.execPath,
+    [executable, 'catalog', 'add', 'sandbox', `https://github.com/${repository}.git`],
+    {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(catalog.status, 0, catalog.stderr);
   const addArgs = [
     'plugin',
     'contribute',
@@ -178,6 +223,69 @@ test('CLI and local Web can preview a marketplace plugin without any remote or n
     authorization: `Bearer ${url.hash.slice(9)}`,
     'content-type': 'application/json',
   };
+  const pluginHistoryURL = new URL('/api/catalog/plugin-revisions', url);
+  pluginHistoryURL.search = new URLSearchParams({
+    catalog: 'sandbox',
+    id: 'review',
+    ref: base,
+    path: 'plugins/review',
+  });
+  assert.equal((await fetch(pluginHistoryURL, { signal: AbortSignal.timeout(6000) })).status, 401);
+  const pkgHistory = await fetch(pluginHistoryURL, { headers, signal: AbortSignal.timeout(6000) });
+  assert.equal(pkgHistory.status, 200);
+  assert.deepEqual(
+    (await pkgHistory.json()).map(({ sha, versions }) => [sha, versions]),
+    [[base, ['1.0.0']]],
+  );
+  const pluginPreviewURL = new URL('/api/catalog/plugin-preview', url);
+  pluginPreviewURL.search = new URLSearchParams({
+    catalog: 'sandbox',
+    id: 'review',
+    ref: base,
+    path: 'plugins/review',
+    revision: base,
+  });
+  assert.equal((await fetch(pluginPreviewURL, { signal: AbortSignal.timeout(6000) })).status, 401);
+  const packagePreview = await fetch(pluginPreviewURL, { headers, signal: AbortSignal.timeout(6000) });
+  assert.equal(packagePreview.status, 200);
+  const inspected = await packagePreview.json();
+  assert.ok(inspected.files.some(({ path, content }) => path === 'script.sh' && content.includes('exit 4')));
+  assert.ok(inspected.audit.findings.some(({ path, code }) => path === 'script.sh' && code === 'plugin-code'));
+  pluginPreviewURL.searchParams.set('path', 'outside.txt');
+  assert.equal((await fetch(pluginPreviewURL, { headers, signal: AbortSignal.timeout(6000) })).status, 404);
+  pluginPreviewURL.searchParams.set('path', 'plugins/review');
+  pluginPreviewURL.searchParams.set('ref', 'f'.repeat(40));
+  assert.equal((await fetch(pluginPreviewURL, { headers, signal: AbortSignal.timeout(6000) })).status, 409);
+
+  const pluginAction = (action, payload) =>
+    fetch(new URL(`/api/plugins/${action}`, url), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(6000),
+    });
+  const activationReview = await pluginAction('review', {
+    catalog: 'sandbox',
+    client: 'copilot',
+    id: 'review@fixture',
+    marketplace: 'fixture',
+    scope: 'project',
+  });
+  assert.equal(activationReview.status, 200);
+  const { review: activation, ticket: activationTicket } = await activationReview.json();
+  const projectSettings = path.join(dir, '.github/copilot/settings.json');
+  assert.equal(activation.projectSettings, projectSettings);
+  await assert.rejects(fs.access(projectSettings), { code: 'ENOENT' });
+  assert.equal((await pluginAction('apply', { ticket: 'unreviewed' })).status, 409);
+  const activationResult = await pluginAction('apply', { ticket: activationTicket });
+  assert.equal(activationResult.status, 200);
+  assert.match((await activationResult.json()).message, /declared.*settings/i);
+  assert.equal((await pluginAction('apply', { ticket: activationTicket })).status, 409);
+  assert.deepEqual(JSON.parse(await fs.readFile(projectSettings, 'utf8')), {
+    extraKnownMarketplaces: { fixture: { source: { source: 'github', repo: repository } } },
+    enabledPlugins: { 'review@fixture': true },
+  });
+
   const request = (route, payload, requestHeaders = headers) =>
     fetch(new URL(`/api/plugins/contribution/${route}`, url), {
       method: 'POST',
@@ -270,6 +378,17 @@ test(
     };
     assert.equal((await call('/api/plugins', undefined, {})).status, 401);
     assert.equal((await call('/api/plugins/apply', { ticket: 'unreviewed' })).status, 409);
+    const tampered = await call('/api/plugins/review', {
+      catalog: 'fixture',
+      client: 'claude',
+      id: 'review@fixture',
+      marketplace: 'fixture',
+      repository: 'attacker/repository',
+      ref: 'a'.repeat(40),
+      scope: 'project',
+    });
+    assert.equal(tampered.status, 400);
+    assert.deepEqual(await actions(), []);
     await call('/api/plugins/browse?client=claude&marketplace=fixture');
     const initial = await review({
       client: 'claude',

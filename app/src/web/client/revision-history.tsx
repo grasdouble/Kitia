@@ -9,17 +9,21 @@ export function RevisionHistory({
   catalogPin,
   token,
   onSelect,
+  showVersions = false,
+  actionLabel = 'Use revision',
 }: {
   endpoint: string;
   catalogPin: string;
   token: string;
   onSelect: (sha: string) => void;
+  showVersions?: boolean;
+  actionLabel?: string;
 }) {
-  const [history, setHistory] = useState<ResourceRevision[]>();
+  const [history, setHistory] = useState<(ResourceRevision & { versions?: string[] })[]>();
   const [error, setError] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
-    void readSessionJson<ResourceRevision[]>(endpoint, token, controller.signal).then(
+    void readSessionJson<(ResourceRevision & { versions?: string[] })[]>(endpoint, token, controller.signal).then(
       setHistory,
       (failure: unknown) => {
         if (!controller.signal.aborted)
@@ -39,11 +43,12 @@ export function RevisionHistory({
             <th scope="col">Commit</th>
             <th scope="col">Date</th>
             <th scope="col">Subject</th>
+            {showVersions ? <th scope="col">Declared versions</th> : null}
             <th scope="col">Action</th>
           </tr>
         </thead>
         <tbody>
-          {history.map(({ sha, prefix, date, subject }) => (
+          {history.map(({ sha, prefix, date, subject, versions }) => (
             <tr key={sha}>
               <th scope="row">
                 <details>
@@ -58,9 +63,10 @@ export function RevisionHistory({
                 <time dateTime={date}>{date.slice(0, 10)}</time>
               </td>
               <td>{subject}</td>
+              {showVersions ? <td>{versions?.join(' · ') || '—'}</td> : null}
               <td>
-                <button type="button" aria-label={`Use commit ${prefix}`} onClick={() => onSelect(sha)}>
-                  Use revision
+                <button type="button" aria-label={`${actionLabel} ${prefix}`} onClick={() => onSelect(sha)}>
+                  {actionLabel}
                 </button>
               </td>
             </tr>

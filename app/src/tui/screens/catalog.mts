@@ -4,8 +4,14 @@ import { Box, Text } from 'ink';
 import React from 'react';
 
 import { inventoryCatalogLabels, type InventoryCatalogConfiguration } from '../../core/inventory/view.js';
-import { catalogCandidateLabel, filterCatalogResources } from '../../core/resources/catalog-view.js';
+import { pluginClients, type PluginInventory } from '../../core/plugins/model.js';
+import { catalogCandidateLabel } from '../../core/resources/catalog-view.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import {
+  catalogPluginState,
+  catalogPluginSummary,
+  type CatalogPluginGroup,
+} from '../../presentation/catalog-plugins.js';
 import { adaptiveColumnWidths } from '../../presentation/table-layout.js';
 import { DASHBOARD_THEME, resolveRowColor } from '../colors.js';
 import { ActionButtons } from '../components/button/button-layout.mjs';
@@ -23,6 +29,8 @@ import { DashboardHeader } from '../sections/header.mjs';
 const h = React.createElement;
 export function CatalogScreen({
   candidates,
+  visible,
+  pluginInventory,
   resources,
   catalogs,
   query,
@@ -41,6 +49,8 @@ export function CatalogScreen({
   tourStep,
 }: {
   candidates: CatalogResource[];
+  visible: (CatalogResource | CatalogPluginGroup)[];
+  pluginInventory?: PluginInventory | null;
   resources: CatalogResource[];
   catalogs: InventoryCatalogConfiguration[];
   query: string;
@@ -59,11 +69,9 @@ export function CatalogScreen({
   tourStep?: number | null;
 }) {
   const candidateLabels = inventoryCatalogLabels(candidates, catalogs);
-  const candidateLabel = (resource: CatalogResource) => catalogCandidateLabel(resource, candidateLabels);
-  const visible = filterCatalogResources(candidates, query, catalogFilter, kindFilter, catalogs, {
-    license: licenseFilter === 'all' ? undefined : licenseFilter,
-    labels: candidateLabels,
-  });
+  const candidateLabel = (resource: CatalogResource | CatalogPluginGroup) =>
+    resource.kind === 'plugin' ? resource.catalog : catalogCandidateLabel(resource, candidateLabels);
+  const rowId = (resource: CatalogResource | CatalogPluginGroup) => resource.id;
   const activeIndex = Math.min(selectedIndex, Math.max(0, visible.length - 1));
   const selected = visible[activeIndex];
   const compactShortcuts = rows < 30 || columns < 76;
@@ -73,7 +81,14 @@ export function CatalogScreen({
         filterMode
           ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
           : {
-              Actions: ['ENTER install', 'V revisions', 'P preview/audit'],
+              Actions:
+                selected?.kind === 'plugin'
+                  ? [
+                      'ENTER install plugin',
+                      ...(controls.actions?.some(({ id }) => id === 'plugin-revisions') ? ['V revisions'] : []),
+                      ...(controls.actions?.some(({ id }) => id === 'browse-plugin') ? ['P preview/audit'] : []),
+                    ]
+                  : ['ENTER install', 'V revisions', 'P preview/audit'],
               Filters: ['F filter', 'C catalog', 'K kind', 'L license'],
               Display: ['? guide', 'D details'],
               Navigation: [...sectionNavigationHints, rows < 30 ? '↑↓ move' : '↑↓ navigate', 'Q quit'],
@@ -103,7 +118,7 @@ export function CatalogScreen({
     detailsContentWidth,
   } = browserPlan;
   const visibleSourceWidth = visible.reduce((width, resource) => Math.max(width, candidateLabel(resource).length), 8);
-  const visibleIdWidth = visible.reduce((width, resource) => Math.max(width, resource.id.length), 8);
+  const visibleIdWidth = visible.reduce((width, resource) => Math.max(width, rowId(resource).length), 8);
   const compactTable = listContentWidth < 58;
   const ultraCompactTable = listContentWidth < 28;
   const widths = ultraCompactTable
@@ -142,36 +157,68 @@ export function CatalogScreen({
     window: tableWindow,
     selectedIndex: activeIndex,
     emptyMessage: 'No matching catalog resources.',
-    renderRow: (resource: CatalogResource, selectedRow: boolean) => {
-      const scopes = installedScopesFor(resource);
-      const installed = scopes.includes('project') && scopes.includes('user') ? 'both' : scopes[0] || 'no';
+    renderRow: (resource, selectedRow: boolean) => {
+      const plugin = resource.kind === 'plugin' ? resource : undefined;
+      const scopes = resource.kind === 'plugin' ? [] : installedScopesFor(resource);
+      const installed = plugin
+        ? catalogPluginSummary(plugin, pluginInventory)
+        : scopes.includes('project') && scopes.includes('user')
+          ? 'both'
+          : scopes[0] || 'no';
       const row = ultraCompactTable
-        ? fitText(`${selectedRow ? '› ' : ''}${resource.id}`, listContentWidth)
+        ? fitText(`${selectedRow ? '› ' : ''}${rowId(resource)}`, listContentWidth)
         : tableLine([
             [selectedRow ? '›' : '', markerWidth],
-            [resource.id, resourceWidth],
+            [rowId(resource), resourceWidth],
             [resource.kind, kindWidth],
             [candidateLabel(resource), catalogWidth],
             [installed, installedWidth],
           ]);
       return {
-        key: `${resource.catalog}:${resource.kind}:${resource.id}`,
+        key: plugin ? plugin.key : `${resource.catalog}:${resource.kind}:${resource.id}`,
         color: resolveRowColor(
           resource.kind,
           selectedRow,
-          resource.license_status === 'Proprietary' ? DASHBOARD_THEME.semantic.inventoryStatus.attention : undefined,
+          resource.kind !== 'plugin' && resource.license_status === 'Proprietary'
+            ? DASHBOARD_THEME.semantic.inventoryStatus.attention
+            : undefined,
         ),
         text: row,
       };
     },
   });
-  const installedScopes = selected ? installedScopesFor(selected) : [];
+  const selectedPlugin = selected?.kind === 'plugin' ? selected : undefined;
+  const standalone = selected?.kind === 'plugin' ? undefined : selected;
+  const installedScopes = standalone ? installedScopesFor(standalone) : [];
   const installedIn =
     installedScopes.includes('project') && installedScopes.includes('user') ? 'both' : installedScopes[0] || 'none';
   const description = selected?.description || 'No description available.';
-  const source = selected?.source_repository
-    ? `${selected.source_repository}/${selected.source_path || 'unknown'}@${selected.source_ref || 'unknown'}`
-    : undefined;
+  const source = selectedPlugin
+    ? `${selectedPlugin.repository}${selectedPlugin.sourcePath ? `/${selectedPlugin.sourcePath}` : ''}@${selectedPlugin.ref}`
+    : standalone?.source_repository
+      ? `${standalone.source_repository}/${standalone.source_path || 'unknown'}@${standalone.source_ref || 'unknown'}`
+      : undefined;
+  const metadata = selectedPlugin
+    ? selectedPlugin.targets.flatMap((target, index) =>
+        detailField(
+          `catalog-entry-client-${index}`,
+          pluginClients[target.client],
+          catalogPluginState(target, pluginInventory).text,
+          detailsContentWidth,
+          Infinity,
+        ),
+      )
+    : [
+        ...detailField(
+          'catalog-entry-license',
+          'LICENSE',
+          standalone?.license_status || 'not declared',
+          detailsContentWidth,
+          Infinity,
+        ),
+        h(Text, { key: 'catalog-entry-installed-gap' }, ' '),
+        ...detailField('catalog-entry-installed', 'INSTALLED IN', installedIn, detailsContentWidth, Infinity),
+      ];
   const entryContent = selected
     ? SelectionDetails({
         kind: selected.kind,
@@ -181,10 +228,11 @@ export function CatalogScreen({
         kindColor: resolveRowColor(
           selected.kind,
           false,
-          selected.license_status === 'Proprietary' ? DASHBOARD_THEME.semantic.inventoryStatus.attention : undefined,
+          standalone?.license_status === 'Proprietary' ? DASHBOARD_THEME.semantic.inventoryStatus.attention : undefined,
         ),
-        leadingMetadata:
-          (columns < 94 || rows < 50) && source
+        leadingMetadata: selectedPlugin
+          ? metadata
+          : (columns < 94 || rows < 50) && source
             ? [
                 h(Text, { key: 'catalog-entry-leading-source-gap' }, ' '),
                 ...detailField('catalog-entry-leading-source', 'PINNED SOURCE', source, detailsContentWidth, Infinity),
@@ -192,17 +240,9 @@ export function CatalogScreen({
             : [],
         metadata: [
           ...detailField('catalog-entry-catalog', 'CATALOG', candidateLabel(selected), detailsContentWidth, Infinity),
-          h(Text, { key: 'catalog-entry-license-gap' }, ' '),
-          ...detailField(
-            'catalog-entry-license',
-            'LICENSE',
-            selected.license_status || 'not declared',
-            detailsContentWidth,
-            Infinity,
-          ),
-          h(Text, { key: 'catalog-entry-installed-gap' }, ' '),
-          ...detailField('catalog-entry-installed', 'INSTALLED IN', installedIn, detailsContentWidth, Infinity),
-          ...(columns >= 94 && rows >= 50 && source
+          h(Text, { key: 'catalog-entry-metadata-gap' }, ' '),
+          ...(selectedPlugin ? [] : metadata),
+          ...((selectedPlugin || (columns >= 94 && rows >= 50)) && source
             ? [
                 h(Text, { key: 'catalog-entry-source-gap' }, ' '),
                 ...detailField('catalog-entry-source', 'PINNED SOURCE', source, detailsContentWidth, Infinity),
@@ -236,6 +276,7 @@ export function CatalogScreen({
     resetKey: [
       selected?.id,
       selected?.kind,
+      selectedPlugin?.key,
       query,
       catalogFilter,
       kindFilter,

@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import manifest from '../package.json';
 import { parseArguments } from './cli/arguments.js';
-import { runPluginCommand } from './cli/plugins.js';
+import { runCatalogPluginCommand, runCatalogPluginPreviewCommand, runPluginCommand } from './cli/plugins.js';
 import type { CliReport } from './cli/report.js';
 import { CLI_REPORT_SCHEMA_VERSION } from './cli/schema-versions.js';
 import { acquireOperationLock } from './core/installations/lock.js';
@@ -32,6 +32,10 @@ async function main(args: string[] = process.argv.slice(2)): Promise<number> {
   let report: CliReport | undefined;
   try {
     if (args[0] === 'plugin') return await runPluginCommand(args.slice(1));
+    if ((args[0] === 'preview' || args[0] === 'versions') && args[1] === 'plugin')
+      return await runCatalogPluginPreviewCommand(args.slice(2), args[0]);
+    if (['install', 'update', 'uninstall', 'enable', 'disable'].includes(args[0]) && args[1] === 'plugin')
+      return await runCatalogPluginCommand(args);
     const options = parseArguments(args);
     if (options.command === 'web') return await runWebCommand(!options.noOpen);
     if (options.command === 'dashboard') {
@@ -43,7 +47,8 @@ async function main(args: string[] = process.argv.slice(2)): Promise<number> {
     }
 
     const action = options.action || options.command;
-    if (options.json && ['check', 'doctor', 'install', 'update', 'uninstall'].includes(action)) {
+    const pluginCheckJson = action === 'check' && options.pluginKind && options.json;
+    if (options.json && !pluginCheckJson && ['check', 'doctor', 'install', 'update', 'uninstall'].includes(action)) {
       const cliReport = createReport(action, Boolean(options.dryRun));
       report = cliReport;
       if (options.scope) {

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { fileFingerprint } from '../installations/files.js';
+import { discoverCatalogPlugins } from '../plugins/catalog.js';
+import type { CatalogPluginEntry } from '../plugins/model.js';
 import { parseFrontmatter, parseInstruction, renderInstruction } from '../resources/frontmatter.js';
 import { spdxExpression } from '../resources/license.js';
 import { validateSourceCatalog } from '../resources/manifest.js';
@@ -25,6 +27,7 @@ export interface SourceCatalogIndex {
   source_repository: string;
   source_ref: string;
   resources: CatalogResource[];
+  plugins?: CatalogPluginEntry[];
 }
 
 function sourceMetadata(file: string): Map<string, unknown> {
@@ -167,6 +170,7 @@ function createSourceIndex(
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
   const mappings = configuration.mode === 'custom' ? configuration.entries : null;
+  const plugins = discoverCatalogPlugins(checkout);
   const resourceDirectories: DiscoveredResource[] = [];
   if (mappings) {
     for (const mapping of mappings) {
@@ -250,8 +254,10 @@ function createSourceIndex(
       ...discoverBasicMarkdownResources(checkout, 'agent', BASIC_AGENT_DIRECTORIES, /\.agent\.md$/i),
       ...discoverBasicMarkdownResources(checkout, 'instruction', BASIC_INSTRUCTION_DIRECTORIES, /\.instructions\.md$/i),
     );
-    if (!resourceDirectories.length) {
-      throw new CatalogError(`${sourceRepository} contains no supported skills, agents, or instructions`);
+    if (!resourceDirectories.length && !plugins.length) {
+      throw new CatalogError(
+        `${sourceRepository} contains no supported skills, agents, instructions, or native plugins`,
+      );
     }
   }
   const skillTrees = new Map<string, string>();
@@ -345,6 +351,7 @@ function createSourceIndex(
     source_repository: sourceRepository,
     source_ref: sourceRef,
     resources,
+    ...(plugins.length ? { plugins } : {}),
   };
   validateSourceCatalog(catalog, { name, repositoryId: sourceRepository });
   return catalog;

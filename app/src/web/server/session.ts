@@ -4,6 +4,7 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 
+import { readCatalogPlugins } from '../../application/catalog-plugins.js';
 import type { CatalogResourceSelector } from '../../application/catalog-preview.js';
 import {
   contributionDestinations,
@@ -21,7 +22,13 @@ import {
   readPluginContributionRequest,
   type PreparedPluginContribution,
 } from '../../application/plugin-contribution.js';
-import { createPluginManager, readPluginRequest, type AppliedPlugin } from '../../application/plugins.js';
+import { inspectCatalogPlugin, listCatalogPluginRevisions } from '../../application/plugin-preview.js';
+import {
+  createPluginManager,
+  readPluginRequest,
+  type AppliedPlugin,
+  type PreparedPlugin,
+} from '../../application/plugins.js';
 import type { ResourceActionResult } from '../../application/resource-actions.js';
 import { manualUpdateInstructions, prepareSelfUpdate } from '../../application/self-update.js';
 import type { InstallationTargets, InventoryWorkspace } from '../../application/snapshot.js';
@@ -32,7 +39,7 @@ import {
   isInstallationDestination,
   type InstallationDestination,
 } from '../../core/installations/destinations.js';
-import { isPluginClient } from '../../core/plugins/model.js';
+import { isPluginClient, type PluginScope } from '../../core/plugins/model.js';
 import { CatalogError, type ResourceKind } from '../../core/resources/model.js';
 import type { SessionInfo, VersionStatus } from '../maintenance-contract.js';
 import { readCatalogCommand, runCatalogCommand } from './catalog-management.js';
@@ -60,8 +67,11 @@ async function resolveDirectory(directory: string) {
 
 const localPreviewRoute = '/api/inventory/preview?';
 const catalogPreviewRoute = '/api/catalog/preview?';
+const catalogPluginPreviewRoute = '/api/catalog/plugin-preview?';
+const catalogPluginRevisionsRoute = '/api/catalog/plugin-revisions?';
 const catalogRevisionsRoute = '/api/catalog/revisions?';
 const catalogInstallRoute = '/api/catalog/install?';
+const catalogPluginsRoute = '/api/catalog/plugins';
 const inventoryActionRoute = '/api/inventory/action?';
 const inventoryUpdatesRoute = '/api/inventory/update-skills';
 const inventoryActions: readonly InventoryMutation[] = ['update', 'uninstall', 'remove-unmanaged'];
@@ -235,7 +245,13 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
   >();
   let catalogWrite = false;
   const plugins = createPluginManager(targets.project);
-  let pluginReview: { ticket: string; expires: number; apply: () => Promise<AppliedPlugin> } | undefined;
+  let pluginReview:
+    | {
+        ticket: string;
+        expires: number;
+        apply: () => Promise<AppliedPlugin>;
+      }
+    | undefined;
   let pluginContribution: { ticket: string; expires: number; submit: PreparedPluginContribution['submit'] } | undefined;
   let pluginWrite = false;
   const version = process.env.KITIA_INSTALLED_VERSION || 'unknown';
@@ -323,6 +339,8 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     }
     const isLocalPreview = route.startsWith(localPreviewRoute);
     const isCatalogPreview = route.startsWith(catalogPreviewRoute);
+    const isCatalogPluginPreview = route.startsWith(catalogPluginPreviewRoute);
+    const isCatalogPluginRevisions = route.startsWith(catalogPluginRevisionsRoute);
     const isCatalogRevisions = route.startsWith(catalogRevisionsRoute);
     if (!(
       route === '/api/inventory' ||
@@ -331,12 +349,15 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
       isSelfUpdate ||
       isOnboardingComplete ||
       route === '/api/catalog' ||
+      route === catalogPluginsRoute ||
       route === '/api/catalog/freshness' ||
       route === '/api/catalog/export' ||
       isCatalogManagement ||
       isPluginRoute ||
       isLocalPreview ||
       isCatalogPreview ||
+      isCatalogPluginPreview ||
+      isCatalogPluginRevisions ||
       isCatalogRevisions ||
       isInventoryAction ||
       isInventoryUpdates ||
@@ -714,7 +735,36 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
           }
           if (isPluginReview) {
             pluginReview = undefined;
-            const prepared = await plugins.prepare(readPluginRequest(payload));
+            const input =
+              payload && typeof payload === 'object' && !Array.isArray(payload)
+                ? (payload as Record<string, unknown>)
+                : {};
+            const catalogKeys = ['catalog', 'client', 'id', 'marketplace', 'scope'];
+            const hasCatalogSelector = ['catalog', 'id', 'marketplace'].some((key) => key in input);
+            const isCatalogInstall =
+              (Object.keys(input).length === 4 || Object.keys(input).length === 5) &&
+              Object.keys(input).every((key) => catalogKeys.includes(key)) &&
+              ['catalog', 'client', 'id', 'marketplace'].every((key) => typeof input[key] === 'string') &&
+              (input.scope === undefined || ['project', 'user', 'local', 'managed'].includes(input.scope as string));
+            if (hasCatalogSelector && !isCatalogInstall) {
+              throw new CatalogError('Invalid catalog plugin installation selector.', 'INVALID_ARGUMENT');
+            }
+            let prepared: PreparedPlugin;
+            if (isCatalogInstall) {
+              const matches = readCatalogPlugins([input.catalog as string]).filter(
+                (entry) =>
+                  entry.client === input.client && entry.id === input.id && entry.marketplace === input.marketplace,
+              );
+              if (matches.length !== 1) {
+                throw new CatalogError(
+                  'This catalog plugin is no longer available. Refresh Browse and review it again.',
+                  'INVALID_ARGUMENT',
+                );
+              }
+              prepared = await plugins.prepareCatalogInstall(matches[0], input.scope as PluginScope | undefined);
+            } else {
+              prepared = await plugins.prepare(readPluginRequest(payload));
+            }
             const ticket = randomBytes(24).toString('hex');
             pluginReview = { ticket, expires: Date.now() + 300_000, apply: prepared.apply };
             sendJson(response, 200, { ticket, review: prepared.review });
@@ -726,15 +776,24 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
           }
           const { apply } = pluginReview;
           pluginReview = undefined;
-          const { result, retry } = await apply();
-          if (retry && result.approval) {
+          const { result, retry, next } = await apply();
+          const prepared = retry ? undefined : next;
+          if ((retry && result.approval) || prepared) {
             const ticket = randomBytes(24).toString('hex');
-            pluginReview = { ticket, expires: Date.now() + 300_000, apply: retry };
-            sendJson(response, 200, { ...result, ticket });
+            pluginReview = {
+              ticket,
+              expires: Date.now() + 300_000,
+              apply: retry ?? prepared!.apply,
+            };
+            sendJson(response, 200, { ...result, ticket, ...(prepared ? { nextReview: prepared.review } : {}) });
           } else sendJson(response, 200, result);
         } finally {
           pluginWrite = false;
         }
+        return;
+      }
+      if (route === catalogPluginsRoute) {
+        sendJson(response, 200, readCatalogPlugins());
         return;
       }
       if (route === '/api/catalog') {
@@ -763,6 +822,40 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
         } finally {
           catalogWrite = false;
         }
+        return;
+      }
+      if (isCatalogPluginPreview || isCatalogPluginRevisions) {
+        const params = new URLSearchParams(
+          route.slice((isCatalogPluginPreview ? catalogPluginPreviewRoute : catalogPluginRevisionsRoute).length),
+        );
+        const catalog = params.get('catalog');
+        const id = params.get('id');
+        const ref = params.get('ref');
+        const sourcePath = params.get('path');
+        const revision = params.get('revision') ?? undefined;
+        if (
+          params.size !== (revision === undefined || isCatalogPluginRevisions ? 4 : 5) ||
+          params.getAll('catalog').length !== 1 ||
+          params.getAll('path').length !== 1 ||
+          params.getAll('id').length !== 1 ||
+          params.getAll('ref').length !== 1 ||
+          !catalog ||
+          catalog.length > 200 ||
+          sourcePath === null ||
+          !id ||
+          id.length > 200 ||
+          !ref ||
+          !/^[a-f0-9]{40}$/i.test(ref) ||
+          (revision !== undefined && !/^[a-f0-9]{7,40}$/i.test(revision))
+        ) {
+          sendJson(response, 400, { error: 'Invalid catalog plugin selector.' });
+          return;
+        }
+        if (isCatalogPluginRevisions) {
+          sendJson(response, 200, await listCatalogPluginRevisions({ catalog, id, ref, sourcePath }));
+          return;
+        }
+        sendJson(response, 200, await inspectCatalogPlugin({ catalog, id, ref, sourcePath, revision }, true));
         return;
       }
       if (isLocalPreview) {
@@ -800,7 +893,12 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               ? 413
               : code === 'UNSUPPORTED_MEDIA_TYPE'
                 ? 415
-                : (isCatalogManagement || isContributionRoute || isInventoryUpdates || isPluginRoute) &&
+                : (isCatalogManagement ||
+                      isCatalogPluginPreview ||
+                      isCatalogPluginRevisions ||
+                      isContributionRoute ||
+                      isInventoryUpdates ||
+                      isPluginRoute) &&
                     (code === 'INVALID_ARGUMENT' || code === 'CATALOG_ERROR' || code === 'NO_CHANGES')
                   ? 400
                   : 500;

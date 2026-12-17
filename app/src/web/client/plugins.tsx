@@ -124,7 +124,11 @@ export function PluginManagement({ token }: { token: string }) {
           <li key={`${plugin.client}:${plugin.id}:${plugin.scope ?? ''}`}>
             <p>
               <strong>{plugin.id}</strong> · {pluginClients[plugin.client]}
-              {plugin.scope ? ` · ${plugin.scope}` : ''}
+              {plugin.scope
+                ? ` · ${
+                    plugin.client === 'copilot' && plugin.scope === 'project' ? 'Project activation' : plugin.scope
+                  }`
+                : ''}
               {plugin.version ? ` · ${plugin.version}` : ''}
               {plugin.installed
                 ? ` · ${plugin.enabled === undefined ? 'Enabled state unknown' : plugin.enabled ? 'Enabled' : 'Disabled'}`
@@ -270,7 +274,13 @@ export function PluginManagement({ token }: { token: string }) {
       ) : null}
       {selection ? (
         <SessionDialog
-          title={labels[selection.request.operation]}
+          title={
+            selection.request.client === 'copilot' &&
+            selection.request.operation === 'install' &&
+            selection.request.scope === 'project'
+              ? 'Activate for this project'
+              : labels[selection.request.operation]
+          }
           subtitle="Native plugin management"
           closeLabel="Cancel"
           onClose={close}
@@ -292,7 +302,12 @@ export function PluginManagement({ token }: { token: string }) {
                 <p key={i}>{line}</p>
               ))}
               <button type="button" disabled={busy} onClick={() => apply(review.ticket)}>
-                Confirm {labels[selection.request.operation].toLowerCase()}
+                Confirm{' '}
+                {review.review.client === 'copilot' &&
+                review.review.operation === 'install' &&
+                review.review.scope === 'project'
+                  ? 'project activation'
+                  : labels[selection.request.operation].toLowerCase()}
               </button>
             </>
           ) : (
@@ -302,7 +317,9 @@ export function PluginManagement({ token }: { token: string }) {
               </p>
               {selection.scopes.length ? (
                 <label>
-                  Native scope{' '}
+                  {selection.request.client === 'copilot' && selection.request.operation === 'install'
+                    ? 'Activation scope '
+                    : 'Native scope '}
                   <select
                     value={selection.request.scope ?? ''}
                     disabled={busy}
@@ -319,7 +336,9 @@ export function PluginManagement({ token }: { token: string }) {
                     <option value="">Choose a scope</option>
                     {selection.scopes.map((value) => (
                       <option key={value} value={value}>
-                        {value}
+                        {selection.request.client === 'copilot' && value === 'project'
+                          ? 'Project (repository activation)'
+                          : value}
                       </option>
                     ))}
                   </select>
