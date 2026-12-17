@@ -481,7 +481,7 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
     for (const [component, props] of [
       [CatalogScreen, { candidates: resources, visible: resources, resources: [], catalogs: [],
         licenseFilter: "all", controls: { columns: 120, section: "browse", focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],
-      [InventoryScreen, { resources, errors: [], actionMessage: "", catalogAvailable: true, canExecute: true, showUnmanaged: true,
+      [InventoryScreen, { resources, visible: resources, inventoryLabels: new Map(), errors: [], actionMessage: "", catalogAvailable: true, canExecute: true, showUnmanaged: true,
         controls: { columns: 120, section: "inventory", focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],
     ]) {
       for (let selectedIndex = 0; selectedIndex < resources.length; selectedIndex++) {
@@ -3133,7 +3133,20 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
       'default User scope',
     );
     assert.equal(defaults.split(/\r?\n/)[inventoryTab.row], tabRow);
-    assert.ok(!dashboard.mouse.getRegions().some(({ target }) => target.type === 'section'));
+    const search = renderedTextCell(selectedFrame, 'Search resources…');
+    assert.equal(defaults.split(/\r?\n/)[search.row], selectedFrame.split(/\r?\n/)[search.row]);
+    assert.ok(
+      !dashboard.mouse
+        .getRegions()
+        .some(
+          ({ target }) =>
+            target.type === 'section' ||
+            target.type === 'filter-open' ||
+            target.type === 'focus' ||
+            target.type === 'action',
+        ),
+    );
+    clickAt(dashboard.input, search);
     clickAt(dashboard.input, inventoryTab);
     await dashboard.flush();
     assert.ok(dashboard.frame().includes('INSTALL OPTIONS'));

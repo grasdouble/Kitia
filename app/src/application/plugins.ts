@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import type { PluginContributionRequest } from '../core/plugins/contribution.js';
 import { prepareCopilotProjectActivation, readCopilotProjectDeclarations } from '../core/plugins/copilot-project.js';
 import {
+  isInstalledMarketplacePlugin,
   isPluginClient,
   pluginClients,
   pluginOperations,
@@ -431,7 +432,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
       }),
     );
     return {
-      plugins: results.flatMap((r) => r.plugins),
+      plugins: results.flatMap((r) => r.plugins).filter(isInstalledMarketplacePlugin),
       marketplaces: results.flatMap((r) => r.marketplaces),
       clients: results.map(({ client, issues }) => ({ client, issues })),
       copilotProjectPlugins: results.find(({ client }) => client === 'copilot')?.copilotProjectPlugins,

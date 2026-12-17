@@ -259,8 +259,9 @@ From the installed inventory, use the native plugin's client and scope with
 `update plugin`, `uninstall plugin`, `enable plugin`, or `disable plugin`.
 These actions use the installed plugin ID (for example
 `exemple-claude@ai-kit-test-claude`), without requiring a Kitia catalog.
-`check --kind plugin --json` reports native plugin inventory and client errors,
-not the standalone resource inventory report.
+`check --kind plugin --json` reports installed marketplace plugins and client errors,
+not the standalone resource inventory report. Neither `check --kind plugin`
+nor `plugin list` includes built-in or non-marketplace extensions.
 There is no bulk update, forced mutation, or Kitia revision pin for plugins.
 The `plugin` subcommands below also work with native marketplaces and
 packages that are not in a Kitia catalog.
@@ -272,7 +273,7 @@ errors and policy refusals are not retried. Kitia does not change `.tool-version
 or install another runtime.
 
 `kitia plugin list [--client <claude|copilot|omp>] [--json]` shows installed
-packages and marketplace information. Each client remains authoritative for
+marketplace packages and marketplace information. Each client remains authoritative for
 its registry and installed/enabled state. The JSON inventory includes per-client
 issues; read failures do not imply that a client has no installations. The
 command exits with status 2 if one or more requested reads fail. An enabled
@@ -292,9 +293,10 @@ catalog, extract components, or register or activate anything automatically.
 `plugin marketplace update <name>` refreshes only the catalog, while
 `plugin update <plugin>` updates one installed package. The CLI requires a
 terminal and an explicit confirmation for every mutation; no unattended
-approval or `--force` is provided. Dashboard Plugins (`G`) and local Web Plugins
-offer the same native operations. The public website demo has no native plugin
-access.
+approval or `--force` is provided. In the dashboard and local Web, manage installed
+packages from the resource inventory or open **Marketplaces** (`G` in the dashboard)
+to manage registrations and browse offers. The public website demo has no native
+plugin access.
 
 | Native client | Marketplace add / remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
 | --- | --- | --- | --- |
@@ -382,8 +384,8 @@ secret blocks submission; review is not an exhaustive audit.
 
 An authenticated `gh` session is required even for preview. `--preview-only`
 does not create remote state. Omit it in an interactive terminal to review
-and explicitly confirm the pull request. In the dashboard, open Plugins (`G`),
-switch to Marketplaces (`Tab`), and press `C` on the selected marketplace.
+and explicitly confirm the pull request. In the dashboard, open **Marketplaces** (`G`)
+and press `C` on the selected marketplace.
 In local Web, select **Contribute plugin** for the marketplace. The dashboard
 uses the displayed suggested PR title and description; the CLI and Web let
 you edit them. A stale package, target, or base requires a new review. Kitia

@@ -6,6 +6,7 @@ const path = require('node:path');
 const client = path.basename(process.argv[1]);
 const [command, subcommand, target, ...options] = process.argv.slice(2);
 const temporary = process.env.KITIA_PLUGIN_FIXTURE_DIR;
+const includeExtensions = process.env.KITIA_PLUGIN_FIXTURE_EXTENSIONS === '1';
 const log = (args) => fs.appendFileSync(path.join(temporary, 'operations'), `${JSON.stringify([client, ...args])}\n`);
 const print = (value) => console.log(JSON.stringify(value));
 if (!temporary || command !== 'plugin') process.exit(1);
@@ -16,6 +17,7 @@ if (process.argv.includes('--help')) {
     const installed = [
       { id: 'existing@fixture', version: '1.0', enabled: false, scope: 'project', errors: ['Native load warning'] },
     ];
+    if (includeExtensions) installed.push({ id: 'bundled-tool@builtin', scope: 'user', enabled: true });
     const available = [
       {
         pluginId: 'review@fixture',
@@ -28,11 +30,15 @@ if (process.argv.includes('--help')) {
     print(target === '--available' ? { installed, available } : installed);
   } else if (client === 'omp') {
     print({
-      npm: [],
+      npm: includeExtensions ? [{ name: 'openwiki', enabled: true }] : [],
       marketplace: [{ id: 'existing@fixture', scope: 'project', entries: [{ enabled: false, version: '1.1' }] }],
     });
   } else {
-    print([{ name: 'existing', marketplace: 'fixture', enabled: true, source: 'marketplace', version: '3.0' }]);
+    const installed = [
+      { name: 'existing', marketplace: 'fixture', enabled: true, source: 'marketplace', version: '3.0' },
+    ];
+    if (includeExtensions) installed.push({ name: 'computer-use', source: 'builtin', enabled: false });
+    print(installed);
   }
 } else if (subcommand === 'marketplace' && target === 'list') {
   const repository = process.env.KITIA_PLUGIN_FIXTURE_GITHUB;

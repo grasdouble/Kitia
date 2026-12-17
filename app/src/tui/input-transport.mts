@@ -12,6 +12,7 @@ type ScrollDirection = -1 | 1;
 export type ModalSelectGroup =
   | 'scope'
   | 'plugin-client'
+  | 'plugin-action'
   | 'destination'
   | 'catalog'
   | 'copy'

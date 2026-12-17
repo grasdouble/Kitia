@@ -51,6 +51,11 @@ export interface NativePlugin {
   operations: PluginOperation[];
 }
 
+export function isInstalledMarketplacePlugin({ client, installed, marketplace }: NativePlugin): boolean {
+  if (!installed || !marketplace) return false;
+  return client !== 'claude' || !['builtin', 'inline', 'skills-dir', 'synced'].includes(marketplace);
+}
+
 export interface NativeMarketplace {
   client: PluginClient;
   name: string;

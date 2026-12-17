@@ -293,7 +293,7 @@ async function executeCommand(options: ParsedCliOptions, report?: CliReport): Pr
       for (const client of inventory.clients)
         for (const issue of client.issues) output.log(`${client.client}: ${issue}`);
       if (!inventory.plugins.length && !inventory.clients.some((client) => client.issues.length))
-        output.log('No native plugins found.');
+        output.log('No installed marketplace plugins found.');
     }
     return inventory.clients.some((client) => client.issues.length) ? 2 : 0;
   }

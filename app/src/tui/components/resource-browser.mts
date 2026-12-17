@@ -41,6 +41,22 @@ export interface ResourceBrowserPlan {
   detailsContentWidth: number;
 }
 
+export function resourceBrowserChromePlan(controls: ControlsProps, columns: number, rows: number) {
+  const tabsProps = { ...controls, part: 'tabs' as const, showSearch: false };
+  const tabsHeight = dashboardControlsLayout(tabsProps).height;
+  const ultraCompactSummary = rows < 40;
+  const compactSummary = rows < 50 || columns < 76;
+  const summaryRows = ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4);
+  const filterProps = {
+    ...controls,
+    part: 'filters' as const,
+    layout: 'toolbar' as const,
+    rowOffset: tabsHeight + summaryRows,
+  };
+  const chromeRows = DASHBOARD_HEADER_ROWS + tabsHeight + summaryRows + dashboardControlsLayout(filterProps).height;
+  return { tabsProps, filterProps, tabsHeight, summaryRows, ultraCompactSummary, compactSummary, chromeRows };
+}
+
 export function resourceBrowserPlan({
   controls,
   modalActive,
@@ -60,20 +76,9 @@ export function resourceBrowserPlan({
   showDetails: boolean;
 }): ResourceBrowserPlan {
   let controlsState = { ...controls, modalActive, actionPairs: true, hideActionHeading: true };
-  const tabsProps = { ...controlsState, part: 'tabs' as const, showSearch: false };
-  const tabsLayout = dashboardControlsLayout(tabsProps);
-  const ultraCompactSummary = rows < 40;
-  const compactSummary = rows < 50 || columns < 76;
-  const summaryRows = ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4);
-  const filterProps = {
-    ...controlsState,
-    part: 'filters' as const,
-    layout: 'toolbar' as const,
-    rowOffset: tabsLayout.height + summaryRows,
-  };
-  const filterLayout = dashboardControlsLayout(filterProps);
+  const chrome = resourceBrowserChromePlan(controlsState, columns, rows);
+  const { chromeRows } = chrome;
   const workspaceGap = rows < 30 || (columns >= 45 && columns < 76) ? 0 : 1;
-  const chromeRows = DASHBOARD_HEADER_ROWS + tabsLayout.height + summaryRows + filterLayout.height;
   const availableWorkspaceHeight = rows - chromeRows - warningRows - workspaceGap;
   let showShortcuts = shortcutRows > 0 && availableWorkspaceHeight - shortcutRows >= minimumWorkspaceHeight;
   let workspaceHeight = Math.max(1, availableWorkspaceHeight - (showShortcuts ? shortcutRows : 0));
@@ -112,13 +117,7 @@ export function resourceBrowserPlan({
   if (showDetails && !showWorkspaceDetails) workspaceLayout = layoutWorkspace(false);
   return {
     controlsState,
-    tabsProps,
-    filterProps,
-    tabsHeight: tabsLayout.height,
-    summaryRows,
-    ultraCompactSummary,
-    compactSummary,
-    chromeRows,
+    ...chrome,
     workspaceGap,
     workspaceHeight,
     workspaceTop: chromeRows + toolbarActionRows + warningRows + workspaceGap + 1,

@@ -25,6 +25,7 @@ function ActionButtonsLayout({ controls, width }: { controls: ControlsProps; wid
     rowRefs.current = lines.map((_, index) => rowRefs.current[index] || React.createRef<DOMElement>());
   }
   React.useLayoutEffect(() => {
+    if (controls.modalActive) return;
     const regions: DashboardMouseRegion[] = [];
     for (const [lineIndex, line] of lines.entries()) {
       const node = rowRefs.current[lineIndex]?.current;

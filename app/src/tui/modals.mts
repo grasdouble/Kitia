@@ -71,6 +71,7 @@ type ModalFrameResult = {
   headerLines: Array<{ text: string }>;
   lines: ModalRenderedLine[];
   shortcuts: string[];
+  scroll?: DashboardMouseRegion['scroll'];
   selectMenu?: {
     group: Extract<DashboardMouseTarget, { type: 'modal-option' }>['group'];
     items: { title: string; detail?: string; color?: string }[];
@@ -693,6 +694,17 @@ export function ModalOverlay({
             });
         }
       }
+    }
+    if (modal.scroll) {
+      for (const region of regions) region.scroll ??= modal.scroll;
+      regions.push({
+        left: left + 1,
+        right: left + modal.width,
+        top: top + 1,
+        bottom: Math.min(rows, top + modalHeight),
+        target: { type: 'modal-select', action: 'surface' },
+        scroll: modal.scroll,
+      });
     }
     mouse?.replace(
       fullScreen ? 'contribution-screen' : 'modal',

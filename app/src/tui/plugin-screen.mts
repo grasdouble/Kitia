@@ -19,8 +19,6 @@ import { DashboardHeader } from './sections/header.mjs';
 
 const h = React.createElement;
 const clients = Object.keys(pluginClients) as PluginClient[];
-const tabs = ['Installed', 'Marketplaces', 'Available'] as const;
-type Tab = (typeof tabs)[number];
 type Sheet = {
   lines: string[];
   apply?: () => Promise<AppliedPlugin>;
@@ -47,7 +45,6 @@ export function PluginScreen({
   const { columns = 80, rows = 24 } = useWindowSize();
   const [inventory, setInventory] = useState<PluginInventory>();
   const [available, setAvailable] = useState<NativePlugin[]>([]);
-  const [tab, setTab] = useState<Tab>('Installed');
   const [market, setMarket] = useState<NativeMarketplace>();
   const [selected, setSelected] = useState(0);
   const [query, setQuery] = useState('');
@@ -60,8 +57,7 @@ export function PluginScreen({
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; ok: boolean }>();
-  const showing = tab === 'Installed' ? (inventory?.plugins ?? []) : available;
-  const visible = (tab === 'Marketplaces' ? (inventory?.marketplaces ?? []) : showing).filter((entry) =>
+  const visible = (market ? available : (inventory?.marketplaces ?? [])).filter((entry) =>
     ('id' in entry
       ? `${entry.id} ${entry.scope ?? ''} ${pluginClients[entry.client]}`
       : `${entry.name} ${pluginClients[entry.client]}`
@@ -76,12 +72,13 @@ export function PluginScreen({
   async function load() {
     const next = await manager.inventory();
     setInventory(next);
-    if (!market || tab !== 'Available') return;
+    if (!market) return;
     if (next.marketplaces.some(({ client, name }) => client === market.client && name === market.name)) {
       setAvailable(await manager.browse(market.client, market.name));
     } else {
       setMarket(undefined);
       setAvailable([]);
+      resetFilter();
     }
   }
   useEffect(() => {
@@ -115,8 +112,7 @@ export function PluginScreen({
       setBusy(false);
     }
   }
-  function selectTab(next: Tab) {
-    setTab(next);
+  function resetFilter() {
     setQuery('');
     setSelected(0);
   }
@@ -273,9 +269,14 @@ export function PluginScreen({
       }
       return;
     }
-    if (key.escape) return onBack();
+    if (key.escape) {
+      if (!market) return onBack();
+      setMarket(undefined);
+      setAvailable([]);
+      resetFilter();
+      return;
+    }
     if (input === 'q') return onQuit();
-    if (key.tab) return selectTab(tabs[(tabs.indexOf(tab) + (key.shift ? tabs.length - 1 : 1)) % tabs.length]);
     if (key.upArrow || key.downArrow)
       return setSelected(Math.max(0, Math.min(visible.length - 1, index + (key.downArrow ? 1 : -1))));
     if (input === '/') return setEditing('filter');
@@ -285,7 +286,7 @@ export function PluginScreen({
       return;
     }
     if (input === 'r') return void handle(load);
-    if (tab === 'Marketplaces' && input === 'a') {
+    if (!market && input === 'a') {
       setSource('');
       setTargetClient(current?.client ?? 'claude');
       return setEditing('source');
@@ -301,7 +302,7 @@ export function PluginScreen({
         void handle(async () => {
           setAvailable(await manager.browse(current.client, current.name));
           setMarket(current);
-          selectTab('Available');
+          resetFilter();
         });
       if (input === 'u' || (input === 'd' && !current.builtIn))
         requestAction({
@@ -309,44 +310,15 @@ export function PluginScreen({
           operation: input === 'u' ? 'marketplace-update' : 'marketplace-remove',
           target: current.name,
         });
-    } else {
-      const operation = key.return
-        ? 'install'
-        : input === 'u'
-          ? 'update'
-          : input === 'e'
-            ? 'enable'
-            : input === 'd'
-              ? 'disable'
-              : input === 'x'
-                ? 'uninstall'
-                : undefined;
-      if (operation && current.operations.includes(operation))
-        requestAction(
-          {
-            client: current.client,
-            operation,
-            target: current.id,
-            scope:
-              current.installed &&
-              pluginScopes(current.client, operation, current).includes(current.scope as PluginScope)
-                ? (current.scope as PluginScope)
-                : undefined,
-          },
-          current,
-        );
+    } else if (key.return && current.operations.includes('install')) {
+      requestAction({ client: current.client, operation: 'install', target: current.id }, current);
     }
   });
   const clean = (line: string) => line.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
   const display = (line: string, key?: number | string, color?: string) =>
     h(Text, { key, color, wrap: 'truncate-end' }, clean(line));
   const start = Math.max(0, Math.min(index, visible.length - pageSize));
-  const instructions =
-    tab === 'Marketplaces'
-      ? 'Enter Browse · A Register · U Refresh · D Remove · C Contribute'
-      : tab === 'Available'
-        ? 'Enter Install'
-        : 'U Update · E Enable · D Disable · X Uninstall';
+  const instructions = market ? 'Enter Install' : 'Enter Browse · A Register · U Refresh · D Remove · C Contribute';
   return h(
     Box,
     { flexDirection: 'column' },
@@ -354,11 +326,7 @@ export function PluginScreen({
     h(
       Box,
       { flexDirection: 'column', paddingX: 1 },
-      h(
-        Text,
-        { bold: true },
-        `Inventory / Plugins · ${tab}${tab === 'Available' && market ? ` / ${market.name}` : ''}`,
-      ),
+      h(Text, { bold: true }, market ? `Marketplaces / ${market.name}` : 'Marketplaces'),
       sheet
         ? h(
             React.Fragment,
@@ -418,9 +386,7 @@ export function PluginScreen({
               : h(
                   React.Fragment,
                   null,
-                  display(
-                    `Tab Switch view · / Filter · R Refresh inventory · Esc Back${editing === 'filter' ? ` · Filter: ${query}` : ''}`,
-                  ),
+                  display(`/ Filter · R Reload · Esc Back${editing === 'filter' ? ` · Filter: ${query}` : ''}`),
                   display(instructions),
                   ...(busy ? [display('Reading native clients…')] : []),
                   ...(notice
@@ -455,9 +421,7 @@ export function PluginScreen({
                         start + i === index ? DASHBOARD_THEME.semantic.selected : undefined,
                       ),
                     ),
-                  ...(!visible.length && !busy
-                    ? [display(tab === 'Available' && !market ? 'Browse a marketplace first.' : 'No entries.')]
-                    : []),
+                  ...(!visible.length && !busy ? [display('No entries.')] : []),
                 ),
     ),
   );

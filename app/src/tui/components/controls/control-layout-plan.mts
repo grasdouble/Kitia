@@ -42,7 +42,6 @@ export interface ControlsProps {
   menuIndex?: number;
   menuOverlayOnly?: boolean;
   modalActive?: boolean;
-  keepFiltersVisible?: boolean;
   /** Keep action pairs together when they fit, without mixing adjacent groups on narrow panels. */
   actionPairs?: boolean;
   /** Omit the heading row when contextual buttons directly follow selection details. */
@@ -143,7 +142,7 @@ function filterWidth(filter: DashboardControlFilter, width: number) {
 }
 
 function actionButtonLines(props: ControlsProps, width: number) {
-  if (props.actionsInToolbar || props.modalActive || !props.actions?.length) return [];
+  if (props.actionsInToolbar || !props.actions?.length) return [];
   const safeWidth = Math.max(1, width);
   const stride = props.compactActions ? 1 : 3;
   const items = props.actions.map((action): LayoutItem => ({
@@ -227,8 +226,7 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
     row += tabLines.length * 3;
   }
-  if (part === 'tabs' || (props.modalActive && !props.keepFiltersVisible))
-    return { width, height: row, compactFields, lines, menu: undefined };
+  if (part === 'tabs') return { width, height: row, compactFields, lines, menu: undefined };
 
   const filters = ['kind', 'catalog', 'license', 'unmanaged'].flatMap((id) =>
     (props.filters || []).filter((filter) => filter.id === id),
@@ -275,18 +273,15 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
   }
 
-  if (!props.modalActive || props.keepFiltersVisible) {
-    const actions = props.actionsUnderFilters || [];
-    const items: LayoutItem[] = actions.map((action) => ({
-      ...action,
-      text: action.label,
-      width: Math.min(width, action.label.length + 4),
-      target: { type: 'action', action: action.id },
-    }));
-    for (const line of splitControlLines(items, width, row, 'actions', props.filterActionsCompact ? 1 : 3)) {
-      lines.push(line);
-      row += props.filterActionsCompact ? 1 : 3;
-    }
+  const filterActions: LayoutItem[] = (props.actionsUnderFilters || []).map((action) => ({
+    ...action,
+    text: action.label,
+    width: Math.min(width, action.label.length + 4),
+    target: { type: 'action', action: action.id },
+  }));
+  for (const line of splitControlLines(filterActions, width, row, 'actions', props.filterActionsCompact ? 1 : 3)) {
+    lines.push(line);
+    row += props.filterActionsCompact ? 1 : 3;
   }
 
   let menu: ControlMenu | undefined;
@@ -328,7 +323,7 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
   }
 
-  if (!props.modalActive && props.actionsInToolbar && props.actions?.length) {
+  if (props.actionsInToolbar && props.actions?.length) {
     const actionItems = props.actions.map((action): LayoutItem => ({
       id: action.id,
       label: action.label,

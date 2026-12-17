@@ -82,6 +82,7 @@ export function PluginManagement({ token }: { token: string }) {
     }
   }
   async function browse(nativeMarket: NativeMarketplace) {
+    if (nativeMarket !== market) setFilter('');
     setMarket(nativeMarket);
     setAvailable([]);
     const query = new URLSearchParams({ client: nativeMarket.client, marketplace: nativeMarket.name });
@@ -124,42 +125,18 @@ export function PluginManagement({ token }: { token: string }) {
           <li key={`${plugin.client}:${plugin.id}:${plugin.scope ?? ''}`}>
             <p>
               <strong>{plugin.id}</strong> · {pluginClients[plugin.client]}
-              {plugin.scope
-                ? ` · ${
-                    plugin.client === 'copilot' && plugin.scope === 'project' ? 'Project activation' : plugin.scope
-                  }`
-                : ''}
               {plugin.version ? ` · ${plugin.version}` : ''}
-              {plugin.installed
-                ? ` · ${plugin.enabled === undefined ? 'Enabled state unknown' : plugin.enabled ? 'Enabled' : 'Disabled'}`
-                : ''}
-              {plugin.status ? ` · ${plugin.status}` : ''}
             </p>
             {plugin.description ? <p>{plugin.description}</p> : null}
-            {plugin.operations.map((operation) => (
+            {plugin.operations.includes('install') ? (
               <button
-                key={operation}
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  pick(
-                    {
-                      client: plugin.client,
-                      operation,
-                      target: plugin.id,
-                      scope:
-                        plugin.installed &&
-                        pluginScopes(plugin.client, operation, plugin).includes(plugin.scope as PluginScope)
-                          ? (plugin.scope as PluginScope)
-                          : undefined,
-                    },
-                    plugin,
-                  )
-                }
+                onClick={() => pick({ client: plugin.client, operation: 'install', target: plugin.id }, plugin)}
               >
-                {labels[operation]}
+                Install
               </button>
-            ))}
+            ) : null}
           </li>
         ))}
       </ul>
@@ -177,7 +154,7 @@ export function PluginManagement({ token }: { token: string }) {
       {inventory ? (
         <>
           <button type="button" disabled={busy} onClick={() => void handle(load)}>
-            Refresh plugin inventory
+            Reload marketplaces
           </button>
           {inventory.clients.flatMap((status) =>
             status.issues.map((message) => (
@@ -186,13 +163,6 @@ export function PluginManagement({ token }: { token: string }) {
               </p>
             )),
           )}
-          <section className="panel" aria-label="Installed plugins">
-            <h2>Installed plugins</h2>
-            <label>
-              Filter plugins <input value={filter} onChange={(event) => setFilter(event.target.value)} />
-            </label>
-            {renderPlugins(filtered(inventory.plugins))}
-          </section>
           <section className="panel" aria-label="Plugin marketplaces">
             <h2>Plugin marketplaces</h2>
             <form
@@ -263,6 +233,9 @@ export function PluginManagement({ token }: { token: string }) {
                 <h3>
                   Available: {market.name} · {pluginClients[market.client]}
                 </h3>
+                <label>
+                  Filter available plugins <input value={filter} onChange={(event) => setFilter(event.target.value)} />
+                </label>
                 {renderPlugins(filtered(available))}
               </>
             ) : null}

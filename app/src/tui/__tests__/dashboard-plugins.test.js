@@ -5,7 +5,7 @@ const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
 const { waitForDashboardFrame } = require('./dashboard-frames.js');
 
-test('dashboard confirms activation on the selected native scope and leaves other clients alone', async (t) => {
+test('installed plugin rows are filterable and manage the selected client and scope only', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const { createPluginManager } = require('../../application/plugins.ts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
@@ -15,12 +15,20 @@ test('dashboard confirms activation on the selected native scope and leaves othe
     rendered += chunk;
   });
   const mutations = [];
+  let enabled = false;
   const plugins = createPluginManager('/fixture', async (client, args) => {
     const result = (value) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
     if (args[0] === 'list') {
-      if (client === 'omp') return result({ npm: [], marketplace: [] });
-      if (client === 'copilot') return result([{ name: 'review', marketplace: 'team', enabled: true }]);
-      return result([{ id: 'review@team', scope: 'project', enabled: false }]);
+      if (client === 'omp') return result({ npm: [{ name: 'openwiki', enabled: true }], marketplace: [] });
+      if (client === 'copilot')
+        return result([
+          { name: 'review', marketplace: 'team', enabled: true },
+          { name: 'computer-use', source: 'builtin', enabled: false },
+        ]);
+      return result([
+        { id: 'review@team', scope: 'project', enabled },
+        { id: 'bundled-tool@builtin', scope: 'user', enabled: true },
+      ]);
     }
     if (args[0] === 'marketplace')
       return client === 'omp'
@@ -28,9 +36,16 @@ test('dashboard confirms activation on the selected native scope and leaves othe
         : result([{ name: 'team', source: 'directory', path: '/fixture/.agents' }]);
     if (args.includes('--help')) return { ok: true, stdout: '--json --scope', stderr: '' };
     mutations.push([client, args]);
+    enabled = true;
     return result({ outcome: 'ok', message: 'Native fixture enabled the plugin' });
   });
-  const done = runDashboard([], input, output, [], { plugins });
+  const done = runDashboard(
+    [{ id: 'plain-skill', kind: 'skill', scope: 'project', catalog: 'team' }],
+    input,
+    output,
+    [],
+    { plugins },
+  );
   t.after(async () => {
     input.destroy();
     await done;
@@ -44,24 +59,91 @@ test('dashboard confirms activation on the selected native scope and leaves othe
       text,
       start,
     );
-  await wait('Plugins (G)');
-  input.write('g');
-  await wait('GitHub Copilot CLI · review@team');
-  input.write('e');
-  const review = await wait('Y Confirm');
+  const installed = await wait('review@team [copilot]');
+  assert.match(installed, /INSTALLED RESOURCES[^\n]*3 results/);
+  assert.match(installed, /plain-skill/);
+  assert.match(installed, /review@team \[claude\].*project.*Disabled/);
+  assert.match(installed, /review@team \[copilot\].*profile.*Enabled/);
+  assert.doesNotMatch(installed, /openwiki|computer-use|bundled-tool/);
+  const filteredAt = rendered.length;
+  input.write('k');
+  const filtered = await wait('Enter manage plugin', filteredAt);
+  assert.match(filtered, /INSTALLED RESOURCES[^\n]*2 results/);
+  assert.doesNotMatch(filtered, /plain-skill/);
+  function click(frame, text, wheel) {
+    const lines = frame.split(/\r?\n/);
+    const row = lines.findIndex((line) => line.includes(text));
+    assert.notEqual(row, -1, `visible mouse target: ${text}`);
+    const x = lines[row].indexOf(text) + Math.ceil(text.length / 2);
+    return input.write(wheel ? `\u001b[<65;${x};${row + 1}M` : `\u001b[<0;${x};${row + 1}M\u001b[<0;${x};${row + 1}m`);
+  }
+  const toolbar = (frame) =>
+    frame.split(/\r?\n/).filter((line) => /Search resources|Refresh inventory|Marketplaces \(G\)/.test(line));
+  assert.equal(toolbar(filtered).length, 2);
+  click(filtered, 'Manage plugin');
+  const menu = await wait('MANAGE PLUGIN');
+  assert.match(menu, /INSTALLED RESOURCES/);
+  assert.match(menu, /Claude Code · project/);
+  assert.deepEqual(toolbar(menu), toolbar(filtered));
+  const menuAt = rendered.length;
+  click(menu, 'Update▾');
+  const openActions = await wait('✓ Update', menuAt);
+  const dismissAt = rendered.length;
+  click(openActions, 'Refresh inventory');
+  const dismissed = await wait('Update▾', dismissAt);
+  assert.doesNotMatch(dismissed, /✓ Update/);
+  const reopenAt = rendered.length;
+  click(dismissed, 'Update▾');
+  const reopened = await wait('✓ Update', reopenAt);
+  click(reopened, 'Enable');
+  const selected = await wait('Enable▾');
+  click(selected, ' REVIEW ');
+  const review = await wait('CONFIRM ENABLE');
+  assert.deepEqual(toolbar(review), toolbar(filtered));
   assert.match(review, /Client: Claude Code/);
   assert.match(review, /Scope: project/);
   assert.match(review, /Components: Unknown/);
   assert.deepEqual(mutations, []);
   const second = rendered.length;
-  input.write('\u001b');
-  await wait('GitHub Copilot CLI · review@team', second);
+  click(review, ' CANCEL ');
+  const cancelled = await wait('MANAGE PLUGIN', second);
+  assert.match(cancelled, /Enable▾/);
   assert.deepEqual(mutations, []);
-  input.write('e');
-  await wait('Y Confirm');
+  const resizeAt = rendered.length;
+  output.rows = 23;
+  output.emit('resize');
+  await wait('MANAGE PLUGIN', resizeAt);
+  const confirmAt = rendered.length;
+  input.write('\r');
+  let confirmed = await wait('Page 1/', confirmAt);
+  assert.match(confirmed, /CONFIRM ENABLE/);
+  assert.match(confirmed, /Refresh inventory/);
+  assert.match(confirmed, /│ CANCEL │/);
+  assert.doesNotMatch(confirmed, /│ ENABLE │/);
   input.write('y');
+  const total = Number(confirmed.match(/Page 1\/(\d+)/)?.[1]);
+  assert.ok(total > 1);
+  for (let page = 2; page <= total; page += 1) {
+    const scrollAt = rendered.length;
+    click(confirmed, `Page ${page - 1}/${total}`, true);
+    confirmed = await wait(`Page ${page}/${total}`, scrollAt);
+  }
+  assert.deepEqual(mutations, []);
+  click(confirmed, '│ ENABLE │');
   await wait('Native fixture enabled the plugin');
   assert.deepEqual(mutations, [['claude', ['enable', 'review@team', '--scope', 'project', '--json']]]);
+  const backAt = rendered.length;
+  input.write('\u001b');
+  await waitForDashboardFrame(
+    output,
+    () => rendered,
+    (frame) =>
+      /INSTALLED RESOURCES[^\n]*2 results/.test(frame) &&
+      /review@team \[claude\].*project.*Enabled/.test(frame) &&
+      !frame.includes('PLUGIN ACTION COMPLETE'),
+    'updated Claude row in Installed resources',
+    backAt,
+  );
   input.write('q');
   assert.equal(await done, true);
 });

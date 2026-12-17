@@ -26,8 +26,8 @@ const sections = {
   },
   catalogs: { label: 'Catalogs', description: 'Manage the sources that make resources available to Kitia.' },
   plugins: {
-    label: 'Plugins',
-    description: 'Manage whole packages through Claude Code, GitHub Copilot CLI, and Oh My Pi.',
+    label: 'Marketplaces',
+    description: 'Manage native plugin marketplaces for Claude Code, GitHub Copilot CLI, and Oh My Pi.',
   },
 } as const;
 

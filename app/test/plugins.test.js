@@ -321,15 +321,26 @@ test(
     const { dir, env, actions } = await isolatedNative(t);
     const call = (args) =>
       spawnSync(process.execPath, [executable, 'plugin', ...args], { cwd: dir, env, encoding: 'utf8' });
+    env.KITIA_PLUGIN_FIXTURE_EXTENSIONS = '1';
     const result = call(['list', '--json']);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(
-      JSON.parse(result.stdout).plugins.map(({ client, scope }) => [client, scope]),
+      JSON.parse(result.stdout).plugins.map(({ client, id, scope }) => [client, id, scope]),
       [
-        ['claude', 'project'],
-        ['copilot', undefined],
-        ['omp', 'project'],
+        ['claude', 'existing@fixture', 'project'],
+        ['copilot', 'existing@fixture', undefined],
+        ['omp', 'existing@fixture', 'project'],
       ],
+    );
+    const checked = spawnSync(process.execPath, [executable, 'check', '--kind', 'plugin', '--json'], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+    });
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.deepEqual(
+      JSON.parse(checked.stdout).plugins.map(({ client, id }) => [client, id]),
+      ['claude', 'copilot', 'omp'].map((client) => [client, 'existing@fixture']),
     );
     assert.match(call(['marketplace', 'browse', 'fixture', '--client', 'omp']).stdout, /review@fixture/);
     const refused = call(['install', 'review@fixture', '--client', 'claude', '--scope', 'project']);
@@ -344,6 +355,10 @@ test(
   platform,
   async (t) => {
     const { dir, env, actions } = await isolatedNative(t);
+    const lockPath = path.join(dir, '.agents', 'kitia-lock.json');
+    const lock = '{"lock_version":3,"catalog":"grasdouble/Kitia","sources":{}}\n';
+    await fs.mkdir(path.dirname(lockPath));
+    await fs.writeFile(lockPath, lock);
     const child = spawn(process.execPath, [executable, 'web', '--no-open'], {
       cwd: dir,
       env,
@@ -405,6 +420,7 @@ test(
     assert.equal((await call('/api/plugins/apply', { ticket: initial.ticket })).status, 409);
     const completed = await (await call('/api/plugins/apply', { ticket: native.ticket })).json();
     assert.equal(completed.ok, true);
+    assert.equal(await fs.readFile(lockPath, 'utf8'), lock);
     const add = await review({ client: 'omp', operation: 'marketplace-add', target: '.agents' });
     assert.equal((await (await call('/api/plugins/apply', { ticket: add.ticket })).json()).ok, true);
     const remove = await review({ client: 'copilot', operation: 'marketplace-remove', target: 'fixture' });
