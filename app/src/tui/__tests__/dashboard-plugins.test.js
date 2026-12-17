@@ -5,6 +5,137 @@ const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
 const { waitForDashboardFrame } = require('./dashboard-frames.js');
 
+test('Marketplaces uses dashboard controls and keeps the selected offer behind paged reviews', async (t) => {
+  const { runDashboard } = await import('../dashboard.mts');
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
+  let rendered = '';
+  output.on('data', (chunk) => {
+    rendered += chunk;
+  });
+  const events = [];
+  const marketplace = (name, client) => ({ name, client, source: `owner/${name}` });
+  const inventory = {
+    plugins: [],
+    clients: [],
+    marketplaces: [marketplace('alpha', 'claude'), marketplace('team', 'copilot')],
+  };
+  const plugin = {
+    id: 'review@team',
+    client: 'copilot',
+    marketplace: 'team',
+    operations: ['install'],
+    installed: false,
+  };
+  const done = runDashboard([], input, output, [], {
+    plugins: {
+      inventory: async () => inventory,
+      browse: async (client, name) => {
+        events.push(['browse', client, name]);
+        return [plugin];
+      },
+      prepare: async (request) => {
+        events.push(['prepare', request]);
+        return {
+          review: {
+            ...request,
+            provenance: 'owner/team',
+            notice: Array.from({ length: 20 }, (_, i) => `Review detail ${i + 1}`).join('\n'),
+          },
+          apply: async () => {
+            events.push(['apply']);
+            return { result: { ok: true, message: 'Fixture installed the offer' } };
+          },
+        };
+      },
+    },
+  });
+  t.after(async () => {
+    input.destroy();
+    await done;
+    output.destroy();
+  });
+  const wait = (predicate, since = 0) => {
+    const matches = typeof predicate === 'string' ? (frame) => frame.includes(predicate) : predicate;
+    return waitForDashboardFrame(output, () => rendered, matches, String(predicate), since);
+  };
+  function click(frame, text, wheel = false) {
+    const lines = frame.split(/\r?\n/);
+    const y = lines.findIndex((line) => line.includes(text));
+    assert.notEqual(y, -1, `visible mouse target: ${text}`);
+    const x = lines[y].indexOf(text) + Math.ceil(text.length / 2);
+    input.write(wheel ? `\u001b[<65;${x};${y + 1}M` : `\u001b[<0;${x};${y + 1}M\u001b[<0;${x};${y + 1}m`);
+  }
+  const inventoryFrame = await wait('INSTALLED RESOURCES');
+  let at = rendered.length;
+  click(inventoryFrame, 'Marketplaces (G)');
+  const markets = await wait((frame) => frame.includes('MARKETPLACES') && frame.includes('2 results'), at);
+  assert.match(markets, /Inventory 0.*Browse resources 0.*Manage Catalogs 0/);
+  assert.match(markets, /SELECTION DETAILS/);
+  assert.match(markets, /SHORTCUTS/);
+  at = rendered.length;
+  click(markets, 'Register marketplace');
+  const register = await wait('REGISTER MARKETPLACE', at);
+  assert.match(register, /MARKETPLACES/);
+  assert.match(register, /Choose native client/);
+  at = rendered.length;
+  click(register, 'CANCEL');
+  const reopened = await wait((frame) => frame.includes('MARKETPLACES') && !frame.includes('REGISTER MARKETPLACE'), at);
+  at = rendered.length;
+  click(reopened, 'Search resources');
+  await wait('› Search', at);
+  at = rendered.length;
+  input.write('team');
+  const filtered = await wait('1 results', at);
+  assert.doesNotMatch(filtered, /alpha/);
+  at = rendered.length;
+  click(filtered, 'Browse offers');
+  const offers = await wait('review@team', at);
+  assert.match(offers, /OFFERS · team/);
+  assert.deepEqual(events, [['browse', 'copilot', 'team']]);
+  at = rendered.length;
+  output.columns = 66;
+  output.rows = 23;
+  output.emit('resize');
+  const narrow = await wait((frame) => frame.includes('Install plugin') && frame.includes('review@team'), at);
+  at = rendered.length;
+  click(narrow, 'Install plugin');
+  const scope = await wait('INSTALL OPTIONS', at);
+  at = rendered.length;
+  click(scope, 'User');
+  let review = await wait('Page 1/', at);
+  assert.match(review, /CONFIRM INSTALL/);
+  assert.match(review, /review@team/);
+  assert.doesNotMatch(review, /│ INSTALL │/);
+  input.write('y');
+  const last = Number(review.match(/Page 1\/(\d+)/)?.[1]);
+  assert.ok(last > 1);
+  for (let page = 2; page <= last; page++) {
+    at = rendered.length;
+    click(review, `Page ${page - 1}/${last}`, true);
+    review = await wait(`Page ${page}/${last}`, at);
+  }
+  assert.deepEqual(events.slice(1), [
+    ['prepare', { client: 'copilot', operation: 'install', target: 'review@team', scope: 'user' }],
+  ]);
+  at = rendered.length;
+  click(review, '│ INSTALL │');
+  await wait('Fixture installed the offer', at);
+  assert.deepEqual(events.slice(2), [['apply'], ['browse', 'copilot', 'team']]);
+  at = rendered.length;
+  input.write('\r');
+  await wait((frame) => frame.includes('OFFERS · team') && !frame.includes('MARKETPLACE ACTION COMPLETE'), at);
+  at = rendered.length;
+  input.write('\u001b');
+  const back = await wait((frame) => frame.includes('MARKETPLACES') && frame.includes('1 results'), at);
+  assert.doesNotMatch(back, /alpha/);
+  at = rendered.length;
+  click(back, 'Browse resources 0');
+  await wait('CATALOG RESOURCES', at);
+  input.write('q');
+  assert.equal(await done, true);
+});
+
 test('installed plugin rows are filterable and manage the selected client and scope only', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const { createPluginManager } = require('../../application/plugins.ts');

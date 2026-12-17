@@ -8,7 +8,7 @@ Manage native plugin packages in Kitia
     - Show one Browse row for a plugin shared by multiple native clients, with installation scope and activation for each client in the details.
     - Count a shared plugin once in catalog totals and indexing summaries, matching Browse resources.
     - List installed marketplace plugins as resources without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
-    - Manage installed plugins from the resource inventory and use the Marketplace view for registrations, offers, and contributions.
+    - Manage installed plugins from the resource inventory and use the searchable Marketplaces view for registrations, offers, and contributions, with the dashboard's tabs, action buttons, and review dialogs.
     - Label shared Copilot CLI plugins as `profile` in the dashboard and local Web inventory.
     - Keep dashboard filters and actions visible but inactive behind dialogs.
     - Use an available native executable when an asdf shim cannot resolve a version, without changing project settings.

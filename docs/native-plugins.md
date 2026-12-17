@@ -26,6 +26,8 @@ Unlike with standalone resources, a [plugin audit](resource-audit.md#catalog-plu
 
 **Installed resources** includes installed marketplace plugins alongside standalone artifacts. Kitia omits built-in and non-marketplace extensions from all plugin lists. In the terminal, select a marketplace plugin and press `Enter` to choose and review a native action without leaving Installed resources. In local Web, select a marketplace plugin row to see its native actions. Use **Marketplaces** (`G` in the terminal) to manage registrations, browse offers, or contribute a package. On the CLI, use `kitia check --kind plugin` or `kitia plugin list` to list installed marketplace plugins.
 
+In the dashboard's Marketplaces view, use `/` to search, `Enter` to browse the selected marketplace, `R` to refresh it, `Shift+R` to reload the marketplace list, or `Delete` to remove it. You can also use the on-screen action buttons. `Esc` returns from offers to the marketplace list, or from the list to the dashboard. The dashboard tabs remain available.
+
 In the dashboard and local Web inventory, `profile` identifies Copilot CLI plugins managed through the shared Copilot profile. It is not a native scope or a project activation declaration.
 
 Kitia reads installed plugins from the native clients, including plugins installed outside Kitia. `.agents/kitia-lock.json` tracks standalone artifact files managed by Kitia; installing or displaying a native plugin does not add a lockfile entry. An unavailable client inventory is reported separately from an empty inventory.

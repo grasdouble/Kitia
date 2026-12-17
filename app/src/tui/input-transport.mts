@@ -57,7 +57,7 @@ export type DashboardMouseTarget =
     }
   | { type: 'modal-select'; action: 'toggle'; group: ModalSelectGroup }
   | { type: 'modal-select'; action: 'dismiss' | 'surface' }
-  | { type: 'row'; screen: DashboardSection; index: number }
+  | { type: 'row'; screen: DashboardSection | 'marketplaces'; index: number }
   | { type: 'action'; action: string };
 
 interface MouseBounds {

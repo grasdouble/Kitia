@@ -108,6 +108,7 @@ export function Dashboard({
   }, [installedVersion, prepareSelfUpdate, startup]);
   const [screenMode, setScreenMode] = useState('inventory');
   const [showPlugins, setShowPlugins] = useState(false);
+  const marketplaceMouse = useRef<((target: DashboardMouseTarget) => void) | null>(null);
   const [pluginPreviewError, setPluginPreviewError] = useState<string>();
   const [pluginRevisions, setPluginRevisions] = useState<{
     selector: CatalogPluginPreviewSelector;
@@ -662,7 +663,8 @@ export function Dashboard({
     void openCatalogPlugin({ ...pluginRevisions.selector, revision: revision.sha });
   };
   const handleMouseTarget = (target: DashboardMouseTarget) => {
-    if (startup || showPlugins || pluginPreviewError) return;
+    if (startup || pluginPreviewError) return;
+    if (showPlugins) return marketplaceMouse.current?.(target);
     if (pluginActions.active) return pluginActions.handleMouse(target);
     if (pluginRevisions) {
       if (target.type === 'modal-choice') choosePluginRevision(target.index);
@@ -722,7 +724,7 @@ export function Dashboard({
     } else if (target.type === 'row') {
       if (target.screen === 'inventory') setSelectedIndex(target.index);
       else if (target.screen === 'browse') setCatalogIndex(target.index);
-      else setCatalogManagementIndex(target.index);
+      else if (target.screen === 'catalogs') setCatalogManagementIndex(target.index);
       setFilterMenu(null);
       setFilterMode(false);
       setCatalogFilterMode(false);
@@ -1071,16 +1073,27 @@ export function Dashboard({
   });
 
   if (showPlugins && actions.plugins) {
+    const closeMarketplaces = () => {
+      setShowPlugins(false);
+      reloadPlugins();
+    };
     return h(
       ScreenFrame,
       { columns, rows },
       h(PluginScreen, {
         manager: actions.plugins,
         versionLabel,
-        onBack: () => {
-          setShowPlugins(false);
-          reloadPlugins();
+        columns,
+        rows,
+        section: controlSection,
+        sectionCounts: controlsBase.sectionCounts,
+        mouse,
+        mouseHandler: marketplaceMouse,
+        onNavigate: (section) => {
+          closeMarketplaces();
+          navigateToSection(section);
         },
+        onBack: closeMarketplaces,
         onQuit: () => onFinish(!lastActionFailed),
       }),
     );
