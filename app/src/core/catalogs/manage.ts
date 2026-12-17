@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { catalogPluginsFromIndex } from '../plugins/catalog.js';
+import { catalogPluginGroupKey } from '../plugins/model.js';
 import { CatalogError } from '../resources/model.js';
 import {
   userCatalogIndexDirectory,
@@ -214,6 +216,14 @@ function updateCatalog(
   return index;
 }
 
+export function countCatalogResources(index: SourceCatalogIndex): number {
+  const keys = new Set<string>();
+  for (const offer of catalogPluginsFromIndex(index, index.catalog_name, index.source_repository)) {
+    keys.add(catalogPluginGroupKey(offer));
+  }
+  return index.resources.length + keys.size;
+}
+
 function refreshCatalogs(names?: string[]): CatalogRefreshResult {
   const userSources = readUserSources();
   const selected =
@@ -233,7 +243,7 @@ function refreshCatalogs(names?: string[]): CatalogRefreshResult {
       const directory = userCatalogIndexDirectory();
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeCatalogIndex(directory, source.name, index);
-      refreshed.push({ name: source.name, count: index.resources.length + (index.plugins?.length ?? 0) });
+      refreshed.push({ name: source.name, count: countCatalogResources(index) });
     } catch (error) {
       failures.push({
         name: source.name,

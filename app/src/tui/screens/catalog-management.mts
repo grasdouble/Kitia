@@ -4,6 +4,7 @@ import { Box, Text } from 'ink';
 import React from 'react';
 
 import type { CatalogResource } from '../../core/resources/model.js';
+import type { CatalogPluginGroup } from '../../presentation/catalog-plugins.js';
 import type { CatalogFreshnessStatus } from '../catalog-freshness.mjs';
 import { DASHBOARD_THEME } from '../colors.js';
 import { ActionButtons } from '../components/button/button-layout.mjs';
@@ -32,6 +33,7 @@ const catalogCardActionIds = new Set<string>(['edit-catalog', 'refresh-catalog',
 export function CatalogManagementScreen({
   catalogs,
   catalogResources,
+  catalogPluginGroups,
   installedResources,
   selectedIndex,
   freshness,
@@ -52,6 +54,7 @@ export function CatalogManagementScreen({
 }: {
   catalogs: Array<{ name: string; repository: string }>;
   catalogResources: CatalogResource[];
+  catalogPluginGroups: CatalogPluginGroup[];
   installedResources: CatalogResource[];
   selectedIndex: number;
   freshness: Record<string, CatalogFreshnessStatus>;
@@ -90,7 +93,9 @@ export function CatalogManagementScreen({
   const freshnessColors = DASHBOARD_THEME.semantic.catalogFreshness;
   const freshnessOf = (name: string) => freshness[name] || 'unknown';
   const catalogCounts = (name: string) => ({
-    resources: catalogResources.filter((resource) => resource.catalog === name).length,
+    resources:
+      catalogResources.reduce((total, resource) => total + Number(resource.catalog === name), 0) +
+      catalogPluginGroups.reduce((total, group) => total + Number(group.catalog === name), 0),
     installed: installedResources.filter((resource) => resource.managed !== false && resource.catalog === name).length,
   });
   const detailsContent = selected

@@ -1,4 +1,9 @@
-import { pluginClients, type CatalogPlugin, type PluginInventory } from '../core/plugins/model.js';
+import {
+  catalogPluginGroupKey,
+  pluginClients,
+  type CatalogPlugin,
+  type PluginInventory,
+} from '../core/plugins/model.js';
 import { githubMarketplaceRepository } from '../core/plugins/repository.js';
 import { matchesSearchText } from '../core/resources/search.js';
 
@@ -19,11 +24,7 @@ export function groupCatalogPlugins(entries: CatalogPlugin[]): CatalogPluginGrou
   for (const target of entries) {
     const { catalog, repository, ref, description, sourcePath } = target;
     const id = target.id.slice(0, target.id.indexOf('@'));
-    const key = JSON.stringify(
-      sourcePath
-        ? ['package', catalog, repository.toLowerCase(), ref, id, sourcePath]
-        : ['offer', catalog, repository.toLowerCase(), ref, target.client, target.id],
-    );
+    const key = catalogPluginGroupKey(target);
     const group = groups.get(key);
     if (group) {
       group.targets.push(target);

@@ -528,7 +528,7 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
       };
       const input = new PassThrough();
       const instance = render(React.createElement(CatalogManagementScreen, {
-        catalogs, catalogResources: [], installedResources: [], selectedIndex, freshness: {},
+        catalogs, catalogResources: [], catalogPluginGroups: [], installedResources: [], selectedIndex, freshness: {},
         canAdd: true, canRemove: true, canEdit: true, canRefresh: true, canTransfer: true,
         versionLabel: "test", showDetails: false, columns: 120, rows: 40,
         controls: {

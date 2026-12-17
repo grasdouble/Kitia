@@ -15,6 +15,15 @@ export type CatalogPlugin = CatalogPluginEntry & {
   repository: string;
   ref: string;
 };
+export function catalogPluginGroupKey(target: CatalogPlugin): string {
+  const { catalog, repository, ref, id, sourcePath, client } = target;
+  return JSON.stringify(
+    sourcePath
+      ? ['package', catalog, repository.toLowerCase(), ref, id.slice(0, id.indexOf('@')), sourcePath]
+      : ['offer', catalog, repository.toLowerCase(), ref, client, id],
+  );
+}
+
 export const pluginOperations = [
   'install',
   'update',

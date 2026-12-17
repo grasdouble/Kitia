@@ -526,16 +526,40 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.equal(removedInManager.result, true);
   assert.deepEqual(managerRemoved, ['Test']);
   const managerRefreshed = [];
+  const resources = ['skill', 'agent', 'instruction'].map((kind) => ({ id: `test-${kind}`, kind, catalog: 'Test' }));
+  const plugins = ['claude', 'copilot', 'omp'].flatMap((client) =>
+    ['shared', `for-${client}`].map((id) => ({
+      kind: 'plugin',
+      client,
+      id: `${id}@${client}-market`,
+      marketplace: `${client}-market`,
+      sourcePath: `plugins/${id}`,
+      catalog: 'Test',
+      repository: 'example/test',
+      ref: 'a'.repeat(40),
+    })),
+  );
   const refreshedInManager = await driveRefresh(
-    [['m', userCatalogsReadyFrame], ['r', /Refreshed Test · 1 resource indexed/], ['\r', userCatalogsReadyFrame], 'q'],
+    [
+      ['m', /RESOURCES 7 · INSTALLED 0/],
+      ['r', /Refreshed Test · 7 resources indexed/],
+      ['\r', userCatalogsReadyFrame],
+      ['b', /CATALOG RESOURCES[^\n]*\b7 results\b/],
+      'q',
+    ],
     async (name) => {
       managerRefreshed.push(name);
       return {
         catalogs: [{ name: 'Test', repository }],
-        resources: [],
-        refreshed: [{ name, count: 1 }],
+        resources,
+        refreshed: [{ name, count: 7 }],
         failures: [],
       };
+    },
+    {
+      catalogResources: resources,
+      loadCatalogPlugins: () => plugins,
+      plugins: { inventory: async () => ({ plugins: [], clients: [], marketplaces: [] }) },
     },
   );
   assert.equal(refreshedInManager.result, true);

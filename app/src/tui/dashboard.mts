@@ -1141,6 +1141,7 @@ export function Dashboard({
     baseScreen = h(CatalogManagementScreen, {
       catalogs: userCatalogs,
       catalogResources: candidates,
+      catalogPluginGroups,
       installedResources,
       selectedIndex: catalogManagementIndex,
       freshness: catalogFreshness,

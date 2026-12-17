@@ -79,6 +79,7 @@ test(
       ],
     );
     assert.ok(rows.every(({ kind }) => kind === 'plugin'));
+    assert.match(call(['catalog', 'refresh', 'sandbox']).stdout, /Refreshed catalog sandbox · 6 resources indexed\./);
     const search = JSON.parse(call(['search', 'GitHub Copilot review', '--kind', 'plugin', '--json']).stdout);
     assert.deepEqual(
       search.map(({ id, client }) => [id, client]),
