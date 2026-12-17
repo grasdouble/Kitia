@@ -23,7 +23,9 @@ if (process.argv.includes('--help')) {
         pluginId: 'review@fixture',
         name: 'review',
         marketplaceName: 'fixture',
-        source: { source: 'url', url: 'https://example.invalid/review.git' },
+        source: process.env.KITIA_PLUGIN_FIXTURE_REPOSITORY_PACKAGE
+          ? './plugins/review'
+          : { source: 'url', url: 'https://example.invalid/review.git' },
         version: '2.0',
       },
     ];

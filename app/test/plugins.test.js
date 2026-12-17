@@ -49,6 +49,101 @@ test('native inventory keeps independently scoped states and identifies unsuppor
   );
 });
 
+test('native marketplace preview audits only a verified local repository package', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-preview-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const marketRoot = path.join(root, 'market');
+  await fs.mkdir(path.join(marketRoot, 'plugins', 'tool'), { recursive: true });
+  await fs.mkdir(path.join(marketRoot, '.claude-plugin'), { recursive: true });
+  await fs.writeFile(
+    path.join(marketRoot, '.claude-plugin', 'marketplace.json'),
+    JSON.stringify({
+      name: 'localmarket',
+      owner: { name: 'Fixture Owner' },
+      plugins: [{ name: 'tool', source: './plugins/tool' }],
+    }),
+  );
+  await fs.writeFile(path.join(marketRoot, 'plugins', 'tool', 'plugin.json'), '{"name":"tool"}');
+  git(root, 'init', '-q');
+  git(root, 'config', 'user.email', 'fixture@example.com');
+  git(root, 'config', 'user.name', 'Fixture');
+  git(root, 'add', '.');
+  git(root, 'commit', '-qm', 'fixture');
+  await fs.writeFile(path.join(marketRoot, '.claude-plugin', 'marketplace.json'), 'Uncommitted manifest');
+  await fs.writeFile(path.join(marketRoot, 'plugins', 'tool', 'plugin.json'), 'Uncommitted file');
+  const market = { client: 'claude', name: 'localmarket', source: 'market', unsupportedContributionSource: true };
+  const plugin = {
+    client: 'claude',
+    id: 'tool@localmarket',
+    marketplace: 'localmarket',
+    installed: false,
+    operations: ['install'],
+  };
+  const manager = createPluginManager(root, async (client, args) => {
+    assert.equal(client, 'claude');
+    if (args[0] === 'list') {
+      assert.deepEqual(args, ['list', '--available', '--json']);
+      return output({
+        available: [
+          {
+            pluginId: plugin.id,
+            marketplaceName: market.name,
+            source: { source: 'url', url: 'https://example.invalid/tool.git' },
+          },
+        ],
+      });
+    }
+    assert.deepEqual(args, ['marketplace', 'list', '--json']);
+    return output([{ name: 'localmarket', source: 'path', path: 'market' }]);
+  });
+  const result = await manager.previewMarketplaceOffer(market, plugin);
+  assert.equal(result.origin, 'source');
+  assert.deepEqual(result.files, [{ path: 'plugin.json', content: '{"name":"tool"}' }]);
+  assert.ok(result.root.endsWith(`/plugins/tool@${git(root, 'rev-parse', 'HEAD')}`));
+  assert.ok(result.audit.coverage.complete);
+  await assert.rejects(manager.previewMarketplaceOffer({ ...market, source: 'other' }, plugin), /registration changed/);
+  const [externalOffer] = await manager.browse('claude', market.name);
+  await assert.rejects(manager.previewMarketplaceOffer(market, externalOffer), /external package source/);
+});
+
+test('registered marketplace discovery keeps offers from working clients and reads Claude availability once', async () => {
+  const calls = [];
+  const manager = createPluginManager('/work', async (client, args) => {
+    calls.push([client, args]);
+    if (client === 'claude')
+      return output({
+        available: [
+          { pluginId: 'lint@alpha', marketplaceName: 'alpha' },
+          { pluginId: 'format@beta', marketplaceName: 'beta' },
+          { pluginId: 'unrelated@unregistered', marketplaceName: 'unregistered' },
+        ],
+      });
+    if (client === 'copilot') return { ok: false, stdout: '', stderr: 'Catalog unavailable' };
+    return { ok: true, stdout: 'Available Plugins (team):\n  review@2.0.0', stderr: '' };
+  });
+  const marketplaces = [
+    { client: 'claude', name: 'alpha', source: 'owner/alpha' },
+    { client: 'claude', name: 'beta', source: 'owner/beta' },
+    { client: 'copilot', name: 'team', source: 'org/team' },
+    { client: 'omp', name: 'team', source: 'owner/team' },
+  ];
+  const { offers, issues } = await manager.browseRegistered(marketplaces);
+  assert.deepEqual(
+    offers.map(({ market, plugin }) => [market.client, market.name, plugin.id, plugin.provenance]),
+    [
+      ['claude', 'alpha', 'lint@alpha', 'owner/alpha'],
+      ['claude', 'beta', 'format@beta', 'owner/beta'],
+      ['omp', 'team', 'review@team', 'owner/team'],
+    ],
+  );
+  assert.deepEqual(issues, ['GitHub Copilot CLI · team: Catalog unavailable']);
+  assert.deepEqual(calls, [
+    ['claude', ['list', '--available', '--json']],
+    ['copilot', ['marketplace', 'browse', 'team', '--json']],
+    ['omp', ['discover', 'team']],
+  ]);
+});
+
 test('managed native scopes, missing scopes and ambiguous Copilot names cannot retarget actions', async () => {
   const manager = createPluginManager('/work', async (client, args) => {
     assert.deepEqual(args, ['list', '--json']);
@@ -108,6 +203,47 @@ async function isolatedNative(t) {
 
 const executable = path.resolve(__dirname, '../dist/kitia.js');
 const platform = { skip: process.platform === 'win32' && 'Native command fixtures use POSIX shebangs.' };
+
+test(
+  'native marketplace preview audits GitHub offers for each client without invoking native mutations',
+  platform,
+  async (t) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'native-preview-remote-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const { base } = setupMarketplace(dir);
+    const env = fixtureTools(dir);
+    const result = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `
+    const { createPluginManager } = require(${JSON.stringify(require.resolve('../dist/application/plugins.js'))});
+    (async () => {
+      const manager = createPluginManager(process.cwd());
+      const inventory = await manager.inventory();
+      const { offers } = await manager.browseRegistered(inventory.marketplaces);
+      const reviews = await Promise.all(offers.map(async ({ market, plugin }) => {
+        const { root, files, audit } = await manager.previewMarketplaceOffer(market, plugin);
+        return { client: market.client, root, files: files.map(({ path }) => path), codes: audit.findings.map(({ code }) => code) };
+      }));
+      console.log(JSON.stringify(reviews));
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
+  `,
+      ],
+      { env: { ...env, KITIA_PLUGIN_FIXTURE_REPOSITORY_PACKAGE: '1' }, cwd: dir, encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const reviews = JSON.parse(result.stdout);
+    assert.deepEqual(reviews.map(({ client }) => client).sort(), ['claude', 'copilot', 'omp']);
+    for (const review of reviews) {
+      assert.equal(review.root, `github.com/${repository}/plugins/review@${base}`);
+      assert.ok(review.files.includes('script.sh'));
+      assert.ok(!review.files.includes('outside.txt'));
+      assert.ok(review.codes.includes('plugin-code'));
+    }
+    await assert.rejects(fs.stat(path.join(dir, 'operations')), { code: 'ENOENT' });
+  },
+);
 
 test('only an unresolved asdf shim yields to the next native client on PATH', platform, async (t) => {
   const { dir, env } = await isolatedNative(t);

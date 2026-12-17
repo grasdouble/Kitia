@@ -4,8 +4,9 @@ import { PassThrough, Transform, type TransformCallback } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
-export type DashboardSection = 'inventory' | 'browse' | 'catalogs';
-export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged';
+export const dashboardSections = ['inventory', 'catalog', 'marketplace'] as const;
+export type DashboardSection = (typeof dashboardSections)[number];
+export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged' | 'client' | 'marketplace';
 export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'actions' | 'list';
 
 type ScrollDirection = -1 | 1;
@@ -57,7 +58,7 @@ export type DashboardMouseTarget =
     }
   | { type: 'modal-select'; action: 'toggle'; group: ModalSelectGroup }
   | { type: 'modal-select'; action: 'dismiss' | 'surface' }
-  | { type: 'row'; screen: DashboardSection | 'marketplaces'; index: number }
+  | { type: 'row'; screen: 'inventory' | 'browse' | 'catalogs' | 'marketplaces'; index: number }
   | { type: 'action'; action: string };
 
 interface MouseBounds {

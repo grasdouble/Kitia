@@ -134,10 +134,7 @@ export function InventoryScreen({
   );
   if (pluginInventoryIncomplete)
     warningLines.push(
-      ...wrapText(
-        'Native plugin inventory is incomplete. Open Marketplaces (G) for details.',
-        Math.max(1, columns - 2),
-      ),
+      ...wrapText('Native plugin inventory is incomplete. Open Marketplace (M) for details.', Math.max(1, columns - 2)),
     );
   const refreshErrorLines = refreshError ? wrapText(refreshError, Math.max(1, columns - 2)) : [];
   const actionNoticeLines = actionNotice ? wrapText(actionNotice, Math.max(1, columns - 2)) : [];

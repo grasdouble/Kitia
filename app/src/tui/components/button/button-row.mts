@@ -33,7 +33,11 @@ export function ActionButtonRow({
   rowRef?: React.Ref<DOMElement>;
   toolbar?: boolean;
 }) {
-  const compact = !toolbar && (controls.compactActions || controls.filterActionsCompact);
+  const compact =
+    !toolbar &&
+    (controls.compactActions ||
+      (controls.filterActionsCompact &&
+        line.items.every(({ id }) => controls.actionsUnderFilters?.some((action) => action.id === id))));
   const height = compact ? 1 : 3;
   const buttons: React.ReactNode[] = [];
   for (const [index, item] of line.items.entries()) {

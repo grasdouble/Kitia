@@ -23,7 +23,7 @@ export const marketplaceManifests: Record<PluginClient, readonly string[]> = {
 
 const identifier = /^[a-z\d][a-z\d._-]{0,63}$/i;
 const versionPattern = /^[a-z\d][a-z\d._+-]{0,127}$/i;
-const maxManifestBytes = 2 * 1024 * 1024;
+export const marketplaceManifestByteLimit = 2 * 1024 * 1024;
 
 export function declaredPluginVersion(value: unknown): string | undefined {
   return typeof value === 'string' && versionPattern.test(value) ? value : undefined;
@@ -43,7 +43,7 @@ function text(value: unknown): string | undefined {
 }
 
 // A higher-priority manifest found but rejected must not promote a different native marketplace.
-function readManifest(root: string, file: string): { manifest?: Record<string, unknown> } | undefined {
+function readManifest(root: string, file: string): unknown {
   const segments = file.split('/');
   let current = root;
   try {
@@ -52,14 +52,14 @@ function readManifest(root: string, file: string): { manifest?: Record<string, u
       const stat = fs.lstatSync(current);
       if (index < segments.length - 1) {
         if (!stat.isDirectory()) return {};
-      } else if (!stat.isFile() || stat.size > maxManifestBytes) return {};
+      } else if (!stat.isFile() || stat.size > marketplaceManifestByteLimit) return {};
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
   try {
-    return { manifest: record(JSON.parse(fs.readFileSync(current, 'utf8'))) };
+    return JSON.parse(fs.readFileSync(current, 'utf8')) as unknown;
   } catch (error) {
     if (error instanceof SyntaxError) return {};
     throw error;
@@ -139,8 +139,6 @@ export function declaredMarketplacePluginVersions(
 }
 
 export function discoverCatalogPlugins(root: string): CatalogPluginEntry[] {
-  const manifests = new Map<string, ReturnType<typeof readManifest>>();
-  const entries: CatalogPluginEntry[] = [];
   const directories = new Map<string, boolean>();
   const isDirectory = (file: string) => {
     const cached = directories.get(file);
@@ -163,21 +161,32 @@ export function discoverCatalogPlugins(root: string): CatalogPluginEntry[] {
     directories.set(file, result);
     return result;
   };
-  for (const client of Object.keys(pluginClients) as PluginClient[]) {
-    for (const file of marketplaceManifests[client]) {
-      if (!manifests.has(file)) manifests.set(file, readManifest(root, file));
+  return discoverPluginsFromManifests((file) => readManifest(root, file), isDirectory);
+}
+
+export function discoverPluginsFromManifests(
+  read: (file: string) => unknown,
+  isDirectory: (file: string) => boolean,
+  offer?: { client: PluginClient; id: string; manifest?: string },
+): CatalogPluginEntry[] {
+  const manifests = new Map<string, unknown>();
+  const entries: CatalogPluginEntry[] = [];
+  for (const client of offer ? [offer.client] : (Object.keys(pluginClients) as PluginClient[])) {
+    for (const file of offer?.manifest ? [offer.manifest] : marketplaceManifests[client]) {
+      if (!manifests.has(file)) manifests.set(file, read(file));
       const found = manifests.get(file);
-      if (!found) continue;
-      const marketplace = found.manifest?.name;
-      const plugins = found.manifest?.plugins;
+      if (found === undefined) continue;
+      const manifest = record(found);
+      const marketplace = manifest?.name;
+      const plugins = manifest?.plugins;
       if (
         typeof marketplace !== 'string' ||
         !identifier.test(marketplace) ||
         !Array.isArray(plugins) ||
-        !text(record(found.manifest?.owner)?.name)
+        !text(record(manifest?.owner)?.name)
       )
         break;
-      const pluginRoot = record(found.manifest?.metadata)?.pluginRoot;
+      const pluginRoot = record(manifest?.metadata)?.pluginRoot;
       const seen = new Map<string, CatalogPluginEntry | undefined>();
       for (const value of plugins) {
         const plugin = record(value);
@@ -188,7 +197,9 @@ export function discoverCatalogPlugins(root: string): CatalogPluginEntry[] {
           (typeof plugin.source !== 'string' && !record(plugin.source))
         )
           continue;
+        const id = `${plugin.name}@${marketplace}`;
         const key = plugin.name.toLowerCase();
+        if (offer && id.toLowerCase() !== offer.id.toLowerCase()) continue;
         if (seen.has(key)) {
           seen.set(key, undefined);
           continue;
@@ -196,7 +207,7 @@ export function discoverCatalogPlugins(root: string): CatalogPluginEntry[] {
         seen.set(key, {
           client,
           marketplace,
-          id: `${plugin.name}@${marketplace}`,
+          id,
           sourcePath: localPackagePath(plugin.source, client, pluginRoot, isDirectory),
           description: text(plugin.description),
           version: declaredPluginVersion(plugin.version),

@@ -12,9 +12,10 @@ export function DashboardPreview() {
         <p className={styles.eyebrow}>01 · Interactive terminal (TUI)</p>
         <h2 id="screens-title">Start in the terminal.</h2>
         <p>
-          Run <code>kitia</code> in your project to open the keyboard-driven dashboard. Press <kbd>B</kbd> to browse
-          resources, then switch back to Inventory to see what is installed. Try it here with sample data and no
-          install.
+          Run <code>kitia</code> in your project to open the keyboard-driven dashboard. Use <kbd>I</kbd>, <kbd>B</kbd>,
+          and
+          <kbd>M</kbd> for Inventory, Catalog, and Marketplace; <kbd>G</kbd> opens contextual management. Try it here
+          with sample data and no install.
         </p>
         <Link className={styles.demoLink} to="/demo" data-ga-event="dashboard_try_demo">
           Try the terminal demo <span aria-hidden="true">→</span>
@@ -42,7 +43,7 @@ export function DashboardPreview() {
           />
         </a>
         <figcaption>
-          <span>Browse resources · demo data</span>
+          <span>Catalog · demo data</span>
         </figcaption>
       </figure>
     </section>

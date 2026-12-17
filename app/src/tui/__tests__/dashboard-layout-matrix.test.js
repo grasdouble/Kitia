@@ -328,10 +328,10 @@ for (const [screen, dimensions] of [
         const shortcuts = plain.match(/^ *┌─+┐\r?\n *│ SHORTCUTS +│\r?\n(?: *│[^\r\n]*│\r?\n)+ *└─+┘/m)?.[0];
         assert.ok(shortcuts, 'the shortcut panel retains its complete frame');
         assert.match(shortcuts, /Display: \? guide/);
-        const navigation = ['I Inventory', 'B Browse resources', 'M Manage catalogs'];
-        assert.match(shortcuts, /Navigation: I Inventory[\s\S]*B Browse resources[\s\S]*M Manage catalogs/);
+        const navigation = ['I Inventory', 'B Catalog', 'M Marketplace'];
+        assert.match(shortcuts, /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*M Marketplace/);
         if (screen !== 'management') assert.match(shortcuts, /Filters: F filter/);
-        if (screen === 'catalog') assert.match(shortcuts, /Actions: ENTER install/);
+        if (screen === 'catalog') assert.match(shortcuts, /Actions: G manage catalogs/);
         const shortcutTokens =
           screen === 'inventory'
             ? [
@@ -385,10 +385,11 @@ for (const [screen, dimensions] of [
           screen === 'inventory' ? ready(0) : inventoryFrameReady,
           'initial Inventory',
         );
+        if (screen === 'management') await press('b', (frame) => frame.includes('CATALOG RESOURCES'), 'Catalog ready');
         const initial =
           screen === 'inventory'
             ? inventory
-            : await press(screen === 'catalog' ? 'b' : 'm', ready(0), `${screen} ready`);
+            : await press(screen === 'catalog' ? 'b' : 'g', ready(0), `${screen} ready`);
         assertSelection(initial, 0);
         assertSelection(await press('\u001b[A', ready(59), 'wrapped to the last selection'), 59);
         assertListAndShortcuts(await press('d', ready(59, false), 'details hidden'), false);

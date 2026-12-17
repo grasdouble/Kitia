@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 
 import type { PluginContributionRequest } from '../core/plugins/contribution.js';
 import { prepareCopilotProjectActivation, readCopilotProjectDeclarations } from '../core/plugins/copilot-project.js';
+import { inspectNativeMarketplaceOffer } from '../core/plugins/marketplace-inspection.js';
 import {
   isInstalledMarketplacePlugin,
   isPluginClient,
@@ -27,6 +28,7 @@ import {
 import { githubMarketplaceRepository } from '../core/plugins/repository.js';
 import { CatalogError } from '../core/resources/model.js';
 import { requireCurrentCatalogPlugin } from './catalog-plugins.js';
+import type { SourceInspection } from './catalog-preview.js';
 import { createPluginContributionWorkflow, type PreparedPluginContribution } from './plugin-contribution.js';
 
 type NativeOutput = { stdout: string; stderr: string; ok: boolean };
@@ -249,6 +251,30 @@ function marketplaces(client: PluginClient, value: string): NativeMarketplace[] 
   }));
 }
 
+const externalOffers = new WeakSet<NativePlugin>();
+
+function availableJsonPlugin({ client, name, source }: NativeMarketplace, item: Row): NativePlugin {
+  const reportedSource = item.source && typeof item.source === 'object' ? row(item.source) : undefined;
+  const externalSource =
+    reportedSource &&
+    (text(reportedSource.url) ||
+      text(reportedSource.repo) ||
+      text(reportedSource.package) ||
+      ['url', 'git', 'github', 'npm', 'pip'].includes(String(reportedSource.source)));
+  const plugin: NativePlugin = {
+    client,
+    id: client === 'claude' ? field(item.pluginId) : `${field(item.name)}@${name}`,
+    marketplace: name,
+    provenance: provenance(item.source) ?? source,
+    description: text(item.description),
+    version: text(item.version),
+    installed: false,
+    operations: ['install'],
+  };
+  if (externalSource) externalOffers.add(plugin);
+  return plugin;
+}
+
 function available(market: NativeMarketplace, value: string): NativePlugin[] {
   const { client, name } = market;
   if (client === 'omp') {
@@ -275,16 +301,7 @@ function available(market: NativeMarketplace, value: string): NativePlugin[] {
   const data = JSON.parse(value) as unknown;
   return (
     client === 'claude' ? rows(row(data).available).filter((item) => item.marketplaceName === name) : rows(data)
-  ).map((item) => ({
-    client,
-    id: client === 'claude' ? field(item.pluginId) : `${field(item.name)}@${name}`,
-    marketplace: name,
-    provenance: provenance(item.source) ?? market.source,
-    description: text(item.description),
-    version: text(item.version),
-    installed: false,
-    operations: ['install'],
-  }));
+  ).map((item) => availableJsonPlugin(market, item));
 }
 
 export function readPluginRequest(value: unknown): PluginRequest {
@@ -312,9 +329,14 @@ export interface PreparedPlugin {
 export interface PluginManager {
   inventory(client?: PluginClient): Promise<PluginInventory>;
   browse(client: PluginClient, name: string): Promise<NativePlugin[]>;
+  browseRegistered(marketplaces: readonly NativeMarketplace[]): Promise<{
+    offers: Array<{ market: NativeMarketplace; plugin: NativePlugin }>;
+    issues: string[];
+  }>;
   prepare(input: PluginRequest): Promise<PreparedPlugin>;
   prepareCatalogInstall(plugin: CatalogPlugin, scope?: PluginScope): Promise<PreparedPlugin>;
   prepareContribution(input: PluginContributionRequest): Promise<PreparedPluginContribution>;
+  previewMarketplaceOffer(market: NativeMarketplace, plugin: NativePlugin): Promise<SourceInspection>;
 }
 export function createPluginManager(cwd: string, run: Run = runNative): PluginManager {
   async function read(client: PluginClient, args: string[]) {
@@ -334,6 +356,25 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     return browseMarket(market);
   }
 
+  async function previewMarketplaceOffer(market: NativeMarketplace, plugin: NativePlugin): Promise<SourceInspection> {
+    if (
+      !isPluginClient(market?.client) ||
+      !market.name ||
+      plugin?.client !== market.client ||
+      plugin.marketplace !== market.name ||
+      plugin.installed
+    )
+      invalid('Select an available offer from the exact registered marketplace.');
+    const current = (await listMarkets(market.client)).filter((candidate) => candidate.name === market.name);
+    if (current.length !== 1 || current[0].source !== market.source)
+      invalid('The marketplace registration changed or is ambiguous; browse it again.');
+    if (externalOffers.has(plugin))
+      invalid(
+        'The native client reports an external package source; a repository-relative package cannot be verified.',
+      );
+    return inspectNativeMarketplaceOffer(cwd, current[0], plugin);
+  }
+
   async function browseMarket(market: NativeMarketplace) {
     const { client, name } = market;
     return available(
@@ -347,6 +388,46 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
             : ['marketplace', 'browse', name, '--json'],
       ),
     );
+  }
+
+  async function browseRegistered(marketplaces: readonly NativeMarketplace[]) {
+    let claudeOffers: Promise<Map<string, Row[]>> | undefined;
+    const sections = await Promise.all(
+      marketplaces.map(
+        async (market): Promise<{ market: NativeMarketplace; plugins: NativePlugin[] } | { issue: string }> => {
+          const { client, name } = market;
+          try {
+            if (!namePattern.test(name)) invalid('Select a named native marketplace.');
+            if (client !== 'claude') return { market, plugins: await browseMarket(market) };
+            // Claude reports available plugins for all of its marketplaces in one response.
+            claudeOffers ??= read('claude', ['list', '--available', '--json']).then((value) => {
+              const byName = new Map<string, Row[]>();
+              for (const item of rows(row(JSON.parse(value)).available)) {
+                const name = text(item.marketplaceName);
+                if (!name) continue;
+                const entries = byName.get(name);
+                if (entries) entries.push(item);
+                else byName.set(name, [item]);
+              }
+              return byName;
+            });
+            const entries = (await claudeOffers).get(name);
+            return { market, plugins: entries?.map((item) => availableJsonPlugin(market, item)) ?? [] };
+          } catch (error) {
+            return {
+              issue: `${pluginClients[client]} · ${name}: ${error instanceof Error ? error.message : String(error)}`,
+            };
+          }
+        },
+      ),
+    );
+    const offers: Array<{ market: NativeMarketplace; plugin: NativePlugin }> = [];
+    const issues: string[] = [];
+    for (const result of sections) {
+      if ('issue' in result) issues.push(result.issue);
+      else for (const plugin of result.plugins) offers.push({ market: result.market, plugin });
+    }
+    return { offers, issues };
   }
 
   async function verifyCopilotMarketplace(name: string, repository: string, required: boolean) {
@@ -716,9 +797,11 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
   return {
     inventory,
     browse,
+    browseRegistered,
     prepare,
     prepareCatalogInstall,
     prepareContribution: createPluginContributionWorkflow(cwd, listMarkets),
+    previewMarketplaceOffer,
   };
 }
 

@@ -561,7 +561,8 @@ Options:
   --force                       Overwrite files or remove modified/untracked source skills
   Kitia install plugin <id> --catalog <name> --client <claude|copilot|omp> [--scope <scope>]
   Kitia update|uninstall|enable|disable plugin <id> --catalog <name> --client <client> [--scope <scope>]
-  I / B / M / G                 Dashboard only: Inventory / Browse resources / Manage catalogs / Plugins
+  I / B / M                     Dashboard tabs: Inventory / Catalog / Marketplace
+  G                             Dashboard only: manage catalogs or marketplaces in the current tab
   Omit <kind> when the resource ID is unique; ambiguous IDs open a selector.
   -h, --help                    Show this help`);
 }

@@ -13,7 +13,6 @@ import {
   dashboardControlsLayout,
   type ControlsProps,
 } from '../components/controls/control-layout-plan.mjs';
-import { InventorySummaryCards } from '../components/inventory-summary-cards.mjs';
 import { Panel } from '../components/panel.mjs';
 import {
   categorizedShortcutLines,
@@ -135,14 +134,24 @@ export function CatalogManagementScreen({
       selectedSurface: group === 'card',
     };
   };
-  const headingActions = makeActionControls('heading', [
-    'add-catalog',
-    'presets',
-    'refresh-all-catalogs',
-    'import-catalogs',
-    'export-catalogs',
-  ]);
-  const cardActions = makeActionControls('card', ['edit-catalog', 'refresh-catalog', 'remove-catalog']);
+  const compactActions = rows < 30;
+  const headingActions = {
+    ...makeActionControls('heading', [
+      'back-to-catalog',
+      'add-catalog',
+      'presets',
+      'refresh-all-catalogs',
+      'import-catalogs',
+      'export-catalogs',
+    ]),
+    compactActions,
+    hideActionHeading: compactActions,
+  };
+  const cardActions = {
+    ...makeActionControls('card', ['edit-catalog', 'refresh-catalog', 'remove-catalog']),
+    compactActions,
+    hideActionHeading: compactActions,
+  };
   const headingActionRows = dashboardActionButtonRows(headingActions, contentWidth);
   const cardActionRows = dashboardActionButtonRows(cardActions, contentWidth);
   let shortcutLines =
@@ -158,7 +167,7 @@ export function CatalogManagementScreen({
               ...(canTransfer ? ['Shift+I import', 'X export'] : []),
             ],
             Display: ['? guide', 'D details'],
-            Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
+            Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Esc back', 'Q quit'],
           },
           rows <= 40 || columns < 94 ? 'packed' : 'inline',
         );
@@ -171,19 +180,18 @@ export function CatalogManagementScreen({
     shortcutLines = wrappedShortcutLines(shortcutLines, columns - 2).slice(0, Math.max(0, rowsBelowTabs - 6));
     shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2, true);
   }
-  const loadingRows = rowsBelowTabs - shortcutRows;
-  const ultraCompactSummary = rows < 40;
-  const compactSummary = columns < 80 || rows < 50;
-  const summaryRows = ultraCompactSummary ? 1 : compactSummary ? 4 : 5;
   const cardBaseRows = 5;
   const selectedExtraRows = selected ? (showDetails ? detailsContent.length : 0) + cardActionRows : 0;
-  const fixedRows = chromeRows + summaryRows + headingActionRows + shortcutRows + 2;
-  const showWorkspace = !loadingMessage || rows >= fixedRows + (selected ? cardBaseRows + selectedExtraRows + 1 : 1);
+  const minimumWorkspaceRows = headingActionRows + 2 + (selected ? cardBaseRows + selectedExtraRows + 1 : 1);
+  if (!loadingMessage && minimumWorkspaceRows + shortcutRows > rowsBelowTabs) shortcutRows = 0;
+  const loadingRows = rowsBelowTabs - shortcutRows;
+  const fixedRows = chromeRows + headingActionRows + shortcutRows + 2;
+  const showWorkspace = !loadingMessage || loadingRows >= minimumWorkspaceRows;
   const availableCardRows = Math.max(cardBaseRows + 1, rows - fixedRows - selectedExtraRows);
   const viewport = Math.max(1, Math.floor(availableCardRows / (cardBaseRows + 1)));
   const { first, items: page } = useResourceTableWindow(catalogs, activeIndex, viewport);
   const rowRegions: NonNullable<Parameters<NonNullable<ControlsProps['mouse']>['replace']>[1]> = [];
-  let cardTop = DASHBOARD_HEADER_ROWS + controlsLayout.height + summaryRows + 2 + headingActionRows + 1;
+  let cardTop = chromeRows + 2 + headingActionRows + 1;
   const cardNodes = (showWorkspace ? page : []).map((catalog, index) => {
     const absoluteIndex = first + index;
     const isSelected = absoluteIndex === activeIndex;
@@ -304,18 +312,18 @@ export function CatalogManagementScreen({
       mouse.setScrollRegions([]);
     };
   });
+  const headingLabel = `CONNECTED CATALOGS ${catalogs.length}`;
+  const emptyHint = 'Connect a source to browse resources';
   const heading = h(
     Box,
-    { flexDirection: 'column', width: columns - 2, marginTop: 1 },
+    { flexDirection: 'column', width: columns - 2, marginTop: 1, flexShrink: 0 },
     h(
       Box,
       { flexDirection: 'row', justifyContent: 'space-between' },
-      h(Text, { bold: true, color: DASHBOARD_THEME.semantic.accents.primary }, `CONNECTED CATALOGS ${catalogs.length}`),
-      h(
-        Text,
-        { color: DASHBOARD_THEME.semantic.accents.muted },
-        catalogs.length ? '' : 'Connect a source to browse resources',
-      ),
+      h(Text, { bold: true, color: DASHBOARD_THEME.semantic.accents.primary }, fitText(headingLabel, columns - 2)),
+      !catalogs.length && columns - 2 > headingLabel.length + emptyHint.length
+        ? h(Text, { color: DASHBOARD_THEME.semantic.accents.muted }, emptyHint)
+        : null,
     ),
     ActionButtons({ controls: headingActions, width: contentWidth }),
   );
@@ -332,21 +340,7 @@ export function CatalogManagementScreen({
     },
     h(DashboardHeader, { versionLabel, columns }),
     h(Controls, tabControls),
-    showWorkspace
-      ? h(
-          React.Fragment,
-          null,
-          h(InventorySummaryCards, {
-            resources: installedResources,
-            width: columns - 2,
-            compact: compactSummary,
-            ultraCompact: ultraCompactSummary,
-            marginTop: ultraCompactSummary ? 0 : 1,
-          }),
-          heading,
-          cardNodes.length ? cardNodes : empty,
-        )
-      : null,
+    showWorkspace ? h(React.Fragment, null, heading, cardNodes.length ? cardNodes : empty) : null,
     shortcutRows ? h(Box, { flexGrow: 1 }) : null,
     shortcutRows ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts }) : null,
     loadingMessage && loadingRows > 0

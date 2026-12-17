@@ -5,7 +5,7 @@ const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
 const { waitForDashboardFrame } = require('./dashboard-frames.js');
 
-test('Marketplaces uses dashboard controls and keeps the selected offer behind paged reviews', async (t) => {
+test('Marketplace filters registered offers, separates administration, and reviews the selected installation', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
@@ -18,7 +18,12 @@ test('Marketplaces uses dashboard controls and keeps the selected offer behind p
   const inventory = {
     plugins: [],
     clients: [],
-    marketplaces: [marketplace('alpha', 'claude'), marketplace('team', 'copilot')],
+    marketplaces: [
+      marketplace('alpha', 'claude'),
+      marketplace('team', 'copilot'),
+      marketplace('extras', 'copilot'),
+      marketplace('offline', 'claude'),
+    ],
   };
   const plugin = {
     id: 'review@team',
@@ -26,13 +31,37 @@ test('Marketplaces uses dashboard controls and keeps the selected offer behind p
     marketplace: 'team',
     operations: ['install'],
     installed: false,
+    description: 'Reviews pull requests.',
   };
   const done = runDashboard([], input, output, [], {
+    catalogResources: [{ id: 'catalog-only-skill', kind: 'skill', catalog: 'sample' }],
+    userCatalogs: [{ name: 'sample', repository: 'owner/sample' }],
     plugins: {
       inventory: async () => inventory,
-      browse: async (client, name) => {
-        events.push(['browse', client, name]);
-        return [plugin];
+      browseRegistered: async (markets) => {
+        const offers = [];
+        for (const market of markets) {
+          const { client, name } = market;
+          events.push(['browse', client, name]);
+          if (name !== 'offline') {
+            offers.push({
+              market,
+              plugin: name === 'team' ? plugin : { ...plugin, client, id: `${name}-tool@${name}` },
+            });
+          }
+        }
+        return { offers, issues: ['Claude Code · offline: Fixture marketplace unavailable'] };
+      },
+      previewMarketplaceOffer: async ({ client, name }, { id }) => {
+        events.push(['preview', client, name, id]);
+        if (name !== 'team') throw new Error('No verified package path for this offer.');
+        return {
+          origin: 'source',
+          root: 'owner/team/plugins/review@fixture',
+          files: [{ path: 'README.md', content: 'Review package source.' }],
+          treeEntries: [{ path: 'README.md', type: 'file' }],
+          audit: { findings: [], coverage: { analyzed: 1, discovered: 1, complete: true, skipped: [] } },
+        };
       },
       prepare: async (request) => {
         events.push(['prepare', request]);
@@ -67,37 +96,105 @@ test('Marketplaces uses dashboard controls and keeps the selected offer behind p
     input.write(wheel ? `\u001b[<65;${x};${y + 1}M` : `\u001b[<0;${x};${y + 1}M\u001b[<0;${x};${y + 1}m`);
   }
   const inventoryFrame = await wait('INSTALLED RESOURCES');
+  assert.doesNotMatch(inventoryFrame, /Marketplaces \(G\)/);
   let at = rendered.length;
-  click(inventoryFrame, 'Marketplaces (G)');
-  const markets = await wait((frame) => frame.includes('MARKETPLACES') && frame.includes('2 results'), at);
-  assert.match(markets, /Inventory 0.*Browse resources 0.*Manage Catalogs 0/);
-  assert.match(markets, /SELECTION DETAILS/);
-  assert.match(markets, /SHORTCUTS/);
+  click(inventoryFrame, 'Marketplace');
+  const offers = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'), at);
+  assert.match(offers, /Inventory 0.*Catalog 1.*Marketplace/);
+  assert.match(offers, /SELECTION DETAILS/);
+  assert.match(offers, /SHORTCUTS/);
+  assert.match(offers, /alpha-tool/);
+  assert.match(offers, /extras-tool/);
+  assert.doesNotMatch(offers, /catalog-only-skill|Register marketplace|@alpha|@team|@extras/);
+  const titleAt = offers.indexOf('MARKETPLACE OFFERS');
+  assert.ok(offers.indexOf('Manage marketplaces (G)') < titleAt);
+  assert.ok(offers.indexOf('Install plugin') > titleAt);
+  assert.ok(offers.indexOf('Preview / audit') > titleAt);
+  assert.deepEqual(
+    events
+      .filter(([action]) => action === 'browse')
+      .map(([, client, name]) => `${client}:${name}`)
+      .sort(),
+    ['claude:alpha', 'claude:offline', 'copilot:extras', 'copilot:team'],
+  );
   at = rendered.length;
-  click(markets, 'Register marketplace');
+  input.write('p');
+  const failure = await wait('No verified package path for this offer.', at);
+  assert.match(failure, /MARKETPLACE ACTION FAILED/);
+  at = rendered.length;
+  input.write('\u001b');
+  const afterFailure = await wait(
+    (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('MARKETPLACE ACTION FAILED'),
+    at,
+  );
+  at = rendered.length;
+  click(afterFailure, 'All clients');
+  const clients = await wait('✓ All clients', at);
+  at = rendered.length;
+  click(clients, 'GitHub Copilot CLI');
+  const copilot = await wait((frame) => frame.includes('2 results') && !frame.includes('✓ All clients'), at);
+  assert.doesNotMatch(copilot, /alpha-tool/);
+  at = rendered.length;
+  click(copilot, 'All marketplaces');
+  const marketplaces = await wait('✓ All marketplaces', at);
+  at = rendered.length;
+  click(marketplaces, 'team');
+  const filtered = await wait((frame) => frame.includes('1 results') && !frame.includes('✓ All marketplaces'), at);
+  assert.match(filtered, /Reviews pull requests\./);
+  assert.doesNotMatch(filtered, /extras-tool|review@team/);
+  at = rendered.length;
+  click(filtered, 'Search resources');
+  await wait('› Search', at);
+  at = rendered.length;
+  input.write('review');
+  await wait((frame) => frame.includes('review▏') && frame.includes('Reviews pull requests.'), at);
+  at = rendered.length;
+  input.write('\r');
+  const searched = await wait((frame) => !frame.includes('review▏') && frame.includes('Reviews pull requests.'), at);
+  at = rendered.length;
+  click(searched, 'Preview / audit');
+  const audit = await wait((frame) => frame.includes('AUDIT REPORT') && frame.includes('README.md'), at);
+  assert.match(audit, /review@team/);
+  assert.match(audit, /Audit coverage: 1\/1 files analyzed/);
+  at = rendered.length;
+  input.write('\u001b');
+  const returned = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('AUDIT REPORT'), at);
+  assert.match(returned, /review\s*│/);
+  at = rendered.length;
+  click(returned, 'Manage marketplaces (G)');
+  const administration = await wait(
+    (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('4 results'),
+    at,
+  );
+  assert.doesNotMatch(administration, /Reviews pull requests\.|Install plugin|Preview \/ audit/);
+  at = rendered.length;
+  click(administration, 'Register marketplace');
   const register = await wait('REGISTER MARKETPLACE', at);
-  assert.match(register, /MARKETPLACES/);
+  assert.match(register, /MANAGE MARKETPLACES/);
   assert.match(register, /Choose native client/);
   at = rendered.length;
   click(register, 'CANCEL');
-  const reopened = await wait((frame) => frame.includes('MARKETPLACES') && !frame.includes('REGISTER MARKETPLACE'), at);
+  await wait((frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('REGISTER MARKETPLACE'), at);
   at = rendered.length;
-  click(reopened, 'Search resources');
-  await wait('› Search', at);
-  at = rendered.length;
-  input.write('team');
-  const filtered = await wait('1 results', at);
-  assert.doesNotMatch(filtered, /alpha/);
-  at = rendered.length;
-  click(filtered, 'Browse offers');
-  const offers = await wait('review@team', at);
-  assert.match(offers, /OFFERS · team/);
-  assert.deepEqual(events, [['browse', 'copilot', 'team']]);
+  input.write('\u001b');
+  const reopened = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('1 results'), at);
+  assert.match(reopened, /Reviews pull requests\./);
+  assert.match(reopened, /review\s*│/);
+  assert.doesNotMatch(reopened, /alpha-tool|extras-tool/);
   at = rendered.length;
   output.columns = 66;
   output.rows = 23;
   output.emit('resize');
-  const narrow = await wait((frame) => frame.includes('Install plugin') && frame.includes('review@team'), at);
+  const narrow = await wait(
+    (frame) =>
+      frame.includes('Install plugin') &&
+      frame.includes('Preview / audit') &&
+      frame.includes('1 results') &&
+      /MARKETPLACE OFFERS[^\n]*\n[\s\S]*\n[^\n]*SELECTION DETAILS/.test(frame),
+    at,
+  );
+  assert.match(narrow, /SELECTION DETAILS/);
+  assert.ok(narrow.indexOf('Install plugin') > narrow.indexOf('SELECTION DETAILS'));
   at = rendered.length;
   click(narrow, 'Install plugin');
   const scope = await wait('INSTALL OPTIONS', at);
@@ -115,23 +212,52 @@ test('Marketplaces uses dashboard controls and keeps the selected offer behind p
     click(review, `Page ${page - 1}/${last}`, true);
     review = await wait(`Page ${page}/${last}`, at);
   }
-  assert.deepEqual(events.slice(1), [
-    ['prepare', { client: 'copilot', operation: 'install', target: 'review@team', scope: 'user' }],
-  ]);
+  assert.deepEqual(
+    events.filter(([action]) => action !== 'browse'),
+    [
+      ['preview', 'claude', 'alpha', 'alpha-tool@alpha'],
+      ['preview', 'copilot', 'team', 'review@team'],
+      ['prepare', { client: 'copilot', operation: 'install', target: 'review@team', scope: 'user' }],
+    ],
+  );
   at = rendered.length;
   click(review, '│ INSTALL │');
   await wait('Fixture installed the offer', at);
-  assert.deepEqual(events.slice(2), [['apply'], ['browse', 'copilot', 'team']]);
+  assert.deepEqual(
+    events.filter(([action]) => action === 'apply'),
+    [['apply']],
+  );
   at = rendered.length;
   input.write('\r');
-  await wait((frame) => frame.includes('OFFERS · team') && !frame.includes('MARKETPLACE ACTION COMPLETE'), at);
+  const back = await wait(
+    (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('MARKETPLACE ACTION COMPLETE'),
+    at,
+  );
   at = rendered.length;
-  input.write('\u001b');
-  const back = await wait((frame) => frame.includes('MARKETPLACES') && frame.includes('1 results'), at);
-  assert.doesNotMatch(back, /alpha/);
+  click(back, 'Catalog 1');
+  const catalog = await wait(
+    (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('catalog-only-skill'),
+    at,
+  );
+  assert.doesNotMatch(catalog, /Reviews pull requests\./);
   at = rendered.length;
-  click(back, 'Browse resources 0');
-  await wait('CATALOG RESOURCES', at);
+  input.write('f');
+  await wait('▏', at);
+  at = rendered.length;
+  input.write('catalog-only');
+  await wait('catalog-only▏', at);
+  at = rendered.length;
+  input.write('\r');
+  const filteredCatalog = await wait((frame) => frame.includes('catalog-only-skill') && !frame.includes('▏'), at);
+  assert.match(filteredCatalog, /│ Manage catalogs \(G\) │/);
+  at = rendered.length;
+  click(filteredCatalog, 'Manage catalogs (G)');
+  const catalogAdmin = await wait('CONNECTED CATALOGS 1', at);
+  assert.doesNotMatch(catalogAdmin, /catalog-only-skill/);
+  at = rendered.length;
+  click(catalogAdmin, 'Back to Catalog');
+  const catalogBack = await wait('catalog-only-skill', at);
+  assert.match(catalogBack, /catalog-only\s*│/);
   input.write('q');
   assert.equal(await done, true);
 });

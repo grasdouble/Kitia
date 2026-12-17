@@ -75,20 +75,24 @@ export function CatalogScreen({
   const activeIndex = Math.min(selectedIndex, Math.max(0, visible.length - 1));
   const selected = visible[activeIndex];
   const compactShortcuts = rows < 30 || columns < 76;
+  const activeAction = controls.actions?.[controls.actionIndex ?? 0];
+  const resourceActions = controls.actions?.filter(({ id }) => id !== 'manage-catalogs');
   const shortcutLines = modalActive
     ? []
     : categorizedShortcutLines(
         filterMode
           ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
           : {
-              Actions:
-                selected?.kind === 'plugin'
+              Actions: [
+                'G manage catalogs',
+                ...(selected?.kind === 'plugin'
                   ? [
                       'ENTER install plugin',
                       ...(controls.actions?.some(({ id }) => id === 'plugin-revisions') ? ['V revisions'] : []),
                       ...(controls.actions?.some(({ id }) => id === 'browse-plugin') ? ['P preview/audit'] : []),
                     ]
-                  : ['ENTER install', 'V revisions', 'P preview/audit'],
+                  : ['ENTER install', 'V revisions', 'P preview/audit']),
+              ],
               Filters: ['F filter', 'C catalog', 'K kind', 'L license'],
               Display: ['? guide', 'D details'],
               Navigation: [...sectionNavigationHints, rows < 30 ? '↑↓ move' : '↑↓ navigate', 'Q quit'],
@@ -96,13 +100,19 @@ export function CatalogScreen({
         rows <= 45 || columns < 94 ? 'packed' : 'inline',
       );
   const browserPlan = resourceBrowserPlan({
-    controls,
+    controls: {
+      ...controls,
+      actions: resourceActions,
+      actionIndex: resourceActions?.findIndex(({ id }) => id === activeAction?.id),
+      underFilterActionIndex: activeAction?.id === 'manage-catalogs' ? 0 : -1,
+    },
     modalActive,
     columns,
     rows,
     warningRows: 0,
     shortcutRows: shortcutsPanelRows(shortcutLines, columns - 2, compactShortcuts),
     showDetails,
+    priorityDetailRows: selected?.kind === 'plugin' ? 9 : 0,
   });
   const {
     controlsState,

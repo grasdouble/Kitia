@@ -45,6 +45,7 @@ import {
 } from './helpers.mjs';
 import {
   DashboardMouseRegions,
+  dashboardSections,
   type DashboardControlFocus,
   type DashboardFilter,
   type DashboardMouseTarget,
@@ -107,7 +108,6 @@ export function Dashboard({
     };
   }, [installedVersion, prepareSelfUpdate, startup]);
   const [screenMode, setScreenMode] = useState('inventory');
-  const [showPlugins, setShowPlugins] = useState(false);
   const marketplaceMouse = useRef<((target: DashboardMouseTarget) => void) | null>(null);
   const [pluginPreviewError, setPluginPreviewError] = useState<string>();
   const [pluginRevisions, setPluginRevisions] = useState<{
@@ -265,7 +265,7 @@ export function Dashboard({
       : []),
   ];
   const activeCatalogIndex = Math.min(catalogIndex, Math.max(0, visibleCatalog.length - 1));
-  const controlSection: DashboardSection =
+  const controlSection =
     screenMode === 'catalog-management'
       ? 'catalogs'
       : screenMode === 'catalog' || screenMode === 'install-options'
@@ -380,12 +380,17 @@ export function Dashboard({
           ...(actions.refreshInventory || actions.plugins
             ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }]
             : []),
-          ...(actions.plugins ? [{ id: 'plugins', label: 'Marketplaces (G)' }] : []),
           ...(actions.updateSkills
             ? [{ id: 'update-all', label: `Update all (${skillUpdateCount})`, disabled: skillUpdateCount === 0 }]
             : []),
         ]
       : [];
+  const catalogNavigationAction: DashboardControlButton =
+    controlSection === 'catalogs'
+      ? { id: 'back-to-catalog', label: 'Back to Catalog' }
+      : { id: 'manage-catalogs', label: 'Manage catalogs (G)' };
+  const topActions =
+    controlSection === 'inventory' ? inventoryActions : controlSection === 'browse' ? [catalogNavigationAction] : [];
   const controlActions: DashboardControlButton[] =
     controlSection === 'inventory'
       ? [
@@ -421,6 +426,7 @@ export function Dashboard({
         ]
       : controlSection === 'browse'
         ? [
+            catalogNavigationAction,
             ...(selectedPlugin && actions.previewPlugin ? [{ id: 'browse-plugin', label: 'Preview / audit' }] : []),
             ...(selectedPlugin?.sourcePath && actions.listCatalogPluginRevisions
               ? [{ id: 'plugin-revisions', label: 'Revisions' }]
@@ -439,6 +445,7 @@ export function Dashboard({
               : []),
           ]
         : [
+            catalogNavigationAction,
             ...(actions.addCatalog
               ? [
                   { id: 'add-catalog', label: 'Add catalog' },
@@ -469,11 +476,10 @@ export function Dashboard({
   const controlsBase: Omit<ControlsProps, 'modalActive'> = {
     columns,
     rows,
-    section: controlSection,
+    section: controlSection === 'inventory' ? 'inventory' : 'catalog',
     sectionCounts: {
       inventory: installedResources.length + installedPlugins.length,
-      browse: candidates.length + catalogPluginGroups.length,
-      catalogs: userCatalogs.length,
+      catalog: candidates.length + catalogPluginGroups.length,
     },
     focus: controlFocus,
     query: controlSection === 'browse' ? catalogQuery : query,
@@ -493,10 +499,10 @@ export function Dashboard({
       : [],
     menuIndex: filterMenuIndex,
     actions: controlActions,
-    ...(controlSection === 'inventory'
+    ...(topActions.length
       ? {
-          actionsUnderFilters: inventoryActions,
-          filterActionsCompact: rows < 30 || columns < 76,
+          actionsUnderFilters: topActions,
+          filterActionsCompact: controlSection === 'inventory' && (rows < 30 || columns < 76),
         }
       : {}),
     actionIndex: controlActionIndex,
@@ -510,8 +516,8 @@ export function Dashboard({
       : resourceBrowserChromePlan(
           {
             ...controlsBase,
-            actions: inventoryActions.length
-              ? controlActions.filter(({ id }) => !inventoryActions.some((action) => action.id === id))
+            actions: topActions.length
+              ? controlActions.filter(({ id }) => !topActions.some((action) => action.id === id))
               : controlActions,
             modalActive: true,
           },
@@ -520,14 +526,15 @@ export function Dashboard({
         ).chromeRows;
   const pluginActions = useDashboardPluginActions(actions.plugins, activity, reloadPlugins, columns, rows, chromeRows);
 
-  const navigateToSection = (section: DashboardSection) => {
+  const openSection = (destination: DashboardSection | 'catalog-management') => {
     setFilterMenu(null);
     setFilterMode(false);
     setCatalogFilterMode(false);
     setControlFocus('list');
-    const destination = section === 'inventory' ? 'inventory' : section === 'browse' ? 'catalog' : 'catalog-management';
+    setControlActionIndex(0);
     setScreenMode(destination);
-    if (section === 'catalogs' && screenMode !== destination) void checkCatalogFreshness();
+    if (destination === 'catalog-management' && screenMode !== destination) void checkCatalogFreshness();
+    if (screenMode === 'marketplace' && destination !== screenMode) reloadPlugins();
   };
   const openFilterMenu = (filter: DashboardFilter) => {
     const control = controlsBase.filters?.find(({ id }) => id === filter);
@@ -603,8 +610,7 @@ export function Dashboard({
   };
   const activateControlAction = (action: string) => {
     if (controlSection === 'inventory') {
-      if (action === 'plugins' && actions.plugins) setShowPlugins(true);
-      else if (action === 'manage-installed-plugin' && selectedInstalledPlugin)
+      if (action === 'manage-installed-plugin' && selectedInstalledPlugin)
         pluginActions.openInstalled(selectedInstalledPlugin);
       else if (action === 'refresh-inventory') refreshInventory();
       else if (action === 'update-all') {
@@ -627,6 +633,8 @@ export function Dashboard({
       } else if (action === 'contribute' && selectedResource && canContribute) void contribution.open(selectedResource);
       return;
     }
+    if (controlSection === 'browse' && action === 'manage-catalogs') return openSection('catalog-management');
+    if (controlSection === 'catalogs' && action === 'back-to-catalog') return openSection('catalog');
     if (controlSection === 'browse' && action === 'install' && selectedPlugin) {
       pluginActions.open(selectedPlugin);
       return;
@@ -664,7 +672,7 @@ export function Dashboard({
   };
   const handleMouseTarget = (target: DashboardMouseTarget) => {
     if (startup || pluginPreviewError) return;
-    if (showPlugins) return marketplaceMouse.current?.(target);
+    if (screenMode === 'marketplace') return marketplaceMouse.current?.(target);
     if (pluginActions.active) return pluginActions.handleMouse(target);
     if (pluginRevisions) {
       if (target.type === 'modal-choice') choosePluginRevision(target.index);
@@ -710,7 +718,7 @@ export function Dashboard({
       screenMode === 'install-options'
     )
       return;
-    if (target.type === 'section') navigateToSection(target.section);
+    if (target.type === 'section') openSection(target.section);
     else if (target.type === 'focus') {
       setControlFocus(target.focus);
       setFilterMenu(null);
@@ -755,7 +763,7 @@ export function Dashboard({
 
   useInput((input, key) => {
     const character = input.toLocaleLowerCase();
-    if (showPlugins) return;
+    if (screenMode === 'marketplace') return;
     if (pluginActions.active) {
       if (!actionPending && ((key.ctrl && character === 'c') || character === 'q')) onFinish(!lastActionFailed);
       else pluginActions.handleInput(input, key);
@@ -874,9 +882,8 @@ export function Dashboard({
       return;
     }
     if (controlFocus === 'tabs' && (key.leftArrow || key.rightArrow)) {
-      const index = ['inventory', 'browse', 'catalogs'].indexOf(controlSection);
-      const next = ['inventory', 'browse', 'catalogs'][(index + (key.rightArrow ? 1 : 2)) % 3] as DashboardSection;
-      navigateToSection(next);
+      const index = dashboardSections.indexOf(controlsBase.section);
+      openSection(dashboardSections[cycleIndex(dashboardSections.length, index, key.rightArrow ? 1 : -1)]);
       return;
     }
     if (key.return || input === ' ') {
@@ -904,22 +911,11 @@ export function Dashboard({
     }
 
     if (!activeFilter) {
-      if (character === 'g' && actions.plugins) {
-        setShowPlugins(true);
-        return;
-      }
-      if (character === 'i' && screenMode !== 'inventory') {
-        navigateToSection('inventory');
-        return;
-      }
-      if (character === 'b' && screenMode !== 'catalog') {
-        navigateToSection('browse');
-        return;
-      }
-      if (character === 'm' && screenMode !== 'catalog-management') {
-        navigateToSection('catalogs');
-        return;
-      }
+      if (character === 'g' && screenMode === 'catalog') return openSection('catalog-management');
+      if (character === 'i' && screenMode !== 'inventory') return openSection('inventory');
+      if (character === 'b' && screenMode !== 'catalog') return openSection('catalog');
+      if (character === 'm') return openSection('marketplace');
+      if (key.escape && screenMode === 'catalog-management') return openSection('catalog');
     }
 
     if (screenMode === 'catalog') {
@@ -1072,11 +1068,7 @@ export function Dashboard({
     }
   });
 
-  if (showPlugins && actions.plugins) {
-    const closeMarketplaces = () => {
-      setShowPlugins(false);
-      reloadPlugins();
-    };
+  if (screenMode === 'marketplace') {
     return h(
       ScreenFrame,
       { columns, rows },
@@ -1085,15 +1077,11 @@ export function Dashboard({
         versionLabel,
         columns,
         rows,
-        section: controlSection,
+        section: 'marketplace',
         sectionCounts: controlsBase.sectionCounts,
         mouse,
         mouseHandler: marketplaceMouse,
-        onNavigate: (section) => {
-          closeMarketplaces();
-          navigateToSection(section);
-        },
-        onBack: closeMarketplaces,
+        onNavigate: openSection,
         onQuit: () => onFinish(!lastActionFailed),
       }),
     );

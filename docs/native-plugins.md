@@ -12,7 +12,7 @@ Kitia discovers, previews, and reviews native plugins alongside standalone skill
 
 For a catalog shared across the three clients, start with the Claude-compatible marketplace fields (`name`, `owner`, `plugins`) and relative sources such as `./plugins/toolkit`. Copilot and Oh My Pi can also read that marketplace format. Use a client-specific marketplace when its offers differ; see the [manifest discovery order](cli-contract.md#contribute-a-plugin-to-a-marketplace). The [Agent Plugins specification](https://agent-plugins.org/specification) describes the portable package and its `plugin.json`, not a shared marketplace registry or a version selector.
 
-Browse in the terminal and local Web shows one row when offers share a verified package name, repository path, and indexed commit in the same catalog. Identical names alone do not prove that the packages are the same. The details keep each client's installation and activation state separate. An unavailable inventory is not the same as “not installed.” The CLI lists individual native offers for scripting.
+Catalog in the terminal and Browse in local Web show one row when offers share a verified package name, repository path, and indexed commit in the same catalog. Identical names alone do not prove that the packages are the same. The details keep each client's installation and activation state separate. An unavailable inventory is not the same as “not installed.” The CLI lists individual native offers for scripting.
 
 ## Preview, versions, and installation are separate
 
@@ -24,15 +24,24 @@ Unlike with standalone resources, a [plugin audit](resource-audit.md#catalog-plu
 
 ## Install, activate, and update
 
-**Installed resources** includes installed marketplace plugins alongside standalone artifacts. Kitia omits built-in and non-marketplace extensions from all plugin lists. In the terminal, select a marketplace plugin and press `Enter` to choose and review a native action without leaving Installed resources. In local Web, select a marketplace plugin row to see its native actions. Use **Marketplaces** (`G` in the terminal) to manage registrations, browse offers, or contribute a package. On the CLI, use `kitia check --kind plugin` or `kitia plugin list` to list installed marketplace plugins.
+**Installed resources** includes installed marketplace plugins alongside standalone artifacts. Kitia omits built-in and non-marketplace extensions from all plugin lists. In the terminal, select a marketplace plugin and press `Enter` to choose and review a native action without leaving Installed resources. In local Web, select a marketplace plugin row to see its native actions. On the CLI, use `kitia check --kind plugin` or `kitia plugin list` to list installed marketplace plugins.
 
-In the dashboard's Marketplaces view, use `/` to search, `Enter` to browse the selected marketplace, `R` to refresh it, `Shift+R` to reload the marketplace list, or `Delete` to remove it. You can also use the on-screen action buttons. `Esc` returns from offers to the marketplace list, or from the list to the dashboard. The dashboard tabs remain available.
+The dashboard keeps indexed Kitia resources separate from native marketplace offers. Its **Catalog** tab lists resources indexed from configured Kitia catalogs, including verified plugin packages with exact indexed-source previews and revisions. The **Marketplace** tab lists plugin names and clients from native marketplace registrations. Use `/` to search and the client and marketplace selectors to narrow the list. The marketplace name and source stay in **Selection details**, alongside **Install plugin** (`Enter`) and **Preview / audit** (`P`).
+
+Marketplace preview reads repository-relative packages from supported GitHub registrations or the committed `HEAD` of a local registration inside the project. It shows the inspected commit and does not execute plugin code or include uncommitted local changes. External packages and other sources Kitia cannot verify report an error. Preview does not pin or approve a later native install.
+
+Open **Manage catalogs** from Catalog or **Manage marketplaces** from Marketplace with the corresponding button or `G`. Catalog management covers catalog registration, indexing, and contribution; marketplace management covers native registration, refresh, removal, and marketplace-package contribution. Press `Esc` from either management view or from preview to return to its list.
+
+The shared dashboard navigation is `I` for **Inventory**, `B` for **Catalog**, and `M` for **Marketplace**. Inventory has no separate marketplace management button. The local Web and CLI retain their existing navigation and indexed catalog previews; previewing a native marketplace offer from its selection is a dashboard action.
+
+The public browser demo exposes the three tabs, but **Marketplace** explicitly reports that native marketplace access is unavailable. It contains no native marketplace fixtures and does not connect to native clients.
 
 In the dashboard and local Web inventory, `profile` identifies Copilot CLI plugins managed through the shared Copilot profile. It is not a native scope or a project activation declaration.
 
 Kitia reads installed plugins from the native clients, including plugins installed outside Kitia. `.agents/kitia-lock.json` tracks standalone artifact files managed by Kitia; installing or displaying a native plugin does not add a lockfile entry. An unavailable client inventory is reported separately from an empty inventory.
 
-In **Browse resources**, choose **Install**, then select one client and an applicable scope. In the terminal, the standard **Install Options** dialog uses `Tab` to move, `Enter` or `Space` to activate, and `Esc` to go back. Preview does not require the client selection used by installation.
+In the dashboard **Catalog** or local Web **Browse resources**, choose
+**Install**, then select one client and an applicable scope. In the terminal, the standard **Install Options** dialog uses `Tab` to move, `Enter` or `Space` to activate, and `Esc` to go back. Preview does not require the client selection used by installation.
 
 | Client | Install and activation scopes |
 | --- | --- |

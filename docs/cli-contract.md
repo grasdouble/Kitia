@@ -195,10 +195,10 @@ Preview a catalog plugin at its indexed commit with
 A package shared by several clients needs no client selection. If a name refers
 to different packages in the same catalog, select the repository-relative
 package directory with `--path`. The optional `--client` filter is still accepted.
-In the dashboard and local Web, select a plugin under **Browse resources**
-and choose **Preview / audit** directly. Choose the client only when installing.
+In the dashboard's **Catalog** tab and local Web's **Browse resources**, select
+a plugin and choose **Preview / audit** directly. Choose the client only when installing.
 The preview reads the verified package directory, not the native installation
-or a floating branch. Choose **Revisions** from Browse (`V` in the dashboard)
+or a floating branch. Choose **Revisions** from Catalog (`V` in the dashboard)
 to see the commit date, SHA, and versions declared in the package or its
 marketplace entries. Selecting a revision opens a read-only preview and audit.
 The history follows the indexed package directory and first parent for up to
@@ -222,7 +222,7 @@ configuration and code to review; binary or oversized files, symlinks, and
 submodules can limit coverage. This report does not certify safety or attest
 to the version a native client will install.
 
-In the terminal dashboard, **Install** from **Browse resources** opens the
+In the terminal dashboard, **Install** from **Catalog** opens the
 standard **Install Options** dialog. Use `Tab` to move between controls and
 `Enter` or `Space` to activate them. Select one client and, where available,
 a native scope. **Validate** opens a review without making changes. If the
@@ -232,8 +232,7 @@ confirming installation separately.
 Kitia catalogs discover supported native marketplace manifests alongside
 standalone skills, agents, and instructions. Catalog add and refresh only
 index metadata. The CLI lists each native offer separately so that scripts can
-select its client and marketplace. Dashboard and local Web Browse views group
-offers that resolve to the same package path and name in the same catalog
+select its client and marketplace. The dashboard Catalog and local Web Browse views group offers that resolve to the same package path and name in the same catalog
 revision. The details show each client's installation state, scope, and
 activation, or report that the native inventory is unavailable. Choose a client
 before reviewing an install. Identical names alone do not group packages.
@@ -294,9 +293,11 @@ catalog, extract components, or register or activate anything automatically.
 `plugin update <plugin>` updates one installed package. The CLI requires a
 terminal and an explicit confirmation for every mutation; no unattended
 approval or `--force` is provided. In the dashboard and local Web, manage installed
-packages from the resource inventory or open **Marketplaces** (`G` in the dashboard)
-to manage registrations and browse offers. The public website demo has no native
-plugin access.
+packages from the resource inventory or use the dashboard's **Marketplace** tab
+and **Manage marketplaces** subview to manage registrations and browse offers.
+Its **Catalog** tab remains the place to inspect Kitia-indexed packages. The
+public website demo exposes all three tabs but explicitly marks Marketplace
+unavailable and includes no native fixtures.
 
 | Native client | Marketplace add / remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
 | --- | --- | --- | --- |
@@ -319,7 +320,7 @@ policy. Kitia does not run a global install or change an existing user
 activation. A project declaration does not create a separate installed copy or
 pin a version. Repeat the action from each project that needs the plugin.
 
-This works from catalog Browse in the dashboard and local Web. The native
+This works from the dashboard Catalog and local Web Browse. The native
 marketplace install route also supports Project for a registered GitHub
 marketplace. To remove a repository activation, remove its `enabledPlugins`
 entry; native uninstall is a separate action on the shared installation.
@@ -384,8 +385,8 @@ secret blocks submission; review is not an exhaustive audit.
 
 An authenticated `gh` session is required even for preview. `--preview-only`
 does not create remote state. Omit it in an interactive terminal to review
-and explicitly confirm the pull request. In the dashboard, open **Marketplaces** (`G`)
-and press `C` on the selected marketplace.
+and explicitly confirm the pull request. In the dashboard, open the **Marketplace**
+tab (`M`), then press `G` for **Manage marketplaces** and `C` on the selected marketplace.
 In local Web, select **Contribute plugin** for the marketplace. The dashboard
 uses the displayed suggested PR title and description; the CLI and Web let
 you edit them. A stale package, target, or base requires a new review. Kitia
@@ -516,11 +517,11 @@ animated spinner and progress label. Input is ignored until the operation ends.
 Section tabs stay visible behind dialogs and progress popups when the terminal
 has room for both. They cannot be activated while a dialog blocks navigation.
 Resource actions keep the dashboard section from which they were started.
-For example, after installing or updating from **Browse resources**, the
-dashboard refreshes the installed state in Browse without opening **Inventory**.
+For example, after installing or updating from **Catalog**, the dashboard
+refreshes the installed state there without opening **Inventory**.
 Operations that can block run in a worker thread so rendering and animation
 continue during the work.
-When Inventory or Browse selection details are clipped, PageUp/PageDown moves the
+When Inventory or Catalog selection details are clipped, PageUp/PageDown moves the
 detail viewport without changing the selected resource. Paging is available
 while list or contextual-action focus is active; Search, filter menus, and modals
 retain their own keyboard input. The footer and panel hint show the paging
@@ -581,14 +582,16 @@ blockquote or list containers. Shell aliases use the Bash grammar, and SQL uses
 a generic SQL grammar rather than dialect-specific parsing. These lexical source
 colors are not a rendered CommonMark or MDX view.
 This presentation does not change CLI output, JSON output or command syntax.
-The compact header is followed by section tabs, summary cards, and a responsive
-controls row. The terminal-rendered tabs are `Inventory`, `Browse resources`,
-and `Catalogs`, with live counts of installed resources, available candidates,
-and connected catalogs respectively; the counts are unfiltered. The selected
-tab has a thin underline. Project and User cards report resource totals with
-managed and unmanaged counts; Updates reports its count plus current and warning
-totals.
-Inventory and Browse combine a bordered Search field with outlined Kind,
+The compact header is followed by section tabs and responsive controls.
+The terminal-rendered tabs are `Inventory`, `Catalog`, and
+`Marketplace`. Inventory shows installed resources; Catalog shows candidates
+from configured Kitia indexes, including verified plugin packages; Marketplace
+shows offers from native marketplace registrations. Marketplace offers are
+separate from app extensions. The selected tab has a thin underline. Catalog
+and Marketplace have separate management subviews. In Inventory, the Project
+and User cards report managed and unmanaged counts; Updates reports its count
+plus current and warning totals.
+Inventory and Catalog combine a bordered Search field with outlined Kind,
 Catalog, and License selectors, in that visual order. Rounded outlined action
 buttons use semantic primary, danger, and neutral emphasis. Keyboard navigation
 follows the visible control order. Below 40 terminal rows, these controls use
@@ -596,23 +599,25 @@ compact single-row fields with side borders and no top or bottom borders; at
 shorter heights, dashboard summaries also switch to a compact presentation.
 These are terminal-rendering conventions, not pixel-identical browser controls.
 
-Inventory and Browse use joined list/details workspaces. Inventory columns are
-`RESOURCE`, `KIND`, `SCOPE`, and `STATUS`; Browse columns are `RESOURCE`, `KIND`,
+Inventory and Catalog use joined list/details workspaces. Inventory columns are
+`RESOURCE`, `KIND`, `SCOPE`, and `STATUS`; Catalog columns are `RESOURCE`, `KIND`,
 `CATALOG`, and `INSTALLED`. On wide terminals, the list and selection details
 share a divider; on narrow terminals, they stack. Inventory details include the
 catalog label, license, status, full revision, paths, source location, and
-resource metadata. Browse details include description, catalog, license,
+resource metadata. Catalog details include description, catalog, license,
 installed scopes, and pinned source. Long values wrap instead of being silently
 truncated; PageUp/PageDown paginate clipped details without changing selection.
 
-Catalogs is a selectable card list, not a table. Cards show repository, resource
-and installed counts, and freshness. The selected card contains its details and
-Edit, Refresh, and Remove actions; Add and Presets remain above the card list.
+Manage catalogs is a selectable card list, not a table. Cards show repository,
+resource and installed counts, and freshness. The selected card contains its
+details and Edit, Refresh, and Remove actions; Add and Presets remain above the
+card list. Manage marketplaces separately handles native registrations, offers,
+refresh, removal, and contribution.
 
 Rows use semantic theme colors: skills are yellow, agents cyan, and instructions
 green. Selected rows use the blue selection surface and `›` marker in Inventory
-and Browse; the selected Catalogs card uses the same blue surface with a white
-foreground. Unknown kinds use the status-based Inventory fallback or the
+and Catalog; the selected catalog-management card uses the same blue surface
+with a white foreground. Unknown kinds use the status-based Inventory fallback or the
 proprietary-license Browse warning color. CLI text tables retain their existing
 format.
 
@@ -620,10 +625,13 @@ The dashboard groups keyboard hints into Actions, Filters, Display, and
 Navigation in the bordered `SHORTCUTS` panel. Short or narrow terminals pack
 groups onto the same line when there is room. Search shows its own filtering hints,
 and modals keep their context-specific shortcut panels.
-Use `I` for Inventory, `B` to browse resources, and `M` to manage catalogs from
-any dashboard section. Tabs remain available by mouse or keyboard. Use `Q`
-to quit the dashboard; `Esc` does not switch sections or quit. In Manage
-Catalogs, use `Shift+I` to import catalog configuration.
+Use `I` for Inventory, `B` for Catalog, and `M` for Marketplace from any
+dashboard section. Press `G` or use the corresponding button to manage catalogs
+from Catalog or marketplaces from Marketplace. Inventory has no marketplace
+management shortcut. Press `Esc` from a management subview to return to its
+parent list. Use `Q` to quit the dashboard.
+In Manage catalogs, use `Shift+I` to import catalog configuration. These
+dashboard navigation changes do not alter CLI commands or local Web navigation.
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
 controls. The panel reserves its full height before pane pagination is sized.
@@ -669,7 +677,7 @@ are independent. Click **Validate** to open confirmation with the full paths,
 **Replace** to review a revision replacement, or **Cancel** to return to the
 catalog without installing. These buttons also work with `Tab` and `Enter`
 or `Space`; `Esc` cancels when no menu is open. Validate and Replace do not
-execute anything until confirmed. After installing, Browse resources keeps
+execute anything until confirmed. After installing, Catalog keeps
 the active filters and selected resource.
 Update and uninstall confirmations show the tracked destination paths.
 Instructions remain project-scoped. In the catalog browser, `F` enters

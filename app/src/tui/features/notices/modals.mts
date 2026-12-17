@@ -52,8 +52,8 @@ export function onboardingModal(step: number) {
     {
       title: '2/3 · CATALOG',
       description:
-        'Browse resources available to install. Select a resource with Enter to choose its scope and runtime before installing.',
-      shortcut: `${navigation} · F filter · C catalog · K kind · Enter select`,
+        'Catalog lists resources indexed by Kitia. Marketplace lists packages offered by your native clients. Select a resource with Enter to see its install options.',
+      shortcut: `${navigation} · F filter · G manage catalogs · Enter select`,
     },
     {
       title: '3/3 · CATALOG MANAGEMENT',
