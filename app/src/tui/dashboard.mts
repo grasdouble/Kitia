@@ -13,7 +13,7 @@ import {
   inventoryCatalogLabels,
 } from '../core/inventory/view.js';
 import type { PluginInventory } from '../core/plugins/model.js';
-import { filterCatalogResources } from '../core/resources/catalog-view.js';
+import { catalogCandidateLabel, filterCatalogResources } from '../core/resources/catalog-view.js';
 import type { CatalogResource } from '../core/resources/model.js';
 import { groupCatalogPlugins, matchesCatalogPlugin, type CatalogPluginGroup } from '../presentation/catalog-plugins.js';
 import { safeContributionTerminalText } from '../presentation/contribution-format.js';
@@ -131,6 +131,8 @@ export function Dashboard({
   const [catalogQuery, setCatalogQuery] = useState('');
   const [catalogFilterMode, setCatalogFilterMode] = useState(false);
   const [catalogIndex, setCatalogIndex] = useState(0);
+  const [inventorySort, setInventorySort] = useState(0);
+  const [catalogSort, setCatalogSort] = useState(0);
   const [inventoryCatalogFilter, setInventoryCatalogFilter] = useState('all');
   const [inventoryKindFilter, setInventoryKindFilter] = useState('all');
   const [inventoryLicenseFilter, setInventoryLicenseFilter] = useState('all');
@@ -213,10 +215,20 @@ export function Dashboard({
     inventoryLicenseFilter,
   );
   const includePlugins = inventoryCatalogFilter === 'all' && inventoryLicenseFilter === 'all';
-  const visibleInventory =
+  const unsortedInventory =
     includePlugins && (inventoryKindFilter === 'all' || inventoryKindFilter === 'plugin')
       ? [...visibleResources, ...installedPlugins.filter((plugin) => !query || matchesInstalledPlugin(plugin, query))]
       : visibleResources;
+  const inventorySortModes = ['Default', 'Name', 'Kind'] as const;
+  function orderInventory(mode: number) {
+    const order = inventorySortModes[mode];
+    if (order === 'Default') return unsortedInventory;
+    const kind = (resource: (typeof unsortedInventory)[number]) => ('kind' in resource ? resource.kind : 'plugin');
+    return unsortedInventory
+      .slice()
+      .sort((a, b) => (order === 'Kind' ? kind(a).localeCompare(kind(b)) : 0) || a.id.localeCompare(b.id));
+  }
+  const visibleInventory = orderInventory(inventorySort);
   const activeInventoryIndex = Math.min(selectedIndex, Math.max(0, visibleInventory.length - 1));
   const inventorySelection = visibleInventory[activeInventoryIndex];
   const selectedInstalledPlugin = inventorySelection && 'client' in inventorySelection ? inventorySelection : undefined;
@@ -252,7 +264,7 @@ export function Dashboard({
     license: catalogLicenseFilter,
   };
   const resetCatalogLicenseFilter = () => setCatalogLicenseFilter('all');
-  const visibleCatalog = [
+  const unsortedCatalog = [
     ...filterCatalogResources(candidates, catalogQuery, catalogSourceFilter, catalogKindFilter, userCatalogs, {
       license: catalogLicenseFilter === 'all' ? undefined : catalogLicenseFilter,
     }),
@@ -264,6 +276,21 @@ export function Dashboard({
         )
       : []),
   ];
+  const catalogSortModes = ['Default', 'Name', 'Catalog'] as const;
+  function orderCatalog(mode: number) {
+    const order = catalogSortModes[mode];
+    if (order === 'Default') return unsortedCatalog;
+    const labels = order === 'Catalog' ? inventoryCatalogLabels(candidates, userCatalogs) : undefined;
+    const catalogName = (resource: (typeof unsortedCatalog)[number], names: Map<CatalogResource, string>) =>
+      resource.kind === 'plugin' ? resource.catalog : catalogCandidateLabel(resource, names);
+    return unsortedCatalog
+      .slice()
+      .sort(
+        (a, b) =>
+          (labels ? catalogName(a, labels).localeCompare(catalogName(b, labels)) : 0) || a.id.localeCompare(b.id),
+      );
+  }
+  const visibleCatalog = orderCatalog(catalogSort);
   const activeCatalogIndex = Math.min(catalogIndex, Math.max(0, visibleCatalog.length - 1));
   const controlSection =
     screenMode === 'catalog-management'
@@ -485,6 +512,12 @@ export function Dashboard({
     query: controlSection === 'browse' ? catalogQuery : query,
     searchActive: controlSection === 'browse' ? catalogFilterMode : controlSection === 'inventory' ? filterMode : false,
     showSearch: controlSection !== 'catalogs',
+    sort:
+      controlSection === 'inventory'
+        ? inventorySortModes[inventorySort]
+        : controlSection === 'browse'
+          ? catalogSortModes[catalogSort]
+          : undefined,
     actionsInToolbar: !showDetails,
     ...(controlSection === 'inventory'
       ? { filters: inventoryControlsFilters }
@@ -609,6 +642,22 @@ export function Dashboard({
     }
   };
   const activateControlAction = (action: string) => {
+    if (action === 'sort') {
+      if (controlSection === 'inventory') {
+        const next = cycleIndex(inventorySortModes.length, inventorySort, 1);
+        setSelectedIndex(inventorySelection ? orderInventory(next).indexOf(inventorySelection) : 0);
+        setInventorySort(next);
+      } else if (controlSection === 'browse') {
+        const next = cycleIndex(catalogSortModes.length, catalogSort, 1);
+        setCatalogIndex(catalogSelection ? orderCatalog(next).indexOf(catalogSelection) : 0);
+        setCatalogSort(next);
+      }
+      setControlFocus('sort');
+      setFilterMode(false);
+      setCatalogFilterMode(false);
+      setFilterMenu(null);
+      return;
+    }
     if (controlSection === 'inventory') {
       if (action === 'manage-installed-plugin' && selectedInstalledPlugin)
         pluginActions.openInstalled(selectedInstalledPlugin);
@@ -746,6 +795,7 @@ export function Dashboard({
     'tabs',
     ...(controlsBase.showSearch ? ['search' as const] : []),
     ...(controlsBase.filters || []).map(({ id }) => id),
+    ...(controlsBase.sort ? ['sort' as const] : []),
     ...(controlActions.length ? ['actions' as const] : []),
     'list',
   ];
@@ -887,6 +937,7 @@ export function Dashboard({
       return;
     }
     if (key.return || input === ' ') {
+      if (controlFocus === 'sort') return activateControlAction('sort');
       const control = controlsBase.filters?.find(({ id }) => id === controlFocus);
       if (control) {
         openFilterMenu(control.id);

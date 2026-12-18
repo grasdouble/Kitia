@@ -55,7 +55,11 @@ export function useInspection(columns: number, rows: number) {
       search: null,
     });
   };
-  const openPlugin = (resource: Extract<InspectionResource, { kind: 'plugin' }>, result: SourceInspection) =>
+  const openPlugin = (
+    resource: Extract<InspectionResource, { kind: 'plugin' }>,
+    result: SourceInspection,
+    notices: string[] = [],
+  ) =>
     open(resource, {
       code: 0,
       messages: [],
@@ -63,7 +67,7 @@ export function useInspection(columns: number, rows: number) {
       errors: [],
       previewFiles: result.files,
       previewTree: { root: result.root, entries: result.treeEntries },
-      previewAuditLines: result.audit ? formatAuditLines(result.audit) : undefined,
+      previewAuditLines: result.audit ? [...notices, ...formatAuditLines(result.audit)] : notices,
     });
   const select = (index: number, showSource: boolean) => {
     setState((current) =>

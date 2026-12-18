@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 
 import type { PluginContributionRequest } from '../core/plugins/contribution.js';
 import { prepareCopilotProjectActivation, readCopilotProjectDeclarations } from '../core/plugins/copilot-project.js';
-import { inspectNativeMarketplaceOffer } from '../core/plugins/marketplace-inspection.js';
+import { inspectNativeMarketplaceOffers } from '../core/plugins/marketplace-inspection.js';
 import {
   isInstalledMarketplacePlugin,
   isPluginClient,
@@ -261,7 +261,7 @@ function availableJsonPlugin({ client, name, source }: NativeMarketplace, item: 
     (text(reportedSource.url) ||
       text(reportedSource.repo) ||
       text(reportedSource.package) ||
-      ['url', 'git', 'github', 'npm', 'pip'].includes(String(reportedSource.source)));
+      ['url', 'git-subdir', 'git', 'github', 'npm', 'pip'].includes(String(reportedSource.source)));
   const plugin: NativePlugin = {
     client,
     id: client === 'claude' ? field(item.pluginId) : `${field(item.name)}@${name}`,
@@ -325,6 +325,25 @@ export interface PreparedPlugin {
   review: PluginReview;
   apply: () => Promise<AppliedPlugin>;
 }
+type MarketplaceOffer = { market: NativeMarketplace; plugin: NativePlugin };
+type PreviewIssue = { market: NativeMarketplace; message: string };
+type MarketplacePreview =
+  | {
+      kind: 'preview';
+      offer: MarketplaceOffer & { repository?: string };
+      inspection: SourceInspection;
+      issues: PreviewIssue[];
+    }
+  | {
+      kind: 'variants';
+      variants: {
+        path: string;
+        offers: (MarketplaceOffer & { manifest: string; path: string; repository?: string })[];
+        inspect: () => Promise<SourceInspection>;
+      }[];
+      issues: PreviewIssue[];
+    };
+
 export interface PluginManager {
   inventory(client?: PluginClient): Promise<PluginInventory>;
   browse(client: PluginClient, name: string): Promise<NativePlugin[]>;
@@ -335,7 +354,7 @@ export interface PluginManager {
   prepare(input: PluginRequest): Promise<PreparedPlugin>;
   prepareCatalogInstall(plugin: CatalogPlugin, scope?: PluginScope): Promise<PreparedPlugin>;
   prepareContribution(input: PluginContributionRequest): Promise<PreparedPluginContribution>;
-  previewMarketplaceOffer(market: NativeMarketplace, plugin: NativePlugin): Promise<SourceInspection>;
+  previewMarketplaceOffers(offers: readonly MarketplaceOffer[]): Promise<MarketplacePreview>;
 }
 export function createPluginManager(cwd: string, run: Run = runNative): PluginManager {
   async function read(client: PluginClient, args: string[]) {
@@ -355,7 +374,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     return browseMarket(market);
   }
 
-  async function previewMarketplaceOffer(market: NativeMarketplace, plugin: NativePlugin): Promise<SourceInspection> {
+  async function verifyPreviewOffer({ market, plugin }: MarketplaceOffer, readMarkets = listMarkets) {
     if (
       !isPluginClient(market?.client) ||
       !market.name ||
@@ -364,14 +383,65 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
       plugin.installed
     )
       invalid('Select an available offer from the exact registered marketplace.');
-    const current = (await listMarkets(market.client)).filter((candidate) => candidate.name === market.name);
+    const current = (await readMarkets(market.client)).filter((candidate) => candidate.name === market.name);
     if (current.length !== 1 || current[0].source !== market.source)
       invalid('The marketplace registration changed or is ambiguous; browse it again.');
-    if (externalOffers.has(plugin))
-      invalid(
-        'The native client reports an external package source; a repository-relative package cannot be verified.',
+    return { market: current[0], plugin, reportsExternal: externalOffers.has(plugin) };
+  }
+
+  async function previewMarketplaceOffers(offers: readonly MarketplaceOffer[]): Promise<MarketplacePreview> {
+    const reads = new Map<PluginClient, ReturnType<typeof listMarkets>>();
+    const verified: Awaited<ReturnType<typeof verifyPreviewOffer>>[] = [];
+    const issues: PreviewIssue[] = [];
+    const registrations = await Promise.allSettled(
+      offers.map((offer) =>
+        verifyPreviewOffer(offer, (client) => {
+          const read = reads.get(client) ?? listMarkets(client);
+          reads.set(client, read);
+          return read;
+        }),
+      ),
+    );
+    registrations.forEach((result, index) => {
+      if (result.status === 'fulfilled') verified.push(result.value);
+      else
+        issues.push({
+          market: offers[index].market,
+          message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        });
+    });
+    function unavailable(failures = issues): never {
+      return invalid(
+        failures
+          .map(({ market, message }) => `${pluginClients[market.client]} · ${market.name}: ${message}`)
+          .join('\n') || 'Select an available marketplace offer.',
       );
-    return inspectNativeMarketplaceOffer(cwd, current[0], plugin);
+    }
+    if (!verified.length) unavailable();
+    const result = await inspectNativeMarketplaceOffers(cwd, verified);
+    issues.push(...result.issues);
+    if (result.kind === 'preview') return { ...result, issues };
+    if (!result.variants.length) unavailable();
+    return {
+      kind: 'variants',
+      issues,
+      variants: result.variants.map(({ ref, offers }) => {
+        const [offer] = offers;
+        return {
+          path: offer.path,
+          offers,
+          async inspect() {
+            const selected = await verifyPreviewOffer(offer);
+            const pinned = await inspectNativeMarketplaceOffers(cwd, [selected], {
+              path: offer.path,
+              ref,
+              manifest: offer.manifest,
+            });
+            return pinned.kind === 'preview' ? pinned.inspection : unavailable(pinned.issues);
+          },
+        };
+      }),
+    };
   }
 
   async function browseMarket(market: NativeMarketplace) {
@@ -798,7 +868,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     prepare,
     prepareCatalogInstall,
     prepareContribution: createPluginContributionWorkflow(cwd, listMarkets),
-    previewMarketplaceOffer,
+    previewMarketplaceOffers,
   };
 }
 

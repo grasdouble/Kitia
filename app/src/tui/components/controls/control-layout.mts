@@ -45,16 +45,14 @@ export function ControlLayout({
         const rowChildren: React.ReactNode[] = [];
         for (const [index, item] of line.items.entries()) {
           if (index) rowChildren.push(h(Text, { key: `label-gap-${line.row}-${index}` }, ' '));
-          const label = `${controls.focus === item.id ? '› ' : ''}${item.label}`;
+          const focused = controls.focus === item.id;
+          const label = `${focused ? '› ' : ''}${item.label}`;
           rowChildren.push(
             h(
               Text,
               {
                 key: `label-${line.row}-${item.id}`,
-                color:
-                  controls.focus === item.id
-                    ? DASHBOARD_THEME.semantic.accents.primary
-                    : DASHBOARD_THEME.semantic.accents.label,
+                color: focused ? DASHBOARD_THEME.semantic.accents.primary : DASHBOARD_THEME.semantic.accents.label,
                 bold: true,
               },
               clipped(label, item.width),
@@ -91,9 +89,7 @@ export function ControlLayout({
             x += 1;
           }
           const action = item.target.type === 'action';
-          const focused = action
-            ? controls.focus === 'actions' && controls.actions?.[controls.actionIndex || 0]?.id === item.id
-            : controls.focus === item.id;
+          const focused = controls.focus === item.id;
           const searchField = item.id === 'search';
           const query = controls.query || (controls.searchActive ? '' : 'Search resources…');
           const innerWidth = Math.max(0, item.width - 4);
@@ -142,7 +138,7 @@ export function ControlLayout({
               }),
             );
           }
-          onRegion(item, x, action ? line.row : line.row - 1, line.row + (compactFields ? 0 : 2));
+          onRegion(item, x, line.row - 1, line.row + (compactFields ? 0 : 2));
           x += item.width;
         }
         fieldRows.forEach((rowChildren, index) =>

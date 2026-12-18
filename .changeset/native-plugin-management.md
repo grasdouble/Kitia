@@ -10,9 +10,12 @@ Manage native plugin packages in Kitia
     - List installed marketplace plugins as resources without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
     - Manage installed plugins from the resource inventory; keep Kitia-indexed packages in Catalog and native marketplace offers in Marketplace, with separate contextual management views.
     - Navigate the dashboard with I for Inventory, B for Catalog, and M for Marketplace; use the management buttons or G in Catalog and Marketplace, and Esc to return to the parent list.
-    - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently.
+    - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently. Sort grouped registrations by marketplace name or by client beside Search in the dashboard.
+    - Sort Inventory by name or kind, Catalog by name or source catalog, and Marketplace offers by name, marketplace, or client. Changing the sort keeps the selected item.
+    - In the dashboard's marketplace details, list registered clients together and show native registration names only when they differ from the title. Refresh or remove a registration, or contribute a plugin, from the same panel.
     - Confirm marketplace registration once for all selected clients in the CLI, dashboard, or local Web and see a result for each client, including partial failures.
-    - Choose the exact native offer to install or preview from the dashboard's Selection details.
+    - Install the exact native offer from Selection Details. Preview a shared verified package directly, or choose by source, path, and manifest when clients offer different packages.
+    - Preview and audit external GitHub marketplace packages declared at a full commit SHA, including packages in a repository subdirectory, without installing them.
     - Keep the public demo aligned with the three tabs while explicitly showing Marketplace unavailability and providing no native marketplace fixtures.
     - Label shared Copilot CLI plugins as `profile` in the dashboard and local Web inventory.
     - Keep dashboard filters and actions visible but inactive behind dialogs.

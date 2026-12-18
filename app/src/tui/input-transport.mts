@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 export const dashboardSections = ['inventory', 'catalog', 'marketplace'] as const;
 export type DashboardSection = (typeof dashboardSections)[number];
 export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged' | 'client' | 'marketplace';
-export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'actions' | 'list';
+export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'sort' | 'actions' | 'list';
 
 type ScrollDirection = -1 | 1;
 export type ModalSelectGroup =

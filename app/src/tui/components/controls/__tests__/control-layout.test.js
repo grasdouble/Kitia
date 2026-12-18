@@ -42,3 +42,22 @@ test('ControlLayout composes planned tabs, filter fields, and toolbar actions', 
   assert.ok(regions.some(({ target }) => target.type === 'filter-open' && target.filter === 'kind'));
   assert.ok(regions.some(({ target }) => target.type === 'action' && target.action === 'install'));
 });
+
+test('the sort field wraps below search without clipping either value in a narrow terminal', async () => {
+  const { Controls } = await import('../../../controls.mjs');
+  const frame = await renderTerminal(
+    React.createElement(Controls, {
+      columns: 34,
+      rows: 24,
+      section: 'marketplace',
+      part: 'filters',
+      layout: 'toolbar',
+      focus: 'sort',
+      query: 'team',
+      searchActive: false,
+      sort: 'Marketplace',
+    }),
+    { columns: 34, rows: 24 },
+  );
+  assert.match(frame, /Search[^\n]*\n│ team +│[^\n]*\n› Sort by[^\n]*\n│ Marketplace +│/);
+});

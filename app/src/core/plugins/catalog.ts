@@ -66,7 +66,7 @@ function readManifest(root: string, file: string): unknown {
   }
 }
 
-function isPackagePath(value: unknown): value is string {
+export function isPackagePath(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length <= 4096 &&
@@ -168,9 +168,9 @@ export function discoverPluginsFromManifests(
   read: (file: string) => unknown,
   isDirectory: (file: string) => boolean,
   offer?: { client: PluginClient; id: string; manifest?: string },
-): CatalogPluginEntry[] {
+): (CatalogPluginEntry & { externalSource?: unknown })[] {
   const manifests = new Map<string, unknown>();
-  const entries: CatalogPluginEntry[] = [];
+  const entries: (CatalogPluginEntry & { externalSource?: unknown })[] = [];
   for (const client of offer ? [offer.client] : (Object.keys(pluginClients) as PluginClient[])) {
     for (const file of offer?.manifest ? [offer.manifest] : marketplaceManifests[client]) {
       if (!manifests.has(file)) manifests.set(file, read(file));
@@ -187,7 +187,7 @@ export function discoverPluginsFromManifests(
       )
         break;
       const pluginRoot = record(manifest?.metadata)?.pluginRoot;
-      const seen = new Map<string, CatalogPluginEntry | undefined>();
+      const seen = new Map<string, (typeof entries)[number] | undefined>();
       for (const value of plugins) {
         const plugin = record(value);
         if (
@@ -209,6 +209,7 @@ export function discoverPluginsFromManifests(
           marketplace,
           id,
           sourcePath: localPackagePath(plugin.source, client, pluginRoot, isDirectory),
+          ...(offer && typeof plugin.source !== 'string' ? { externalSource: plugin.source } : {}),
           description: text(plugin.description),
           version: declaredPluginVersion(plugin.version),
         });

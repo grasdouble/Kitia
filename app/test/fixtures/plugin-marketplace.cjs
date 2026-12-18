@@ -6,6 +6,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const repository = 'example/kitia-marketplace-fixture';
+const packageRepository = 'example/kitia-package-fixture';
 const marketplace = 'fixture';
 const manifest =
   '{\r\n\t"name": "fixture",\r\n\t"owner": { "name": "Fixture" },\r\n\t"plugins": [\r\n\t\t{ "name": "review", "version": "1.0.0", "description": "Keep this", "source": "./plugins/review" },\r\n\t\t{ "name": "other", "source": { "source": "github", "repo": "example/other" }, "unrelated": 9007199254740993 }\r\n\t]\r\n}\r\n';
@@ -85,7 +86,7 @@ function fixtureTools(dir) {
   };
 }
 
-module.exports = { manifest, repository, marketplace, write, git, setupMarketplace, fixtureTools };
+module.exports = { manifest, repository, packageRepository, marketplace, write, git, setupMarketplace, fixtureTools };
 
 if (require.main === module) {
   const child = require('node:child_process');
@@ -99,11 +100,19 @@ if (require.main === module) {
       args.splice(0, args.length, 'clone', '-q', '--', path.join(dir, 'upstream'), args.at(-1));
     }
     const fetch = args.indexOf('fetch');
+    const env = { ...process.env };
     if (fetch !== -1) {
-      if (args.at(-2) !== `https://github.com/${repository}.git`) process.exit(1);
-      args[args.length - 2] = path.join(dir, 'upstream');
+      const url = args.at(-2);
+      if (url === `https://github.com/${repository}.git`) args[args.length - 2] = path.join(dir, 'upstream');
+      else if (url === `https://github.com/${packageRepository}.git`) {
+        fs.appendFileSync(path.join(dir, 'package-fetches'), `${args.at(-1)}\n`);
+        args[args.length - 2] = path.join(dir, 'external-package');
+        if (env.KITIA_PLUGIN_FIXTURE_WRONG_PACKAGE_SHA) args[args.length - 1] = 'HEAD';
+      } else process.exit(1);
+      // The app sees HTTPS; the fixture redirects these exact URLs to local repositories.
+      if (env.GIT_ALLOW_PROTOCOL === 'https') env.GIT_ALLOW_PROTOCOL = 'file';
     }
-    const result = child.spawnSync(process.env.KITIA_FIXTURE_GIT, args, { stdio: 'inherit' });
+    const result = child.spawnSync(process.env.KITIA_FIXTURE_GIT, args, { stdio: 'inherit', env });
     process.exit(result.status ?? 1);
   }
   const method = args[args.indexOf('--method') + 1];

@@ -29,7 +29,7 @@ import {
 import { DASHBOARD_THEME, resolveRowColor } from './colors.js';
 import { ActionButtons } from './components/button/button-layout.mjs';
 import type { ControlsProps } from './components/controls/control-layout-plan.mjs';
-import { detailField } from './components/detail-fields.mjs';
+import { detailField, detailValue } from './components/detail-fields.mjs';
 import { ResourceBrowserChrome, resourceBrowserPlan } from './components/resource-browser.mjs';
 import { SelectionDetails, useDashboardDetailPaging } from './components/selection-details.mjs';
 import { categorizedShortcutLines, sectionNavigationHints } from './components/shortcuts/shortcut-lines.mjs';
@@ -54,8 +54,9 @@ const h = React.createElement;
 const { semantic } = DASHBOARD_THEME;
 const clients = marketplaceClients;
 const sections = dashboardSections;
-const focusOrder = ['tabs', 'search', 'actions', 'list'] as const;
-const offerFocusOrder = ['tabs', 'search', 'client', 'marketplace', 'actions', 'list'] as const;
+const focusOrder = ['tabs', 'search', 'sort', 'actions', 'list'] as const;
+const offerFocusOrder = ['tabs', 'search', 'client', 'marketplace', 'sort', 'actions', 'list'] as const;
+const offerSortModes = ['Default', 'Name', 'Marketplace', 'Clients'] as const;
 const clean = (text: string) => safe(text).replace(/[\r\n\t]/g, ' ');
 const titleCase = (text: string) => text[0].toUpperCase() + text.slice(1);
 const modalChoice = (index: number) => ({ type: 'modal-choice' as const, index });
@@ -64,6 +65,8 @@ type MarketEntry = MarketplaceGroup | { key: string; name: string; offers: Marke
 type OfferFilter = Extract<DashboardFilter, 'client' | 'marketplace'>;
 const marketLabel = ({ client, name }: NativeMarketplace) => `${pluginClients[client]} · ${clean(name)}`;
 const clientTags = { claude: ['Claude', 'CC'], copilot: ['Copilot', 'CP'], omp: ['OMP', 'OMP'] } as const;
+const registeredClients = (registrations: readonly NativeMarketplace[]) =>
+  clients.filter((client) => registrations.some((market) => market.client === client));
 
 function marketplaceLabels(groups: readonly MarketplaceGroup[]) {
   const counts = new Map<string, number>();
@@ -79,7 +82,13 @@ type ListState = { query: string; selected: number; key?: string };
 type Form =
   | { kind: 'register'; value: string }
   | { kind: 'register-clients'; source: string; clients: PluginClient[]; chosen: PluginClient[]; index: number }
-  | { kind: 'pick-target'; title: string; options: { label: string; run: () => void }[]; index: number }
+  | {
+      kind: 'pick-target';
+      title: string;
+      prompt?: string;
+      options: { label: string; details?: string[]; run: () => void }[];
+      index: number;
+    }
   | { kind: 'scope'; request: PluginRequest; scopes: readonly PluginScope[]; index: number }
   | { kind: 'contribute'; market: NativeMarketplace; index: number }
   | { kind: 'source'; market: NativeMarketplace; action: 'add' | 'update'; value: string }
@@ -122,6 +131,8 @@ export function PluginScreen({
   const [loading, setLoading] = useState(Boolean(manager));
   const loadVersion = useRef(0);
   const [marketList, setMarketList] = useState<ListState>({ query: '', selected: 0 });
+  const [marketSort, setMarketSort] = useState<'marketplace' | 'clients'>('marketplace');
+  const [offerSort, setOfferSort] = useState(0);
   const [offerList, setOfferList] = useState<ListState>({ query: '', selected: 0 });
   const [clientFilter, setClientFilter] = useState('all');
   const [marketplaceFilter, setMarketplaceFilter] = useState('all');
@@ -156,17 +167,44 @@ export function PluginScreen({
       )
     );
   }
-  const visible: MarketEntry[] = admin
-    ? groups.filter(({ registrations }) => registrations.some((market) => matches(market)))
-    : Array.from(
-        groupMarketplaceOffers(
-          offers.filter(
-            ({ market }) =>
-              (clientFilter === 'all' || clientFilter === pluginClients[market.client]) &&
-              (marketplaceFilter === 'all' || marketplaceFilter === marketplaceGroupKey(market)),
-          ),
+  const clientSortKeys =
+    admin && marketSort === 'clients'
+      ? new Map(groups.map(({ key, registrations }) => [key, registeredClients(registrations).join('/')]))
+      : undefined;
+  const offerOrder = offerSortModes[offerSort];
+  function visibleOffers() {
+    const groups = Array.from(
+      groupMarketplaceOffers(
+        offers.filter(
+          ({ market }) =>
+            (clientFilter === 'all' || clientFilter === pluginClients[market.client]) &&
+            (marketplaceFilter === 'all' || marketplaceFilter === marketplaceGroupKey(market)),
         ),
-      ).filter(({ offers }) => offers.some(({ market, plugin }) => matches(market, plugin)));
+      ),
+    ).filter(({ offers }) => offers.some(({ market, plugin }) => matches(market, plugin)));
+    if (offerOrder === 'Default') return groups;
+    if (offerOrder === 'Name') return groups.sort((a, b) => a.name.localeCompare(b.name));
+    return groups
+      .map((group) => ({
+        group,
+        sortKey:
+          offerOrder === 'Clients'
+            ? registeredClients(group.offers.map(({ market }) => market)).join('/')
+            : group.offers[0].market.name,
+      }))
+      .sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.group.name.localeCompare(b.group.name))
+      .map(({ group }) => group);
+  }
+  const visible: MarketEntry[] = admin
+    ? groups
+        .filter(({ registrations }) => registrations.some((market) => matches(market)))
+        .sort(
+          (a, b) =>
+            (clientSortKeys && (clientSortKeys.get(a.key) ?? '').localeCompare(clientSortKeys.get(b.key) ?? '')) ||
+            a.name.localeCompare(b.name) ||
+            a.source.localeCompare(b.source),
+        )
+    : visibleOffers();
   const anchored = selectedKey ? visible.findIndex(({ key }) => key === selectedKey) : -1;
   const index = anchored >= 0 ? anchored : Math.min(selected, Math.max(0, visible.length - 1));
   const current = visible[index];
@@ -181,9 +219,6 @@ export function PluginScreen({
       ? [
           { id: 'back-to-offers', label: 'Back to offers' },
           { id: 'register', label: 'Register marketplace' },
-          ...(selection ? [{ id: 'refresh', label: 'Refresh' }] : []),
-          ...(removable.length ? [{ id: 'remove', label: 'Remove' }] : []),
-          ...(selection ? [{ id: 'contribute', label: 'Contribute' }] : []),
         ]
       : manager
         ? [{ id: 'manage', label: 'Manage marketplaces (G)' }]
@@ -196,8 +231,13 @@ export function PluginScreen({
         ...(installable.length ? [{ id: 'install', label: 'Install plugin' }] : []),
         { id: 'preview', label: 'Preview / audit' },
       ]
-    : missing.length
-      ? [{ id: 'add-clients', label: 'Add to clients…' }]
+    : selection
+      ? [
+          ...(missing.length ? [{ id: 'add-clients', label: 'Add to clients…' }] : []),
+          { id: 'refresh', label: 'Refresh registration' },
+          ...(removable.length ? [{ id: 'remove', label: 'Remove registration' }] : []),
+          { id: 'contribute', label: 'Contribute plugin' },
+        ]
       : [];
   const actions = [...toolbarActions, ...selectionActions];
   const activeAction = Math.min(actionIndex, Math.max(0, actions.length - 1));
@@ -211,6 +251,7 @@ export function PluginScreen({
     searchActive: focus === 'search',
     showSearch: Boolean(manager),
     filters: manager && !admin ? filters : [],
+    sort: manager ? (admin ? titleCase(marketSort) : offerOrder) : undefined,
     layout: 'toolbar',
     menuFilter: menu?.filter,
     menuOptions,
@@ -256,7 +297,7 @@ export function PluginScreen({
     warningRows: 0,
     shortcutRows: shortcutsPanelRows(shortcuts, columns - 2, true),
     showDetails: true,
-    priorityDetailRows: selectionActions.length,
+    priorityDetailRows: selection ? 14 : selectionActions.length,
   });
   const {
     actionRows,
@@ -520,7 +561,12 @@ export function PluginScreen({
     if (!manager) return;
     if (action === 'manage') switchView(true);
     else if (action === 'back-to-offers') switchView(false);
-    else if (action === 'issues')
+    else if (action === 'sort') {
+      setList({ query, selected: index, key: current?.key });
+      if (admin) setMarketSort((sort) => (sort === 'marketplace' ? 'clients' : 'marketplace'));
+      else setOfferSort((sort) => cycleIndex(offerSortModes.length, sort, 1));
+      setFocus('sort');
+    } else if (action === 'issues')
       openReview({ title: 'NATIVE CLIENT AND MARKETPLACE ISSUES', lines: issues, ok: false });
     else if (action === 'reload' && !loading) void run('Reloading native clients…', () => load(manager));
     else if (action === 'register') setForm({ kind: 'register', value: '' });
@@ -534,16 +580,52 @@ export function PluginScreen({
         index: 0,
       });
     } else if (action === 'preview' && offer)
-      pickTarget(
-        'PREVIEW / AUDIT',
-        offer.offers,
-        ({ market }) => market,
-        ({ market, plugin }) =>
-          void run('Loading plugin source…', async () => {
-            const result = await manager.previewMarketplaceOffer(market, plugin);
-            inspector.openPlugin({ catalog: market.name, kind: 'plugin', id: plugin.id }, result);
-          }),
-      );
+      void run('Verifying plugin sources…', async () => {
+        const result = await manager.previewMarketplaceOffers(offer.offers);
+        const notices = result.issues.map(
+          ({ market, message }) => `Not previewed — ${marketLabel(market)}: ${clean(message)}`,
+        );
+        const inspectionNotices = (repository: string | undefined, root: string) =>
+          repository
+            ? [
+                `Package source: ${root}`,
+                'Only committed package files were inspected, not marketplace configuration or remote services.',
+                ...notices,
+              ]
+            : notices;
+        if (result.kind === 'preview') {
+          const { market, plugin, repository } = result.offer;
+          inspector.openPlugin(
+            { catalog: market.name, kind: 'plugin', id: plugin.id },
+            result.inspection,
+            inspectionNotices(repository, result.inspection.root),
+          );
+          return;
+        }
+        setForm({
+          kind: 'pick-target',
+          title: 'PREVIEW / AUDIT',
+          prompt: 'Choose a verified package source:',
+          options: result.variants.map(({ path, offers, inspect }) => ({
+            label: offers[0].repository ? `${offers[0].repository}/${path}` : path,
+            details: offers.map(
+              ({ market, manifest, path: offerPath }) =>
+                `${offerPath !== path ? `${clean(offerPath)} · ` : ''}${clean(manifest)} · ${pluginClients[market.client]}`,
+            ),
+            run: () =>
+              void run('Loading plugin source…', async () => {
+                const { market, plugin, repository } = offers[0];
+                const inspection = await inspect();
+                inspector.openPlugin(
+                  { catalog: market.name, kind: 'plugin', id: plugin.id },
+                  inspection,
+                  inspectionNotices(repository, inspection.root),
+                );
+              }),
+          })),
+          index: 0,
+        });
+      });
     else if (action === 'install')
       pickTarget(
         'INSTALL PLUGIN',
@@ -759,6 +841,7 @@ export function PluginScreen({
     if (focus === 'tabs' && (key.leftArrow || key.rightArrow))
       return onNavigate(sections[cycleIndex(sections.length, sections.indexOf(section), key.rightArrow ? 1 : -1)]);
     if (focus === 'tabs' && activateKey) return switchView(false);
+    if (focus === 'sort' && activateKey) return activate('sort');
     if (focus === 'actions' && actions.length) {
       if (key.leftArrow || key.rightArrow)
         return setActionIndex(cycleIndex(actions.length, activeAction, key.rightArrow ? 1 : -1));
@@ -839,12 +922,25 @@ export function PluginScreen({
             : form.kind === 'register-clients'
               ? fitText(clean(form.source), contentWidth)
               : form.kind === 'pick-target'
-                ? 'Choose a client and its registration:'
+                ? (form.prompt ?? 'Choose a client and its registration:')
                 : clean(form.market.name),
-          ...formOptions.map((option, index) => ({
-            ...selectableOption(fitText(option, contentWidth - 2), index === form.index),
-            mouseTarget: modalChoice(index),
-          })),
+          ...formOptions.flatMap((option, index) => {
+            const details = form.kind === 'pick-target' ? form.options[index].details : undefined;
+            const [label, ...continuation] = details
+              ? wrapText(clean(option), contentWidth - 2)
+              : [fitText(option, contentWidth - 2)];
+            return [
+              { ...selectableOption(label, index === form.index), mouseTarget: modalChoice(index) },
+              ...continuation
+                .concat(details?.flatMap((detail) => wrapText(detail, contentWidth - 2)) ?? [])
+                .map((text) => ({
+                  text: `  ${text}`,
+                  dimColor: true,
+                  preserveSpacing: true,
+                  mouseTarget: modalChoice(index),
+                })),
+            ];
+          }),
           ...(form.kind === 'scope' && form.request.client === 'copilot' && form.scopes[form.index] === 'project'
             ? ['Project writes a repository declaration; Copilot reads it next session.']
             : []),
@@ -906,7 +1002,19 @@ export function PluginScreen({
           width: detailsWidth,
           metadata: [
             ...field('SOURCE', selection.source),
-            ...selection.registrations.flatMap((market) => field('CLIENT', marketLabel(market), market)),
+            h(
+              Text,
+              { key: 'clients-label', color: semantic.accents.label, bold: true },
+              fitText('CLIENTS', detailsWidth),
+            ),
+            ...selection.registrations.flatMap((market, index) =>
+              detailValue(
+                `clients-${index}`,
+                market.name === selection.name ? pluginClients[market.client] : marketLabel(market),
+                detailsWidth,
+                Infinity,
+              ),
+            ),
           ],
         })
       : [];
@@ -967,9 +1075,7 @@ export function PluginScreen({
                 renderRow: (entry, selected) => {
                   const registrations =
                     'offers' in entry ? entry.offers.map(({ market }) => market) : entry.registrations;
-                  const available = clients.filter((client) =>
-                    registrations.some((market) => market.client === client),
-                  );
+                  const available = registeredClients(registrations);
                   const labels = available.map((client) =>
                     clientWidth === 10 && available.length > 1 ? clientTags[client][1] : clientTags[client][0],
                   );

@@ -35,6 +35,7 @@ export interface ControlsProps {
   searchActive: boolean;
   showSearch?: boolean;
   filters?: DashboardControlFilter[];
+  sort?: string;
   actionsUnderFilters?: DashboardControlButton[];
   filterActionsCompact?: boolean;
   underFilterActionIndex?: number;
@@ -245,28 +246,61 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     width: filterWidth(filter, width),
     target: { type: 'filter-open', filter: filter.id },
   }));
-  const selectorWidth = selectorItems.reduce((total, item, index) => total + item.width + Number(index > 0), 0);
-  const canUseToolbar =
-    props.layout === 'toolbar' && showSearch && selectorItems.length > 0 && selectorWidth + 18 + 1 <= width;
-  if (canUseToolbar) {
-    const searchWidth = width - selectorWidth - 1;
-    const items = [searchItem(searchWidth), ...selectorItems];
+  const sortItem: LayoutItem | undefined = props.sort
+    ? {
+        id: 'sort',
+        label: 'Sort by',
+        text: props.sort,
+        width: Math.min(
+          width,
+          selectorItems.length ? Math.max(16, props.sort.length + 4) : Math.max(16, Math.floor((width - 1) / 3)),
+        ),
+        target: { type: 'action', action: 'sort' },
+      }
+    : undefined;
+  const selectors = sortItem ? [...selectorItems, sortItem] : selectorItems;
+  const withSearch = props.layout === 'toolbar' && showSearch;
+  let selectorWidth = selectors.reduce((total, item) => total + item.width + 1, 0);
+  if (withSearch && sortItem && compactFields && selectorWidth + 18 > width) {
+    const minimumWidth = selectorItems.reduce(
+      (total, item) => total + Math.max(8, item.label.length) + 1,
+      sortItem.width + 1,
+    );
+    if (minimumWidth + 18 <= width) {
+      let excess = selectorWidth + 18 - width;
+      for (const item of selectorItems) {
+        const trim = Math.min(excess, Math.max(0, item.width - Math.max(8, item.label.length)));
+        item.width -= trim;
+        selectorWidth -= trim;
+        excess -= trim;
+        if (!excess) break;
+      }
+    }
+  }
+  const inline =
+    withSearch && selectorWidth + 18 <= width
+      ? selectors
+      : withSearch && sortItem && sortItem.width + 19 <= width
+        ? [sortItem]
+        : [];
+  if (showSearch) {
+    const searchWidth = width - inline.reduce((total, item) => total + item.width + 1, 0);
+    const items = [searchItem(searchWidth), ...inline];
     lines.push({ row, kind: 'labels', items }, { row: row + 1, kind: 'fields', items });
     row += fieldRows;
-  } else {
-    if (showSearch) {
-      const item = searchItem(width);
-      lines.push({ row, kind: 'labels', items: [item] }, { row: row + 1, kind: 'fields', items: [item] });
-      row += fieldRows;
-    }
-    const selectorLines = splitControlLines(selectorItems, width, row, 'fields', fieldRows);
-    for (const selectorLine of selectorLines) {
-      lines.push(
-        { row: selectorLine.row, kind: 'labels', items: selectorLine.items },
-        { ...selectorLine, row: selectorLine.row + 1 },
-      );
-      row += fieldRows;
-    }
+  }
+  for (const selectorLine of splitControlLines(
+    inline.length ? selectors.filter((item) => !inline.includes(item)) : selectors,
+    width,
+    row,
+    'fields',
+    fieldRows,
+  )) {
+    lines.push(
+      { row: selectorLine.row, kind: 'labels', items: selectorLine.items },
+      { ...selectorLine, row: selectorLine.row + 1 },
+    );
+    row += fieldRows;
   }
 
   const filterActions: LayoutItem[] = (props.actionsUnderFilters || []).map((action) => ({

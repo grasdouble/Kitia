@@ -8,7 +8,14 @@ const { createInterface } = require('node:readline');
 const { test } = require('node:test');
 const { prepareMarketplaceRegistration } = require('../dist/application/marketplace-registration.js');
 const { createPluginManager } = require('../dist/application/plugins.js');
-const { fixtureTools, git, repository, setupMarketplace } = require('./fixtures/plugin-marketplace.cjs');
+const {
+  fixtureTools,
+  git,
+  packageRepository,
+  repository,
+  setupMarketplace,
+  write,
+} = require('./fixtures/plugin-marketplace.cjs');
 
 const output = (value) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
 
@@ -150,14 +157,84 @@ test('native marketplace preview audits only a verified local repository package
     assert.deepEqual(args, ['marketplace', 'list', '--json']);
     return output([{ name: 'localmarket', source: 'path', path: 'market' }]);
   });
-  const result = await manager.previewMarketplaceOffer(market, plugin);
+  const preview = (market, plugin) => manager.previewMarketplaceOffers([{ market, plugin }]);
+  const { inspection: result } = await preview(market, plugin);
   assert.equal(result.origin, 'source');
   assert.deepEqual(result.files, [{ path: 'plugin.json', content: '{"name":"tool"}' }]);
   assert.ok(result.root.endsWith(`/plugins/tool@${git(root, 'rev-parse', 'HEAD')}`));
   assert.ok(result.audit.coverage.complete);
-  await assert.rejects(manager.previewMarketplaceOffer({ ...market, source: 'other' }, plugin), /registration changed/);
+  await assert.rejects(preview({ ...market, source: 'other' }, plugin), /registration changed/);
   const [externalOffer] = await manager.browse('claude', market.name);
-  await assert.rejects(manager.previewMarketplaceOffer(market, externalOffer), /external package source/);
+  await assert.rejects(preview(market, externalOffer), /external package source/);
+});
+
+test('marketplace preview groups identical Git trees and pins the selected variant', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'native-preview-variants-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const copilotManifest = JSON.stringify({
+    name: 'fixture',
+    owner: { name: 'Fixture' },
+    plugins: [{ name: 'review', source: './copilot-review' }],
+  });
+  const { upstream } = setupMarketplace(root, {
+    extraFiles: {
+      'marketplace.json': copilotManifest,
+      'copilot-review/README.md': 'Copilot source',
+    },
+  });
+  let ompFormat = 'upstream';
+  const manager = createPluginManager(root, async (client) => {
+    if (client === 'omp') return { ok: true, stdout: `Configured Marketplaces:\n  fixture  ${ompFormat}`, stderr: '' };
+    return output([{ name: 'fixture', source: client === 'claude' ? 'path' : 'Local: upstream', path: 'upstream' }]);
+  });
+  const offers = [
+    ['claude', 'upstream'],
+    ['copilot', 'Local: upstream'],
+    ['omp', 'upstream'],
+  ].map(([client, source]) => ({
+    market: { client, name: 'fixture', source },
+    plugin: { client, id: 'review@fixture', marketplace: 'fixture', installed: false },
+  }));
+  const { kind, variants, issues } = await manager.previewMarketplaceOffers(offers);
+  assert.equal(kind, 'variants');
+  assert.deepEqual(issues, []);
+  assert.deepEqual(
+    variants.map(({ path, offers }) => [path, offers.map(({ market, manifest }) => [market.client, manifest])]),
+    [
+      [
+        'plugins/review',
+        [
+          ['claude', '.claude-plugin/marketplace.json'],
+          ['omp', '.claude-plugin/marketplace.json'],
+        ],
+      ],
+      ['copilot-review', [['copilot', 'marketplace.json']]],
+    ],
+  );
+  assert.deepEqual((await variants[1].inspect()).files, [{ path: 'README.md', content: 'Copilot source' }]);
+
+  await fs.rm(path.join(upstream, 'copilot-review'), { recursive: true });
+  await fs.cp(path.join(upstream, 'plugins', 'review'), path.join(upstream, 'copilot-review'), { recursive: true });
+  git(upstream, 'add', '-A');
+  git(
+    upstream,
+    '-c',
+    'user.name=Kitia Fixture',
+    '-c',
+    'user.email=kitia@example.invalid',
+    'commit',
+    '-qm',
+    'Share the package tree',
+  );
+  await assert.rejects(variants[1].inspect(), /verified package source changed/);
+  ompFormat = 'other';
+  const merged = await manager.previewMarketplaceOffers(offers);
+  assert.equal(merged.kind, 'preview');
+  assert.deepEqual(
+    merged.issues.map(({ market, message }) => [market.client, message]),
+    [['omp', 'The marketplace registration changed or is ambiguous; browse it again.']],
+  );
+  assert.ok(merged.inspection.files.some(({ path }) => path === 'script.sh'));
 });
 
 test('registered marketplace discovery keeps offers from working clients and reads Claude availability once', async () => {
@@ -259,7 +336,7 @@ const executable = path.resolve(__dirname, '../dist/kitia.js');
 const platform = { skip: process.platform === 'win32' && 'Native command fixtures use POSIX shebangs.' };
 
 test(
-  'native marketplace preview audits GitHub offers for each client without invoking native mutations',
+  'native marketplace preview opens equivalent GitHub offers once without invoking native mutations',
   platform,
   async (t) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'native-preview-remote-'));
@@ -276,28 +353,130 @@ test(
       const manager = createPluginManager(process.cwd());
       const inventory = await manager.inventory();
       const { offers } = await manager.browseRegistered(inventory.marketplaces);
-      const reviews = await Promise.all(offers.map(async ({ market, plugin }) => {
-        const { root, files, audit } = await manager.previewMarketplaceOffer(market, plugin);
-        return { client: market.client, root, files: files.map(({ path }) => path), codes: audit.findings.map(({ code }) => code) };
-      }));
-      console.log(JSON.stringify(reviews));
+      const { kind, inspection: { root, files, audit }, issues } = await manager.previewMarketplaceOffers(offers);
+      console.log(JSON.stringify({ kind, issues, clients: offers.map(({ market }) => market.client), root, files: files.map(({ path }) => path), codes: audit.findings.map(({ code }) => code) }));
     })().catch((error) => { console.error(error); process.exitCode = 1; });
   `,
       ],
       { env: { ...env, KITIA_PLUGIN_FIXTURE_REPOSITORY_PACKAGE: '1' }, cwd: dir, encoding: 'utf8' },
     );
     assert.equal(result.status, 0, result.stderr);
-    const reviews = JSON.parse(result.stdout);
-    assert.deepEqual(reviews.map(({ client }) => client).sort(), ['claude', 'copilot', 'omp']);
-    for (const review of reviews) {
-      assert.equal(review.root, `github.com/${repository}/plugins/review@${base}`);
-      assert.ok(review.files.includes('script.sh'));
-      assert.ok(!review.files.includes('outside.txt'));
-      assert.ok(review.codes.includes('plugin-code'));
-    }
+    const review = JSON.parse(result.stdout);
+    assert.equal(review.kind, 'preview');
+    assert.deepEqual(review.issues, []);
+    assert.deepEqual(review.clients.sort(), ['claude', 'copilot', 'omp']);
+    assert.equal(review.root, `github.com/${repository}/plugins/review@${base}`);
+    assert.ok(review.files.includes('script.sh'));
+    assert.ok(!review.files.includes('outside.txt'));
+    assert.ok(review.codes.includes('plugin-code'));
     await assert.rejects(fs.stat(path.join(dir, 'operations')), { code: 'ENOENT' });
   },
 );
+
+test('native marketplace preview audits only pinned external GitHub packages', platform, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'native-preview-external-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const external = path.join(dir, 'external-package');
+  await fs.mkdir(external);
+  git(external, 'init', '-q', '-b', 'main');
+  const commit = (title) => {
+    git(external, 'add', '.');
+    git(external, '-c', 'user.name=Kitia Fixture', '-c', 'user.email=kitia@example.invalid', 'commit', '-qm', title);
+    return git(external, 'rev-parse', 'HEAD');
+  };
+  write(external, 'README.md', 'Pinned root source');
+  write(external, 'plugins/review/README.md', 'Pinned subdirectory source');
+  write(external, 'outside.txt', 'Not in the nested package');
+  await fs.symlink('plugins/review', path.join(external, 'linked'));
+  const sha = commit('Pinned package');
+  write(external, 'plugins/review/README.md', 'Unpinned default branch source');
+  commit('New default branch source');
+
+  const url = `https://github.com/${packageRepository}.git`;
+  const root = { source: 'url', url, sha };
+  const subdir = { source: 'git-subdir', url, sha, ref: 'main', path: 'plugins/review' };
+  const declaration = (plugins) =>
+    JSON.stringify({
+      name: 'fixture',
+      owner: { name: 'Fixture' },
+      plugins: Object.entries(plugins).map(([name, source]) => ({ name, source })),
+    });
+  const unavailable = 'a'.repeat(40);
+  setupMarketplace(dir, {
+    manifest: declaration({
+      review: subdir,
+      root,
+      split: subdir,
+      unpinned: { ...subdir, sha: undefined },
+      host: { ...root, url: 'https://example.invalid/vendor/plugin.git' },
+      outside: { ...subdir, path: '../review' },
+      missing: { ...subdir, path: 'plugins/missing' },
+      linked: { ...subdir, path: 'linked' },
+      unavailable: { ...subdir, sha: unavailable },
+    }),
+    extraFiles: {
+      'marketplace.json': declaration({ review: subdir, split: root }),
+    },
+  });
+  const result = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const { createPluginManager } = require(${JSON.stringify(require.resolve('../dist/application/plugins.js'))});
+    const url = ${JSON.stringify(url)};
+    const pinned = ${JSON.stringify(sha)};
+    const source = ${JSON.stringify(repository)};
+    const packageRepository = ${JSON.stringify(packageRepository)};
+    const packageFetches = () => fs.readFileSync('package-fetches', 'utf8').trim().split('\\n');
+    const manager = createPluginManager(process.cwd(), async (client, args) => {
+      if (client === 'omp') return { ok: true, stderr: '', stdout: 'Configured Marketplaces:\\n  fixture  ' + source };
+      if (client === 'claude' && args[0] === 'list') return { ok: true, stderr: '', stdout: JSON.stringify({
+        available: [{ pluginId:'review@fixture', marketplaceName: 'fixture', source: { source: 'git-subdir', url } }],
+      }) };
+      assert.deepEqual(args, ['marketplace', 'list', '--json']);
+      return { ok: true, stderr: '', stdout: JSON.stringify([{ name: 'fixture', source: client === 'claude' ? 'github' : source, repo: source }]) };
+    });
+    const offer = (client, name) => ({
+      market: { client, name: 'fixture', source },
+      plugin: { client, id: name + '@fixture', marketplace: 'fixture', installed: false },
+    });
+    const preview = (name) => manager.previewMarketplaceOffers([offer('claude', name)]);
+    (async () => {
+      const [plugin] = await manager.browse('claude', 'fixture');
+      const shared = await manager.previewMarketplaceOffers([{ ...offer('claude', 'review'), plugin }, offer('copilot', 'review'), offer('omp', 'review')]);
+      assert.equal(shared.kind, 'preview');
+      assert.deepEqual(shared.issues, []);
+      assert.equal(shared.inspection.root, 'github.com/' + packageRepository + '/plugins/review@' + pinned);
+      assert.deepEqual(shared.inspection.files, [{ path: 'README.md', content: 'Pinned subdirectory source' }]);
+      assert.deepEqual(packageFetches(), [pinned]);
+      const { inspection: root } = await preview('root');
+      assert.ok(root.files.some(({ path, content }) => path === 'README.md' && content === 'Pinned root source'));
+      const variants = await manager.previewMarketplaceOffers([offer('claude', 'split'), offer('copilot', 'split')]);
+      assert.equal(variants.kind, 'variants');
+      assert.deepEqual(variants.variants.map(({ path }) => path), ['plugins/review', '.']);
+      const selected = await variants.variants[1].inspect();
+      assert.equal(selected.root, 'github.com/' + packageRepository + '/.@' + pinned);
+      assert.ok(selected.files.some(({ path }) => path === 'outside.txt'));
+      const fetchCount = packageFetches().length;
+      for (const name of ['unpinned', 'host', 'outside']) await assert.rejects(preview(name), /requires a GitHub HTTPS/);
+      assert.equal(packageFetches().length, fetchCount);
+      for (const name of ['linked', 'missing']) await assert.rejects(preview(name), /not a committed directory/);
+      await assert.rejects(preview('unavailable'), /Cannot verify the declared package commit/);
+      assert.equal(packageFetches().at(-1), ${JSON.stringify(unavailable)});
+      process.env.KITIA_PLUGIN_FIXTURE_WRONG_PACKAGE_SHA = '1';
+      await assert.rejects(preview('review'), /Cannot verify the declared package commit/);
+      assert.equal(packageFetches().at(-1), pinned);
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
+  `,
+    ],
+    { env: fixtureTools(dir), cwd: dir, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  await assert.rejects(fs.stat(path.join(dir, 'operations')), { code: 'ENOENT' });
+});
 
 test('only an unresolved asdf shim yields to the next native client on PATH', platform, async (t) => {
   const { dir, env } = await isolatedNative(t);
