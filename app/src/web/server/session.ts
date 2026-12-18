@@ -17,6 +17,10 @@ import {
 } from '../../application/contribution.js';
 import type { InventoryMutation, InventoryMutationRetry } from '../../application/inventory-mutation.js';
 import type { InstalledResourceSelector } from '../../application/inventory-preview.js';
+import {
+  prepareMarketplaceRegistration,
+  type PreparedMarketplaceRegistration,
+} from '../../application/marketplace-registration.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../../application/onboarding.js';
 import {
   readPluginContributionRequest,
@@ -246,11 +250,13 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
   let catalogWrite = false;
   const plugins = createPluginManager(targets.project);
   let pluginReview:
-    | {
+    | ({
         ticket: string;
         expires: number;
-        apply: () => Promise<AppliedPlugin>;
-      }
+      } & (
+        | { kind: 'plugin'; apply: () => Promise<AppliedPlugin> }
+        | { kind: 'marketplace-registration'; apply: PreparedMarketplaceRegistration['apply'] }
+      ))
     | undefined;
   let pluginContribution: { ticket: string; expires: number; submit: PreparedPluginContribution['submit'] } | undefined;
   let pluginWrite = false;
@@ -739,6 +745,15 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               payload && typeof payload === 'object' && !Array.isArray(payload)
                 ? (payload as Record<string, unknown>)
                 : {};
+            if (input.operation === 'marketplace-register') {
+              const { operation: _operation, ...registration } = input;
+              const { review, apply } = await prepareMarketplaceRegistration(plugins, registration);
+              const ticket = review.clients.some(({ ready }) => ready) ? randomBytes(24).toString('hex') : undefined;
+              if (ticket)
+                pluginReview = { kind: 'marketplace-registration', ticket, expires: Date.now() + 300_000, apply };
+              sendJson(response, 200, { review, ticket });
+              return;
+            }
             const catalogKeys = ['catalog', 'client', 'id', 'marketplace', 'scope'];
             const hasCatalogSelector = ['catalog', 'id', 'marketplace'].some((key) => key in input);
             const isCatalogInstall =
@@ -766,7 +781,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
               prepared = await plugins.prepare(readPluginRequest(payload));
             }
             const ticket = randomBytes(24).toString('hex');
-            pluginReview = { ticket, expires: Date.now() + 300_000, apply: prepared.apply };
+            pluginReview = { kind: 'plugin', ticket, expires: Date.now() + 300_000, apply: prepared.apply };
             sendJson(response, 200, { ticket, review: prepared.review });
             return;
           }
@@ -774,13 +789,18 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
           if (!pluginReview || pluginReview.ticket !== ticket || Date.now() >= pluginReview.expires) {
             throw new CatalogError('Review the plugin action again before confirming.', 'STALE_SOURCE');
           }
-          const { apply } = pluginReview;
+          const confirmed = pluginReview;
           pluginReview = undefined;
-          const { result, retry, next } = await apply();
+          if (confirmed.kind === 'marketplace-registration') {
+            sendJson(response, 200, { registrations: await confirmed.apply() });
+            return;
+          }
+          const { result, retry, next } = await confirmed.apply();
           const prepared = retry ? undefined : next;
           if ((retry && result.approval) || prepared) {
             const ticket = randomBytes(24).toString('hex');
             pluginReview = {
+              kind: 'plugin',
               ticket,
               expires: Date.now() + 300_000,
               apply: retry ?? prepared!.apply,

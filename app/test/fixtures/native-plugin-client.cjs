@@ -44,7 +44,8 @@ if (process.argv.includes('--help')) {
   }
 } else if (subcommand === 'marketplace' && target === 'list') {
   const repository = process.env.KITIA_PLUGIN_FIXTURE_GITHUB;
-  if (repository) {
+  if (client === 'claude' && fs.existsSync(path.join(temporary, 'unregistered-claude'))) print([]);
+  else if (repository) {
     if (client === 'omp') console.log(`Configured Marketplaces:\n\n  fixture  https://github.com/${repository}.git`);
     else
       print([{ name: 'fixture', source: client === 'claude' ? 'github' : `GitHub: ${repository}`, repo: repository }]);
@@ -75,9 +76,16 @@ if (process.argv.includes('--help')) {
     } else if (subcommand === 'install' && options[options.indexOf('--accept-command') + 1] !== digest) {
       print({ outcome: 'failed', message: 'Native approval mismatch' });
       process.exitCode = 1;
-    } else print({ outcome: 'ok', message: 'Fixture applied the action' });
+    } else {
+      if (subcommand === 'marketplace' && target === 'add' && options.includes('--scope'))
+        fs.rmSync(path.join(temporary, 'unregistered-claude'), { force: true });
+      print({ outcome: 'ok', message: 'Fixture applied the action' });
+    }
   } else if (client === 'copilot' && subcommand === 'marketplace' && target === 'remove') {
     console.error('Policy refuses to remove marketplace');
+    process.exitCode = 1;
+  } else if (client === 'omp' && subcommand === 'marketplace' && target === 'add' && options[0] === 'acme/rejected') {
+    console.error('Fixture marketplace unavailable');
     process.exitCode = 1;
   } else console.log('Fixture applied the action');
 }

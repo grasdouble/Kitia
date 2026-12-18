@@ -257,7 +257,7 @@ version.
 From the installed inventory, use the native plugin's client and scope with
 `update plugin`, `uninstall plugin`, `enable plugin`, or `disable plugin`.
 These actions use the installed plugin ID (for example
-`exemple-claude@ai-kit-test-claude`), without requiring a Kitia catalog.
+`exemple-claude@ai-kit-test`), without requiring a Kitia catalog.
 `check --kind plugin --json` reports installed marketplace plugins and client errors,
 not the standalone resource inventory report. Neither `check --kind plugin`
 nor `plugin list` includes built-in or non-marketplace extensions.
@@ -280,7 +280,8 @@ setting does not guarantee that the current native session has loaded the packag
 
 ```sh
 kitia plugin marketplace list
-kitia plugin marketplace add ./.agents --client claude --scope project
+kitia plugin marketplace add ./.agents --client claude
+kitia plugin marketplace add org/team-tools --client claude --client copilot --client omp
 kitia plugin marketplace browse team-tools --client claude
 kitia plugin install review-tools@team-tools --client claude --scope project
 ```
@@ -291,17 +292,30 @@ destination; Kitia does not require a plugin subdirectory layout, rewrite a
 catalog, extract components, or register or activate anything automatically.
 `plugin marketplace update <name>` refreshes only the catalog, while
 `plugin update <plugin>` updates one installed package. The CLI requires a
-terminal and an explicit confirmation for every mutation; no unattended
-approval or `--force` is provided. In the dashboard and local Web, manage installed
+terminal and explicit confirmation; no unattended approval or `--force` is
+provided. Repeat `--client` with `marketplace add` to confirm one source for all
+selected clients. Registrations run independently, with one result per client.
+The command exits with status 1 if any selected client could not be registered;
+successful registrations are not rolled back. In the dashboard and local Web, manage installed
 packages from the resource inventory or use the dashboard's **Marketplace** tab
 and **Manage marketplaces** subview to manage registrations and browse offers.
-Its **Catalog** tab remains the place to inspect Kitia-indexed packages. The
+The dashboard and local Web group recognized registrations by source and offers
+by plugin name within each source. **Add to clients…** reuses the source and
+confirms the whole selection once, with a separate result for each client.
+Other native mutations still target one client at a time. The dashboard's **Catalog** tab remains
+the place to inspect Kitia-indexed packages. The
 public website demo exposes all three tabs but explicitly marks Marketplace
 unavailable and includes no native fixtures.
 
-| Native client | Marketplace add / remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
+`plugin marketplace` commands do not accept `--scope`. Kitia adds and removes
+Claude marketplace registrations at user scope, including first-time
+registration from Catalog before a project or local plugin install. Kitia
+never removes project or local declarations; use Claude Code directly to
+manage those.
+
+| Native client | Marketplace remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
 | --- | --- | --- | --- |
-| Claude Code | Explicit `user`, `project`, or `local` | Named marketplace, no scope | Marketplace install and maintenance at `user`, `project`, or `local`; `managed` is update-only. Synced plugins may support native toggles without a selectable scope. Inline and built-in entries do not expose package actions. |
+| Claude Code | User registration only, no selectable scope | Named marketplace, no scope | Marketplace install and maintenance at `user`, `project`, or `local`; `managed` is update-only. Synced plugins may support native toggles without a selectable scope. Inline and built-in entries do not expose package actions. |
 | GitHub Copilot CLI | No selectable scope; built-in marketplace removal unavailable | Named marketplace, no scope | Install defaults to `user`; `project` declares repository activation for a GitHub marketplace. Native maintenance affects the shared installation; it does not take a scope. Kitia refuses ambiguous installed names. Built-in plugins expose toggles only. |
 | Oh My Pi | No selectable scope | Named marketplace, no scope | Native marketplace packages use `user` or `project`. Installed npm, Git, and linked packages have no selectable scope. Marketplace package update uses native `upgrade`. |
 

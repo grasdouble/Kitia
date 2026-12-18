@@ -11,6 +11,7 @@ import { inspectNativeMarketplaceOffer } from '../core/plugins/marketplace-inspe
 import {
   isInstalledMarketplacePlugin,
   isPluginClient,
+  isPluginRequestTarget,
   pluginClients,
   pluginOperations,
   pluginScopes,
@@ -309,16 +310,14 @@ export function readPluginRequest(value: unknown): PluginRequest {
   const { client, operation, target, scope } = value as Row;
   if (
     !isPluginClient(client) ||
+    typeof operation !== 'string' ||
     !pluginOperations.some((op) => op === operation) ||
-    typeof target !== 'string' ||
-    target.trim() !== target ||
-    !target ||
-    target.length > 4096 ||
-    target.startsWith('-') ||
-    safe(target) !== target ||
+    !isPluginRequestTarget(target) ||
     (scope !== undefined && !nativeScopes.some((item) => item === scope))
   )
     invalid('Invalid plugin client, action, target, or scope.');
+  if (operation.startsWith('marketplace-') && scope !== undefined)
+    invalid('Marketplace commands do not accept a scope.');
   return { client, operation: operation as PluginOperation, target, scope: scope as PluginScope | undefined };
 }
 
@@ -560,7 +559,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
         if (selected.builtIn) return invalid('This built-in marketplace cannot be removed.');
         notice =
           client === 'claude'
-            ? 'Removing the last declaration can uninstall plugins and delete their saved data.'
+            ? 'Only the user declaration is removed. If it is the last declaration, Claude can uninstall plugins and delete their saved data.'
             : client === 'copilot'
               ? 'Copilot can refuse removal while plugins from this marketplace are installed. Kitia does not force removal.'
               : 'Installed plugins are retained.';
@@ -624,10 +623,13 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     const args = operation.startsWith('marketplace-')
       ? ['marketplace', operation.slice(12), nativeTarget]
       : [operation === 'update' && client === 'omp' ? 'upgrade' : operation, nativeTarget];
-    if (scope && !copilotInstall) args.push('--scope', scope);
+    // Claude marketplace removal without an explicit native scope removes every declaration.
+    const nativeScope =
+      client === 'claude' && (operation === 'marketplace-add' || operation === 'marketplace-remove') ? 'user' : scope;
+    if (nativeScope && !copilotInstall) args.push('--scope', nativeScope);
     if (client === 'claude') {
       const help = await read(client, [...args.slice(0, operation.startsWith('marketplace-') ? 2 : 1), '--help']);
-      if (!help.includes('--json') || (scope && !help.includes('--scope'))) {
+      if (!help.includes('--json') || (nativeScope && !help.includes('--scope'))) {
         return invalid('This Claude Code version does not expose the required structured result or scope.');
       }
       args.push('--json');
@@ -635,7 +637,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
     const review: PluginReview = {
       ...request,
       target,
-      scope: selectedScope,
+      scope: nativeScope ?? selectedScope,
       provenance: safe(source ?? plugin?.marketplace ?? 'Unknown (not reported by client)'),
       ...(operation !== 'update' && plugin?.components ? { components: plugin.components } : {}),
       notice,
@@ -761,12 +763,7 @@ export function createPluginManager(cwd: string, run: Run = runNative): PluginMa
 
     const market = await registered();
     if (market) return install(market);
-    const registration = await prepare({
-      client,
-      operation: 'marketplace-add',
-      target,
-      scope: client === 'claude' ? scope : undefined,
-    });
+    const registration = await prepare({ client, operation: 'marketplace-add', target });
     let applied = false;
     return {
       review: {

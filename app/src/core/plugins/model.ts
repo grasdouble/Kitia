@@ -99,13 +99,24 @@ export function isPluginClient(value: unknown): value is PluginClient {
   return typeof value === 'string' && Object.hasOwn(pluginClients, value);
 }
 
+export function isPluginRequestTarget(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 4096 &&
+    value.trim() === value &&
+    !value.startsWith('-') &&
+    !/[\x00-\x1f\x7f-\x9f]/.test(value)
+  );
+}
+
 export function pluginScopes(
   client: PluginClient,
   operation: PluginOperation,
   plugin?: NativePlugin,
 ): readonly PluginScope[] {
+  if (operation.startsWith('marketplace-')) return [];
   if (client === 'copilot') return operation === 'install' ? ['user', 'project'] : [];
-  if (operation === 'marketplace-update') return [];
   if (client === 'claude') {
     if (plugin?.marketplace === 'synced') return [];
     if (plugin?.installed && operation !== 'install') {
@@ -113,7 +124,7 @@ export function pluginScopes(
     }
     return ['user', 'project', 'local'];
   }
-  if (operation.startsWith('marketplace-') || (plugin && !plugin.marketplace)) return [];
+  if (plugin && !plugin.marketplace) return [];
   if (plugin?.installed && operation !== 'install')
     return (['user', 'project'] as const).filter((scope) => scope === plugin.scope);
   return ['user', 'project'];

@@ -6,10 +6,64 @@ const os = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { test } = require('node:test');
+const { prepareMarketplaceRegistration } = require('../dist/application/marketplace-registration.js');
 const { createPluginManager } = require('../dist/application/plugins.js');
 const { fixtureTools, git, repository, setupMarketplace } = require('./fixtures/plugin-marketplace.cjs');
 
 const output = (value) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
+
+test('registration preserves one result per client even when preparation or the native command throws', async () => {
+  const calls = [];
+  const manager = createPluginManager('/work', async (client, args) => {
+    if (args[1] === 'list') {
+      if (client === 'omp') throw new Error('Client unavailable');
+      return output([]);
+    }
+    if (args.includes('--help')) return { ok: true, stdout: '--json --scope', stderr: '' };
+    calls.push([client, args]);
+    if (client === 'copilot') throw new Error('Native command interrupted');
+    return output({ outcome: 'ok', message: 'Marketplace added' });
+  });
+  const prepared = await prepareMarketplaceRegistration(manager, {
+    source: 'acme/tooling',
+    clients: ['omp', 'copilot', 'claude'],
+  });
+  assert.deepEqual(prepared.review.clients, [
+    { client: 'omp', ready: false, message: 'Client unavailable' },
+    { client: 'copilot', ready: true, scope: undefined },
+    { client: 'claude', ready: true, scope: 'user' },
+  ]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await prepared.apply(), [
+    { client: 'omp', ok: false, message: 'Client unavailable' },
+    { client: 'copilot', ok: false, message: 'Native command interrupted' },
+    { client: 'claude', ok: true, message: 'Marketplace added' },
+  ]);
+  await assert.rejects(prepared.apply(), /already confirmed/);
+  assert.deepEqual(calls.sort(), [
+    ['claude', ['marketplace', 'add', 'acme/tooling', '--scope', 'user', '--json']],
+    ['copilot', ['marketplace', 'add', 'acme/tooling']],
+  ]);
+});
+
+test('Claude marketplace removal never falls back to deleting project or local declarations', async () => {
+  const commands = [];
+  const manager = createPluginManager('/work', async (client, args) => {
+    assert.equal(client, 'claude');
+    if (args[1] === 'list') return output([{ name: 'team', source: 'github', repo: 'acme/team' }]);
+    if (args.includes('--help')) return { ok: true, stdout: '--json --scope', stderr: '' };
+    commands.push(args);
+    return { ...output({ outcome: 'failed', message: 'No user declaration found' }), ok: false };
+  });
+  const prepared = await manager.prepare({ client: 'claude', operation: 'marketplace-remove', target: 'team' });
+  assert.equal(prepared.review.scope, 'user');
+  assert.match(prepared.review.notice, /last declaration.*uninstall plugins/);
+  assert.deepEqual(commands, []);
+  const { result } = await prepared.apply();
+  assert.equal(result.ok, false);
+  assert.match(result.message, /No user declaration found/);
+  assert.deepEqual(commands, [['marketplace', 'remove', 'team', '--scope', 'user', '--json']]);
+});
 
 test('native inventory keeps independently scoped states and identifies unsupported output', async () => {
   const manager = createPluginManager('/work', async (client, args) => {
@@ -449,6 +503,41 @@ test('CLI and local Web can preview a marketplace plugin without any remote or n
   assert.equal((await request('submit', { ...notReviewed, ticket })).status, 409);
   await assert.rejects(fs.stat(path.join(dir, 'publication-attempts')), { code: 'ENOENT' });
   await assert.rejects(fs.stat(path.join(dir, 'operations')), { code: 'ENOENT' });
+
+  await t.test(
+    'a first Claude catalog install registers for the user but retains the requested package scope',
+    async () => {
+      await fs.writeFile(path.join(dir, 'unregistered-claude'), '');
+      const response = await pluginAction('review', {
+        catalog: 'sandbox',
+        client: 'claude',
+        id: 'review@fixture',
+        marketplace: 'fixture',
+        scope: 'local',
+      });
+      assert.equal(response.status, 200);
+      const { ticket, review } = await response.json();
+      assert.equal(review.operation, 'marketplace-add');
+      assert.equal(review.scope, 'user');
+      await assert.rejects(fs.stat(path.join(dir, 'operations')), { code: 'ENOENT' });
+
+      const applied = await pluginAction('apply', { ticket });
+      assert.equal(applied.status, 200);
+      const { ok, nextReview } = await applied.json();
+      assert.equal(ok, true);
+      assert.equal(nextReview.operation, 'install');
+      assert.equal(nextReview.scope, 'local');
+      assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'operations'), 'utf8')), [
+        'claude',
+        'marketplace',
+        'add',
+        `https://github.com/${repository}`,
+        '--scope',
+        'user',
+        '--json',
+      ]);
+    },
+  );
 });
 test(
   'the CLI reports native inventory without changing state and refuses noninteractive installation',
@@ -479,6 +568,31 @@ test(
       ['claude', 'copilot', 'omp'].map((client) => [client, 'existing@fixture']),
     );
     assert.match(call(['marketplace', 'browse', 'fixture', '--client', 'omp']).stdout, /review@fixture/);
+    const add = ['marketplace', 'add', '.agents', '--client', 'claude'];
+    const help = call([...add, '--help']);
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /marketplace add <source> --client <client> \[--client <client> \.\.\.\]\n/);
+    const duplicate = call([...add, '--client', 'claude']);
+    assert.equal(duplicate.status, 1);
+    assert.match(duplicate.stderr, /Choose distinct native clients/);
+    const batch = call([...add, '--client', 'copilot', '--client', 'omp']);
+    assert.equal(batch.status, 1);
+    assert.match(batch.stderr, /explicit confirmation/);
+    const removal = ['marketplace', 'remove', 'fixture', '--client', 'claude'];
+    assert.match(help.stdout, /marketplace remove <name> --client <client>\n/);
+    for (const scope of ['project', 'local']) {
+      for (const args of [add, removal]) {
+        const scoped = call([...args, '--scope', scope]);
+        assert.equal(scoped.status, 1);
+        assert.match(scoped.stderr, /Marketplace commands do not accept --scope/);
+      }
+    }
+    const unconfirmedRemoval = call(removal);
+    assert.equal(unconfirmedRemoval.status, 1);
+    assert.match(unconfirmedRemoval.stderr, /explicit confirmation/);
+    const registration = call(add);
+    assert.equal(registration.status, 1);
+    assert.match(registration.stderr, /explicit confirmation/);
     const refused = call(['install', 'review@fixture', '--client', 'claude', '--scope', 'project']);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /explicit confirmation/);
@@ -557,17 +671,65 @@ test(
     const completed = await (await call('/api/plugins/apply', { ticket: native.ticket })).json();
     assert.equal(completed.ok, true);
     assert.equal(await fs.readFile(lockPath, 'utf8'), lock);
+    const claudeRegistration = { client: 'claude', operation: 'marketplace-add', target: '.agents' };
+    const claudeRemoval = { client: 'claude', operation: 'marketplace-remove', target: 'fixture' };
+    for (const scope of ['user', 'project', 'local']) {
+      for (const request of [claudeRegistration, claudeRemoval]) {
+        const denied = await call('/api/plugins/review', { ...request, scope });
+        assert.equal(denied.status, 400);
+        assert.match((await denied.json()).error, /Marketplace commands do not accept a scope/);
+      }
+    }
+    const claude = await review(claudeRegistration);
+    assert.equal(claude.review.scope, 'user');
+    assert.equal((await (await call('/api/plugins/apply', { ticket: claude.ticket })).json()).ok, true);
+    const claudeRemove = await review(claudeRemoval);
+    assert.equal(claudeRemove.review.scope, 'user');
+    assert.equal((await (await call('/api/plugins/apply', { ticket: claudeRemove.ticket })).json()).ok, true);
     const add = await review({ client: 'omp', operation: 'marketplace-add', target: '.agents' });
     assert.equal((await (await call('/api/plugins/apply', { ticket: add.ticket })).json()).ok, true);
     const remove = await review({ client: 'copilot', operation: 'marketplace-remove', target: 'fixture' });
     const refusal = await (await call('/api/plugins/apply', { ticket: remove.ticket })).json();
     assert.equal(refusal.ok, false);
     assert.match(refusal.message, /Policy refuses/);
-    assert.deepEqual(await actions(), [
+    const singleActions = [
       ['claude', 'install', 'review@fixture', '--scope', 'project', '--json'],
       ['claude', 'install', 'review@fixture', '--scope', 'project', '--json', '--accept-command', 'a'.repeat(64)],
+      ['claude', 'marketplace', 'add', path.join(await fs.realpath(dir), '.agents'), '--scope', 'user', '--json'],
+      ['claude', 'marketplace', 'remove', 'fixture', '--scope', 'user', '--json'],
       ['omp', 'marketplace', 'add', path.join(await fs.realpath(dir), '.agents')],
       ['copilot', 'marketplace', 'remove', 'fixture'],
+    ];
+    assert.deepEqual(await actions(), singleActions);
+    const input = {
+      operation: 'marketplace-register',
+      source: 'acme/rejected',
+      clients: ['claude', 'copilot', 'omp'],
+    };
+    assert.equal((await call('/api/plugins/review', { ...input, clients: ['omp', 'omp'] })).status, 400);
+    assert.equal((await call('/api/plugins/review', { ...input, scope: 'project' })).status, 400);
+    const registration = await review(input);
+    assert.deepEqual(registration.review, {
+      source: input.source,
+      clients: [
+        { client: 'claude', ready: true, scope: 'user' },
+        { client: 'copilot', ready: true },
+        { client: 'omp', ready: true },
+      ],
+    });
+    assert.deepEqual(await actions(), singleActions);
+    const outcome = await call('/api/plugins/apply', { ticket: registration.ticket });
+    assert.equal(outcome.status, 200);
+    assert.deepEqual((await outcome.json()).registrations, [
+      { client: 'claude', ok: true, message: 'Fixture applied the action' },
+      { client: 'copilot', ok: true, message: 'Fixture applied the action' },
+      { client: 'omp', ok: false, message: 'Fixture marketplace unavailable' },
+    ]);
+    assert.equal((await call('/api/plugins/apply', { ticket: registration.ticket })).status, 409);
+    assert.deepEqual((await actions()).slice(singleActions.length).sort(), [
+      ['claude', 'marketplace', 'add', input.source, '--scope', 'user', '--json'],
+      ['copilot', 'marketplace', 'add', input.source],
+      ['omp', 'marketplace', 'add', input.source],
     ]);
   },
 );

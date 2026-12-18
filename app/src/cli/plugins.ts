@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 
 import { readCatalogPlugins } from '../application/catalog-plugins.js';
+import { prepareMarketplaceRegistration } from '../application/marketplace-registration.js';
 import { readPluginContributionRequest } from '../application/plugin-contribution.js';
 import { inspectCatalogPlugin, listCatalogPluginRevisions } from '../application/plugin-preview.js';
 import { createPluginManager, type AppliedPlugin, type PreparedPlugin } from '../application/plugins.js';
@@ -16,12 +17,15 @@ import {
 import { CatalogError } from '../core/resources/model.js';
 import { contributionReviewLines, safeContributionTerminalText } from '../presentation/contribution-format.js';
 import { formatAuditLines } from '../presentation/inspection-format.js';
+import { marketplaceRegistrationResultLine, marketplaceRegistrationReviewLines } from '../presentation/marketplaces.js';
 
 const usage = `Usage:
   kitia plugin list [--client <claude|copilot|omp>] [--json]
   kitia plugin marketplace list [--client <client>] [--json]
   kitia plugin marketplace browse <name> --client <client> [--json]
-  kitia plugin marketplace <add|update|remove> <source-or-name> --client <client> [--scope <scope>]
+  kitia plugin marketplace add <source> --client <client> [--client <client> ...]
+  kitia plugin marketplace update <name> --client <client>
+  kitia plugin marketplace remove <name> --client <client>
   kitia plugin <install|update|enable|disable|uninstall> <plugin> --client <client> [--scope <scope>]
   kitia plugin contribute add <source-dir> --client <client> --marketplace <name> --destination <repo-path> [--preview-only]
   kitia plugin contribute update <source-dir> --client <client> --marketplace <name> --plugin <name> [--preview-only]
@@ -244,16 +248,13 @@ export async function runPluginCommand(args: string[]) {
   if (args[0] === 'contribute') return contributePlugin(args.slice(1));
   const positional: string[] = [];
   const options = new Map<string, string>();
+  const requested: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('-')) positional.push(arg);
     else if (arg === '--json' || arg === '--help' || arg === '-h') options.set(arg, 'true');
-    else if (
-      (arg === '--client' || arg === '--scope') &&
-      args[i + 1] &&
-      !args[i + 1].startsWith('-') &&
-      !options.has(arg)
-    )
+    else if (arg === '--client' && args[i + 1] && !args[i + 1].startsWith('-')) requested.push(args[++i]);
+    else if (arg === '--scope' && args[i + 1] && !args[i + 1].startsWith('-') && !options.has(arg))
       options.set(arg, args[++i]);
     else throw new CatalogError(usage, 'INVALID_ARGUMENT');
   }
@@ -262,12 +263,15 @@ export async function runPluginCommand(args: string[]) {
     return 0;
   }
   const manager = createPluginManager(process.cwd());
-  const requested = options.get('--client');
   const scope = options.get('--scope') as PluginScope | undefined;
   const json = options.has('--json');
-  if (requested && !isPluginClient(requested)) throw new CatalogError('Unknown plugin client.', 'INVALID_ARGUMENT');
-  const client = requested as PluginClient | undefined;
   const [first, second, third] = positional;
+  if (!requested.every(isPluginClient)) throw new CatalogError('Unknown plugin client.', 'INVALID_ARGUMENT');
+  if (requested.length > 1 && (first !== 'marketplace' || second !== 'add'))
+    throw new CatalogError('Only marketplace registration accepts multiple clients.', 'INVALID_ARGUMENT');
+  if (new Set(requested).size !== requested.length)
+    throw new CatalogError('Choose distinct native clients for this marketplace registration.', 'INVALID_ARGUMENT');
+  const client = requested[0];
   const print = (value: object, lines: string[]) =>
     console.log(json ? JSON.stringify(value, null, 2) : lines.join('\n'));
   if (
@@ -317,6 +321,9 @@ export async function runPluginCommand(args: string[]) {
   ) {
     throw new CatalogError(usage, 'INVALID_ARGUMENT');
   }
+  if (first === 'marketplace' && scope) {
+    throw new CatalogError('Marketplace commands do not accept --scope.', 'INVALID_ARGUMENT');
+  }
   if (json) {
     throw new CatalogError(
       'Plugin changes require a terminal for explicit confirmation. No plugin state was changed.',
@@ -324,6 +331,24 @@ export async function runPluginCommand(args: string[]) {
     );
   }
   requirePluginTerminal();
+  if (requested.length > 1) {
+    const prepared = await prepareMarketplaceRegistration(manager, { source: target, clients: requested });
+    console.log(marketplaceRegistrationReviewLines(prepared.review).join('\n'));
+    if (!prepared.review.clients.some(({ ready }) => ready)) return 1;
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      if (
+        !/^y(?:es)?$/i.test((await prompt.question('Register this marketplace for the ready clients? [y/N] ')).trim())
+      )
+        return 0;
+      const results = await prepared.apply();
+      for (const result of results)
+        (result.ok ? console.log : console.error)(marketplaceRegistrationResultLine(result));
+      return results.every(({ ok }) => ok) ? 0 : 1;
+    } finally {
+      prompt.close();
+    }
+  }
   const prepared = await manager.prepare({ client, operation: operation as PluginOperation, target, scope });
   return confirmPluginAction(prepared);
 }

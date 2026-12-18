@@ -10,7 +10,9 @@ Manage native plugin packages in Kitia
     - List installed marketplace plugins as resources without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
     - Manage installed plugins from the resource inventory; keep Kitia-indexed packages in Catalog and native marketplace offers in Marketplace, with separate contextual management views.
     - Navigate the dashboard with I for Inventory, B for Catalog, and M for Marketplace; use the management buttons or G in Catalog and Marketplace, and Esc to return to the parent list.
-    - Review a native marketplace offer's source and audit before installation, with both actions in Selection details.
+    - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently.
+    - Confirm marketplace registration once for all selected clients in the CLI, dashboard, or local Web and see a result for each client, including partial failures.
+    - Choose the exact native offer to install or preview from the dashboard's Selection details.
     - Keep the public demo aligned with the three tabs while explicitly showing Marketplace unavailability and providing no native marketplace fixtures.
     - Label shared Copilot CLI plugins as `profile` in the dashboard and local Web inventory.
     - Keep dashboard filters and actions visible but inactive behind dialogs.
@@ -19,5 +21,5 @@ Manage native plugin packages in Kitia
     - Install intact plugins for Claude Code, GitHub Copilot CLI, or Oh My Pi using the dashboard's standard Install Options and confirmation dialogs, with a separate confirmation for first-time marketplace registration.
     - Declare Copilot plugin activation for one Git repository without changing user activation or other projects.
     - Review a plugin's provenance and target before installing, updating, or enabling it, without bypassing the native client's approval or policy.
-    - Register compatible local marketplaces from existing directories such as `.agents` without installing any plugins automatically.
+    - Add or remove marketplaces without choosing a scope. Kitia changes only Claude user registrations, leaves project and local registrations untouched, and keeps plugin installation scopes unchanged.
     - Propose new or updated plugin packages to configured GitHub marketplaces by reviewing exact file changes before creating a pull request.

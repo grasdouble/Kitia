@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 
+import type {
+  MarketplaceRegistrationResult,
+  MarketplaceRegistrationReview,
+} from '../../application/marketplace-registration.js';
 import {
   pluginClients,
   pluginReviewLines,
@@ -14,6 +18,16 @@ import {
   type PluginReview,
   type PluginScope,
 } from '../../core/plugins/model.js';
+import {
+  groupMarketplaceOffers,
+  groupMarketplaces,
+  marketplaceClients,
+  marketplaceRegistrationResultLine,
+  marketplaceRegistrationReviewLines,
+  missingMarketplaceClients,
+  type MarketplaceGroup,
+  type MarketplaceOffer,
+} from '../../presentation/marketplaces.js';
 import { PageLoader } from './page-loader.js';
 import { PluginContributionDialog } from './plugin-contribution.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
@@ -33,14 +47,19 @@ const labels: Record<PluginOperation, string> = {
 type Selection = { request: PluginRequest; scopes: readonly PluginScope[] };
 type Review = { ticket: string; review: PluginReview };
 type Result = PluginResult & { ticket?: string };
+type Registration = { ticket?: string; review: MarketplaceRegistrationReview };
 
 export function PluginManagement({ token }: { token: string }) {
   const [inventory, setInventory] = useState<PluginInventory>();
   const [contribution, setContribution] = useState<NativeMarketplace>();
-  const [market, setMarket] = useState<NativeMarketplace>();
-  const [available, setAvailable] = useState<NativePlugin[]>([]);
+  const [market, setMarket] = useState<MarketplaceGroup>();
+  const [available, setAvailable] = useState<MarketplaceOffer[]>([]);
+  const [browseIssues, setBrowseIssues] = useState<string[]>([]);
   const [source, setSource] = useState('');
-  const [client, setClient] = useState<PluginClient>('claude');
+  const [registrationGroup, setRegistrationGroup] = useState<string>();
+  const [chosen, setChosen] = useState<PluginClient[]>([]);
+  const [registration, setRegistration] = useState<Registration>();
+  const [registrationResults, setRegistrationResults] = useState<MarketplaceRegistrationResult[]>();
   const [filter, setFilter] = useState('');
   const [selection, setSelection] = useState<Selection>();
   const [review, setReview] = useState<Review>();
@@ -74,20 +93,36 @@ export function PluginManagement({ token }: { token: string }) {
     const next = await readSessionJson<PluginInventory>('/api/plugins', token, AbortSignal.timeout(55_000));
     setInventory(next);
     if (!market) return;
-    if (next.marketplaces.some(({ client, name }) => client === market.client && name === market.name))
-      await browse(market);
+    const refreshed = groupMarketplaces(next.marketplaces).find(({ key }) => key === market.key);
+    if (refreshed) await browse(refreshed);
     else {
       setMarket(undefined);
       setAvailable([]);
+      setBrowseIssues([]);
     }
   }
-  async function browse(nativeMarket: NativeMarketplace) {
-    if (nativeMarket !== market) setFilter('');
-    setMarket(nativeMarket);
+  async function browse(group: MarketplaceGroup) {
+    if (group.key !== market?.key) setFilter('');
+    setMarket(group);
     setAvailable([]);
-    const query = new URLSearchParams({ client: nativeMarket.client, marketplace: nativeMarket.name });
-    setAvailable(
-      await readSessionJson<NativePlugin[]>(`/api/plugins/browse?${query}`, token, AbortSignal.timeout(95_000)),
+    setBrowseIssues([]);
+    const results = await Promise.allSettled(
+      group.registrations.map(async (market) => {
+        const query = new URLSearchParams({ client: market.client, marketplace: market.name });
+        const entries = await readSessionJson<NativePlugin[]>(
+          `/api/plugins/browse?${query}`,
+          token,
+          AbortSignal.timeout(95_000),
+        );
+        return entries.map((plugin) => ({ market, plugin }));
+      }),
+    );
+    setAvailable(results.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])));
+    setBrowseIssues(
+      results.flatMap((result, index) => {
+        const { client, name } = group.registrations[index];
+        return result.status === 'rejected' ? [`${pluginClients[client]} · ${name}: ${String(result.reason)}`] : [];
+      }),
     );
   }
   function pick(request: PluginRequest, plugin?: NativePlugin) {
@@ -116,41 +151,115 @@ export function PluginManagement({ token }: { token: string }) {
       }
     });
   }
-  const filtered = (entries: NativePlugin[]) =>
-    entries.filter(({ id }) => id.toLowerCase().includes(filter.toLowerCase()));
-  function renderPlugins(entries: NativePlugin[]) {
-    return entries.length ? (
-      <ul>
-        {entries.map((plugin) => (
-          <li key={`${plugin.client}:${plugin.id}:${plugin.scope ?? ''}`}>
-            <p>
-              <strong>{plugin.id}</strong> · {pluginClients[plugin.client]}
-              {plugin.version ? ` · ${plugin.version}` : ''}
-            </p>
-            {plugin.description ? <p>{plugin.description}</p> : null}
-            {plugin.operations.includes('install') ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => pick({ client: plugin.client, operation: 'install', target: plugin.id }, plugin)}
-              >
-                Install
-              </button>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <p>No matching entries reported.</p>
+  function reviewRegistration(target: string, clients: PluginClient[]) {
+    void handle(async () => {
+      const prepared = await postSessionJson<Registration>('/api/plugins/review', token, {
+        operation: 'marketplace-register',
+        source: target,
+        clients,
+      });
+      setRegistrationResults(undefined);
+      setRegistration(prepared);
+      setRegistrationGroup(undefined);
+      setChosen([]);
+    });
+  }
+  function applyRegistration(ticket: string) {
+    void handle(async () => {
+      const outcome = await postSessionJson<{ registrations: MarketplaceRegistrationResult[] }>(
+        '/api/plugins/apply',
+        token,
+        { ticket },
+      );
+      setRegistrationResults(outcome.registrations);
+      setRegistration(undefined);
+      await load();
+    });
+  }
+
+  function registrationForm(group?: MarketplaceGroup) {
+    const candidates = group ? missingMarketplaceClients(group) : marketplaceClients;
+    const target = group?.registrationTarget ?? source.trim();
+    const selected = candidates.filter((client) => chosen.includes(client));
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!target || !selected.length) return;
+          reviewRegistration(target, selected);
+        }}
+      >
+        {!group ? (
+          <label>
+            Marketplace source{' '}
+            <input
+              required
+              value={source}
+              maxLength={4096}
+              placeholder="./.agents or owner/repository"
+              onChange={(event) => setSource(event.target.value)}
+            />
+          </label>
+        ) : null}
+        <fieldset disabled={busy}>
+          <legend>Choose clients</legend>
+          {candidates.map((client) => (
+            <label key={client}>
+              <input
+                type="checkbox"
+                checked={chosen.includes(client)}
+                onChange={(event) =>
+                  setChosen(event.target.checked ? [...chosen, client] : chosen.filter((value) => value !== client))
+                }
+              />{' '}
+              {pluginClients[client]}
+            </label>
+          ))}
+        </fieldset>
+        <button type="submit" disabled={busy || !target || !selected.length}>
+          Review registration
+        </button>
+        {group ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setRegistrationGroup(undefined);
+              setChosen([]);
+            }}
+          >
+            Cancel
+          </button>
+        ) : null}
+      </form>
     );
   }
+
+  const groups = groupMarketplaces(inventory?.marketplaces ?? []);
+  const needle = filter.trim().toLowerCase();
+  const plugins = Array.from(groupMarketplaceOffers(available)).filter(
+    ({ name, offers }) =>
+      !needle || [name, ...offers.map(({ plugin }) => plugin.id)].some((value) => value.toLowerCase().includes(needle)),
+  );
 
   return (
     <>
       {!inventory && !error ? <PageLoader label="Reading native plugin inventories…" /> : null}
       {busy ? <PageLoader label="Waiting for native plugin operation…" variant="inline" /> : null}
-      {error && !selection ? <p role="alert">{error}</p> : null}
+      {error && !selection && !registration ? <p role="alert">{error}</p> : null}
       {result && !result.ticket ? <p role={result.ok ? 'status' : 'alert'}>{result.message}</p> : null}
+      {registrationResults ? (
+        <section className="panel" aria-label="Marketplace registration results">
+          <h2>Marketplace registration results</h2>
+          <ul>
+            {registrationResults.map((outcome) => (
+              <li key={outcome.client} role={outcome.ok ? 'status' : 'alert'}>
+                {marketplaceRegistrationResultLine(outcome)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {inventory ? (
         <>
           <button type="button" disabled={busy} onClick={() => void handle(load)}>
@@ -165,78 +274,114 @@ export function PluginManagement({ token }: { token: string }) {
           )}
           <section className="panel" aria-label="Plugin marketplaces">
             <h2>Plugin marketplaces</h2>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                pick({ client, operation: 'marketplace-add', target: source.trim() });
-              }}
-            >
-              <label>
-                Client{' '}
-                <select value={client} onChange={(event) => setClient(event.target.value as PluginClient)}>
-                  {Object.entries(pluginClients).map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Marketplace source{' '}
-                <input
-                  required
-                  value={source}
-                  maxLength={4096}
-                  placeholder="./.agents or owner/repository"
-                  onChange={(event) => setSource(event.target.value)}
-                />
-              </label>
-              <button type="submit" disabled={busy || !source.trim()}>
-                Register marketplace
-              </button>
-            </form>
+            {!registrationGroup ? (
+              <>
+                <h3>Register marketplace</h3>
+                {registrationForm()}
+              </>
+            ) : null}
             <ul>
-              {inventory.marketplaces.map((entry) => (
-                <li key={`${entry.client}:${entry.name}`}>
+              {groups.map((group) => (
+                <li key={group.key}>
                   <p>
-                    <strong>{entry.name}</strong> · {pluginClients[entry.client]} · {entry.source}
+                    <strong>{group.name}</strong> · {group.source}
                   </p>
-                  <button type="button" disabled={busy} onClick={() => void handle(() => browse(entry))}>
+                  <button type="button" disabled={busy} onClick={() => void handle(() => browse(group))}>
                     Browse
                   </button>
-                  <button type="button" disabled={busy} onClick={() => setContribution(entry)}>
-                    Contribute plugin
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => pick({ client: entry.client, operation: 'marketplace-update', target: entry.name })}
-                  >
-                    Refresh marketplace
-                  </button>
-                  {!entry.builtIn ? (
+                  {registrationGroup === group.key ? (
+                    registrationForm(group)
+                  ) : missingMarketplaceClients(group).length ? (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() =>
-                        pick({ client: entry.client, operation: 'marketplace-remove', target: entry.name })
-                      }
+                      onClick={() => {
+                        setRegistrationGroup(group.key);
+                        setChosen([]);
+                      }}
                     >
-                      Remove marketplace
+                      Add to clients…
                     </button>
                   ) : null}
+                  <ul>
+                    {group.registrations.map((entry) => (
+                      <li key={`${entry.client}:${entry.name}`}>
+                        <span>
+                          {pluginClients[entry.client]} · {entry.name}
+                        </span>{' '}
+                        <button type="button" disabled={busy} onClick={() => setContribution(entry)}>
+                          Contribute plugin
+                        </button>{' '}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            pick({ client: entry.client, operation: 'marketplace-update', target: entry.name })
+                          }
+                        >
+                          Refresh marketplace
+                        </button>{' '}
+                        {!entry.builtIn ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              pick({ client: entry.client, operation: 'marketplace-remove', target: entry.name })
+                            }
+                          >
+                            Remove marketplace
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
                 </li>
               ))}
             </ul>
             {market ? (
               <>
-                <h3>
-                  Available: {market.name} · {pluginClients[market.client]}
-                </h3>
+                <h3>Available: {market.name}</h3>
+                {browseIssues.map((issue, index) => (
+                  <p role="alert" key={index}>
+                    {issue}
+                  </p>
+                ))}
                 <label>
                   Filter available plugins <input value={filter} onChange={(event) => setFilter(event.target.value)} />
                 </label>
-                {renderPlugins(filtered(available))}
+                {plugins.length ? (
+                  <ul>
+                    {plugins.map(({ key, name, offers }) => (
+                      <li key={key}>
+                        <strong>{name}</strong>
+                        <ul>
+                          {offers.map(({ market, plugin }) => (
+                            <li key={`${market.client}:${plugin.id}`}>
+                              <p>
+                                {pluginClients[market.client]} · {market.name}
+                                {plugin.version ? ` · ${plugin.version}` : ''}
+                              </p>
+                              {plugin.description ? <p>{plugin.description}</p> : null}
+                              {plugin.operations.includes('install') ? (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    pick({ client: plugin.client, operation: 'install', target: plugin.id }, plugin)
+                                  }
+                                >
+                                  Install for {pluginClients[market.client]}
+                                </button>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No matching entries reported.</p>
+                )}
               </>
             ) : null}
           </section>
@@ -244,6 +389,28 @@ export function PluginManagement({ token }: { token: string }) {
       ) : null}
       {contribution ? (
         <PluginContributionDialog token={token} marketplace={contribution} onClose={() => setContribution(undefined)} />
+      ) : null}
+      {registration ? (
+        <SessionDialog
+          title={registration.ticket ? 'Confirm marketplace registration' : 'Marketplace registration unavailable'}
+          subtitle="Native plugin management"
+          closeLabel={registration.ticket ? 'Cancel' : 'Close'}
+          onClose={() => {
+            setRegistration(undefined);
+            setError(undefined);
+          }}
+          busy={busy}
+        >
+          {error ? <p role="alert">{error}</p> : null}
+          {marketplaceRegistrationReviewLines(registration.review).map((line, index) => (
+            <p key={index}>{line}</p>
+          ))}
+          {registration.ticket ? (
+            <button type="button" disabled={busy} onClick={() => applyRegistration(registration.ticket!)}>
+              Confirm registration
+            </button>
+          ) : null}
+        </SessionDialog>
       ) : null}
       {selection ? (
         <SessionDialog

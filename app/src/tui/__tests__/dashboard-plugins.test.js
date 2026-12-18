@@ -171,10 +171,21 @@ test('Marketplace filters registered offers, separates administration, and revie
   click(administration, 'Register marketplace');
   const register = await wait('REGISTER MARKETPLACE', at);
   assert.match(register, /MANAGE MARKETPLACES/);
-  assert.match(register, /Choose native client/);
+  assert.match(register, /Marketplace URL, repository or directory/);
   at = rendered.length;
   click(register, 'CANCEL');
-  await wait((frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('REGISTER MARKETPLACE'), at);
+  const backToAdmin = await wait(
+    (frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('REGISTER MARKETPLACE'),
+    at,
+  );
+  at = rendered.length;
+  click(backToAdmin, '│ Remove │');
+  const removal = await wait((frame) => frame.includes('CONFIRM REMOVE') || frame.includes('INSTALL OPTIONS'), at);
+  assert.match(removal, /CONFIRM REMOVE/);
+  assert.match(removal, /marketplace-remove: alpha/);
+  at = rendered.length;
+  input.write('\u001b');
+  await wait((frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('CONFIRM REMOVE'), at);
   at = rendered.length;
   input.write('\u001b');
   const reopened = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('1 results'), at);
@@ -217,6 +228,7 @@ test('Marketplace filters registered offers, separates administration, and revie
     [
       ['preview', 'claude', 'alpha', 'alpha-tool@alpha'],
       ['preview', 'copilot', 'team', 'review@team'],
+      ['prepare', { client: 'claude', operation: 'marketplace-remove', target: 'alpha' }],
       ['prepare', { client: 'copilot', operation: 'install', target: 'review@team', scope: 'user' }],
     ],
   );
@@ -258,6 +270,181 @@ test('Marketplace filters registered offers, separates administration, and revie
   click(catalogAdmin, 'Back to Catalog');
   const catalogBack = await wait('catalog-only-skill', at);
   assert.match(catalogBack, /catalog-only\s*│/);
+  input.write('q');
+  assert.equal(await done, true);
+});
+
+test('Marketplace confirms selected clients together, reports partial success, and groups equivalent sources', async (t) => {
+  const { runDashboard } = await import('../dashboard.mts');
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
+  let rendered = '';
+  output.on('data', (chunk) => {
+    rendered += chunk;
+  });
+  const registered = [
+    { client: 'claude', name: 'team', source: 'Acme/Tooling' },
+    { client: 'copilot', name: 'other', source: 'GitHub: acme/other' },
+  ];
+  const reviews = [];
+  const applied = [];
+  const previews = [];
+  let refuseOmp = true;
+  const done = runDashboard([], input, output, [], {
+    plugins: {
+      inventory: async () => ({ clients: [], plugins: [], marketplaces: [...registered] }),
+      browseRegistered: async (markets) => ({
+        issues: [],
+        offers: markets.map((market) => ({
+          market,
+          plugin: {
+            client: market.client,
+            id: `review@${market.name}`,
+            marketplace: market.name,
+            description: `${market.name} description`,
+            operations: ['install'],
+            version: market.client === 'claude' ? '1.0' : '2.0',
+          },
+        })),
+      }),
+      prepare: async (request) => {
+        reviews.push(request);
+        return {
+          review: { ...request, provenance: request.target },
+          apply: async () => {
+            applied.push(request);
+            if (request.client === 'omp' && refuseOmp) {
+              refuseOmp = false;
+              return { result: { ok: false, message: 'Fixture catalog unavailable' } };
+            }
+            if (request.operation === 'marketplace-add') {
+              registered.push({
+                client: request.client,
+                name: `team-${request.client}`,
+                source:
+                  request.client === 'copilot'
+                    ? 'URL: https://github.com/acme/tooling'
+                    : 'https://github.com/acme/tooling.git',
+              });
+            }
+            return { result: { ok: true, message: `Applied for ${request.client}` } };
+          },
+        };
+      },
+      previewMarketplaceOffer: async (market, plugin) => {
+        previews.push([market.client, market.name, plugin.id]);
+        throw new Error('Exact target inspected.');
+      },
+    },
+  });
+  t.after(async () => {
+    input.destroy();
+    await done;
+    output.destroy();
+  });
+  const wait = (predicate, start = 0) => {
+    const matches = typeof predicate === 'string' ? (frame) => frame.includes(predicate) : predicate;
+    return waitForDashboardFrame(output, () => rendered, matches, String(predicate), start);
+  };
+  const press = (key, predicate) => {
+    const start = rendered.length;
+    input.write(key);
+    return wait(predicate, start);
+  };
+  function click(frame, text, predicate) {
+    const lines = frame.split(/\r?\n/);
+    const y = lines.findIndex((line) => line.includes(text));
+    assert.notEqual(y, -1, `visible mouse target: ${text}`);
+    const x = lines[y].indexOf(text) + Math.ceil(text.length / 2);
+    return press(`\u001b[<0;${x};${y + 1}M\u001b[<0;${x};${y + 1}m`, predicate);
+  }
+  await wait('INSTALLED RESOURCES');
+  await press('m', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('2 results'));
+  await press('g', (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('Add to clients…'));
+  await press('a', 'Marketplace URL, repository or directory');
+  await press('acme/new-market', 'acme/new-market▏');
+  const registration = await press('\r', '[ ] Claude Code');
+  const claude = await click(registration, '[ ] Claude Code', '[x] Claude Code');
+  const reviewed = await click(
+    claude,
+    'Continue to review',
+    (frame) => frame.includes('CONFIRM REGISTRATION') || frame.includes('INSTALL OPTIONS'),
+  );
+  assert.match(reviewed, /CONFIRM REGISTRATION/);
+  assert.match(reviewed, /Claude Code/);
+  assert.deepEqual(reviews.at(-1), { client: 'claude', operation: 'marketplace-add', target: 'acme/new-market' });
+  assert.deepEqual(applied, []);
+  const admin = await press(
+    '\u001b',
+    (frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('CONFIRM REGISTRATION'),
+  );
+  const options = await click(admin, 'Add to clients…', (frame) => frame.includes('REGISTER MARKETPLACE'));
+  assert.match(options, /\[ \] Oh My Pi/);
+  assert.match(options, /https:\/\/github\.com\/acme\/tooling/);
+  assert.doesNotMatch(options, /\[ \] Claude Code/);
+  const one = await click(options, '[ ] GitHub Copilot CLI', '[x] GitHub Copilot CLI');
+  const both = await click(one, '[ ] Oh My Pi', '[x] Oh My Pi');
+  const confirmation = await click(both, 'Continue to review', 'CONFIRM REGISTRATION');
+  assert.match(confirmation, /GitHub Copilot CLI/);
+  assert.match(confirmation, /Oh My Pi/);
+  assert.deepEqual(applied, []);
+  const firstResult = await press('y', 'MARKETPLACE REGISTRATION RESULTS');
+  assert.match(firstResult, /GitHub Copilot CLI — Registered: Applied for copilot/);
+  assert.match(firstResult, /Oh My Pi — Failed: Fixture catalog unavailable/);
+  assert.doesNotMatch(firstResult, /NEXT REGISTRATION/);
+  assert.deepEqual(applied.map(({ client }) => client).sort(), ['copilot', 'omp']);
+  const partial = await press(
+    '\u001b',
+    (frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('MARKETPLACE REGISTRATION RESULTS'),
+  );
+  assert.match(partial, /2 results/);
+  assert.match(partial, /team\s+Claude\/Copilot/);
+
+  const remaining = await press('+', (frame) => frame.includes('REGISTER MARKETPLACE'));
+  assert.match(remaining, /\[ \] Oh My Pi/);
+  assert.doesNotMatch(remaining, /\[ \] GitHub Copilot CLI/);
+  const chosen = await click(remaining, '[ ] Oh My Pi', '[x] Oh My Pi');
+  await click(chosen, 'Continue to review', 'CONFIRM REGISTRATION');
+  await press('y', 'Oh My Pi — Registered: Applied for omp');
+  const complete = await press(
+    '\r',
+    (frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('MARKETPLACE REGISTRATION RESULTS'),
+  );
+  assert.match(complete, /2 results/);
+  assert.match(complete, /team\s+Claude\/Copilot\/OMP/);
+  assert.doesNotMatch(complete, /Add to clients…/);
+  assert.deepEqual(applied.map(({ client, target, operation }) => [client, target, operation]).sort(), [
+    ['copilot', 'https://github.com/acme/tooling', 'marketplace-add'],
+    ['omp', 'https://github.com/acme/tooling', 'marketplace-add'],
+    ['omp', 'https://github.com/acme/tooling', 'marketplace-add'],
+  ]);
+
+  const list = await press(
+    '\u001b',
+    (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('MANAGE MARKETPLACES'),
+  );
+  assert.match(list, /2 results/);
+  assert.match(list, /review\s+Claude\/Copilot\/OMP/);
+  assert.match(list, /review\s+Copilot\b/);
+  const preview = await press('p', 'Choose a client and its registration:');
+  await click(preview, 'Oh My Pi · team-omp', 'Exact target inspected.');
+  assert.deepEqual(previews, [['omp', 'team-omp', 'review@team-omp']]);
+  await press(
+    '\u001b',
+    (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('MARKETPLACE ACTION FAILED'),
+  );
+  const install = await press('\r', 'Choose a client and its registration:');
+  const scope = await click(install, 'GitHub Copilot CLI · team-copilot', 'INSTALL OPTIONS');
+  const review = await click(scope, 'User', 'CONFIRM INSTALL');
+  assert.match(review, /review@team-copilot/);
+  assert.deepEqual(reviews.at(-1), {
+    client: 'copilot',
+    operation: 'install',
+    target: 'review@team-copilot',
+    scope: 'user',
+  });
+  assert.equal(applied.length, 3, 'registration and inspection must not install a plugin');
+  await press('\u001b', (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('CONFIRM INSTALL'));
   input.write('q');
   assert.equal(await done, true);
 });

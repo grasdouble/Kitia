@@ -144,6 +144,7 @@ export function selectableOption(label: string, selected: boolean): SelectableOp
   return {
     type: 'selectable-option',
     text: `${selected ? '› ' : '  '}${label}`,
+    preserveSpacing: true,
     label,
     selected,
   };
