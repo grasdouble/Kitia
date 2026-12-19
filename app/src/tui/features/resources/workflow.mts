@@ -24,7 +24,7 @@ export function useResourceWorkflow(
   resources: CatalogResource[],
   errors: ScanError[],
   activity: DashboardActivity,
-  navigate: (screen: string) => void,
+  navigate: (screen: 'catalog' | 'install-options') => void,
   inspect: (resource: CatalogResource, result: DashboardActionResult) => void,
   { columns, rows }: { columns: number; rows: number },
 ) {

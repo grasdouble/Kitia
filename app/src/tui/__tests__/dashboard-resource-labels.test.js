@@ -161,11 +161,11 @@ test('catalog browser renders custom source folders in SOURCE and detail labels'
       output.destroy();
     }
   });
-  input.write('b');
+  input.write('a');
   await waitForOutput(
     output,
     () => renderedOutput,
-    (text) => text.includes('\u001b[?2026l') && text.includes('CATALOG RESOURCES'),
+    (text) => text.includes('\u001b[?2026l') && text.includes('ADD FROM CATALOG'),
     'catalog browser screen',
   );
   assert.match(renderedOutput, /MattPucock\[engineering\]/);
@@ -235,11 +235,11 @@ test('catalog browser renders mapped source folders and keeps repository-less na
     (text) => text.includes('INSTALLED RESOURCES'),
     'initial inventory',
   );
-  input.write('b');
+  input.write('a');
   await waitForOutput(
     output,
     () => plain(),
-    (text) => text.includes('CATALOG RESOURCES'),
+    (text) => text.includes('ADD FROM CATALOG'),
     'catalog browser',
   );
   assert.ok(
@@ -266,7 +266,7 @@ test('catalog browser renders mapped source folders and keeps repository-less na
   await waitForOutput(
     output,
     () => plain(),
-    (text) => /CATALOG RESOURCES[^\n]*\b1 results\b/.test(text),
+    (text) => /ADD FROM CATALOG[^\n]*\b1 results\b/.test(text),
     'filtered catalog result',
   );
   assert.ok(
@@ -410,15 +410,30 @@ test('inventory TUI labels a tracked user skill with its custom source folder', 
     );
   }
   assert.doesNotMatch(frame, /manual-skill/, 'the unmanaged resource is hidden by default');
-  const compactDetailText = detailBodyText(frame);
+  let allDetails = detailBodyText(frame);
   assert.ok(
-    compactDetailText.startsWith('skillgrill-meArelentlessinterviewtosharpenaplanordesign.'),
+    allDetails.startsWith('skillgrill-meArelentlessinterviewtosharpenaplanordesign.'),
     'kind, resource ID, and unlabeled description follow the current Inventory hierarchy',
   );
-  assert.ok(!compactDetailText.includes('DESCRIPTION'), 'the Inventory description has no redundant field label');
+  assert.ok(!allDetails.includes('DESCRIPTION'), 'the Inventory description has no redundant field label');
+  for (let page = 0; page < 8 && !allDetails.includes('CATALOGMattPucock[productivity]'); page += 1) {
+    const previousDetails = detailBodyText(frame);
+    const start = rendered.length;
+    input.write('\u001b[6~');
+    frame = await waitForDashboardFrame(
+      output,
+      () => rendered,
+      (value) => detailBodyText(value) !== previousDetails,
+      'next custom-catalog detail page',
+      start,
+    );
+    let overlap = Math.min(allDetails.length, detailBodyText(frame).length);
+    while (overlap && allDetails.slice(-overlap) !== detailBodyText(frame).slice(0, overlap)) overlap -= 1;
+    allDetails += detailBodyText(frame).slice(overlap);
+  }
   assert.ok(
-    compactDetailText.includes('CATALOGMattPucock[productivity]'),
-    'the custom catalog folder remains visible in Inventory details',
+    allDetails.includes('CATALOGMattPucock[productivity]'),
+    `the custom catalog folder remains visible in Inventory details: ${allDetails}`,
   );
 });
 

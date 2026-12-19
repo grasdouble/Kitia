@@ -438,9 +438,9 @@ for (const [kind, columns, rows, hasAudit] of [
     };
     try {
       const inventoryVisible = (frame) => frame.includes('INSTALLED RESOURCES');
-      const browseVisible = (frame) => frame.includes('CATALOG RESOURCES');
+      const browseVisible = (frame) => frame.includes('ADD FROM CATALOG');
       await waitForDashboardFrame(output, () => rendered, inventoryVisible, 'initial inventory before preview');
-      await press('b', (frame) => browseVisible(frame) && selectedListRow(frame) === 'reviewer', 'Browse selection');
+      await press('a', (frame) => browseVisible(frame) && selectedListRow(frame) === 'reviewer', 'Browse selection');
       const initial = await navigate('p', 'source', 0);
       assert.match(initial, /SOURCE PREVIEW/);
       assert.match(initial, new RegExp(`FILE ${kind === 'skill' ? 'SKILL\\.md' : 'reviewer\\.md'}`));

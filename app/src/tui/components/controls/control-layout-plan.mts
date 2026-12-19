@@ -31,6 +31,7 @@ export interface ControlsProps {
   rows?: number;
   section: DashboardSection;
   sectionCounts?: Partial<Record<DashboardSection, number>>;
+  showInventorySummary?: boolean;
   inventoryScope?: InstallationScope;
   focus: DashboardControlFocus;
   query: string;
@@ -204,8 +205,8 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
   if (part !== 'filters') {
     const compactTabs = props.columns < 43;
     const sectionNames = compactTabs
-      ? { inventory: 'Inventory', catalog: 'Catalog', plugins: 'Plug', marketplace: 'Market' }
-      : { inventory: 'Inventory', catalog: 'Catalog', plugins: 'Plugins', marketplace: 'Marketplace' };
+      ? { inventory: 'Catalog', plugins: 'Plug', marketplace: 'Market' }
+      : { inventory: 'Catalog', plugins: 'Plugins', marketplace: 'Marketplace' };
     const tabMetrics = sectionTabMetrics(width);
     const availableTabWidth = Math.max(1, width - 2 - tabMetrics.inset * 2);
     const tabs: LayoutItem[] = dashboardSections.map((section) => {

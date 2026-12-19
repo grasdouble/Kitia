@@ -97,8 +97,8 @@ test('dashboard tabs keep search beside sorting and retain the selected row when
     ],
   );
   await checkModes(
-    'b',
-    'CATALOG RESOURCES',
+    'a',
+    'ADD FROM CATALOG',
     ['Name', 'Catalog'],
     [
       ['alpha', 'beta', 'zeta'],
@@ -168,7 +168,8 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   await wait('INSTALLED RESOURCES');
   await press('m', 'Reading native marketplaces…');
   await started.promise;
-  await press('b', 'CATALOG RESOURCES');
+  await press('i', 'INSTALLED RESOURCES');
+  await press('a', 'ADD FROM CATALOG');
   await press('m', 'Reading native marketplaces…');
   finish.resolve();
   await wait('original-offer');
@@ -192,7 +193,7 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   assert.equal(await done, true);
 });
 
-test('installed marketplace plugins live in Inventory Marketplace, not resource Inventory', async (t) => {
+test('installed marketplace plugins live in Plugins, separate from resource Catalog', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
@@ -247,7 +248,7 @@ test('installed marketplace plugins live in Inventory Marketplace, not resource 
   assert.doesNotMatch(inventory, /review@team/);
   let at = rendered.length;
   input.write('n');
-  const pluginInventory = await wait('INVENTORY MARKETPLACE', at);
+  const pluginInventory = await wait('PLUGINS', at);
   assert.match(pluginInventory, /review@team/);
   assert.match(pluginInventory, /Enter manage plugin/);
   assert.doesNotMatch(pluginInventory, /resource-skill/);
@@ -362,7 +363,7 @@ test('Marketplace filters registered offers, separates administration, and revie
   let at = rendered.length;
   click(inventoryFrame, 'Marketplace');
   const offers = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'), at);
-  assert.match(offers, /Inventory 0.*Catalog 1.*Marketplace/);
+  assert.match(offers, /Catalog 0.*Plugins 0.*Marketplace/);
   assert.match(offers, /SELECTION DETAILS/);
   assert.match(offers, /SHORTCUTS/);
   assert.match(offers, /alpha-tool/);
@@ -567,10 +568,10 @@ test('Marketplace filters registered offers, separates administration, and revie
   );
   at = rendered.length;
   click(back, 'Catalog');
-  const catalog = await wait(
-    (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('catalog-only-skill'),
-    at,
-  );
+  const catalogHome = await wait((frame) => frame.includes('INSTALLED RESOURCES'), at);
+  at = rendered.length;
+  click(catalogHome, 'Add');
+  const catalog = await wait((frame) => frame.includes('ADD FROM CATALOG') && frame.includes('catalog-only-skill'), at);
   assert.doesNotMatch(catalog, /Reviews pull requests\./);
   at = rendered.length;
   input.write('f');
@@ -581,15 +582,19 @@ test('Marketplace filters registered offers, separates administration, and revie
   at = rendered.length;
   input.write('\r');
   const filteredCatalog = await wait((frame) => frame.includes('catalog-only-skill') && !frame.includes('▏'), at);
-  assert.match(filteredCatalog, /│ Manage catalogs \(G\) │/);
+  assert.match(filteredCatalog, /Back to Catalog/);
+  assert.doesNotMatch(filteredCatalog, /Manage Catalog/);
   at = rendered.length;
-  click(filteredCatalog, 'Manage catalogs (G)');
+  click(filteredCatalog, 'Back to Catalog');
+  const catalogHomeAgain = await wait('INSTALLED RESOURCES', at);
+  at = rendered.length;
+  click(catalogHomeAgain, 'Manage Catalog');
   const catalogAdmin = await wait('CONNECTED CATALOGS 1', at);
   assert.doesNotMatch(catalogAdmin, /catalog-only-skill/);
   at = rendered.length;
   click(catalogAdmin, 'Back to Catalog');
-  const catalogBack = await wait('catalog-only-skill', at);
-  assert.match(catalogBack, /catalog-only\s*│/);
+  const catalogBack = await wait('INSTALLED RESOURCES', at);
+  assert.doesNotMatch(catalogBack, /catalog-only-skill/);
   input.write('q');
   assert.equal(await done, true);
 });
@@ -920,7 +925,7 @@ test('installed plugin rows are filterable and manage the selected client and sc
   at = rendered.length;
   input.write('n');
   const projectPlugins = await wait('review@team [claude]', at);
-  assert.match(projectPlugins, /INVENTORY MARKETPLACE[^\n]*1 results/);
+  assert.match(projectPlugins, /PLUGINS[^\n]*1 results/);
   assert.doesNotMatch(projectPlugins, /plain-skill/);
   const projectPluginRow = projectPlugins.split(/\r?\n/).find((line) => line.includes('review@team [claude]'));
   assert.match(projectPluginRow, /plugin\s+Disabled/);
@@ -936,14 +941,14 @@ test('installed plugin rows are filterable and manage the selected client and sc
   const installed = await wait('review@team [claude]', at);
   const filtered = installed;
   assert.match(filtered, /Enter manage plugin/);
-  assert.match(filtered, /INVENTORY MARKETPLACE[^\n]*1 results/);
+  assert.match(filtered, /PLUGINS[^\n]*1 results/);
   assert.doesNotMatch(filtered, /plain-skill/);
 
   const toolbar = (frame) => frame.split(/\r?\n/).filter((line) => /Search resources|Refresh inventory/.test(line));
   assert.equal(toolbar(filtered).length, 2);
   click(filtered, 'Manage plugin');
   const menu = await wait('MANAGE PLUGIN');
-  assert.match(menu, /INVENTORY MARKETPLACE/);
+  assert.match(menu, /PLUGINS/);
   assert.match(menu, /Claude Code · project/);
   assert.deepEqual(toolbar(menu), toolbar(filtered));
   const menuAt = rendered.length;
@@ -1001,13 +1006,13 @@ test('installed plugin rows are filterable and manage the selected client and sc
     (frame) => {
       const row = frame.split(/\r?\n/).find((line) => line.includes('review@team [claude]'));
       return (
-        /INVENTORY MARKETPLACE[^\n]*1 results/.test(frame) &&
+        /PLUGINS[^\n]*1 results/.test(frame) &&
         row !== undefined &&
         /plugin\s+Enabled/.test(row) &&
         !frame.includes('PLUGIN ACTION COMPLETE')
       );
     },
-    'updated Claude row in Inventory Marketplace',
+    'updated Claude row in Plugins',
     backAt,
   );
   input.write('q');
@@ -1107,9 +1112,9 @@ test('Browse groups same-source plugin targets, shows per-client state, and inst
       text,
       start,
     );
-  input.write('b');
+  input.write('a');
   const catalog = await wait('plain-skill');
-  assert.match(catalog, /CATALOG RESOURCES/);
+  assert.match(catalog, /ADD FROM CATALOG/);
   assert.match(catalog, /plain-skill/);
   assert.match(catalog, /2 results/);
   const filteredAt = rendered.length;
@@ -1163,7 +1168,7 @@ test('Browse groups same-source plugin targets, shows per-client state, and inst
   await waitForDashboardFrame(
     output,
     () => rendered,
-    (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('review') && !frame.includes('PLUGIN INSTALLED'),
+    (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('review') && !frame.includes('PLUGIN INSTALLED'),
     'return to Browse with the plugin still selected',
     closedAt,
   );
@@ -1229,7 +1234,7 @@ test('Browse declares Copilot project activation only through the reviewed app c
       text,
       start,
     );
-  input.write('b');
+  input.write('a');
   await wait('Not installed');
   input.write('\r');
   await wait('INSTALL OPTIONS');
@@ -1345,7 +1350,7 @@ test('Browse previews the pinned and selected historical plugin revisions withou
       text,
       start,
     );
-  input.write('b');
+  input.write('a');
   await wait('review');
   input.write('p');
   const report = await wait('AUDIT REPORT');
@@ -1355,7 +1360,7 @@ test('Browse previews the pinned and selected historical plugin revisions withou
   assert.deepEqual(selectors, [{ catalog: 'sample', id: 'review', ref: 'main', sourcePath: 'plugins/review' }]);
   const closedAt = rendered.length;
   input.write('\u001b');
-  await wait('CATALOG RESOURCES', closedAt);
+  await wait('ADD FROM CATALOG', closedAt);
   input.write('v');
   const revisions = await wait('PLUGIN REVISIONS');
   assert.match(revisions, /Previous release/);
@@ -1379,7 +1384,7 @@ test('Browse previews the pinned and selected historical plugin revisions withou
   assert.doesNotMatch(historicalReport, /Choose plugin client/);
   const historicalClosedAt = rendered.length;
   input.write('\u001b');
-  await wait('CATALOG RESOURCES', historicalClosedAt);
+  await wait('ADD FROM CATALOG', historicalClosedAt);
   input.write('q');
   assert.equal(await done, true);
 });

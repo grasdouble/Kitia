@@ -36,7 +36,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   });
   const repository = 'https://github.com/example/test';
   const userCatalogsReadyFrame =
-    /^(?=[\s\S]*CONNECTED CATALOGS)(?=[\s\S]*Navigation: I Inventory)(?=[\s\S]*Q quit)(?![\s\S]*(?:ADD CATALOG|EDIT CATALOG|REMOVE CATALOG|CONFIRM CATALOG REMOVAL|IMPORT CATALOGS|EXPORT CATALOGS|REFRESH CATALOG|CATALOG REFRESH ERRORS))/;
+    /^(?=[\s\S]*CONNECTED CATALOGS)(?=[\s\S]*Navigation: I Catalog)(?=[\s\S]*Q quit)(?![\s\S]*(?:ADD CATALOG|EDIT CATALOG|REMOVE CATALOG|CONFIRM CATALOG REMOVAL|IMPORT CATALOGS|EXPORT CATALOGS|REFRESH CATALOG|CATALOG REFRESH ERRORS))/;
   const driveRefresh = async (keys, refreshCatalog, extraActions = {}, exitFrames = ['INSTALLED RESOURCES']) => {
     const input = new PassThrough();
     input.isTTY = true;
@@ -104,15 +104,6 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
             result,
             renderedOutput: require('node:util').stripVTControlCharacters(renderedOutput),
           };
-        }
-        if (key === 'manage') {
-          input.write('b');
-          await waitForDashboardFrame(
-            output,
-            () => renderedOutput,
-            (frame) => frame.includes('CATALOG RESOURCES'),
-            'Catalog',
-          );
         }
         const previousEnd = latestFrameEnd();
         input.write(key === 'manage' ? 'g' : key);
@@ -565,7 +556,8 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
       ['manage', /RESOURCES 7 · INSTALLED 0/],
       ['r', /Refreshed Test · 7 resources indexed/],
       ['\r', userCatalogsReadyFrame],
-      ['b', /CATALOG RESOURCES[^\n]*\b7 results\b/],
+      ['\x1b', /INSTALLED RESOURCES/],
+      ['a', /ADD FROM CATALOG[^\n]*\b7 results\b/],
       'q',
     ],
     async (name) => {
@@ -704,13 +696,6 @@ test('dashboard toggles catalog management details with D', async (t) => {
     () => rendered,
     (text) => text.includes('INSTALLED RESOURCES'),
     'initial inventory',
-  );
-  input.write('b');
-  await waitForDashboardFrame(
-    output,
-    () => rendered,
-    (frame) => frame.includes('CATALOG RESOURCES'),
-    'Catalog',
   );
   input.write('g');
   await waitForOutput(

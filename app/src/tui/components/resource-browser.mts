@@ -31,6 +31,7 @@ export interface ResourceBrowserPlan {
   ultraCompactSummary: boolean;
   compactSummary: boolean;
   scopeSwitchHeight: 1 | 3;
+  scopeSwitchTop: number;
   chromeRows: number;
   workspaceGap: number;
   workspaceHeight: number;
@@ -48,18 +49,20 @@ export interface ResourceBrowserPlan {
 export function resourceBrowserChromePlan(controls: ControlsProps, columns: number, rows: number) {
   const tabsProps = { ...controls, part: 'tabs' as const, showSearch: false };
   const tabsHeight = dashboardControlsLayout(tabsProps).height;
-  const ultraCompactSummary = rows < 40;
+  const ultraCompactSummary = rows < 40 || columns < 76;
   const compactSummary = rows < 50 || columns < 76;
-  const summaryRows = controls.section === 'inventory' ? (ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4)) : 0;
+  const showInventorySummary = controls.showInventorySummary ?? controls.section === 'inventory';
+  const summaryRows = showInventorySummary ? (ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4)) : 0;
   const scopeSwitchHeight: ResourceBrowserPlan['scopeSwitchHeight'] = rows < 34 || columns < 60 ? 1 : 3;
   const scopeRows = controls.inventoryScope ? scopeSwitchHeight : 0;
   const filterProps = {
     ...controls,
     part: 'filters' as const,
     layout: 'toolbar' as const,
-    rowOffset: tabsHeight + summaryRows + scopeRows,
+    rowOffset: tabsHeight + summaryRows,
   };
-  const chromeRows = DASHBOARD_HEADER_ROWS + filterProps.rowOffset + dashboardControlsLayout(filterProps).height;
+  const chromeRows =
+    DASHBOARD_HEADER_ROWS + filterProps.rowOffset + scopeRows + dashboardControlsLayout(filterProps).height;
   return {
     tabsProps,
     filterProps,
@@ -68,6 +71,7 @@ export function resourceBrowserChromePlan(controls: ControlsProps, columns: numb
     ultraCompactSummary,
     compactSummary,
     scopeSwitchHeight,
+    scopeRows,
     chromeRows,
   };
 }
@@ -95,8 +99,10 @@ export function resourceBrowserPlan({
 }): ResourceBrowserPlan {
   let controlsState = { ...controls, modalActive, actionPairs: true, hideActionHeading: true };
   const chrome = resourceBrowserChromePlan(controlsState, columns, rows);
+  const { scopeRows } = chrome;
+  const controlsChromeRows = chrome.chromeRows - scopeRows;
   const { chromeRows } = chrome;
-  const workspaceGap = rows < 30 || (columns >= 45 && columns < 76) ? 0 : 1;
+  const workspaceGap = rows < 30 || columns < 76 ? 0 : 1;
   const availableWorkspaceHeight = rows - chromeRows - warningRows - workspaceGap;
   let showShortcuts = shortcutRows > 0 && availableWorkspaceHeight - shortcutRows >= minimumWorkspaceHeight;
   let workspaceHeight = Math.max(1, availableWorkspaceHeight - (showShortcuts ? shortcutRows : 0));
@@ -144,6 +150,8 @@ export function resourceBrowserPlan({
   return {
     controlsState,
     ...chrome,
+    scopeSwitchTop: controlsChromeRows + toolbarActionRows + 1,
+    chromeRows,
     workspaceGap,
     workspaceHeight,
     workspaceTop: chromeRows + toolbarActionRows + warningRows + workspaceGap + 1,
@@ -240,14 +248,14 @@ export function ResourceBrowserChrome({
           marginTop: plan.ultraCompactSummary ? 0 : 1,
         })
       : null,
+    h(Controls, plan.filterProps),
+    plan.toolbarActions ? ActionButtons({ controls: plan.toolbarActions, width: columns - 2 }) : null,
     plan.controlsState.inventoryScope
       ? h(InventoryScopeSwitch, {
           controls: plan.controlsState,
-          top: DASHBOARD_HEADER_ROWS + plan.tabsHeight + plan.summaryRows + 1,
+          top: plan.scopeSwitchTop,
           height: plan.scopeSwitchHeight,
         })
       : null,
-    h(Controls, plan.filterProps),
-    plan.toolbarActions ? ActionButtons({ controls: plan.toolbarActions, width: columns - 2 }) : null,
   );
 }

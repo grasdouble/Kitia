@@ -13,7 +13,9 @@ import {
   dashboardControlsLayout,
   type ControlsProps,
 } from '../components/controls/control-layout-plan.mjs';
+import { InventorySummaryCards } from '../components/inventory-summary-cards.mjs';
 import { Panel } from '../components/panel.mjs';
+import { resourceBrowserChromePlan } from '../components/resource-browser.mjs';
 import { categorizedShortcutLines, sectionNavigationHints } from '../components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel, shortcutsPanelRows } from '../components/shortcuts/shortcuts-panel.mjs';
 import { useResourceTableWindow } from '../components/table/resource-table.mjs';
@@ -70,12 +72,14 @@ export function CatalogManagementScreen({
 }) {
   const tabControls: ControlsProps = {
     ...controls,
+    showInventorySummary: true,
     part: 'tabs',
     modalActive,
     actions: [],
     actionsInToolbar: false,
   };
   const controlsLayout = dashboardControlsLayout(tabControls);
+  const summaryPlan = resourceBrowserChromePlan(tabControls, columns, rows);
   const activeIndex = Math.min(selectedIndex, Math.max(0, catalogs.length - 1));
   const selected = catalogs[activeIndex];
   const contentWidth = Math.max(1, columns - 4);
@@ -164,7 +168,7 @@ export function CatalogManagementScreen({
     },
     rows <= 40 || columns < 94 ? 'packed' : 'inline',
   );
-  const chromeRows = DASHBOARD_HEADER_ROWS + controlsLayout.height;
+  const chromeRows = DASHBOARD_HEADER_ROWS + controlsLayout.height + summaryPlan.summaryRows;
   const rowsBelowTabs = rows - chromeRows;
   let shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2);
   const cardBaseRows = 5;
@@ -327,6 +331,15 @@ export function CatalogManagementScreen({
     },
     h(DashboardHeader, { versionLabel, columns }),
     h(Controls, tabControls),
+    summaryPlan.summaryRows
+      ? h(InventorySummaryCards, {
+          resources: installedResources,
+          width: columns - 2,
+          compact: summaryPlan.compactSummary,
+          ultraCompact: summaryPlan.ultraCompactSummary,
+          marginTop: summaryPlan.ultraCompactSummary ? 0 : 1,
+        })
+      : null,
     heading,
     cardNodes.length ? cardNodes : empty,
     shortcutRows ? h(Box, { flexGrow: 1 }) : null,

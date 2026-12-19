@@ -167,8 +167,8 @@ async function captureDashboardFrame(
       const expectedScreen =
         key === 'v'
           ? 'RESOURCE REVISIONS'
-          : key === 'b'
-            ? 'CATALOG RESOURCES'
+          : key === 'a'
+            ? 'ADD FROM CATALOG'
             : key === 'g'
               ? 'CONNECTED CATALOGS'
               : key === 'm'
@@ -490,7 +490,7 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
     const frames = [];
     for (const [component, props] of [
       [CatalogScreen, { candidates: resources, visible: resources, resources: [], catalogs: [],
-        licenseFilter: "all", controls: { columns: 120, section: "catalog", focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],
+        licenseFilter: "all", controls: { columns: 120, section: "inventory", showInventorySummary: false, focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],
       [InventoryScreen, { resources, visible: resources, inventoryLabels: new Map(), errors: [], actionMessage: "", catalogAvailable: true, canExecute: true, showUnmanaged: true,
         controls: { columns: 120, section: "inventory", focus: "list", query: "", searchActive: false, filters: [], actions: [] } }],
     ]) {
@@ -576,23 +576,25 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
   for (let screen = 0; screen < 2; screen++) {
     const initialFrame = frames[screen * 4];
     const plainFrame = initialFrame.replace(ansi, '');
-    assert.match(plainFrame, /Inventory \d+.*Catalog \d+.*Marketplace/);
+    assert.match(plainFrame, /Catalog \d+.*Plugins \d+.*Marketplace/);
     assert.ok(plainFrame.includes('=o.o='), 'the original cat face renders beside the dashboard title');
     assert.ok(plainFrame.includes('\\__|_|__/_/'), 'the complete five-line mascot renders');
     const lines = initialFrame.split(/\r?\n/);
     const plainLines = plainFrame.split(/\r?\n/);
-    const tabRow = lines.findIndex((line) => line.includes(screen ? 'Inventory' : 'Catalog'));
+    const tabRow = lines.findIndex(
+      (line) => line.includes('Catalog') && line.includes('Plugins') && !line.includes('Navigation'),
+    );
     assert.ok(tabRow >= 5, 'the redesigned tabs follow the full-height dashboard header');
     const activeTab = lines[tabRow];
     assert.ok(activeTab);
     assert.doesNotMatch(activeTab, selectedBackground, 'active tabs do not use a solid selected background');
     const escape = String.fromCharCode(27);
-    const selectedLabel = screen ? 'Inventory' : 'Catalog';
+    const selectedLabel = 'Catalog';
     const selectedLabelStart = plainLines[tabRow].indexOf(selectedLabel);
     const count = plainLines[tabRow].slice(selectedLabelStart + selectedLabel.length + 1).match(/^[0-9]+/)?.[0];
     assert.ok(count, 'the selected tab count remains visible');
     const selectedText = `${selectedLabel} ${count}`;
-    const inactiveText = `${screen ? 'Catalog' : 'Inventory'} `;
+    const inactiveText = 'Plugins ';
     assert.ok(
       activeTab.includes(`${escape}[${primaryAnsi}m${selectedText}`),
       'the selected label and count use the primary accent',
@@ -748,92 +750,88 @@ test('dashboard mouse transport strips fragmented reports without corrupting sea
   }
 });
 
-test(
-  'I, B, and M switch tabs, G opens catalog management, and Escape returns to Catalog',
-  { timeout: 10_000 },
-  async () => {
-    const { setImmediate } = require('node:timers/promises');
-    const candidate = {
-      catalog: 'sample',
-      kind: 'skill',
-      id: 'candidate',
-      description: 'A catalog candidate.',
-      license_status: 'MIT',
-      source_repository: 'org/repo',
-      source_path: 'skills/candidate',
-      source_ref: '0123456789abcdef0123456789abcdef01234567',
-    };
-    const actions = {
-      catalogResources: [candidate],
-      userCatalogs: [{ name: 'sample', repository: 'https://github.com/org/repo' }],
-      checkCatalogFreshness: async () => [],
-    };
-    const installed = { ...candidate, id: 'installed', scope: 'project', status: 'current', managed: true };
-    const dashboard = await startInteractiveDashboard([installed], actions);
-    const inventory = 'INSTALLED RESOURCES';
-    const browse = 'CATALOG RESOURCES';
-    const catalogs = 'CONNECTED CATALOGS';
-    const pressToSection = async (key, heading) => {
+test('I, N, and M switch tabs; Add and Manage Catalog return to installed Catalog', { timeout: 10_000 }, async () => {
+  const { setImmediate } = require('node:timers/promises');
+  const candidate = {
+    catalog: 'sample',
+    kind: 'skill',
+    id: 'candidate',
+    description: 'A catalog candidate.',
+    license_status: 'MIT',
+    source_repository: 'org/repo',
+    source_path: 'skills/candidate',
+    source_ref: '0123456789abcdef0123456789abcdef01234567',
+  };
+  const actions = {
+    catalogResources: [candidate],
+    userCatalogs: [{ name: 'sample', repository: 'https://github.com/org/repo' }],
+    checkCatalogFreshness: async () => [],
+  };
+  const installed = { ...candidate, id: 'installed', scope: 'project', status: 'current', managed: true };
+  const dashboard = await startInteractiveDashboard([installed], actions);
+  const inventory = 'INSTALLED RESOURCES';
+  const browse = 'ADD FROM CATALOG';
+  const catalogs = 'CONNECTED CATALOGS';
+  const pressToSection = async (key, heading) => {
+    dashboard.input.write(key);
+    await dashboard.wait((frame) => frame.includes(heading), `${JSON.stringify(key)} opens ${heading}`);
+  };
+  const hasDetails = (frame) => /SELECTION DETAILS|FRESHNESS/.test(frame);
+  const assertIgnoredKeys = async (heading, keys) => {
+    for (const key of keys) {
+      const detailsWereVisible = hasDetails(dashboard.frame());
       dashboard.input.write(key);
-      await dashboard.wait((frame) => frame.includes(heading), `${JSON.stringify(key)} opens ${heading}`);
-    };
-    const hasDetails = (frame) => /SELECTION DETAILS|FRESHNESS/.test(frame);
-    const assertIgnoredKeys = async (heading, keys) => {
-      for (const key of keys) {
-        const detailsWereVisible = hasDetails(dashboard.frame());
-        dashboard.input.write(key);
-        // Standalone Escape is buffered by the input transport to detect fragmented escape sequences.
-        if (key === '\x1b') await new Promise((resolve) => setTimeout(resolve, 40));
-        else await setImmediate();
-        // D triggers a fresh frame in any section, after Ink consumes the preceding key.
-        dashboard.input.write('d');
-        const frame = await dashboard.wait(
-          (value) => hasDetails(value) !== detailsWereVisible,
-          `details toggle after ${JSON.stringify(key)}`,
-        );
-        assert.ok(frame.includes(heading), `${JSON.stringify(key)} must not leave ${heading}`);
-      }
-    };
-    const assertSearchInput = async (heading) => {
-      dashboard.input.write('f');
-      await dashboard.wait((frame) => frame.includes(heading) && frame.includes('▏'), `${heading} search focus`);
-      let query = '';
-      for (const key of 'ibma123') {
-        dashboard.input.write(key);
-        query += key;
-        await dashboard.wait(
-          (frame) => frame.includes(heading) && frame.includes(`${query}▏`),
-          `${heading} search: ${query}`,
-        );
-      }
-      dashboard.input.write('\x1b');
-      await dashboard.wait((frame) => frame.includes(heading) && !frame.includes('▏'), `${heading} search closes`);
-    };
-    try {
-      await dashboard.wait((frame) => frame.includes(inventory) && hasDetails(frame), 'initial Inventory details');
-      await assertIgnoredKeys(inventory, ['1', '2', '3', 'a', '\x1b']);
-      await assertSearchInput(inventory);
-      await pressToSection('b', browse);
-      await assertIgnoredKeys(browse, ['1', '2', '3', '\x1b']);
-      await assertSearchInput(browse);
-      await pressToSection('g', catalogs);
-      await assertIgnoredKeys(catalogs, ['1', '2', '3']);
-      await pressToSection('\x1b', browse);
-      await pressToSection('i', inventory);
-      await pressToSection('m', 'MARKETPLACE OFFERS');
-      await pressToSection('i', inventory);
-      dashboard.input.write('q');
-      assert.equal(await dashboard.done, true);
-    } finally {
-      await dashboard.stop();
+      // Standalone Escape is buffered by the input transport to detect fragmented escape sequences.
+      if (key === '\x1b') await new Promise((resolve) => setTimeout(resolve, 40));
+      else await setImmediate();
+      // D triggers a fresh frame in any section, after Ink consumes the preceding key.
+      dashboard.input.write('d');
+      const frame = await dashboard.wait(
+        (value) => hasDetails(value) !== detailsWereVisible,
+        `details toggle after ${JSON.stringify(key)}`,
+      );
+      assert.ok(frame.includes(heading), `${JSON.stringify(key)} must not leave ${heading}`);
     }
-  },
-);
+  };
+  const assertSearchInput = async (heading) => {
+    dashboard.input.write('f');
+    await dashboard.wait((frame) => frame.includes(heading) && frame.includes('▏'), `${heading} search focus`);
+    let query = '';
+    for (const key of 'ibma123') {
+      dashboard.input.write(key);
+      query += key;
+      await dashboard.wait(
+        (frame) => frame.includes(heading) && frame.includes(`${query}▏`),
+        `${heading} search: ${query}`,
+      );
+    }
+    dashboard.input.write('\x1b');
+    await dashboard.wait((frame) => frame.includes(heading) && !frame.includes('▏'), `${heading} search closes`);
+  };
+  try {
+    await dashboard.wait((frame) => frame.includes(inventory) && hasDetails(frame), 'initial Inventory details');
+    await assertIgnoredKeys(inventory, ['1', '2', '3', '\x1b']);
+    await assertSearchInput(inventory);
+    await pressToSection('a', browse);
+    await assertIgnoredKeys(browse, ['1', '2', '3', 'g']);
+    await assertSearchInput(browse);
+    await pressToSection('\x1b', inventory);
+    await pressToSection('g', catalogs);
+    await assertIgnoredKeys(catalogs, ['1', '2', '3']);
+    await pressToSection('\x1b', inventory);
+    await pressToSection('m', 'MARKETPLACE OFFERS');
+    await pressToSection('i', inventory);
+    dashboard.input.write('q');
+    assert.equal(await dashboard.done, true);
+  } finally {
+    await dashboard.stop();
+  }
+});
 
-test('B opens Catalog from Inventory, Marketplace, and catalog management even without resources', async () => {
-  for (const keys of [['b'], ['b', 'g', 'b'], ['m', 'b']]) {
+test('A opens Add from Catalog, Marketplace, and catalog management even without resources', async () => {
+  for (const keys of [['a'], ['g', '\u001b', 'a'], ['m', 'i', 'a']]) {
     const frame = await captureDashboardFrame([], {}, keys);
-    assert.ok(frame.includes('CATALOG RESOURCES'));
+    assert.ok(frame.includes('ADD FROM CATALOG'));
     assert.ok(frame.includes('No matching catalog resources.'));
   }
 });
@@ -970,14 +968,14 @@ test('dashboard dialogs keep the resource workspaces and shortcut panel in place
       }
       dashboard.input.write('\x1b');
       await dashboard.wait((frame) => !frame.includes('CONFIRM UNINSTALL'), 'uninstall dismissed');
-      dashboard.input.write('b');
+      dashboard.input.write('a');
       const beforeBrowse = await dashboard.wait(
-        (frame) => frame.includes(catalogResources[0].id) && frame.includes('CATALOG RESOURCES'),
+        (frame) => frame.includes(catalogResources[0].id) && frame.includes('ADD FROM CATALOG'),
         'Browse resources',
       );
       dashboard.input.write('\r');
       const options = await dashboard.wait((frame) => frame.includes('INSTALL OPTIONS'), 'install dialog');
-      for (const label of ['CATALOG RESOURCES', catalogResources[0].id, 'SHORTCUTS']) {
+      for (const label of ['ADD FROM CATALOG', catalogResources[0].id, 'SHORTCUTS']) {
         const { row, start } = renderedTextCell(beforeBrowse, label);
         assert.equal(options.split(/\r?\n/)[row].slice(start, start + label.length), label);
       }
@@ -1051,6 +1049,11 @@ test('Inventory switches the list between User and Project without showing targe
     assert.match(initial, /user-skill[\s\S]*user-agent/);
     assert.doesNotMatch(initial, /project-skill|project-instruction|\/test\/home/);
     assert.match(initial, /╭─+┬─+╮\n │› User │  Project │\n ╰─+┴─+╯/);
+    assert.ok(
+      initial.indexOf('Search resources') < initial.indexOf('Manage Catalog') &&
+        initial.indexOf('Manage Catalog') < initial.indexOf('│› User │'),
+      'filters and action buttons render before the User / Project switch',
+    );
     const shortcutPanel = initial.slice(initial.indexOf('SHORTCUTS'));
     assert.match(shortcutPanel, /1 User \/ 2 Project/);
     assert.match(shortcutPanel, /←\/→ scope/);
@@ -1293,7 +1296,7 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
       (frame) => frame.includes('Hidden▾') && hasResults(2)(frame),
       'only tracked User artifacts are shown by default',
     );
-    assert.match(hidden, /Inventory 10\b/);
+    assert.match(hidden, /Catalog 10\b/);
     for (const { id, managed, scope } of resources) assert.equal(hidden.includes(id), managed && scope === 'user', id);
 
     clickRenderedTarget(
@@ -2054,7 +2057,7 @@ test('filter popovers stay anchored, preserve the committed choice, and accept p
       (frame) => frame.includes('toolkit▾') && frame.includes('1 results'),
       'pointer selection commits the catalog filter',
     );
-    assert.ok(selected.includes('Inventory 2'), 'filtered results preserve the unfiltered section count');
+    assert.ok(selected.includes('Catalog 2'), 'filtered results preserve the unfiltered section count');
   } finally {
     await dashboard.stop();
   }
@@ -2188,7 +2191,7 @@ test('narrow inventory preserves direct C/K/L filters and visible control focus'
       licenseFrame.includes('Apache-2.0▾') && licenseFrame.includes('1 results'),
       `direct L license filter:\n${licenseFrame}`,
     );
-    assert.ok(dashboard.frame().includes('Inventory 4'), 'direct filters leave the unfiltered count intact');
+    assert.ok(dashboard.frame().includes('Catalog 4'), 'direct filters leave the unfiltered count intact');
 
     dashboard.input.write('f');
     await dashboard.wait((frame) => frame.includes('▏'), 'compact search focus');
@@ -2231,8 +2234,8 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
     const dashboard = await startInteractiveDashboard(resources, {}, dimensions);
     try {
       const frame = dashboard.frame();
-      const browseTabLabel = 'Catalog 0';
-      const sectionLabels = ['Inventory 2', browseTabLabel, 'Marketplace'];
+      const catalogTabLabel = 'Catalog 2';
+      const sectionLabels = [catalogTabLabel, 'Plugins 0', 'Marketplace'];
       assert.ok(
         sectionLabels.every((label) => frame.includes(label)),
         'tabs show current unfiltered section counts',
@@ -2247,7 +2250,7 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
         dashboard.input.write('\t');
         await dashboard.waitRaw((next) => next !== beforeTabFocus, 'Tab moves focus to the section tabs at 56 columns');
         const focusedFrame = dashboard.frame();
-        assert.ok(focusedFrame.includes('› Inventory 2'), 'the focused tab indicator remains visible');
+        assert.ok(focusedFrame.includes('› Catalog 2'), 'the focused tab indicator remains visible');
         assert.equal(
           focusedFrame.split(/\r?\n/).filter((line) => sectionLabels.every((label) => line.includes(label))).length,
           1,
@@ -2258,7 +2261,7 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
         dashboard.input.write('\u001b[Z');
         await dashboard.waitRaw((next) => next !== beforeShiftTab, 'Shift+Tab returns from section tabs at 56 columns');
         const shiftedFrame = dashboard.frame();
-        assert.ok(!shiftedFrame.includes('› Inventory 2'), 'Shift+Tab moves focus back off the active tab');
+        assert.ok(!shiftedFrame.includes('› Catalog 2'), 'Shift+Tab moves focus back off the active tab');
         assert.equal(
           shiftedFrame.split(/\r?\n/).filter((line) => sectionLabels.every((label) => line.includes(label))).length,
           1,
@@ -2319,10 +2322,7 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
         'alpha',
       );
       await dashboard.wait((next) => next.includes('alpha▾'), 'catalog option selected by its visible cell');
-      assert.ok(
-        dashboard.frame().includes('Inventory 2'),
-        'filtering never changes the unfiltered installed tab count',
-      );
+      assert.ok(dashboard.frame().includes('Catalog 2'), 'filtering never changes the unfiltered installed tab count');
 
       clickRenderedTarget(
         dashboard,
@@ -2335,17 +2335,17 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
 
       const tabFrame = dashboard.frame();
       const tabLines = tabFrame.split(/\r?\n/);
-      const browseRow = tabLines.findIndex((line) => line.includes(browseTabLabel));
+      const browseRow = tabLines.findIndex((line) => line.includes(catalogTabLabel));
       assert.notEqual(browseRow, -1, 'the Browse tab remains visible');
       const browseLine = tabLines[browseRow];
-      const browseLabelStart = browseLine.indexOf(browseTabLabel);
+      const browseLabelStart = browseLine.indexOf(catalogTabLabel);
       const hasFocusMarker = browseLine.slice(browseLabelStart - 2, browseLabelStart) === '› ';
       const browseTextStart = browseLabelStart - Number(hasFocusMarker) * 2;
-      const browseText = `${hasFocusMarker ? '› ' : ''}${browseTabLabel}`;
+      const browseText = `${hasFocusMarker ? '› ' : ''}${catalogTabLabel}`;
       const itemPadding = dimensions.columns - 2 >= 62 ? 1 : 0;
       const sectionRegions = dashboard.mouse.getRegions().filter(({ target }) => target.type === 'section');
-      const browseRegion = sectionRegions.find(({ target }) => target.section === 'catalog');
-      assert.ok(browseRegion, 'the Browse tab has a mouse hit region');
+      const browseRegion = sectionRegions.find(({ target }) => target.section === 'inventory');
+      assert.ok(browseRegion, 'the Catalog tab has a mouse hit region');
       assert.equal(
         browseRegion.left,
         browseTextStart + 1 - itemPadding,
@@ -2367,7 +2367,7 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
         );
       }
       clickAt(dashboard.input, { x: browseRegion.right, y: browseRegion.top });
-      await dashboard.wait((next) => next.includes('CATALOG RESOURCES'), 'Browse tab trailing padding click');
+      await dashboard.wait((next) => next.includes('INSTALLED RESOURCES'), 'Catalog tab trailing padding click');
       const inventoryRegion = dashboard.mouse
         .getRegions()
         .find(({ target }) => target.type === 'section' && target.section === 'inventory');
@@ -2375,34 +2375,29 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
       clickAt(dashboard.input, { x: inventoryRegion.left, y: inventoryRegion.bottom });
       await dashboard.wait(
         (next) => next.includes('INSTALLED RESOURCES'),
-        'Inventory tab leading padding underline click',
+        'Catalog tab leading padding underline click',
       );
 
       clickRenderedButtonRow(
         dashboard,
-        (target) => target.type === 'section' && target.section === 'catalog',
-        browseTabLabel,
+        (target) => target.type === 'action' && target.action === 'add-resource',
+        'Add',
         0,
       );
-      await dashboard.wait((next) => next.includes('CATALOG RESOURCES'), 'Browse tab label click');
+      await dashboard.wait((next) => next.includes('ADD FROM CATALOG'), 'Add button click');
       clickRenderedButtonRow(
         dashboard,
         (target) => target.type === 'section' && target.section === 'inventory',
-        'Inventory 2',
+        'Catalog 2',
         1,
       );
       await dashboard.wait((next) => next.includes('INSTALLED RESOURCES'), 'Inventory tab underline click');
-      clickRenderedButtonRow(
-        dashboard,
-        (target) => target.type === 'section' && target.section === 'catalog',
-        browseTabLabel,
-        1,
-      );
-      await dashboard.wait((next) => next.includes('CATALOG RESOURCES'), 'Browse tab underline click');
+      clickRenderedTarget(dashboard, (target) => target.type === 'action' && target.action === 'add-resource', 'Add');
+      await dashboard.wait((next) => next.includes('ADD FROM CATALOG'), 'Add button underline click');
       clickRenderedButtonRow(
         dashboard,
         (target) => target.type === 'section' && target.section === 'inventory',
-        'Inventory 2',
+        'Catalog 2',
         0,
       );
       await dashboard.wait((next) => next.includes('INSTALLED RESOURCES'), 'Inventory tab label click');
@@ -2417,7 +2412,7 @@ test('Inventory details order installed metadata and pair only contextual action
     catalog: 'toolkit',
     kind: 'skill',
     id: 'code-review',
-    scope: 'project',
+    scope: 'user',
     managed: true,
     status: 'attention',
     issues: [{ code: 'UPDATE_AVAILABLE' }],
@@ -2460,7 +2455,7 @@ test('Inventory details order installed metadata and pair only contextual action
       false,
       'contextual buttons directly follow details without a redundant heading',
     );
-    assert.match(frame, /Navigation: I Inventory · B Catalog · N Plugins/, 'dashboard sections are navigable');
+    assert.match(frame, /Navigation: I Catalog · N Plugins/, 'dashboard sections are navigable');
     assert.equal(
       frame.includes('Install resource'),
       false,
@@ -2469,7 +2464,10 @@ test('Inventory details order installed metadata and pair only contextual action
 
     const actionRegions = dashboard.mouse
       .getRegions()
-      .filter(({ target }) => target.type === 'action')
+      .filter(
+        ({ target }) =>
+          target.type === 'action' && !['sort', 'add-resource', 'manage-catalogs'].includes(target.action),
+      )
       .sort((left, right) => left.top - right.top || left.left - right.left);
     assert.deepEqual(
       actionRegions.map(({ target }) => target.action),
@@ -2501,16 +2499,27 @@ test('Inventory details order installed metadata and pair only contextual action
       false,
       'the installed revision is displayed as its seven-character prefix',
     );
+    let allDetails = details;
+    let detailsFrame = frame;
+    for (let page = 0; page < 8 && !allDetails.includes('ISSUES'); page += 1) {
+      const previousDetails = selectedDetailsFrame(detailsFrame);
+      dashboard.input.write('\u001b[6~');
+      detailsFrame = await dashboard.wait(
+        (next) => selectedDetailsFrame(next) !== previousDetails,
+        'the next installed metadata page',
+      );
+      allDetails = appendDetailPage(allDetails, detailsFrame);
+    }
     assert.ok(
-      details.indexOf('INSTALLEDPATH') < details.indexOf('ISSUES'),
-      'real issue details follow the core installed metadata',
+      allDetails.indexOf('INSTALLEDPATH') < allDetails.indexOf('ISSUES'),
+      `real issue details follow the core installed metadata: ${allDetails}`,
     );
-    assert.ok(details.includes('Updateavailable'));
+    assert.ok(allDetails.includes('Updateavailable'));
     assert.equal(details.includes('STATUS'), false, 'status is not duplicated in Inventory details');
 
-    dashboard.input.write('b');
+    dashboard.input.write('a');
     const browse = await dashboard.wait(
-      (next) => next.includes('CATALOG RESOURCES'),
+      (next) => next.includes('ADD FROM CATALOG'),
       'the direct Inventory Browse shortcut opens Browse',
     );
     assert.ok(browse.includes('Install resource'), 'Browse retains its selected-candidate install action');
@@ -2607,9 +2616,9 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
       columns: 200,
       rows: 64,
     });
-    dashboard.input.write('b');
+    dashboard.input.write('a');
     const frame = await dashboard.wait(
-      (next) => next.includes('CATALOG RESOURCES') && next.includes('SELECTION DETAILS'),
+      (next) => next.includes('ADD FROM CATALOG') && next.includes('SELECTION DETAILS'),
       `${name} Browse details`,
     );
     return { dashboard, frame };
@@ -2746,8 +2755,8 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
         .getRegions()
         .filter(({ target }) => target.type === 'action' && target.action !== 'sort')
         .map(({ target }) => target.action),
-      ['manage-catalogs'],
-      'Catalog administration remains accessible without resource execution',
+      ['back-to-catalog'],
+      'Add provides a direct return to the installed Catalog',
     );
     assert.doesNotMatch(noExecute.frame, /ENTER install|V revisions|P preview\/audit/);
     for (const key of ['\r', 'v', 'p']) {
@@ -2785,9 +2794,9 @@ test('Catalog keeps revision selection separate from available updates for every
     });
     try {
       assert.match(dashboard.frame(), /Update available[\s\S]*Update resource/);
-      dashboard.input.write('b');
+      dashboard.input.write('a');
       const browse = await dashboard.wait(
-        (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('Revisions'),
+        (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('Revisions'),
         `${kind} Catalog actions`,
       );
       assert.doesNotMatch(browse, /Update resource/);
@@ -3004,9 +3013,9 @@ test('detail paging hints follow list focus without taking search input', async 
     });
     try {
       if (screen === 'browse') {
-        dashboard.input.write('b');
+        dashboard.input.write('a');
         await dashboard.wait(
-          (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('SELECTION DETAILS'),
+          (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('SELECTION DETAILS'),
           'Browse section and details',
         );
       } else {
@@ -3054,7 +3063,7 @@ test('mouse wheel scrolls the pane under the pointer in split and stacked worksp
     catalog: 'sample',
     kind: 'skill',
     id,
-    scope: 'project',
+    scope: 'user',
     managed: true,
     status: 'current',
     description: 'Details extend beyond the viewport so the wheel can reveal more. '.repeat(30),
@@ -3063,17 +3072,28 @@ test('mouse wheel scrolls the pane under the pointer in split and stacked worksp
     { columns: 120, rows: 40 },
     { columns: 72, rows: 40 },
   ]) {
-    const { input, frame, wait, stop } = await startInteractiveDashboard(
+    const { input, frame, wait, stop, mouse } = await startInteractiveDashboard(
       resources,
       { catalogResources: resources },
       dimensions,
     );
     try {
-      for (const heading of ['INSTALLED RESOURCES', 'CATALOG RESOURCES']) {
-        if (heading === 'CATALOG RESOURCES') input.write('b');
-        const original = await wait((next) => next.includes(heading) && next.includes('PgUp/PgDn'), heading);
+      for (const heading of ['INSTALLED RESOURCES', 'ADD FROM CATALOG']) {
+        if (heading === 'ADD FROM CATALOG') input.write('a');
+        const original = await wait((next) => next.includes(heading), heading);
         const details = detailBodyText(original);
         const { x, y } = renderedTextCell(original, 'SELECTION DETAILS');
+        const scopeOverlap = mouse
+          .getRegions()
+          .find(
+            ({ left, right, top, bottom, target }) =>
+              target.type === 'inventory-scope' && x >= left && x <= right && y >= top && y <= bottom,
+          );
+        assert.equal(
+          scopeOverlap,
+          undefined,
+          `detail wheel coordinates overlap a scope control: ${JSON.stringify(scopeOverlap)}`,
+        );
         input.write(`\u001b[<69;${x};${y}M\u001b[<65;`);
         input.write(`${x};${y}M`);
         const scrolled = await wait((next) => detailBodyText(next) !== details, 'details move down one line');
@@ -3110,8 +3130,8 @@ test('clicking a visible resource after scrolling keeps the same rows in place',
   );
   const listRows = (frame) => [...frame.matchAll(/^[^│\n]*│\s*›?\s*(viewport-\d+)\b/gm)].map((match) => match[1]);
   try {
-    for (const heading of ['INSTALLED RESOURCES', 'CATALOG RESOURCES']) {
-      if (heading === 'CATALOG RESOURCES') input.write('b');
+    for (const heading of ['INSTALLED RESOURCES', 'ADD FROM CATALOG']) {
+      if (heading === 'ADD FROM CATALOG') input.write('a');
       const initial = await wait((frame) => frame.includes(heading), heading);
       const { x, y } = renderedTextCell(initial, heading);
       input.write(`\u001b[<65;${x};${y}M`.repeat(32));
@@ -3144,12 +3164,12 @@ test('mouse input survives reaching the list boundary and clicking the active ta
   const resources = ['first-wheel-row', 'last-wheel-row'].map((id) => ({ catalog: 'sample', kind: 'skill', id }));
   const { input, wait, stop } = await startInteractiveDashboard([], { catalogResources: resources });
   const waitForSelection = (id) =>
-    wait((frame) => frame.includes('CATALOG RESOURCES') && frame.includes(`›  ${id}`), `${id} selected`);
+    wait((frame) => frame.includes('ADD FROM CATALOG') && frame.includes(`›  ${id}`), `${id} selected`);
   const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
   try {
-    input.write('b');
+    input.write('a');
     const first = await waitForSelection('first-wheel-row');
-    const { x, y } = renderedTextCell(first, 'CATALOG RESOURCES');
+    const { x, y } = renderedTextCell(first, 'ADD FROM CATALOG');
     const down = `\u001b[<65;${x};${y}M`;
     const up = `\u001b[<64;${x};${y}M`;
     input.write(down);
@@ -3159,9 +3179,11 @@ test('mouse input survives reaching the list boundary and clicking the active ta
     input.write(up);
     const backAtFirst = await waitForSelection('first-wheel-row');
 
-    clickRenderedText(input, backAtFirst, 'Catalog 2');
-    await nextTurn();
-    clickRenderedText(input, backAtFirst, 'last-wheel-row');
+    clickRenderedText(input, backAtFirst, 'Catalog 0');
+    await wait((frame) => frame.includes('INSTALLED RESOURCES'), 'installed Catalog after tab click');
+    input.write('a');
+    const browsingAgain = await waitForSelection('first-wheel-row');
+    clickRenderedText(input, browsingAgain, 'last-wheel-row');
     await waitForSelection('last-wheel-row');
     input.write(up);
     await waitForSelection('first-wheel-row');
@@ -3348,13 +3370,19 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
     },
   });
   try {
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'section' && target.section === 'inventory',
+      'Catalog 1',
+    );
+    await dashboard.wait((frame) => frame.includes('INSTALLED RESOURCES'), 'Catalog after tab click');
     const browseTab = clickRenderedTarget(
       dashboard,
-      (target) => target.type === 'section' && target.section === 'catalog',
-      'Catalog 2',
+      (target) => target.type === 'action' && target.action === 'add-resource',
+      'Add',
     );
-    await dashboard.wait((frame) => frame.includes('CATALOG RESOURCES'), 'Browse after tab click');
-    const inventoryTab = renderedTextCell(dashboard.frame(), 'Inventory 1');
+    await dashboard.wait((frame) => frame.includes('ADD FROM CATALOG'), 'Add after button click');
+    const inventoryTab = renderedTextCell(dashboard.frame(), 'Catalog 1');
     const tabRow = dashboard.frame().split(/\r?\n/)[inventoryTab.row];
     const previousSelection = selectedDetailsFrame(dashboard.frame());
     clickRenderedTarget(
@@ -3401,7 +3429,7 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
       -1,
     );
     const catalog = await dashboard.wait(
-      (frame) => frame.includes('CATALOG RESOURCES') && !frame.includes('INSTALL OPTIONS'),
+      (frame) => frame.includes('ADD FROM CATALOG') && !frame.includes('INSTALL OPTIONS'),
       'Cancel returns to the selected catalog resource',
     );
     assert.ok(selectedDetailsFrame(catalog).includes('candidate-two'));
@@ -3471,7 +3499,7 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
       (frame) => frame.includes('LOADING') && frame.includes('Installing skill:candidate-two'),
       'installation progress',
     );
-    assert.ok(loading.includes('CATALOG RESOURCES'));
+    assert.ok(loading.includes('ADD FROM CATALOG'));
     assert.ok(!loading.includes('INSTALLED RESOURCES'));
     assert.equal(loading.split(/\r?\n/)[inventoryTab.row], tabRow);
     assert.match(loading, /›\s+candidate-two/);
@@ -3483,7 +3511,7 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
     );
     installation.resolve();
     const completed = await dashboard.wait(
-      (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('Inventory 2') && !frame.includes('LOADING'),
+      (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('Catalog 2') && !frame.includes('LOADING'),
       'the completed install refreshes Browse without leaving it',
     );
     assert.match(completed, /›\s+candidate-two\s+skill\s+sample\s+both/);
@@ -3538,7 +3566,7 @@ test('install options keep scope selections independent and only add newly selec
     return dashboard.wait((frame) => frame.includes(text), text);
   };
   try {
-    await press('b', 'CATALOG RESOURCES');
+    await press('a', 'ADD FROM CATALOG');
     await press('\r', 'Target: /fixtures/user');
     dashboard.input.write('\x1b[Z');
     await dashboard.wait(
@@ -3584,8 +3612,7 @@ test('install options keep scope selections independent and only add newly selec
     assert.deepEqual(calls, []);
     dashboard.input.write('y');
     await dashboard.wait(
-      (frame) =>
-        frame.includes('CATALOG RESOURCES') && !frame.includes('CONFIRM INSTALL') && !frame.includes('LOADING'),
+      (frame) => frame.includes('ADD FROM CATALOG') && !frame.includes('CONFIRM INSTALL') && !frame.includes('LOADING'),
       'Browse after adding the destination',
     );
     assert.deepEqual(calls, [{ action: 'install', id: source.id, scope: 'project', destinations: ['copilot'] }]);
@@ -3603,7 +3630,7 @@ test('install options use kind defaults and block a scope with an inventory scan
   const candidate = { catalog: 'sample', kind: 'instruction', id: 'review' };
   const actions = { catalogResources: [candidate], execute: async () => assert.fail('options do not execute') };
   const dimensions = { columns: 80, rows: 40 };
-  const project = await captureDashboardFrame([], actions, ['b', '\r', '\r'], dimensions);
+  const project = await captureDashboardFrame([], actions, ['a', '\r', '\r'], dimensions);
   assert.ok(project.includes('Scope: Project') && project.includes('Instructions are project-scoped.'));
   assert.doesNotMatch(project, /\[User\]|\[Project\]/);
   assert.ok(project.includes('✓ GitHub Copilot'));
@@ -3615,12 +3642,12 @@ test('install options use kind defaults and block a scope with an inventory scan
     captureDashboardFrame([], { ...actions, catalogResources: [{ ...candidate, kind: 'agent' }] }, keys, dimensions, [
       { scope: 'user', code: 'CATALOG_ERROR', message: 'Cannot read user inventory.' },
     ]);
-  const user = await userFrame(['b', '\r', '\t', '\r']);
+  const user = await userFrame(['a', '\r', '\t', '\r']);
   assert.ok(user.includes('USER unavailable: CATALOG_ERROR'));
   assert.match(user, /\[User\] \[Project\]/);
   assert.ok(user.includes('~/.copilot/agents/'));
   assert.ok(!user.includes('Mistral Vibe'));
-  const closed = await userFrame(['b', '\r']);
+  const closed = await userFrame(['a', '\r']);
   assert.ok(closed.includes('│ CANCEL │'));
   assert.ok(closed.includes('Cannot read user inventory.'));
   assert.ok(!closed.includes('│ VALIDATE │'));
@@ -3637,7 +3664,7 @@ test('destination menu opens above the field and scrolls at short terminal heigh
     return dashboard.wait((frame) => frame.includes(marker), marker);
   };
   try {
-    await press('b', 'CATALOG RESOURCES');
+    await press('a', 'ADD FROM CATALOG');
     await press('\r', '│ Standard▾');
     await press('\t', '› Destinations');
     Object.assign(dashboard.output, { columns: 38, rows: 10 });
@@ -3769,7 +3796,7 @@ test('inventory action hitboxes follow Ink layout across descriptions, focus, an
       assert.ok(initial.includes('Preview / audit'), `Preview remains visible at ${columns}×${rows}`);
       if (columns === 40) {
         assert.ok(
-          ['Inventory 1', 'Catalog 0', 'Marketplace'].every((label) => initial.includes(label)),
+          ['Catalog 1', 'Plug 0', 'Market'].every((label) => initial.includes(label)),
           'compact tab labels preserve every section count',
         );
       }
@@ -3863,9 +3890,9 @@ test('each wrapped Install resource button row opens install options rather than
       dimensions,
     );
     try {
-      dashboard.input.write('b');
+      dashboard.input.write('a');
       await dashboard.wait(
-        (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('SELECTION DETAILS'),
+        (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('SELECTION DETAILS'),
         `Browse button panel at ${dimensions.columns}×${dimensions.rows}`,
       );
       for (const rowOffset of [-1, 0, 1]) {
@@ -3884,7 +3911,7 @@ test('each wrapped Install resource button row opens install options rather than
         assert.deepEqual(calls, [], 'opening install options does not execute the installation');
         dashboard.input.write('\u001b');
         await dashboard.wait(
-          (frame) => frame.includes('CATALOG RESOURCES') && !frame.includes('INSTALL OPTIONS'),
+          (frame) => frame.includes('ADD FROM CATALOG') && !frame.includes('INSTALL OPTIONS'),
           `Install options cancel after button row ${rowOffset}`,
         );
       }
@@ -3968,7 +3995,7 @@ test('Browse details expose license and pinned source only when provenance exist
     source_ref: '0123456789abcdef0123456789abcdef01234567',
   };
   const sourceFrame = (
-    await captureDashboardFrame([], { catalogResources: [source] }, ['b'], {
+    await captureDashboardFrame([], { catalogResources: [source] }, ['a'], {
       columns: 120,
       rows: 60,
     })
@@ -3990,7 +4017,7 @@ test('Browse details expose license and pinned source only when provenance exist
           },
         ],
       },
-      ['b'],
+      ['a'],
       { columns: 120, rows: 60 },
     )
   ).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
@@ -4023,10 +4050,10 @@ test('Browse pages full descriptions, catalog/license values, and pinned sources
   for (const columns of [56, 120]) {
     const dashboard = await startInteractiveDashboard([], { catalogResources: [resource] }, { columns, rows: 40 });
     try {
-      dashboard.input.write('b');
+      dashboard.input.write('a');
       await dashboard.wait(
         (frame) =>
-          frame.includes('CATALOG RESOURCES') && frame.includes('SELECTION DETAILS') && frame.includes('long-resource'),
+          frame.includes('ADD FROM CATALOG') && frame.includes('SELECTION DETAILS') && frame.includes('long-resource'),
         'Browse and selected details before reading pages',
       );
       let allPages = '';
@@ -4253,13 +4280,15 @@ test('Inventory keeps its summary and Catalog keeps source controls at layout br
     catalog: 'platform-team',
     kind: 'skill',
     id: 'assistant-helper',
+    scope: 'user',
+    status: 'current',
     description: 'A reusable assistant workflow.',
     source_repository: 'example/platform-team',
     source_path: 'skills/assistant-helper',
     source_ref: 'a'.repeat(40),
   };
   const warning = {
-    scope: 'project',
+    scope: 'user',
     code: 'SCAN_FAILED',
     message: 'A scan warning remains visible.',
   };
@@ -4267,17 +4296,19 @@ test('Inventory keeps its summary and Catalog keeps source controls at layout br
   const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
   for (const size of sizes) {
-    const inventory = (await captureDashboardFrame([], {}, ['2'], size, [warning])).replace(ansi, '');
-    const browse = (await captureDashboardFrame([], actions, ['b'], size)).replace(ansi, '');
+    const inventory = (await captureDashboardFrame([resource], {}, [], size, [warning])).replace(ansi, '');
+    const browse = (await captureDashboardFrame([], actions, ['a'], size)).replace(ansi, '');
     assert.ok(inventory.includes('INSTALLED RESOURCES'));
     assert.ok(inventory.includes('SCAN_FAILED'));
     assert.ok(
       inventory.indexOf('SCAN_FAILED') < inventory.indexOf('INSTALLED RESOURCES'),
       'Inventory scan warnings stay above and reserve space before the workspace',
     );
-    assert.match(browse, /CATALOG RESOURCES[^\n]*1 results/);
-    assert.ok(browse.includes('Manage catalogs (G)'));
-    assert.doesNotMatch(browse, /│\s*(PROJECT|USER|UPDATES)\s+\d/);
+    assert.match(browse, /ADD FROM CATALOG[^\n]*1 results/);
+    assert.ok(browse.includes('Back to Catalog'));
+    for (const label of ['PROJECT', 'USER', 'UPDATES']) {
+      assert.ok(browse.includes(label), `Add keeps ${label} summary visible at ${size.columns}×${size.rows}`);
+    }
     for (const label of ['PROJECT', 'USER', 'UPDATES']) {
       assert.ok(inventory.includes(label), `Inventory keeps ${label} summary visible at ${size.columns}×${size.rows}`);
     }
@@ -4313,11 +4344,13 @@ test('Browse and Catalogs keep their table and card hierarchies at desktop and c
   };
   const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
   for (const size of dimensions) {
-    const browseFrame = await captureDashboardFrame([], catalogActions, ['b'], size);
+    const browseFrame = await captureDashboardFrame([], catalogActions, ['a'], size);
     const browsePlain = browseFrame.replace(ansi, '');
     const browseLines = browsePlain.split(/\r?\n/);
-    assert.ok(browsePlain.includes('CATALOG RESOURCES'));
-    assert.doesNotMatch(browsePlain, /│\s*(PROJECT|USER|UPDATES)\s+\d/);
+    assert.ok(browsePlain.includes('ADD FROM CATALOG'));
+    for (const label of ['PROJECT', 'USER', 'UPDATES']) {
+      assert.ok(browsePlain.includes(label), `Add keeps ${label} summary visible at ${size.columns}×${size.rows}`);
+    }
     assert.ok(browsePlain.includes('Search resources'));
     const browseHeader = browseLines.find(
       (line) =>
@@ -4353,10 +4386,15 @@ test('Browse and Catalogs keep their table and card hierarchies at desktop and c
     const browseListWidth = size.columns >= 94 ? Math.floor((size.columns - 5) * 0.76) : size.columns - 4;
     assert.ok(browseRow.length >= browseListWidth + 2, 'Browse rows should fill the list column');
 
-    const catalogFrame = await captureDashboardFrame([], catalogActions, ['b', 'g'], size);
+    const catalogFrame = await captureDashboardFrame([], catalogActions, ['g'], size);
     const catalogPlain = catalogFrame.replace(ansi, '');
     assert.ok(catalogPlain.includes('CONNECTED CATALOGS 1'));
-    assert.doesNotMatch(catalogPlain, /│\s*(PROJECT|USER|UPDATES)\s+\d/);
+    for (const label of ['PROJECT', 'USER', 'UPDATES']) {
+      assert.ok(
+        catalogPlain.includes(label),
+        `Manage Catalog keeps ${label} summary visible at ${size.columns}×${size.rows}`,
+      );
+    }
     assert.ok(catalogPlain.includes('platform-team'));
     assert.ok(catalogPlain.includes('example/platform-team'));
     assert.ok(catalogPlain.includes('Add catalog'));
@@ -4386,15 +4424,16 @@ test('Browse details and Catalogs cards keep long resource values readable as th
   const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
   for (const columns of [80, 120, 160]) {
     const size = { columns, rows: columns === 160 ? 40 : 60 };
-    const browser = (await captureDashboardFrame([], { catalogResources: [candidate] }, ['b'], size)).replace(ansi, '');
+    const browser = (await captureDashboardFrame([], { catalogResources: [candidate] }, ['a'], size)).replace(ansi, '');
     assert.ok(browser.includes('RESOURCE') && browser.includes('KIND'));
     const compactBrowser = browser.replace(/\s/g, '');
     assert.ok(compactBrowser.includes(id), `full resource ID remains available in Browse details at ${columns}`);
     assert.ok(compactBrowser.includes(source), `catalog identity remains available at ${columns}`);
 
     const managementActions = { userCatalogs: [{ name: source, repository }] };
-    const management = (await captureDashboardFrame([], managementActions, ['b', 'g'], size)).replace(ansi, '');
+    const management = (await captureDashboardFrame([], managementActions, ['g'], size)).replace(ansi, '');
     assert.ok(management.includes('CONNECTED CATALOGS 1'));
+    for (const label of ['PROJECT', 'USER', 'UPDATES']) assert.ok(management.includes(label));
     const compactManagement = management.replace(/\s/g, '');
     assert.ok(compactManagement.includes(source), `catalog name should remain visible at ${columns}`);
     assert.ok(compactManagement.includes(repository), `catalog repository should remain visible at ${columns}`);
@@ -4418,8 +4457,8 @@ test('dashboard lists widen when detail columns are hidden', async () => {
     {
       resources: [],
       actions: { catalogResources: [resource] },
-      keys: ['b'],
-      label: 'CATALOG RESOURCES',
+      keys: ['a'],
+      label: 'ADD FROM CATALOG',
     },
   ]) {
     const withDetails = (await captureDashboardFrame(entry.resources, entry.actions, entry.keys, size)).replace(
@@ -4448,8 +4487,8 @@ test('dashboard lists widen when detail columns are hidden', async () => {
   }
 
   const actions = { userCatalogs: [{ name: 'tooling', repository: 'example/tool-catalog' }] };
-  const withDetails = await captureDashboardFrame([], actions, ['b', 'g'], size);
-  const withoutDetails = await captureDashboardFrame([], actions, ['b', 'g', 'd'], size);
+  const withDetails = await captureDashboardFrame([], actions, ['g'], size);
+  const withoutDetails = await captureDashboardFrame([], actions, ['g', 'd'], size);
   assert.ok(withDetails.includes('Refresh updates metadata only'));
   assert.ok(!withoutDetails.includes('Refresh updates metadata only'), 'D hides Catalogs details');
 });
@@ -4654,7 +4693,7 @@ test('inventory detail pages preserve update paths and keep shortcuts inside sho
     catalog: 'engineering',
     kind: 'skill',
     id: 'long-update',
-    scope: 'project',
+    scope: 'user',
     status: 'attention',
     issues: [{ code: 'UPDATE_AVAILABLE', paths: [path] }],
   };
@@ -4689,7 +4728,7 @@ test('inventory detail pages preserve update paths and keep shortcuts inside sho
       const frameLines = frame.split(/\r?\n/);
       assert.equal(frameLines.length, rows, `the rendered frame should occupy ${rows} rows`);
       assert.ok(
-        frame.includes('B Catalog') &&
+        frame.includes('I Catalog') &&
           frame.includes('N Plugins') &&
           /M Market(?:place)?/.test(frame) &&
           frame.includes('F filter'),
@@ -5082,10 +5121,14 @@ test('local conflicts and GH force-required updates require explicit retry conse
             input.write('\x1b[C');
             await new Promise((resolve) => setImmediate(resolve));
             input.write('\r');
-            await waitForFrame(
-              (frame) => frame.replace(/[│]/g, ' ').replace(/\s+/g, ' ').includes('Update complete'),
-              'second destination forced update',
-            );
+            try {
+              await waitForFrame(
+                (frame) => calls.length === 3 && frame.includes('Current'),
+                'second destination forced update',
+              );
+            } catch (error) {
+              throw new Error(`${error}\n${latestFrame()}\nupdate calls: ${calls.length}`);
+            }
             assert.equal(calls.length, 3);
             const { onProgress: secondProgress, ...secondRetryOptions } = calls[2][2];
             assert.equal(typeof secondProgress, 'function');
@@ -5309,11 +5352,7 @@ test('joined Inventory keeps row selection geometry stable across detail lengths
     const listText = (line) => (listDivider < 0 ? line : line.slice(0, listDivider));
     const rowLines = lines
       .map(listText)
-      .filter(
-        (line) =>
-          line.includes('project') &&
-          ['short-detail', 'long-detail', 'third', 'fourth', 'fifth'].some((id) => line.includes(id)),
-      );
+      .filter((line) => ['short-detail', 'long-detail', 'third', 'fourth', 'fifth'].some((id) => line.includes(id)));
     const heading = lines.findIndex((line) => line.includes('INSTALLED RESOURCES'));
     const detailsHeading = lines.findIndex((line) => line.includes('SELECTION DETAILS'));
     return {
@@ -5399,7 +5438,7 @@ test('InventoryScreen renders supported shortcuts in the spacious details column
   await waitForOutput(
     output,
     () => rendered,
-    (text) => text.includes('B Catalog') && text.includes('\u001b[?2026l'),
+    (text) => text.includes('I Catalog') && text.includes('\u001b[?2026l'),
     'initial shortcuts panel',
   );
   input.write('2');
@@ -5418,7 +5457,7 @@ test('InventoryScreen renders supported shortcuts in the spacious details column
   for (const shortcut of [
     'U update',
     'Delete uninstall',
-    'B Catalog',
+    'I Catalog',
     'M Marketplace',
     'F filter',
     'C catalog',
@@ -5436,16 +5475,16 @@ test('InventoryScreen renders supported shortcuts in the spacious details column
 
 test('Inventory omits action shortcuts that are unavailable in this inventory', async () => {
   const frame = await captureDashboardFrame([], {}, [], { columns: 120, rows: 40 });
-  assert.ok(frame.includes('B Catalog'));
+  assert.ok(frame.includes('I Catalog'));
   assert.ok(!frame.includes('A install'));
   assert.ok(!frame.includes('U update'));
   assert.ok(!frame.includes('Delete uninstall'));
 });
 
 test('Catalog does not advertise resource action shortcuts when no candidates are visible', async () => {
-  const frame = await captureDashboardFrame([], { execute: async () => assert.fail() }, ['b']);
-  assert.match(frame, /G manage catalogs/);
-  assert.doesNotMatch(frame, /ENTER install|V revisions|P preview\/audit/);
+  const frame = await captureDashboardFrame([], { execute: async () => assert.fail() }, ['a']);
+  assert.ok(frame.includes('Back to Catalog'));
+  assert.doesNotMatch(frame, /G manage catalogs|ENTER install|V revisions|P preview\/audit/);
 });
 
 test('all dashboard modes show visible shortcuts for active controls', async () => {
@@ -5473,17 +5512,17 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   const compactDimensions = { columns: 80, rows: 80 };
 
   const inventory = await captureDashboardFrame([], actions, [], compactDimensions);
-  const sectionNavigation = /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/;
+  const sectionNavigation = /Navigation: I Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/;
   assert.match(inventory, sectionNavigation);
   assert.doesNotMatch(inventory, /A install|1\/2\/3 sections/);
 
-  const catalog = await captureDashboardFrame([], actions, ['b'], compactDimensions);
+  const catalog = await captureDashboardFrame([], actions, ['a'], compactDimensions);
   assert.ok(catalog.includes('ENTER install'));
   assert.ok(catalog.includes('C catalog'));
   assert.match(catalog, sectionNavigation);
   assert.doesNotMatch(catalog, /A install|1\/2\/3 sections/);
 
-  const installOptions = await captureDashboardFrame([], actions, ['b', '\r'], compactDimensions);
+  const installOptions = await captureDashboardFrame([], actions, ['a', '\r'], compactDimensions);
   assert.ok(installOptions.includes('│ Standard▾'));
   assert.match(installOptions, /┌─ INSTALL OPTIONS /, 'non-table modal title bars stay unchanged');
   assert.ok(installOptions.includes('TAB MOVE'));
@@ -5492,11 +5531,11 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   assert.ok(!installOptions.includes('ENTER select'));
   assert.ok(installOptions.includes('C catalog'), 'the modal does not remove the Browse shortcut panel');
 
-  const catalogManagement = await captureDashboardFrame([], actions, ['b', 'g'], compactDimensions);
+  const catalogManagement = await captureDashboardFrame([], actions, ['g'], compactDimensions);
   assert.match(catalogManagement, sectionNavigation);
   assert.doesNotMatch(catalogManagement, /ESC inventory|1\/2\/3 sections/);
   for (const shortcut of [
-    'B Catalog',
+    'I Catalog',
     'A add',
     'P presets',
     'Delete remove',
@@ -5529,12 +5568,17 @@ test('Catalogs cards, actions, and shortcuts stay reachable in short and narrow 
     { columns: 160, rows: 40 },
     { columns: 47, rows: 60 },
   ]) {
-    const frame = await captureDashboardFrame([], actions, ['b', 'g'], dimensions);
+    const frame = await captureDashboardFrame([], actions, ['g'], dimensions);
     const plain = frame.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
     const lines = plain.split(/\r?\n/);
     assert.equal(lines.length, dimensions.rows, `Catalogs stays within ${dimensions.columns}×${dimensions.rows}`);
     assert.ok(plain.includes('CONNECTED CATALOGS 5'));
-    assert.doesNotMatch(plain, /│\s*(PROJECT|USER|UPDATES)\s+\d/);
+    for (const label of ['PROJECT', 'USER', 'UPDATES']) {
+      assert.ok(
+        plain.includes(label),
+        `Manage Catalog keeps ${label} summary visible at ${dimensions.columns}×${dimensions.rows}`,
+      );
+    }
     assert.ok(plain.includes('catalog-0') && plain.includes('example/catalog-0'));
     assert.ok(plain.includes('FRESHNESS UNKNOWN'));
     assert.ok(['Edit', 'Refresh', 'Refresh all', 'Remove'].every((label) => plain.includes(label)));
@@ -5548,8 +5592,8 @@ test('Catalogs cards, actions, and shortcuts stay reachable in short and narrow 
       'Shift+I import',
       'X export',
       'D details',
-      'B Catalog',
-      'I Inventory',
+      'I Catalog',
+      'N Plugins',
       'Q quit',
     ]) {
       assert.ok(plain.includes(shortcut), `missing Catalogs shortcut at ${dimensions.columns}: ${shortcut}`);
@@ -5577,8 +5621,8 @@ test('Catalog refresh keeps the existing shortcut layout in standard and short t
     );
     try {
       await dashboard.wait((frame) => frame.includes('Refresh') || frame.includes('Unmanaged'), 'Inventory is ready');
-      clickMouseTarget(dashboard, (target) => target.type === 'section' && target.section === 'catalog');
-      await dashboard.wait((frame) => frame.includes('Manage catalogs (G)'), 'Catalog actions are ready');
+      clickMouseTarget(dashboard, (target) => target.type === 'section' && target.section === 'inventory');
+      await dashboard.wait((frame) => frame.includes('Manage Catalog'), 'Catalog actions are ready');
       clickMouseTarget(dashboard, (target) => target.type === 'action' && target.action === 'manage-catalogs');
       const before = await dashboard.wait(
         (frame) => frame.includes('REPOSITORY example/alpha'),
@@ -5619,8 +5663,6 @@ test('catalog refresh updates the terminal inventory count without a second manu
   });
   try {
     assert.ok(dashboard.frame().includes('Update all (0)'));
-    dashboard.input.write('b');
-    await dashboard.wait((frame) => frame.includes('CATALOG RESOURCES'), 'Catalog');
     dashboard.input.write('g');
     await dashboard.wait((frame) => frame.includes('CONNECTED CATALOGS'), 'catalog management');
     dashboard.input.write('r');
@@ -5718,14 +5760,14 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
     try {
       clickRenderedTarget(
         dashboard,
-        (target) => target.type === 'section' && target.section === 'catalog',
+        (target) => target.type === 'section' && target.section === 'inventory',
         'Catalog 0',
       );
-      await dashboard.wait((frame) => frame.includes('Manage catalogs (G)'), 'Catalog actions are ready');
+      await dashboard.wait((frame) => frame.includes('Manage Catalog'), 'Catalog actions are ready');
       clickRenderedTarget(
         dashboard,
         (target) => target.type === 'action' && target.action === 'manage-catalogs',
-        'Manage catalogs (G)',
+        'Manage Catalog',
       );
       await dashboard.wait((frame) => frame.includes('CONNECTED CATALOGS 2'), `Catalog administration ${label}`);
       if (hideDetails) {
@@ -5914,14 +5956,14 @@ test('Catalogs mouse selection scopes card actions and blocks background clicks 
   try {
     clickRenderedTarget(
       emptyDashboard,
-      (target) => target.type === 'section' && target.section === 'catalog',
+      (target) => target.type === 'section' && target.section === 'inventory',
       'Catalog 0',
     );
-    await emptyDashboard.wait((frame) => frame.includes('Manage catalogs (G)'), 'Catalog actions are ready');
+    await emptyDashboard.wait((frame) => frame.includes('Manage Catalog'), 'Catalog actions are ready');
     clickRenderedTarget(
       emptyDashboard,
       (target) => target.type === 'action' && target.action === 'manage-catalogs',
-      'Manage catalogs (G)',
+      'Manage Catalog',
     );
     await emptyDashboard.wait((frame) => frame.includes('Connect a source'), 'empty Catalogs state');
     await new Promise((resolve) => setImmediate(resolve));

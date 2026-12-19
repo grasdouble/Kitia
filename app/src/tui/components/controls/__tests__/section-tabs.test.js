@@ -11,8 +11,8 @@ test('SectionTabs renders planned section labels and reports tab hit regions', a
   const plan = dashboardControlsLayout({
     columns: 60,
     part: 'tabs',
-    section: 'catalog',
-    sectionCounts: { inventory: 4, catalog: 7 },
+    section: 'inventory',
+    sectionCounts: { inventory: 4, plugins: 2 },
     focus: 'tabs',
     query: '',
     searchActive: false,
@@ -22,7 +22,7 @@ test('SectionTabs renders planned section labels and reports tab hit regions', a
     SectionTabs({
       line,
       width: plan.width,
-      section: 'catalog',
+      section: 'inventory',
       focus: 'tabs',
       onRegion: (item, x, top, bottom) => regions.push({ id: item.id, x, top, bottom }),
     }),
@@ -31,12 +31,12 @@ test('SectionTabs renders planned section labels and reports tab hit regions', a
     columns: 60,
     rows: 8,
   });
-  assert.ok(frame.includes('Inventory 4'));
-  assert.ok(frame.includes('Catalog 7'));
+  assert.ok(frame.includes('Catalog 4'));
+  assert.ok(frame.includes('Plugins 2'));
   assert.ok(frame.includes('Marketplace'));
   assert.deepEqual(
     regions.map(({ id }) => id),
-    ['inventory', 'catalog', 'marketplace'],
+    ['inventory', 'plugins', 'marketplace'],
   );
   assert.ok(regions.every(({ top, bottom }) => bottom === top + 1));
 });

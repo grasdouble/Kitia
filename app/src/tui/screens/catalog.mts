@@ -76,30 +76,30 @@ export function CatalogScreen({
   const selected = visible[activeIndex];
   const compactShortcuts = rows < 30 || columns < 76;
   const activeAction = controls.actions?.[controls.actionIndex ?? 0];
-  const resourceActions = controls.actions?.filter(({ id }) => id !== 'manage-catalogs');
+  const resourceActions = controls.actions?.filter(({ id }) => id !== 'back-to-catalog');
   const hasAction = (action: string) => resourceActions?.some(({ id, disabled }) => id === action && !disabled);
   const shortcutLines = categorizedShortcutLines(
     filterMode
       ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
       : {
           Actions: [
-            'G manage catalogs',
             ...(hasAction('install') ? [selected?.kind === 'plugin' ? 'ENTER install plugin' : 'ENTER install'] : []),
             ...(hasAction('revision') || hasAction('plugin-revisions') ? ['V revisions'] : []),
             ...(hasAction('preview') || hasAction('browse-plugin') ? ['P preview/audit'] : []),
           ],
           Filters: ['F filter', 'C catalog', 'K kind', 'L license'],
           Display: ['? guide', 'D details'],
-          Navigation: [...sectionNavigationHints, rows < 30 ? '↑↓ move' : '↑↓ navigate', 'Q quit'],
+          Navigation: [...sectionNavigationHints, 'Esc back', rows < 30 ? '↑↓ move' : '↑↓ navigate', 'Q quit'],
         },
     rows <= 45 || columns < 94 ? 'packed' : 'inline',
   );
   const browserPlan = resourceBrowserPlan({
     controls: {
       ...controls,
+      showInventorySummary: true,
       actions: resourceActions,
       actionIndex: resourceActions?.findIndex(({ id }) => id === activeAction?.id),
-      underFilterActionIndex: activeAction?.id === 'manage-catalogs' ? 0 : -1,
+      underFilterActionIndex: activeAction?.id === 'back-to-catalog' ? 0 : -1,
     },
     modalActive,
     columns,
@@ -322,7 +322,7 @@ export function CatalogScreen({
             height: workspaceHeight,
             layout: workspaceLayout,
             showDetails: showWorkspaceDetails,
-            listTitle: 'CATALOG RESOURCES',
+            listTitle: 'ADD FROM CATALOG',
             listMeta: `${visible.length} results`,
             listHeader: tableHeader,
             listRows: tableRows,

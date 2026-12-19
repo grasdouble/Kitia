@@ -65,9 +65,13 @@ test('dashboard renders the resource list and selection panel at wide and narrow
       'SOURCEPATHskills/manual-skill',
     ];
     let details = detailBodyText(frame);
-    assert.ok(details.startsWith('skillmanual-skillAmanuallymaintainedskill.'));
+    assert.ok(details.startsWith('skillmanual-skill'), details);
     const initial = frame;
-    for (let page = 0; page < 6 && !fields.every((field) => details.includes(field)); page += 1) {
+    for (
+      let page = 0;
+      page < 6 && (!fields.every((field) => details.includes(field)) || !details.includes('Amanuallymaintainedskill.'));
+      page += 1
+    ) {
       const previous = detailBodyText(frame);
       const start = rendered.length;
       input.write('\x1b[6~');
@@ -84,6 +88,7 @@ test('dashboard renders the resource list and selection panel at wide and narrow
       details += next.slice(overlap);
     }
     for (const field of fields) assert.ok(details.includes(field), `${field} is reachable at ${columns} columns`);
+    assert.ok(details.includes('Amanuallymaintainedskill.'), 'the complete description remains reachable');
     assert.doesNotMatch(details, /DESCRIPTION|STATUS/);
     frame = initial;
     const inventoryRow = frame.split(/\r?\n/).find((line) => line.includes('manual-skill') && line.includes('Current'));
@@ -143,7 +148,7 @@ test('catalog browser renders ordered columns without list descriptions at wide 
     });
     await waitForDashboardFrame(output, () => rendered, inventoryFrameReady, 'initial inventory');
     const start = rendered.length;
-    input.write('b');
+    input.write('a');
     const frame = await waitForDashboardFrame(
       output,
       () => rendered,
@@ -302,7 +307,7 @@ for (const [screen, dimensions] of [
           screen === 'inventory'
             ? 'INSTALLED RESOURCES'
             : screen === 'catalog'
-              ? 'CATALOG RESOURCES'
+              ? 'ADD FROM CATALOG'
               : 'CONNECTED CATALOGS 60';
         assert.ok(plain.includes(tableTitle));
         if (screen !== 'management') {
@@ -332,10 +337,11 @@ for (const [screen, dimensions] of [
         const shortcuts = plain.match(/^ *┌─+┐\r?\n *│ SHORTCUTS +│\r?\n(?: *│[^\r\n]*│\r?\n)+ *└─+┘/m)?.[0];
         assert.ok(shortcuts, 'the shortcut panel retains its complete frame');
         assert.match(shortcuts, /Display: \? guide/);
-        const navigation = ['I Inventory', 'B Catalog', 'N Plugins', 'M Marketplace'];
-        assert.match(shortcuts, /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/);
+        const navigation = ['I Catalog', 'N Plugins', 'M Marketplace'];
+        assert.match(shortcuts, /Navigation: I Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/);
         if (screen !== 'management') assert.match(shortcuts, /Filters: F filter/);
-        if (screen === 'catalog') assert.match(shortcuts, /Actions: G manage catalogs/);
+        if (screen === 'inventory') assert.match(shortcuts, /Actions: A Add · G Manage Catalog/);
+        if (screen === 'catalog') assert.doesNotMatch(shortcuts, /G manage catalogs/);
         const shortcutTokens =
           screen === 'inventory'
             ? [
@@ -384,11 +390,10 @@ for (const [screen, dimensions] of [
       };
       try {
         await waitForDashboardFrame(output, () => rendered, inventoryFrameReady, 'initial Inventory');
-        if (screen === 'management') await press('b', (frame) => frame.includes('CATALOG RESOURCES'), 'Catalog ready');
         const initial =
           screen === 'inventory'
             ? await press('2', ready(0), 'Project inventory ready')
-            : await press(screen === 'catalog' ? 'b' : 'g', ready(0), `${screen} ready`);
+            : await press(screen === 'catalog' ? 'a' : 'g', ready(0), `${screen} ready`);
         assertSelection(initial, 0);
         assertSelection(await press('\u001b[A', ready(59), 'wrapped to the last selection'), 59);
         assertListAndShortcuts(await press('d', ready(59, false), 'details hidden'), false);

@@ -4,15 +4,16 @@
 
 Manage native plugin packages in Kitia
   - **User-Facing**
-    - Discover native plugins alongside skills, agents, and instructions in the CLI, dashboard, and local web catalog views; manage installed plugins from Inventory Marketplace in the dashboard.
+    - Discover native plugins alongside skills, agents, and instructions in the CLI, dashboard, and local web catalog views.
     - Show one Browse row for a plugin shared by multiple native clients, with installation scope and activation for each client in the details.
     - Count a shared plugin once in catalog totals and indexing summaries, matching Browse resources.
     - List installed marketplace plugins without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
-    - Manage installed plugins from the dedicated Inventory Marketplace screen, separate from resource Inventory, Kitia-indexed Catalog packages, and native Marketplace offers. Switch its User / Project scope with the mouse or keyboard and manage a selected plugin from its details.
-    - Remove the redundant Scope column from Inventory and Inventory Marketplace tables; the User / Project switch still controls which entries appear.
-    - Navigate the dashboard with I for Inventory, B for Catalog, N for Inventory Marketplace, and M for Marketplace; use the management buttons or G in Catalog and Marketplace, and Esc to return to the parent list.
+    - Manage installed plugins from the Plugins tab, separate from installed resources in Catalog and native Marketplace offers. Switch its User / Project scope with the mouse or keyboard and manage a selected plugin from its details.
+    - Remove the redundant Scope column from the Catalog and Plugins tables; the User / Project switch still controls which entries appear.
+    - Use Catalog for installed resources, Add to browse configured catalogs, and Manage Catalog to maintain catalog sources. Navigate the three dashboard tabs with I for Catalog, N for Plugins, and M for Marketplace; use A to open Add and G to manage catalogs.
+    - Keep the Project / User / Updates summary visible on Add and Manage Catalog screens; render inventory filters and action buttons before the User / Project scope switch.
     - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently. Sort grouped registrations by marketplace name or by client beside Search in the dashboard.
-    - Sort Inventory by name or kind, Catalog by name or source catalog, and Marketplace offers by name, marketplace, or client. Changing the sort keeps the selected item.
+    - Sort installed resources in Catalog by name or kind, Add results by name or source catalog, and Marketplace offers by name, marketplace, or clients. Changing the sort keeps the selected item.
     - In the dashboard's marketplace details, list registered clients together and show native registration names only when they differ from the title. Refresh or remove a registration, or contribute a plugin, from the same panel.
     - Discover unregistered marketplaces from configured catalogs in dashboard and local Web management, or with `plugin marketplace list --include-discovered`. Register them explicitly before browsing native offers.
     - Keep marketplace lists loaded while switching tabs in the dashboard and local Web. Reload explicitly to pick up changes made outside Kitia.

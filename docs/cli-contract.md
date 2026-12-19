@@ -34,7 +34,7 @@ Press `?` in the dashboard to reopen the getting-started guide.
 | `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run --json` returns a plan, not an executed operation |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
-| `dashboard` | Interactive project/user inventory; `N` adds external catalogs, A/U/Delete request confirmed install/update/uninstall actions |
+| `dashboard` | Interactive Catalog, Plugins, and Marketplace tabs; `A` opens catalog discovery, `G` manages sources; `U`/Delete request confirmed update/uninstall actions |
 | `web [--no-open]` | Start a local browser session to search and inspect inventories and catalog resources |
 | `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
 | `check` | Report installation state; `--json` returns a versioned report |
@@ -147,9 +147,11 @@ access to the configured source; skill previews and revision history use the
 GitHub CLI. Browser installation uses the catalog pin by default; choose a
 commit from **Revisions** to install another revision. Skills and agents default
 to user scope; instructions only support project scope. **Inventory** also
-supports updating to the catalog pin or to a listed commit, uninstalling
-tracked files, and removing unmanaged artifacts. Changing a tracked revision
-preserves that scope's destinations. Review the scope, paths, and revision
+supports ordinary skill updates using the upstream version selected by
+`gh skill update`, independently of the catalog pin; agents and instructions
+update to the catalog pin. **Revisions** lets you select a commit for an
+explicit replacement. Changing a tracked revision preserves that scope's
+destinations. Review the scope, paths, and revision
 before confirming. Removing unmanaged files requires a second confirmation.
 Install and inventory operations show their progress and refresh the inventory
 after partial results. Retrying a local update conflict requires separate
@@ -222,7 +224,7 @@ configuration and code to review; binary or oversized files, symlinks, and
 submodules can limit coverage. This report does not certify safety or attest
 to the version a native client will install.
 
-In the terminal dashboard, **Install** from **Catalog** opens the
+In the terminal dashboard, **Install** from **Add** opens the
 standard **Install Options** dialog. Use `Tab` to move between controls and
 `Enter` or `Space` to activate them. Select one client and, where available,
 a native scope. **Validate** opens a review without making changes. If the
@@ -232,7 +234,7 @@ confirming installation separately.
 Kitia catalogs discover supported native marketplace manifests alongside
 standalone skills, agents, and instructions. Catalog add and refresh only
 index metadata. The CLI lists each native offer separately so that scripts can
-select its client and marketplace. The dashboard Catalog and local Web Browse views group offers that resolve to the same package path and name in the same catalog
+select its client and marketplace. The dashboard Add and local Web Browse views group offers that resolve to the same package path and name in the same catalog
 revision. The details show each client's installation state, scope, and
 activation, or report that the native inventory is unavailable. Choose a client
 before reviewing an install. Identical names alone do not group packages.
@@ -303,22 +305,21 @@ terminal and explicit confirmation; no unattended approval or `--force` is
 provided. Repeat `--client` with `marketplace add` to confirm one source for all
 selected clients. Registrations run independently, with one result per client.
 The command exits with status 1 if any selected client could not be registered;
-successful registrations are not rolled back. In the dashboard and local Web, manage installed
-packages from the resource inventory or use the dashboard's **Marketplace** tab
-and **Manage marketplaces** subview to manage registrations and browse offers.
-The dashboard and local Web group recognized registrations by source and offers
-by plugin name within each source. **Add to clients…** reuses the source and
-confirms the whole selection once, with a separate result for each client.
-Other native mutations still target one client at a time. The dashboard's **Catalog** tab remains
-the place to inspect Kitia-indexed packages. The
+successful registrations are not rolled back. In the dashboard, manage installed
+packages from **Plugins**; in local Web, use **Inventory**. Use the dashboard's
+**Marketplace** tab and **Manage marketplaces** subview to manage registrations
+and browse offers. The dashboard and local Web group recognized registrations
+by source and offers by plugin name within each source. **Add to clients…**
+reuses the source and confirms the whole selection once, with a separate result
+for each client. Other native mutations still target one client at a time.
+The dashboard **Add** view is the place to inspect Kitia-indexed packages. The
 public website demo exposes all three tabs but explicitly marks Marketplace
 unavailable and includes no native fixtures.
 
 `plugin marketplace` commands do not accept `--scope`. Kitia adds and removes
 Claude marketplace registrations at user scope, including first-time
-registration from Catalog before a project or local plugin install. Kitia
-never removes project or local declarations; use Claude Code directly to
-manage those.
+registration from Add before a project or local plugin install. Kitia never
+removes project or local declarations; use Claude Code directly to manage those.
 
 | Native client | Marketplace remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
 | --- | --- | --- | --- |
@@ -341,7 +342,7 @@ policy. Kitia does not run a global install or change an existing user
 activation. A project declaration does not create a separate installed copy or
 pin a version. Repeat the action from each project that needs the plugin.
 
-This works from the dashboard Catalog and local Web Browse. The native
+This works from dashboard Add and local Web Browse. The native
 marketplace install route also supports Project for a registered GitHub
 marketplace. To remove a repository activation, remove its `enabledPlugins`
 entry; native uninstall is a separate action on the shared installation.
@@ -538,11 +539,11 @@ animated spinner and progress label. Input is ignored until the operation ends.
 Section tabs stay visible behind dialogs and progress popups when the terminal
 has room for both. They cannot be activated while a dialog blocks navigation.
 Resource actions keep the dashboard section from which they were started.
-For example, after installing or updating from **Catalog**, the dashboard
-refreshes the installed state there without opening **Inventory**.
+For example, after installing from **Add** or updating from **Catalog**, the
+dashboard refreshes the installed state in Catalog without switching sections.
 Operations that can block run in a worker thread so rendering and animation
 continue during the work.
-When Inventory or Catalog selection details are clipped, PageUp/PageDown moves the
+When Catalog or Add selection details are clipped, PageUp/PageDown moves the
 detail viewport without changing the selected resource. Paging is available
 while list or contextual-action focus is active; Search, filter menus, and modals
 retain their own keyboard input. The footer and panel hint show the paging
@@ -574,15 +575,15 @@ emphasis within a paragraph remains highlighted without changing source text.
 Catalog Preview uses upstream file boundaries: the `SKILL.md` entrypoint
 followed by files declared in the source tree. Catalog agent and instruction
 previews remain single source files with their provenance metadata.
-In Inventory, `P` previews the bytes currently installed in the selected local
+In the installed Catalog, `P` previews the bytes currently installed in the selected local
 skill, agent, or instruction and audits those same local files using the
 deterministic audit rules. Findings retain their local path and line attribution;
 coverage lists every detected file and any skipped path/reason. Binary,
 unreadable, oversized, invalid-UTF-8, or otherwise unsupported content is
 explicitly skipped rather than audited as a display placeholder. Missing or
 unsafe paths still fail Preview. A clean result is not a safety guarantee.
-Catalog Resources `P` and the `kitia preview` command continue to use pinned
-source content and retain their existing audit behavior.
+Add `P` and the `kitia preview` command continue to use pinned source
+content and retain their existing audit behavior.
 
 Supported filename extensions are Markdown (`md`, `markdown`, `mdown`, `mkd`),
 JavaScript (`js`, `mjs`, `cjs`, `jsx`), TypeScript (`ts`, `mts`, `cts`, `tsx`),
@@ -604,15 +605,15 @@ a generic SQL grammar rather than dialect-specific parsing. These lexical source
 colors are not a rendered CommonMark or MDX view.
 This presentation does not change CLI output, JSON output or command syntax.
 The compact header is followed by section tabs and responsive controls.
-The terminal-rendered tabs are `Inventory`, `Catalog`, and
-`Marketplace`. Inventory shows installed resources; Catalog shows candidates
-from configured Kitia indexes, including verified plugin packages; Marketplace
-shows offers from native marketplace registrations. Marketplace offers are
-separate from app extensions. The selected tab has a thin underline. Catalog
-and Marketplace have separate management subviews. In Inventory, the Project
-and User cards report managed and unmanaged counts; Updates reports its count
-plus current and warning totals.
-Inventory and Catalog combine a bordered Search field with outlined Kind,
+The terminal-rendered tabs are `Catalog`, `Plugins`, and `Marketplace`.
+Catalog shows installed resources; its **Add** subview browses candidates from
+configured Kitia indexes, including verified plugin packages. Plugins shows
+installed native plugins, and Marketplace shows offers from native marketplace
+registrations. Marketplace offers are separate from app extensions. The selected
+tab has a thin underline. Catalog and Marketplace have separate management
+subviews. In Catalog, the Project and User cards report managed and unmanaged
+counts; Updates reports its count plus current and warning totals.
+Catalog and Add combine a bordered Search field with outlined Kind,
 Catalog, and License selectors, in that visual order. Rounded outlined action
 buttons use semantic primary, danger, and neutral emphasis. Keyboard navigation
 follows the visible control order. Below 40 terminal rows, these controls use
@@ -620,38 +621,38 @@ compact single-row fields with side borders and no top or bottom borders; at
 shorter heights, dashboard summaries also switch to a compact presentation.
 These are terminal-rendering conventions, not pixel-identical browser controls.
 
-Inventory and Catalog use joined list/details workspaces. Inventory columns are
-`RESOURCE`, `KIND`, `SCOPE`, and `STATUS`; Catalog columns are `RESOURCE`, `KIND`,
-`CATALOG`, and `INSTALLED`. On wide terminals, the list and selection details
-share a divider; on narrow terminals, they stack. Inventory details include the
-catalog label, license, status, full revision, paths, source location, and
-resource metadata. Catalog details include description, catalog, license,
-installed scopes, and pinned source. Long values wrap instead of being silently
-truncated; PageUp/PageDown paginate clipped details without changing selection.
+Catalog and Add use joined list/details workspaces. Installed Catalog columns are
+`RESOURCE`, `KIND`, and `STATUS`; Add columns are `RESOURCE`, `KIND`, `CATALOG`,
+and `INSTALLED`. The User/Project switch is separate from the table; there is no
+scope column. On wide terminals, the list and selection details share a divider;
+on narrow terminals, they stack. Installed Catalog details include the catalog
+label, license, status, full revision, paths, source location, and resource
+metadata. Add details include description, catalog, license, installed scopes,
+and pinned source. Long values wrap instead of being silently truncated;
+PageUp/PageDown paginate clipped details without changing selection.
 
-Manage catalogs is a selectable card list, not a table. Cards show repository,
+Manage Catalog is a selectable card list, not a table. Cards show repository,
 resource and installed counts, and freshness. The selected card contains its
 details and Edit, Refresh, and Remove actions; Add and Presets remain above the
 card list. Manage marketplaces separately handles native registrations, offers,
 refresh, removal, and contribution.
 
 Rows use semantic theme colors: skills are yellow, agents cyan, and instructions
-green. Selected rows use the blue selection surface and `›` marker in Inventory
-and Catalog; the selected catalog-management card uses the same blue surface
-with a white foreground. Unknown kinds use the status-based Inventory fallback or the
-proprietary-license Browse warning color. CLI text tables retain their existing
-format.
+green. Selected rows use the blue selection surface and `›` marker in Catalog
+and Add; the selected catalog-management card uses the same blue surface with a
+white foreground. Unknown kinds use the status-based installed Catalog fallback
+or the proprietary-license Add warning color. CLI text tables retain their
+existing format.
 
 The dashboard groups keyboard hints into Actions, Filters, Display, and
 Navigation in the bordered `SHORTCUTS` panel. Short or narrow terminals pack
 groups onto the same line when there is room. Search shows its own filtering hints,
 and modals keep their context-specific shortcut panels.
-Use `I` for Inventory, `B` for Catalog, and `M` for Marketplace from any
-dashboard section. Press `G` or use the corresponding button to manage catalogs
-from Catalog or marketplaces from Marketplace. Inventory has no marketplace
-management shortcut. Press `Esc` from a management subview to return to its
-parent list. Use `Q` to quit the dashboard.
-In Manage catalogs, use `Shift+I` to import catalog configuration. These
+Use `I` for Catalog, `N` for Plugins, and `M` for Marketplace from any
+dashboard section. In Catalog, `A` opens Add and `G` opens Manage Catalog.
+In Marketplace, `G` opens Manage marketplaces. Press `Esc` from Add or a
+management subview to return to its parent list. Use `Q` to quit the dashboard.
+In Manage Catalog, use `Shift+I` to import catalog configuration. These
 dashboard navigation changes do not alter CLI commands or local Web navigation.
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
@@ -678,8 +679,8 @@ instructions. Files without a Kitia installation record appear as unmanaged
 artifacts and can be explicitly removed after confirmation; they are not
 updated or uninstalled as managed resources.
 Unmanaged artifacts are hidden by default. Use the **Unmanaged** filter or press
-`H` in Inventory to show or hide them. The filter applies to all kinds and scopes and
-combines with the other Inventory filters. It changes only the result list and
+`H` in Catalog to show or hide them. The filter applies to all kinds and scopes and
+combines with the other Catalog filters. It changes only the result list and
 selection, not inventory totals, installed files, or non-interactive CLI output.
 
 In the dashboard, new skill and agent installs default to **User**. Open
@@ -688,7 +689,7 @@ selected scope cannot be scanned, Install Options shows the inventory error
 and blocks review for that scope. Instructions have a read-only Project scope.
 The CLI still defaults to project scope.
 
-In Install Options, **Destinations** looks like an Inventory filter but
+In Install Options, **Destinations** looks like a Catalog filter but
 accepts multiple values. Open it with a click, `Enter`, or `Space`. Use the
 arrows to move through the menu and `Space` to toggle an
 available destination; already installed copies are marked and cannot be
@@ -696,12 +697,12 @@ selected. `Esc` or an outside click closes the menu without clearing choices.
 `Tab` closes it and moves to the next control. Project and user selections
 are independent. Click **Validate** to open confirmation with the full paths,
 **Replace** to review a revision replacement, or **Cancel** to return to the
-catalog without installing. These buttons also work with `Tab` and `Enter`
+originating Catalog or Add view. These buttons also work with `Tab` and `Enter`
 or `Space`; `Esc` cancels when no menu is open. Validate and Replace do not
 execute anything until confirmed. After installing, Catalog keeps
 the active filters and selected resource.
 Update and uninstall confirmations show the tracked destination paths.
-Instructions remain project-scoped. In the catalog browser, `F` enters
+Instructions remain project-scoped. In Add, `F` enters
 search mode; while searching, all typed characters—including `T`, `S`, and `L`—
 are query text, and `Enter` applies the query. Outside search mode, `F` starts
 search, `C`/`K` cycle catalog/kind, and `L` cycles license within the active
@@ -709,19 +710,19 @@ Catalog/Kind scope. Search and all three filters intersect when selecting visibl
 resources. A stale license value advances to the first available value rather
 than appearing unchanged. Changing catalog or kind resets License to `ALL`.
 `Esc` while searching clears the query and License filter while preserving
-Catalog and Kind; opening Catalog Resources with `A` likewise clears query and
-License while preserving Catalog and Kind. Tag and status remain resource
+Catalog and Kind; opening Add with `A` likewise clears query and License while
+preserving Catalog and Kind. Tag and status remain resource
 metadata, but do not have Catalog browser filter controls.
-In Inventory, `L` cycles license within the active Catalog/Kind scope; license
-and text filters intersect, while `C`/`K` retain their paired cycling behavior.
-`Esc` from Inventory search clears only the text query; it preserves Catalog,
-Kind, License, and Unmanaged filters. While search is active, `L` and `H` are
+In installed Catalog, `L` cycles license within the active Catalog/Kind scope;
+license and text filters intersect, while `C`/`K` retain their paired cycling
+behavior. `Esc` from Catalog search clears only the text query; it preserves
+Catalog, Kind, License, and Unmanaged filters. While search is active, `L` and `H` are
 query text.
 `V` on a skill opens its pinned commit history.
-Choosing a commit in the catalog browser applies that full SHA to this install
-only; choosing one in inventory applies it to the confirmed update. Neither
+Choosing a commit in Add applies that full SHA to this install only; choosing
+one in installed Catalog applies it to the confirmed update. Neither
 changes the catalog pin. `D` toggles the selected resource's details panel.
-Catalog Resources `P` previews the selected pinned source and reports
+Add `P` previews the selected pinned source and reports
 deterministic audit findings and coverage in the same screen's audit pane,
 replacing the separate Audit action. Catalog skills, agents, and instructions
 use the same source-first layout and independent pane navigation. If no audit
@@ -735,18 +736,18 @@ Selected-resource details expose license status and, when source provenance is
 available, the pinned repository/path/commit. Missing license metadata is shown
 as undeclared; incomplete pin metadata may show as unknown.
 
-In Inventory, `INSTALLED FOR` lists the destinations matching the selected
+In installed Catalog, `INSTALLED FOR` lists the destinations matching the selected
 artifact's recorded or detected paths, including unmanaged copies in recognized
 locations. The field is omitted if none of its paths match an installation
 destination. The paths themselves remain visible in `INSTALLED PATH`.
 
-Inventory selection details show a `CATALOG` label for tracked artifacts with
+Installed Catalog selection details show a `CATALOG` label for tracked artifacts with
 source-repository metadata. Custom user catalogs include the folder selected by
 the saved path mapping, such as `MattPucock[engineering]`. Browse keeps catalog
 identity in both its `CATALOG` column and selection details. Untracked artifacts
 and managed records without a source association display `-`.
 
-In Inventory, use **Refresh inventory** (`R` in the dashboard) to rescan both
+In Catalog, use **Refresh inventory** (`R` in the dashboard) to rescan both
 project and user installations without changing their files or refreshing catalog indexes.
 The CLI equivalent is a fresh `kitia dashboard --non-interactive` invocation.
 **Update all** below the filters updates only managed skills marked **Update
@@ -757,9 +758,9 @@ for the CLI equivalent in the project scope, or pass `--scope user` for the
 user scope. `--dry-run --json` produces a plan; `--force` is not supported
 with this selector. Plain `kitia update` also updates managed agents and
 instructions.
-From Inventory, `U` updates the selection and `Delete` uninstalls it.
-Press `M` for catalog management; there, `A` adds a
-catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
+From installed Catalog, `U` updates the selection and `Delete` uninstalls it.
+Use `A` to open Add from Catalog and `G` to open Manage Catalog. There, `A`
+adds a catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
 Awesome Copilot, `Delete`
 removes the selected catalog, `E` edits its name, repository, setup mode and
 custom paths, `R` refreshes the selected catalog, `Shift+R` refreshes all catalogs,
@@ -776,12 +777,12 @@ Clipboard export requires the platform clipboard utility (`pbcopy`, `clip`,
 `wl-copy`, or `xclip`).
 The management screen compares each local index's commit with its repository's
 default-branch HEAD; unreachable repositories show `UNKNOWN`. Refresh updates
-metadata indexes only; use `U` in inventory to update installed resources.
+metadata indexes only; use `U` in installed Catalog to update installed resources.
 
 The edit dialog is prefilled from the selected catalog. In custom mode, use
 `↑`/`↓` to select a path, `Delete` to remove it, `A` to add a file or directory,
 then `Enter` to save and rebuild its index. Editing does not change installed
-resources; use `U` in inventory to update an installed resource.
+resources; use `U` in installed Catalog to update an installed resource.
 
 Custom user catalogs accept repository-relative files or directories. A skill
 mapping can point to one skill directory containing `SKILL.md` or to a parent

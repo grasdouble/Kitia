@@ -866,8 +866,8 @@ export function PluginScreen({
     if (key.escape && admin) return switchView(false);
     if ((focus === 'client' || focus === 'marketplace') && activateKey) return openFilter(focus);
     if (character === 'q') return onQuit();
-    if (character === 'i' || character === 'b' || character === 'm')
-      return onNavigate(sections['ibm'.indexOf(character)]);
+    if (character === 'i' || character === 'n' || character === 'm')
+      return onNavigate(sections[['i', 'n', 'm'].indexOf(character)]);
     if (focus === 'tabs' && (key.leftArrow || key.rightArrow))
       return onNavigate(sections[cycleIndex(sections.length, sections.indexOf(section), key.rightArrow ? 1 : -1)]);
     if (focus === 'tabs' && activateKey) return switchView(false);
