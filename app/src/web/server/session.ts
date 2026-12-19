@@ -4,7 +4,7 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 
-import { readCatalogPlugins } from '../../application/catalog-plugins.js';
+import { readCatalogMarketplaces, readCatalogPlugins } from '../../application/catalog-plugins.js';
 import type { CatalogResourceSelector } from '../../application/catalog-preview.js';
 import {
   contributionDestinations,
@@ -76,6 +76,7 @@ const catalogPluginRevisionsRoute = '/api/catalog/plugin-revisions?';
 const catalogRevisionsRoute = '/api/catalog/revisions?';
 const catalogInstallRoute = '/api/catalog/install?';
 const catalogPluginsRoute = '/api/catalog/plugins';
+const pluginMarketplacesRoute = '/api/plugins/marketplaces';
 const inventoryActionRoute = '/api/inventory/action?';
 const inventoryUpdatesRoute = '/api/inventory/update-skills';
 const inventoryActions: readonly InventoryMutation[] = ['update', 'uninstall', 'remove-unmanaged'];
@@ -308,6 +309,7 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const isPluginBrowse = route.startsWith('/api/plugins/browse?');
     const isPluginRoute =
       route === '/api/plugins' ||
+      route === pluginMarketplacesRoute ||
       isPluginReview ||
       isPluginApply ||
       isPluginBrowse ||
@@ -683,6 +685,11 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
       if (isPluginRoute) {
         if (route === '/api/plugins') {
           sendJson(response, 200, await plugins.inventory());
+          return;
+        }
+        if (route === pluginMarketplacesRoute) {
+          const { marketplaces, clients } = await plugins.inventory();
+          sendJson(response, 200, { marketplaces, clients, detected: readCatalogMarketplaces() });
           return;
         }
         if (isPluginBrowse) {

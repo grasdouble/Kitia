@@ -28,6 +28,7 @@ type CatalogSession = {
   targets: InstallationTargets;
   token: string;
   onInstalled: (inventory: InventorySnapshot) => void;
+  onPluginsChanged: () => void;
 };
 
 export function BrowseCatalog(session: CatalogSession) {
@@ -80,7 +81,10 @@ export function BrowseCatalog(session: CatalogSession) {
       plugins={plugins}
       pluginError={pluginError}
       pluginInventory={pluginInventory}
-      onPluginInstalled={() => setPluginInventoryRefresh((value) => value + 1)}
+      onPluginInstalled={() => {
+        session.onPluginsChanged();
+        setPluginInventoryRefresh((value) => value + 1);
+      }}
       {...session}
     />
   );

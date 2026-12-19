@@ -9,6 +9,8 @@ export type CatalogPluginEntry = {
   version?: string;
   sourcePath?: string;
 };
+export type CatalogMarketplace = { name: string; catalog: string; repository: string };
+
 export type CatalogPlugin = CatalogPluginEntry & {
   kind: 'plugin';
   catalog: string;

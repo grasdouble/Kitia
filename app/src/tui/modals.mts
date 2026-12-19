@@ -1,6 +1,6 @@
 'use strict';
 
-import { Box, measureElement, Text } from 'ink';
+import { Box, measureElement, Text, useInput, useStdin } from 'ink';
 import type { DOMElement } from 'ink';
 import React from 'react';
 
@@ -464,28 +464,26 @@ function ModalLine({ line, choiceRefs }: { line: ModalRenderedLine; choiceRefs?:
     : content;
 }
 
-function selectPopover(modal: ModalFrameResult, left: number, top: number, rows: number) {
+function selectPopover(
+  modal: ModalFrameResult,
+  left: number,
+  fieldTop: number,
+  fieldBottom: number,
+  top: number,
+  rows: number,
+) {
   const menu = modal.selectMenu;
   if (!menu) return;
-  let fieldHeight = 1;
-  let below = top;
-  for (const line of modal.lines) {
-    const height = modalLineHeight(line);
-    below += height;
-    const target = line.mouseTarget;
-    if (target?.type === 'modal-select' && target.action === 'toggle' && target.group === menu.group) {
-      fieldHeight = height;
-      break;
-    }
-  }
-  const above = below - fieldHeight;
+  const above = Math.max(top, Math.min(rows, fieldTop));
+  const below = Math.max(top, Math.min(rows, fieldBottom));
   const width = modal.width - 4;
   const inner = width - 4;
   const needsDetailRow = menu.items.some(({ title, detail }) => detail && title.length + detail.length + 5 > inner);
   const empty = !menu.items.length && menu.emptyLabel;
   const fullHeight = (empty ? 1 : menu.items.length * (needsDetailRow ? 2 : 1)) + 2;
-  const useAbove = rows - below < fullHeight && above > rows - below;
-  const room = useAbove ? above : rows - below;
+  const useAbove = rows - below < fullHeight && above - top > rows - below;
+  const anchorRoom = useAbove ? above - top : rows - below;
+  const room = anchorRoom || rows - top;
   const bordered = room >= 3;
   const bodyRows = Math.max(1, room - (bordered ? 2 : 0));
   const itemHeight = needsDetailRow && bodyRows >= 2 ? 2 : 1;
@@ -493,7 +491,7 @@ function selectPopover(modal: ModalFrameResult, left: number, top: number, rows:
   const first = Math.max(0, Math.min(menu.index - count + 1, menu.items.length - count));
   const height = (empty ? 1 : count * itemHeight) + (bordered ? 2 : 0);
   const x = left + 2;
-  const y = useAbove ? above - height : below;
+  const y = !anchorRoom ? top : useAbove ? above - height : below;
   const regions: DashboardMouseRegion[] = [];
   const parts = [];
   const frame = (start: string, end: string, more: string) =>
@@ -555,38 +553,108 @@ function selectPopover(modal: ModalFrameResult, left: number, top: number, rows:
   });
   return {
     regions,
-    element: h(Box, { position: 'absolute', top: y, left: x, width, flexDirection: 'column' }, ...parts),
+    element: h(
+      Box,
+      { position: 'absolute', top: y, left: x, width, flexDirection: 'column', overflow: 'hidden' },
+      ...parts,
+    ),
   };
 }
 
-export function ModalOverlay({
-  modal,
-  columns,
-  rows,
-  mouse,
-  tabStripBottom,
-  fullScreen = false,
-}: {
+type ModalOverlayProps = {
   modal: ModalFrameResult;
   columns: number;
   rows: number;
   mouse?: DashboardMouseRegions;
-  tabStripBottom: number;
+  backgroundRows: number;
   fullScreen?: boolean;
-}) {
-  const shortcutsRows = modal.shortcuts.length ? wrappedShortcutLines(modal.shortcuts, modal.width).length + 4 : 0;
-  const contentRows = modal.lines.reduce((height, line) => height + modalLineHeight(line), 0);
-  const modalHeight =
-    contentRows + modal.headerLines.length + (modal.panelTitle ? 4 : 0) + (shortcutsRows ? shortcutsRows + 1 : 0);
-  const centeredTop = Math.max(0, Math.floor((rows - modalHeight) / 2));
-  const top = fullScreen
-    ? tabStripBottom
-    : tabStripBottom + modalHeight <= rows
-      ? Math.max(tabStripBottom, centeredTop)
-      : centeredTop;
+  interactive?: boolean;
+};
+
+export function ModalOverlay(props: ModalOverlayProps) {
+  const { modal } = props;
+  return h(ModalViewport, { ...props, key: modal.panelTitle ?? modal.lines[0]?.text });
+}
+
+function ModalViewport({
+  modal,
+  columns,
+  rows,
+  mouse,
+  backgroundRows,
+  fullScreen = false,
+  interactive = true,
+}: ModalOverlayProps) {
+  const shortcutsRows = modal.shortcuts.length ? wrappedShortcutLines(modal.shortcuts, modal.width).length + 5 : 0;
+  let contentRows = modal.panelTitle ? modal.headerLines.length + 3 : 0;
+  let focusedRow: { top: number; bottom: number; choice?: number } | undefined;
+  let inputRow: typeof focusedRow;
+  let fieldRow: typeof focusedRow;
+  for (const line of modal.lines) {
+    const start = contentRows;
+    contentRows += modalLineHeight(line);
+    const target = line.mouseTarget;
+    if (target?.type === 'modal-select' && target.action === 'toggle' && target.group === modal.selectMenu?.group) {
+      fieldRow = { top: start, bottom: contentRows };
+    }
+    if ((line.focused && line.selectInput) || line.bodyText?.includes('▏')) {
+      inputRow = { top: start, bottom: contentRows };
+    } else if ((line.focused && line.selectedIndex !== -1) || line.selected || line.bodyText?.startsWith('› ')) {
+      focusedRow = { top: start, bottom: contentRows, choice: line.selectedIndex };
+    }
+  }
+  const modalHeight = contentRows + Number(Boolean(modal.panelTitle)) + shortcutsRows;
+  // Keep the screen controls clear unless doing so leaves too little room to use the dialog.
+  const minimumRows = Math.min(modalHeight, fullScreen ? 3 : 10);
+  const boundary = Math.min(backgroundRows, Math.max(0, rows - minimumRows));
+  const top = fullScreen ? boundary : Math.max(boundary, Math.floor((rows - modalHeight) / 2));
   const availableRows = rows - top;
+  const clipped = modalHeight > availableRows;
+  const showScrollHint = clipped && availableRows > 1;
+  const viewportRows = Math.min(modalHeight, availableRows - Number(showScrollHint));
+  const maxOffset = Math.max(0, modalHeight - viewportRows);
+  const focus = fieldRow ?? inputRow ?? focusedRow;
+  const [page, setPage] = React.useState<{ offset: number; viewportRows?: number; focus?: typeof focus }>({
+    offset: 0,
+  });
+  let offset = Math.min(page.offset, maxOffset);
+  if (
+    focus?.top !== page.focus?.top ||
+    focus?.bottom !== page.focus?.bottom ||
+    focus?.choice !== page.focus?.choice ||
+    viewportRows !== page.viewportRows
+  ) {
+    // When opening a confirmation, show its explanation before its default button.
+    if (focus && (focus.choice === undefined || page.focus))
+      offset = Math.max(0, Math.min(maxOffset, focus.top, Math.max(offset, focus.bottom - viewportRows)));
+    setPage({ offset, viewportRows, focus });
+  } else if (offset !== page.offset) {
+    setPage({ ...page, offset });
+  }
+  const move = (delta: number) =>
+    setPage((current) => {
+      const next = Math.max(0, Math.min(maxOffset, current.offset + delta));
+      return next === current.offset ? current : { ...current, offset: next };
+    });
+  const { isRawModeSupported } = useStdin();
+  useInput(
+    (_input, key) => {
+      if (key.shift && (key.upArrow || key.downArrow)) move(key.upArrow ? -1 : 1);
+    },
+    { isActive: interactive && clipped && isRawModeSupported && !modal.selectMenu },
+  );
   const left = Math.max(0, Math.floor((columns - modal.width) / 2));
-  const popover = selectPopover(modal, left, top, rows);
+  const popover = modal.selectMenu
+    ? selectPopover(
+        modal,
+        left,
+        top + (fieldRow?.top ?? contentRows) - offset,
+        top + (fieldRow?.bottom ?? contentRows) - offset,
+        boundary,
+        rows,
+      )
+    : undefined;
+  const owner = fullScreen ? 'contribution-screen' : 'modal';
   const choiceRefs = React.useRef<Array<ChoiceGroupRefs | null>>([]);
   choiceRefs.current.length = modal.lines.length;
   for (const [lineIndex, line] of modal.lines.entries()) {
@@ -609,6 +677,7 @@ export function ModalOverlay({
     }
   }
   React.useLayoutEffect(() => {
+    if (!interactive || !mouse) return;
     const regions: DashboardMouseRegion[] = [];
     const scrollRegions: DashboardScrollRegion[] = [];
     if (!modal.panelTitle) {
@@ -622,21 +691,20 @@ export function ModalOverlay({
             left: rowLayout.x + 1,
             right: Math.min(columns, rowLayout.x + line.block.scroll.width),
             top: rowLayout.y + 1,
-            bottom: Math.min(rows, rowLayout.y + rowLayout.clientHeight),
+            bottom: rowLayout.y + rowLayout.clientHeight,
             move: line.block.scroll.move,
           });
         }
         if (line.block?.targets) {
           for (const { row, width, target } of line.block.targets) {
             const y = rowLayout.y + row + 1;
-            if (y <= rows)
-              regions.push({
-                left: rowLayout.x + 1,
-                right: Math.min(columns, rowLayout.x + width),
-                top: y,
-                bottom: y,
-                target,
-              });
+            regions.push({
+              left: rowLayout.x + 1,
+              right: Math.min(columns, rowLayout.x + width),
+              top: y,
+              bottom: y,
+              target,
+            });
           }
           continue;
         }
@@ -646,7 +714,7 @@ export function ModalOverlay({
             left: rowLayout.x + inset + 1,
             right: Math.min(columns, rowLayout.x + rowLayout.clientWidth - inset),
             top: rowLayout.y + 1,
-            bottom: Math.min(rows, rowLayout.y + rowLayout.clientHeight),
+            bottom: rowLayout.y + rowLayout.clientHeight,
             target: line.mouseTarget,
           });
           continue;
@@ -696,23 +764,33 @@ export function ModalOverlay({
         }
       }
     }
-    if (modal.scroll) {
-      for (const region of regions) region.scroll ??= modal.scroll;
-      regions.push({
-        left: left + 1,
-        right: left + modal.width,
-        top: top + 1,
-        bottom: Math.min(rows, top + modalHeight),
-        target: { type: 'modal-select', action: 'surface' },
-        scroll: modal.scroll,
-      });
+    const clip = <T extends DashboardMouseRegion | DashboardScrollRegion>(region: T) => ({
+      ...region,
+      top: Math.max(top + 1, region.top - offset),
+      bottom: Math.min(top + viewportRows, region.bottom - offset),
+    });
+    const inViewport = <T extends DashboardMouseRegion | DashboardScrollRegion>(items: T[]) =>
+      items.map(clip).filter(({ top, bottom, left, right }) => top <= bottom && left <= right);
+    const surface = {
+      left: left + 1,
+      right: Math.min(columns, left + modal.width),
+      top: top + 1,
+      bottom: fullScreen || clipped ? rows : top + viewportRows,
+    };
+    const scroll = clipped ? move : modal.scroll;
+    const visibleRegions = inViewport(regions);
+    const visibleScroll = inViewport(scrollRegions);
+    if (!fullScreen) {
+      for (const region of visibleRegions) region.scroll ??= scroll;
+      // Even an informational dialog must own pointer input until it closes.
+      visibleRegions.push({ ...surface, target: { type: 'modal-select', action: 'surface' }, scroll });
     }
-    mouse?.replace(
-      fullScreen ? 'contribution-screen' : 'modal',
+    mouse.replace(
+      owner,
       popover
         ? [
             ...popover.regions,
-            ...regions.filter(
+            ...visibleRegions.filter(
               ({ target }) =>
                 target.type === 'modal-select' &&
                 target.action === 'toggle' &&
@@ -726,31 +804,26 @@ export function ModalOverlay({
               target: { type: 'modal-select', action: 'dismiss' },
             },
           ]
-        : regions,
+        : visibleRegions,
     );
     if (fullScreen)
-      mouse?.setScrollRegions(
+      mouse.setScrollRegions(
         popover
           ? popover.regions.flatMap(({ scroll, left, right, top, bottom }) =>
               scroll ? [{ left, right, top, bottom, move: scroll }] : [],
             )
-          : scrollRegions,
+          : scroll
+            ? [...visibleScroll, { ...surface, move: scroll }]
+            : visibleScroll,
       );
     return () => {
-      mouse?.replace(fullScreen ? 'contribution-screen' : 'modal', []);
-      if (fullScreen) mouse?.setScrollRegions([]);
+      mouse.replace(owner, []);
+      if (fullScreen) mouse.setScrollRegions([]);
     };
   });
-  const frame = h(
+  const content = h(
     Box,
-    {
-      position: 'absolute',
-      top,
-      left,
-      width: modal.width,
-      height: fullScreen ? availableRows : undefined,
-      flexDirection: 'column',
-    },
+    { width: modal.width, flexDirection: 'column', flexShrink: 0 },
     modal.panelTitle
       ? h(
           Panel,
@@ -797,6 +870,37 @@ export function ModalOverlay({
           }),
         ]
       : []),
+  );
+  const frame = h(
+    Box,
+    {
+      position: 'absolute',
+      top,
+      left,
+      width: Math.min(columns, modal.width),
+      flexDirection: 'column',
+      overflow: 'hidden',
+    },
+    h(
+      Box,
+      {
+        width: modal.width,
+        height: fullScreen && !clipped ? availableRows : viewportRows,
+        flexDirection: 'column',
+        flexShrink: 0,
+        contentOffsetY: offset,
+        overflow: 'hidden',
+        backgroundColor: MODAL_BACKGROUND,
+      },
+      content,
+    ),
+    showScrollHint
+      ? h(
+          Text,
+          { color: semantic.accents.label, backgroundColor: MODAL_BACKGROUND },
+          fitColumn(` ${offset > 0 ? '↑' : ' '} ${offset < maxOffset ? '↓' : ' '} Shift+↑/↓ scroll`, modal.width),
+        )
+      : null,
   );
   return popover ? h(React.Fragment, null, frame, popover.element) : frame;
 }

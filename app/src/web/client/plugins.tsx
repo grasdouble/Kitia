@@ -8,6 +8,7 @@ import {
   pluginClients,
   pluginReviewLines,
   pluginScopes,
+  type CatalogMarketplace,
   type NativeMarketplace,
   type NativePlugin,
   type PluginClient,
@@ -28,6 +29,7 @@ import {
   type MarketplaceGroup,
   type MarketplaceOffer,
 } from '../../presentation/marketplaces.js';
+import { createSessionRead } from '../../presentation/session-read.js';
 import { PageLoader } from './page-loader.js';
 import { PluginContributionDialog } from './plugin-contribution.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
@@ -48,9 +50,23 @@ type Selection = { request: PluginRequest; scopes: readonly PluginScope[] };
 type Review = { ticket: string; review: PluginReview };
 type Result = PluginResult & { ticket?: string };
 type Registration = { ticket?: string; review: MarketplaceRegistrationReview };
+type MarketplaceInventory = Pick<PluginInventory, 'marketplaces' | 'clients'> & { detected: CatalogMarketplace[] };
+const marketplacesRoute = '/api/plugins/marketplaces';
 
-export function PluginManagement({ token }: { token: string }) {
-  const [inventory, setInventory] = useState<PluginInventory>();
+export function createMarketplaceRead(token: string) {
+  return createSessionRead(() =>
+    readSessionJson<MarketplaceInventory>(marketplacesRoute, token, AbortSignal.timeout(55_000)),
+  );
+}
+
+export function PluginManagement({
+  token,
+  listing,
+}: {
+  token: string;
+  listing: ReturnType<typeof createMarketplaceRead>;
+}) {
+  const [inventory, setInventory] = useState(() => listing.current);
   const [contribution, setContribution] = useState<NativeMarketplace>();
   const [market, setMarket] = useState<MarketplaceGroup>();
   const [available, setAvailable] = useState<MarketplaceOffer[]>([]);
@@ -68,15 +84,19 @@ export function PluginManagement({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void readSessionJson<PluginInventory>('/api/plugins', token, controller.signal).then(
-      setInventory,
+    let active = true;
+    void listing.read().then(
+      (next) => {
+        if (active) setInventory(next);
+      },
       (error: Error) => {
-        if (!controller.signal.aborted) setError(error.message);
+        if (active) setError(error.message);
       },
     );
-    return () => controller.abort();
-  }, [token]);
+    return () => {
+      active = false;
+    };
+  }, [listing]);
 
   async function handle(action: () => Promise<void>) {
     setBusy(true);
@@ -90,11 +110,11 @@ export function PluginManagement({ token }: { token: string }) {
     }
   }
   async function load() {
-    const next = await readSessionJson<PluginInventory>('/api/plugins', token, AbortSignal.timeout(55_000));
+    const next = await listing.reload();
     setInventory(next);
     if (!market) return;
-    const refreshed = groupMarketplaces(next.marketplaces).find(({ key }) => key === market.key);
-    if (refreshed) await browse(refreshed);
+    const refreshed = groupMarketplaces(next.marketplaces, next.detected).find(({ key }) => key === market.key);
+    if (refreshed?.registrations.length) await browse(refreshed);
     else {
       setMarket(undefined);
       setAvailable([]);
@@ -235,7 +255,7 @@ export function PluginManagement({ token }: { token: string }) {
     );
   }
 
-  const groups = groupMarketplaces(inventory?.marketplaces ?? []);
+  const groups = groupMarketplaces(inventory?.marketplaces ?? [], inventory?.detected);
   const needle = filter.trim().toLowerCase();
   const plugins = Array.from(groupMarketplaceOffers(available)).filter(
     ({ name, offers }) =>
@@ -286,9 +306,14 @@ export function PluginManagement({ token }: { token: string }) {
                   <p>
                     <strong>{group.name}</strong> · {group.source}
                   </p>
-                  <button type="button" disabled={busy} onClick={() => void handle(() => browse(group))}>
-                    Browse
-                  </button>
+                  {group.catalogs.length ? <p>Detected in: {group.catalogs.join(', ')}</p> : null}
+                  {group.registrations.length ? (
+                    <button type="button" disabled={busy} onClick={() => void handle(() => browse(group))}>
+                      Browse
+                    </button>
+                  ) : (
+                    <p>Not registered</p>
+                  )}
                   {registrationGroup === group.key ? (
                     registrationForm(group)
                   ) : missingMarketplaceClients(group).length ? (
@@ -303,38 +328,40 @@ export function PluginManagement({ token }: { token: string }) {
                       Add to clients…
                     </button>
                   ) : null}
-                  <ul>
-                    {group.registrations.map((entry) => (
-                      <li key={`${entry.client}:${entry.name}`}>
-                        <span>
-                          {pluginClients[entry.client]} · {entry.name}
-                        </span>{' '}
-                        <button type="button" disabled={busy} onClick={() => setContribution(entry)}>
-                          Contribute plugin
-                        </button>{' '}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            pick({ client: entry.client, operation: 'marketplace-update', target: entry.name })
-                          }
-                        >
-                          Refresh marketplace
-                        </button>{' '}
-                        {!entry.builtIn ? (
+                  {group.registrations.length ? (
+                    <ul>
+                      {group.registrations.map((entry) => (
+                        <li key={`${entry.client}:${entry.name}`}>
+                          <span>
+                            {pluginClients[entry.client]} · {entry.name}
+                          </span>{' '}
+                          <button type="button" disabled={busy} onClick={() => setContribution(entry)}>
+                            Contribute plugin
+                          </button>{' '}
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() =>
-                              pick({ client: entry.client, operation: 'marketplace-remove', target: entry.name })
+                              pick({ client: entry.client, operation: 'marketplace-update', target: entry.name })
                             }
                           >
-                            Remove marketplace
-                          </button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
+                            Refresh marketplace
+                          </button>{' '}
+                          {!entry.builtIn ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                pick({ client: entry.client, operation: 'marketplace-remove', target: entry.name })
+                              }
+                            >
+                              Remove marketplace
+                            </button>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </li>
               ))}
             </ul>

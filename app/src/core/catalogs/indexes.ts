@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { catalogPluginsFromIndex } from '../plugins/catalog.js';
-import type { CatalogPlugin } from '../plugins/model.js';
+import { catalogMarketplacesFromIndex, catalogPluginsFromIndex } from '../plugins/catalog.js';
 import { readUtf8 } from '../resources/content.js';
 import { validateSourceCatalog } from '../resources/manifest.js';
 import type { CatalogResource } from '../resources/model.js';
@@ -253,7 +252,11 @@ function loadCatalogs(
   }
   return loaded;
 }
-function loadCatalogPlugins(names?: string[], allowUnavailable = true): CatalogPlugin[] {
+function loadPluginMetadata<T>(
+  read: (index: unknown, catalog: string, repository: string) => T[],
+  names?: string[],
+  allowUnavailable = true,
+): T[] {
   const sources = loadUserSourceConfiguration().filter((source) => !names || names.includes(source.name));
   if (!sources.length) return [];
   const directory = userCatalogIndexDirectory();
@@ -261,7 +264,7 @@ function loadCatalogPlugins(names?: string[], allowUnavailable = true): CatalogP
   return sources.flatMap((source) => {
     try {
       const { index } = readSourceIndex(directory, source, snapshot);
-      return catalogPluginsFromIndex(index, source.name, source.repositoryId);
+      return read(index, source.name, source.repositoryId);
     } catch (error) {
       if (!allowUnavailable) throw error;
       return [];
@@ -269,4 +272,15 @@ function loadCatalogPlugins(names?: string[], allowUnavailable = true): CatalogP
   });
 }
 
-export { MAX_INDEX_BYTES, validateCatalogSet, loadSourceCatalogsFromDirectory, loadCatalogs, loadCatalogPlugins };
+const loadCatalogPlugins = (names?: string[], allowUnavailable = true) =>
+  loadPluginMetadata(catalogPluginsFromIndex, names, allowUnavailable);
+const loadCatalogMarketplaces = () => loadPluginMetadata(catalogMarketplacesFromIndex);
+
+export {
+  MAX_INDEX_BYTES,
+  validateCatalogSet,
+  loadSourceCatalogsFromDirectory,
+  loadCatalogs,
+  loadCatalogPlugins,
+  loadCatalogMarketplaces,
+};

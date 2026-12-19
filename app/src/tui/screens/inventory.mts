@@ -17,11 +17,7 @@ import type { ControlsProps } from '../components/controls/control-layout-plan.m
 import { detailField, detailLocations } from '../components/detail-fields.mjs';
 import { ResourceBrowserChrome, resourceBrowserPlan } from '../components/resource-browser.mjs';
 import { SelectionDetails, useDashboardDetailPaging } from '../components/selection-details.mjs';
-import {
-  categorizedShortcutLines,
-  sectionNavigationHints,
-  wrappedShortcutLines,
-} from '../components/shortcuts/shortcut-lines.mjs';
+import { categorizedShortcutLines, sectionNavigationHints } from '../components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel, shortcutsPanelRows } from '../components/shortcuts/shortcuts-panel.mjs';
 import { resourceTableRows, useResourceTableWindow } from '../components/table/resource-table.mjs';
 import { Controls } from '../controls.mjs';
@@ -95,40 +91,35 @@ export function InventoryScreen({
   const resourceActions = controls.actions?.filter(({ id }) => !inventoryActions.some((action) => action.id === id));
   const resourceActionIndex = resourceActions?.findIndex(({ id }) => id === activeAction?.id) ?? -1;
   const compactShortcuts = rows < 30 || columns < 76;
-  const shortcutLines =
-    modalActive && !loadingMessage
-      ? []
-      : categorizedShortcutLines(
-          filterMode
-            ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
-            : {
-                Actions: [
-                  ...(inventoryActions.some(({ id }) => id === 'refresh-inventory') ? ['R refresh inventory'] : []),
-                  ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
-                    ? ['Shift+U update all']
-                    : []),
-                  ...(canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
-                  ...(selectedPlugin ? ['Enter manage plugin'] : []),
-                  ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
-                  ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
-                    ? ['U update']
-                    : []),
-                  ...(canExecute && selected
-                    ? [selected.managed === false ? 'Delete remove' : 'Delete uninstall']
-                    : []),
-                ],
-                Filters: [
-                  'F filter',
-                  ...(resources.length ? ['C catalog'] : []),
-                  ...(controls.filters?.find(({ id }) => id === 'kind')?.options.length ? ['K kind'] : []),
-                  ...(resources.length ? ['L license'] : []),
-                  'H unmanaged',
-                ],
-                Display: ['? guide', 'D details'],
-                Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
-              },
-          rows <= 45 || columns < 94 ? 'packed' : 'inline',
-        );
+  const shortcutLines = categorizedShortcutLines(
+    filterMode
+      ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
+      : {
+          Actions: [
+            ...(inventoryActions.some(({ id }) => id === 'refresh-inventory') ? ['R refresh inventory'] : []),
+            ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
+              ? ['Shift+U update all']
+              : []),
+            ...(canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
+            ...(selectedPlugin ? ['Enter manage plugin'] : []),
+            ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
+            ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
+              ? ['U update']
+              : []),
+            ...(canExecute && selected ? [selected.managed === false ? 'Delete remove' : 'Delete uninstall'] : []),
+          ],
+          Filters: [
+            'F filter',
+            ...(resources.length ? ['C catalog'] : []),
+            ...(controls.filters?.find(({ id }) => id === 'kind')?.options.length ? ['K kind'] : []),
+            ...(resources.length ? ['L license'] : []),
+            'H unmanaged',
+          ],
+          Display: ['? guide', 'D details'],
+          Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
+        },
+    rows <= 45 || columns < 94 ? 'packed' : 'inline',
+  );
   const warningLines = errors.flatMap((error) =>
     wrapText(`${error.scope.toUpperCase()} · ${error.code}: ${error.message}`, Math.max(1, columns - 2)),
   );
@@ -432,15 +423,8 @@ export function InventoryScreen({
   });
   const actionButtons = actionRows ? ActionButtons({ controls: controlsState, width: detailsContentWidth }) : null;
   const firstResourceRow = workspaceTop + workspaceLayout.firstResourceRowOffset;
-  const rowsBelowFilters = rows - chromeRows;
-  // Reserve three rows for the framed loader and three for the compact shortcut header and borders.
-  const loadingHintRows = rowsBelowFilters - 6;
-  const loadingShortcutLines =
-    loadingMessage && !showShortcuts && loadingHintRows > 0
-      ? wrappedShortcutLines(shortcutLines, columns - 2).slice(0, loadingHintRows)
-      : [];
-  const loadingShortcutRows = shortcutsPanelRows(loadingShortcutLines, columns - 2, true);
-  const loadingRows = rowsBelowFilters - (showShortcuts ? shortcutRows : loadingShortcutRows);
+  const loadingTop = Math.min(chromeRows, Math.max(0, rows - 3));
+  const loadingRows = rows - loadingTop - (showShortcuts ? shortcutRows : 0);
   React.useLayoutEffect(() => {
     const mouse = controls.mouse;
     if (!mouse || modalActive || !workspaceHeight) return;
@@ -461,57 +445,51 @@ export function InventoryScreen({
     { width: columns, height: rows, flexDirection: 'column', paddingX: 1, position: 'relative' },
     h(DashboardHeader, { versionLabel, columns }),
     h(ResourceBrowserChrome, { plan: browserPlan, resources, columns }),
-    loadingShortcutRows ? null : notices,
-    loadingShortcutRows
-      ? h(Box, { height: loadingRows, flexShrink: 0 })
-      : workspaceHeight
-        ? h(
-            Box,
-            { width: columns - 2, marginTop: workspaceGap },
-            h(JoinedWorkspace, {
-              width: outerWorkspaceWidth,
-              height: workspaceHeight,
-              layout: workspaceLayout,
-              showDetails: showWorkspaceDetails,
-              listTitle: 'INSTALLED RESOURCES',
-              listMeta: `${visible.length} results`,
-              listHeader: tableHeader,
-              listRows: tableRows,
-              detailsTitle: 'SELECTION DETAILS',
-              details: detailPaging.visibleLines,
-              detailsFooter: actionButtons,
-              detailsHint: detailPaging.canPage ? 'PgUp/PgDn' : undefined,
-              scroll:
-                controls.mouse && !modalActive && !controls.menuFilter
-                  ? {
-                      mouse: controls.mouse,
-                      top: workspaceTop,
-                      list: controls.scrollList,
-                      details: detailPaging.scroll,
-                    }
-                  : undefined,
-              color:
-                tourStep === 0
-                  ? DASHBOARD_THEME.semantic.inventoryStatus.attention
-                  : DASHBOARD_THEME.semantic.accents.detailPanel,
-            }),
-          )
-        : null,
-    showShortcuts
-      ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts })
-      : loadingShortcutRows
-        ? h(ShortcutsPanel, { lines: loadingShortcutLines, width: columns - 2, compact: true })
-        : null,
+    notices,
+    workspaceHeight
+      ? h(
+          Box,
+          { width: columns - 2, marginTop: workspaceGap },
+          h(JoinedWorkspace, {
+            width: outerWorkspaceWidth,
+            height: workspaceHeight,
+            layout: workspaceLayout,
+            showDetails: showWorkspaceDetails,
+            listTitle: 'INSTALLED RESOURCES',
+            listMeta: `${visible.length} results`,
+            listHeader: tableHeader,
+            listRows: tableRows,
+            detailsTitle: 'SELECTION DETAILS',
+            details: detailPaging.visibleLines,
+            detailsFooter: actionButtons,
+            detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,
+            scroll:
+              controls.mouse && !modalActive && !controls.menuFilter
+                ? {
+                    mouse: controls.mouse,
+                    top: workspaceTop,
+                    list: controls.scrollList,
+                    details: detailPaging.scroll,
+                  }
+                : undefined,
+            color:
+              tourStep === 0
+                ? DASHBOARD_THEME.semantic.inventoryStatus.attention
+                : DASHBOARD_THEME.semantic.accents.detailPanel,
+          }),
+        )
+      : null,
+    showShortcuts ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts }) : null,
     controls.menuFilter ? h(Controls, { ...browserPlan.filterProps, menuOverlayOnly: true }) : null,
     loadingMessage && loadingRows > 0
       ? h(
           Box,
-          { position: 'absolute', top: chromeRows, left: 0, width: columns, height: loadingRows },
+          { position: 'absolute', top: loadingTop, left: 0, width: columns, height: loadingRows },
           h(ModalOverlay, {
             modal: loadingModal({ message: loadingMessage, frame: loadingFrame, columns, maxRows: loadingRows }),
             columns,
             rows: loadingRows,
-            tabStripBottom: 0,
+            backgroundRows: 0,
           }),
         )
       : null,

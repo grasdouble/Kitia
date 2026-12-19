@@ -53,7 +53,7 @@ import {
 } from './input-transport.mjs';
 import { createDashboardInputTransport } from './input-transport.mjs';
 import { ModalOverlay, loadingModal, modalFrame } from './modals.mjs';
-import { PluginScreen } from './plugin-screen.mjs';
+import { createMarketplaceListing, PluginScreen } from './plugin-screen.mjs';
 import { CatalogManagementScreen, CatalogScreen, InspectionScreen, InventoryScreen, ScreenFrame } from './screens.mjs';
 import { DASHBOARD_HEADER_ROWS, DashboardHeader } from './sections/header.mjs';
 
@@ -117,7 +117,14 @@ export function Dashboard({
   } | null>(null);
   const [pluginInventory, setPluginInventory] = useState<PluginInventory | null>();
   const [pluginInventoryRevision, setPluginInventoryRevision] = useState(0);
-  const reloadPlugins = () => setPluginInventoryRevision((revision) => revision + 1);
+  const marketplaceListing = useMemo(
+    () => actions.plugins && createMarketplaceListing(actions.plugins),
+    [actions.plugins],
+  );
+  const reloadPlugins = () => {
+    marketplaceListing?.invalidate();
+    setPluginInventoryRevision((revision) => revision + 1);
+  };
   const [query, setQuery] = useState('');
   const [filterMode, setFilterMode] = useState(false);
   const [showDetails, setShowDetails] = useState(true);
@@ -142,6 +149,9 @@ export function Dashboard({
   const [catalogLicenseFilter, setCatalogLicenseFilter] = useState('all');
   const activity = useDashboardActivity();
   const { actionPending, actionMessage, setActionMessage, lastActionFailed } = activity;
+  const [settledMessage, setSettledMessage] = useState(actionMessage);
+  if (!actionPending && settledMessage !== actionMessage) setSettledMessage(actionMessage);
+  const backgroundMessage = actionPending ? settledMessage : actionMessage;
   const inspector = useInspection(columns, rows);
   const { inspection } = inspector;
   const operations = useResourceWorkflow(actions, resources, errors, activity, setScreenMode, inspector.open, {
@@ -567,7 +577,6 @@ export function Dashboard({
     setControlActionIndex(0);
     setScreenMode(destination);
     if (destination === 'catalog-management' && screenMode !== destination) void checkCatalogFreshness();
-    if (screenMode === 'marketplace' && destination !== screenMode) reloadPlugins();
   };
   const openFilterMenu = (filter: DashboardFilter) => {
     const control = controlsBase.filters?.find(({ id }) => id === filter);
@@ -738,7 +747,7 @@ export function Dashboard({
       return;
     }
     if (target.type === 'modal-choice') {
-      if (versionNotice && selfUpdate) chooseVersionUpdate(target.index);
+      if (showVersionNotice && selfUpdate) chooseVersionUpdate(target.index);
       else if (confirmation) chooseConfirmation(target.index);
       return;
     }
@@ -761,7 +770,7 @@ export function Dashboard({
       confirmation ||
       catalogs.active ||
       sourceVersionPicker ||
-      versionNotice ||
+      showVersionNotice ||
       tourStep !== null ||
       migrationScopes.length ||
       screenMode === 'install-options'
@@ -814,6 +823,12 @@ export function Dashboard({
   useInput((input, key) => {
     const character = input.toLocaleLowerCase();
     if (screenMode === 'marketplace') return;
+    if (
+      (modal || contribution.active || inventoryLoading || catalogManagementLoading) &&
+      key.shift &&
+      (key.upArrow || key.downArrow)
+    )
+      return;
     if (pluginActions.active) {
       if (!actionPending && ((key.ctrl && character === 'c') || character === 'q')) onFinish(!lastActionFailed);
       else pluginActions.handleInput(input, key);
@@ -862,7 +877,7 @@ export function Dashboard({
       if (key.return || key.escape || (key.ctrl && character === 'c')) onFinish(false);
       return;
     }
-    if (versionNotice) {
+    if (showVersionNotice) {
       if (selfUpdate && (key.leftArrow || key.rightArrow)) setSelfUpdateChoice(key.rightArrow ? 1 : 0);
       else if (selfUpdate && character === 'u') chooseVersionUpdate(1);
       else if (key.return || input === ' ') chooseVersionUpdate(selfUpdateChoice);
@@ -1125,6 +1140,9 @@ export function Dashboard({
       { columns, rows },
       h(PluginScreen, {
         manager: actions.plugins,
+        listing: marketplaceListing,
+        onInventory: setPluginInventory,
+        loadCatalogMarketplaces: actions.loadCatalogMarketplaces,
         versionLabel,
         columns,
         rows,
@@ -1140,7 +1158,7 @@ export function Dashboard({
   let baseScreen;
   const contributionScreen = contribution.screen();
   const contributionConfirmation = contribution.confirmation();
-  let modal = null;
+  let modal: ReturnType<typeof modalFrame> | null = null;
   if (migrationScopes.length) {
     modal = inventoryMigrationModal({ scopes: migrationScopes, columns });
   } else if (catalogs.active) {
@@ -1179,17 +1197,48 @@ export function Dashboard({
   } else {
     modal = operations.modal(screenMode === 'install-options');
   }
-  const screenModalActive = Boolean(
-    startup ||
-    modal ||
-    versionNotice ||
-    pluginPreviewError ||
-    pluginRevisions ||
-    tourStep !== null ||
-    actionPending ||
-    inspection ||
-    screenMode === 'install-options',
-  );
+  const showVersionNotice =
+    Boolean(versionNotice) &&
+    !modal &&
+    !startup &&
+    !showLoader &&
+    !pluginPreviewError &&
+    !inspection &&
+    !contribution.active &&
+    tourStep === null;
+  if (startup?.status === 'failed') {
+    modal = modalFrame(
+      'COULD NOT LOAD WORKSPACE',
+      [{ text: startup.message }, { text: 'Press Q or Ctrl+C to quit.' }],
+      columns,
+      DASHBOARD_THEME.semantic.accents.error,
+    );
+  } else if (showLoader) {
+    modal =
+      inventoryLoading || catalogManagementLoading
+        ? null
+        : loadingModal({ message: loaderMessage, frame: loadingFrame, columns });
+  } else if (pluginPreviewError) {
+    modal = modalFrame(
+      'PLUGIN PREVIEW FAILED',
+      [{ text: pluginPreviewError }, { text: 'Press Enter or Esc to close.' }],
+      columns,
+      DASHBOARD_THEME.semantic.accents.error,
+    );
+  } else if (showVersionNotice && versionNotice) {
+    modal = versionAvailableModal(
+      versionNotice.installed,
+      versionNotice.available,
+      versionNotice.changelogUrl,
+      columns,
+      prepareSelfUpdate ? selfUpdate : null,
+      selfUpdateChoice,
+      loadingFrame,
+    );
+  } else if (tourStep !== null && !actionFailure) {
+    modal = onboardingModal(tourStep, columns);
+  }
+  const screenModalActive = Boolean(startup || modal || showLoader || screenMode === 'install-options');
   if (contributionScreen) {
     baseScreen = h(
       React.Fragment,
@@ -1199,8 +1248,9 @@ export function Dashboard({
         modal: contributionScreen,
         columns,
         rows,
-        mouse: contributionConfirmation || contribution.loadingMessage ? undefined : mouse,
-        tabStripBottom: contributionHeaderRows,
+        mouse,
+        interactive: !modal && !contribution.loadingMessage,
+        backgroundRows: contributionHeaderRows,
         fullScreen: true,
       }),
     );
@@ -1251,7 +1301,7 @@ export function Dashboard({
       licenseFilter: catalogLicenseFilter,
       selectedIndex: activeCatalogIndex,
       versionLabel,
-      actionMessage,
+      actionMessage: backgroundMessage,
       showDetails,
       columns,
       rows,
@@ -1282,7 +1332,7 @@ export function Dashboard({
       showUnmanaged,
       selectedIndex: activeInventoryIndex,
       versionLabel,
-      actionMessage,
+      actionMessage: backgroundMessage,
       showDetails,
       canExecute: typeof actions.execute === 'function' && Boolean(selectedResource),
       columns,
@@ -1293,38 +1343,6 @@ export function Dashboard({
       inventoryLabels,
     });
   }
-  if (startup?.status === 'failed') {
-    modal = modalFrame(
-      'COULD NOT LOAD WORKSPACE',
-      [{ text: startup.message }, { text: 'Press Q or Ctrl+C to quit.' }],
-      columns,
-      DASHBOARD_THEME.semantic.accents.error,
-    );
-  } else if (showLoader) {
-    modal =
-      inventoryLoading || catalogManagementLoading
-        ? null
-        : loadingModal({ message: loaderMessage, frame: loadingFrame, columns });
-  } else if (pluginPreviewError) {
-    modal = modalFrame(
-      'PLUGIN PREVIEW FAILED',
-      [{ text: pluginPreviewError }, { text: 'Press Enter or Esc to close.' }],
-      columns,
-      DASHBOARD_THEME.semantic.accents.error,
-    );
-  } else if (versionNotice && !contribution.active && !migrationScopes.length && !actionFailure) {
-    modal = versionAvailableModal(
-      versionNotice.installed,
-      versionNotice.available,
-      versionNotice.changelogUrl,
-      columns,
-      prepareSelfUpdate ? selfUpdate : null,
-      selfUpdateChoice,
-      loadingFrame,
-    );
-  } else if (tourStep !== null && !actionFailure) {
-    modal = onboardingModal(tourStep);
-  }
   const overlay =
     modal &&
     h(ModalOverlay, {
@@ -1332,7 +1350,7 @@ export function Dashboard({
       columns,
       rows,
       mouse,
-      tabStripBottom: contributionScreen ? contributionHeaderRows : inspection ? 0 : chromeRows,
+      backgroundRows: contributionScreen ? contributionHeaderRows : inspection ? DASHBOARD_HEADER_ROWS : chromeRows,
     });
   return h(ScreenFrame, { columns, rows }, baseScreen, overlay);
 }

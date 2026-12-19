@@ -40,7 +40,7 @@ export function inventoryMigrationModal({ scopes, columns }: { scopes: string[];
   );
 }
 
-export function onboardingModal(step: number) {
+export function onboardingModal(step: number, columns: number) {
   const navigation = sectionNavigationHints.join(' · ');
   const tour = [
     {
@@ -71,9 +71,9 @@ export function onboardingModal(step: number) {
       '',
       step < 2 ? 'ENTER / SPACE / → NEXT · ← BACK · ESC FINISH' : 'ENTER / SPACE / ← BACK · ESC FINISH',
     ],
-    76,
+    columns,
     semantic.accents.warning,
-    76,
+    72,
   );
 }
 

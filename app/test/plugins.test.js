@@ -550,6 +550,25 @@ test('CLI and local Web can preview a marketplace plugin without any remote or n
     },
   );
   assert.equal(catalog.status, 0, catalog.stderr);
+  const marketplaceList = (flags, registrations = env.KITIA_PLUGIN_FIXTURE_GITHUB) => {
+    const result = spawnSync(process.execPath, [executable, 'plugin', 'marketplace', 'list', '--json', ...flags], {
+      cwd: dir,
+      env: { ...env, KITIA_PLUGIN_FIXTURE_GITHUB: registrations },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert.equal('groups' in marketplaceList([]), false);
+  const discovered = marketplaceList(['--include-discovered'], '').groups.find(({ catalogs }) => catalogs.length);
+  assert.equal(discovered.name, 'fixture');
+  assert.equal(discovered.registrationTarget, `https://github.com/${repository}`);
+  assert.deepEqual(discovered.catalogs, ['sandbox']);
+  assert.deepEqual(discovered.registrations, []);
+  const merged = marketplaceList(['--include-discovered']).groups;
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].key, discovered.key);
+  assert.equal(merged[0].registrations.length, 3);
   const addArgs = [
     'plugin',
     'contribute',
@@ -592,6 +611,13 @@ test('CLI and local Web can preview a marketplace plugin without any remote or n
     authorization: `Bearer ${url.hash.slice(9)}`,
     'content-type': 'application/json',
   };
+  const marketplaceURL = new URL('/api/plugins/marketplaces', url);
+  assert.equal((await fetch(marketplaceURL, { signal: AbortSignal.timeout(6000) })).status, 401);
+  const marketplaceResponse = await fetch(marketplaceURL, { headers, signal: AbortSignal.timeout(6000) });
+  assert.equal(marketplaceResponse.status, 200);
+  const marketplaceInventory = await marketplaceResponse.json();
+  assert.deepEqual(marketplaceInventory.detected, [{ name: 'fixture', catalog: 'sandbox', repository }]);
+  assert.equal(marketplaceInventory.marketplaces.length, 3);
   const pluginHistoryURL = new URL('/api/catalog/plugin-revisions', url);
   pluginHistoryURL.search = new URLSearchParams({
     catalog: 'sandbox',

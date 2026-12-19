@@ -97,6 +97,7 @@ export function Inventory({
   showUnmanaged,
   onShowUnmanagedChange,
   onChanged,
+  onPluginsChanged,
   onRefresh,
   refreshing,
 }: {
@@ -107,6 +108,7 @@ export function Inventory({
   showUnmanaged: boolean;
   onShowUnmanagedChange: (show: boolean) => void;
   onChanged: (inventory: InventorySnapshot) => void;
+  onPluginsChanged: () => void;
   onRefresh: () => Promise<void>;
   refreshing: boolean;
 }) {
@@ -400,7 +402,10 @@ export function Inventory({
         <PluginActionDialog
           request={pluginAction}
           token={token}
-          onChanged={() => void refreshPlugins()}
+          onChanged={() => {
+            onPluginsChanged();
+            void refreshPlugins();
+          }}
           onClose={() => setPluginAction(undefined)}
         />
       ) : null}

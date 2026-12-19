@@ -5,6 +5,7 @@ import { CatalogError } from '../resources/model.js';
 import {
   isPluginClient,
   pluginClients,
+  type CatalogMarketplace,
   type CatalogPlugin,
   type CatalogPluginEntry,
   type PluginClient,
@@ -138,7 +139,7 @@ export function declaredMarketplacePluginVersions(
   return [...versions];
 }
 
-export function discoverCatalogPlugins(root: string): CatalogPluginEntry[] {
+export function discoverCatalogPlugins(root: string, onMarketplace?: (name: string) => void): CatalogPluginEntry[] {
   const directories = new Map<string, boolean>();
   const isDirectory = (file: string) => {
     const cached = directories.get(file);
@@ -161,13 +162,14 @@ export function discoverCatalogPlugins(root: string): CatalogPluginEntry[] {
     directories.set(file, result);
     return result;
   };
-  return discoverPluginsFromManifests((file) => readManifest(root, file), isDirectory);
+  return discoverPluginsFromManifests((file) => readManifest(root, file), isDirectory, undefined, onMarketplace);
 }
 
 export function discoverPluginsFromManifests(
   read: (file: string) => unknown,
   isDirectory: (file: string) => boolean,
   offer?: { client: PluginClient; id: string; manifest?: string },
+  onMarketplace?: (name: string) => void,
 ): (CatalogPluginEntry & { externalSource?: unknown })[] {
   const manifests = new Map<string, unknown>();
   const entries: (CatalogPluginEntry & { externalSource?: unknown })[] = [];
@@ -186,6 +188,7 @@ export function discoverPluginsFromManifests(
         !text(record(manifest?.owner)?.name)
       )
         break;
+      onMarketplace?.(marketplace);
       const pluginRoot = record(manifest?.metadata)?.pluginRoot;
       const seen = new Map<string, (typeof entries)[number] | undefined>();
       for (const value of plugins) {
@@ -219,6 +222,35 @@ export function discoverPluginsFromManifests(
     }
   }
   return entries;
+}
+
+export function catalogMarketplacesFromIndex(
+  value: unknown,
+  catalog: string,
+  repository: string,
+): CatalogMarketplace[] {
+  const index = record(value);
+  // Older indexes already carry marketplace names on their plugin offers.
+  if (index?.marketplaces === undefined) {
+    const names = new Set(catalogPluginsFromIndex(value, catalog, repository).map(({ marketplace }) => marketplace));
+    return Array.from(names, (name) => ({ name, catalog, repository }));
+  }
+  if (
+    index.catalog_version !== 1 ||
+    index.catalog_name !== catalog ||
+    index.source_repository !== repository ||
+    typeof index.source_ref !== 'string' ||
+    !/^[a-f0-9]{40}$/i.test(index.source_ref) ||
+    !Array.isArray(index.marketplaces)
+  )
+    throw new CatalogError(`Invalid native marketplace index for ${catalog}`);
+  const names = new Set<string>();
+  for (const name of index.marketplaces) {
+    if (typeof name !== 'string' || !identifier.test(name))
+      throw new CatalogError(`Invalid native marketplace name for ${catalog}`);
+    names.add(name);
+  }
+  return Array.from(names, (name) => ({ name, catalog, repository }));
 }
 
 export function catalogPluginsFromIndex(value: unknown, catalog: string, repository: string): CatalogPlugin[] {

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { readCatalogPlugins } = require('../../../application/catalog-plugins.ts');
+const { readCatalogMarketplaces, readCatalogPlugins } = require('../../../application/catalog-plugins.ts');
 const { createPluginManager } = require('../../../application/plugins.ts');
 const { catalogIndexFileName } = require('../../catalogs/config.ts');
 const { createSourceIndex } = require('../../catalogs/discovery.ts');
@@ -75,6 +75,31 @@ test('indexes plugin-only catalogs without confusing bundled packages with stand
     ],
   );
   assert.deepEqual(readCatalogPlugins(['other']), []);
+});
+
+test('keeps marketplaces declared by configured catalogs, including valid manifests without plugin offers', (t) => {
+  const { index, project, save } = fixture(t);
+  const names = () => readCatalogMarketplaces().map(({ name, catalog, repository }) => [name, catalog, repository]);
+  const legacy = { ...index };
+  delete legacy.marketplaces;
+  save(legacy);
+  assert.deepEqual(
+    names().map(([name]) => name),
+    ['claude-market', 'copilot-market'],
+  );
+
+  fs.mkdirSync(path.join(project, '.omp-plugin'));
+  fs.writeFileSync(path.join(project, '.omp-plugin', 'marketplace.json'), JSON.stringify(marketplace('omp-empty', [])));
+  save(createSourceIndex(repository, name, project));
+  assert.deepEqual(names(), [
+    ['claude-market', name, 'acme/demo'],
+    ['copilot-market', name, 'acme/demo'],
+    ['omp-empty', name, 'acme/demo'],
+  ]);
+  assert.equal(
+    readCatalogPlugins().some(({ marketplace }) => marketplace === 'omp-empty'),
+    false,
+  );
 });
 
 test('groups only verified offers of the same package and preserves client-specific installation state', (t) => {

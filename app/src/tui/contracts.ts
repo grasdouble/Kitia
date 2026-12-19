@@ -12,7 +12,7 @@ import type { ResourceAction, ResourceActionOptions } from '../application/resou
 import type { SkillUpdatesResult } from '../application/skill-updates.js';
 import type { InventorySnapshot } from '../application/snapshot.js';
 import type { AddCatalogRequest, UserCatalog } from '../core/catalogs/model.js';
-import type { CatalogPlugin } from '../core/plugins/model.js';
+import type { CatalogMarketplace, CatalogPlugin } from '../core/plugins/model.js';
 import type { CatalogResource } from '../core/resources/model.js';
 import type { DashboardActionResult } from './action-result.js';
 import type { CatalogFreshnessStatus } from './catalog-freshness.mjs';
@@ -44,6 +44,7 @@ export interface DashboardActions {
   plugins?: PluginManager;
   catalogResources?: CatalogResource[];
   loadCatalogPlugins?: () => CatalogPlugin[];
+  loadCatalogMarketplaces?: () => CatalogMarketplace[];
   previewPlugin?: (selector: CatalogPluginPreviewSelector) => Promise<SourceInspection>;
   listCatalogPluginRevisions?: (selector: CatalogPluginPreviewSelector) => Promise<CatalogPluginRevision[]>;
   refreshInventory?: () => Promise<InventorySnapshot>;

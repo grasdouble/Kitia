@@ -280,11 +280,18 @@ setting does not guarantee that the current native session has loaded the packag
 
 ```sh
 kitia plugin marketplace list
+kitia plugin marketplace list --include-discovered
 kitia plugin marketplace add ./.agents --client claude
 kitia plugin marketplace add org/team-tools --client claude --client copilot --client omp
 kitia plugin marketplace browse team-tools --client claude
 kitia plugin install review-tools@team-tools --client claude --scope project
 ```
+
+`plugin marketplace list --include-discovered` groups recognized sources across
+clients and includes marketplaces detected in configured catalog indexes, even
+before registration. With `--json`, these groups are in `groups`; the existing
+`marketplaces` array still represents native registrations. The option is not
+combined with `--client`.
 
 Registration requires an existing native marketplace manifest at the selected
 source. `.agents` is a possible source directory, never a package install

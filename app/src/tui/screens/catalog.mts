@@ -77,28 +77,26 @@ export function CatalogScreen({
   const compactShortcuts = rows < 30 || columns < 76;
   const activeAction = controls.actions?.[controls.actionIndex ?? 0];
   const resourceActions = controls.actions?.filter(({ id }) => id !== 'manage-catalogs');
-  const shortcutLines = modalActive
-    ? []
-    : categorizedShortcutLines(
-        filterMode
-          ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
-          : {
-              Actions: [
-                'G manage catalogs',
-                ...(selected?.kind === 'plugin'
-                  ? [
-                      'ENTER install plugin',
-                      ...(controls.actions?.some(({ id }) => id === 'plugin-revisions') ? ['V revisions'] : []),
-                      ...(controls.actions?.some(({ id }) => id === 'browse-plugin') ? ['P preview/audit'] : []),
-                    ]
-                  : ['ENTER install', 'V revisions', 'P preview/audit']),
-              ],
-              Filters: ['F filter', 'C catalog', 'K kind', 'L license'],
-              Display: ['? guide', 'D details'],
-              Navigation: [...sectionNavigationHints, rows < 30 ? '↑↓ move' : '↑↓ navigate', 'Q quit'],
-            },
-        rows <= 45 || columns < 94 ? 'packed' : 'inline',
-      );
+  const shortcutLines = categorizedShortcutLines(
+    filterMode
+      ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
+      : {
+          Actions: [
+            'G manage catalogs',
+            ...(selected?.kind === 'plugin'
+              ? [
+                  'ENTER install plugin',
+                  ...(controls.actions?.some(({ id }) => id === 'plugin-revisions') ? ['V revisions'] : []),
+                  ...(controls.actions?.some(({ id }) => id === 'browse-plugin') ? ['P preview/audit'] : []),
+                ]
+              : ['ENTER install', 'V revisions', 'P preview/audit']),
+          ],
+          Filters: ['F filter', 'C catalog', 'K kind', 'L license'],
+          Display: ['? guide', 'D details'],
+          Navigation: [...sectionNavigationHints, rows < 30 ? '↑↓ move' : '↑↓ navigate', 'Q quit'],
+        },
+    rows <= 45 || columns < 94 ? 'packed' : 'inline',
+  );
   const browserPlan = resourceBrowserPlan({
     controls: {
       ...controls,
@@ -258,7 +256,7 @@ export function CatalogScreen({
                 ...detailField('catalog-entry-source', 'PINNED SOURCE', source, detailsContentWidth, Infinity),
               ]
             : []),
-          ...(!modalActive && actionMessage
+          ...(actionMessage
             ? [
                 h(Text, { key: 'catalog-entry-action-gap' }, ' '),
                 ...detailField('catalog-entry-action', 'MESSAGE', actionMessage, detailsContentWidth, Infinity),
@@ -334,7 +332,7 @@ export function CatalogScreen({
             detailsTitle: 'SELECTION DETAILS',
             details: detailPaging.visibleLines,
             detailsFooter: actionButtons,
-            detailsHint: detailPaging.canPage ? 'PgUp/PgDn' : undefined,
+            detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,
             scroll:
               controls.mouse && !modalActive && !controls.menuFilter
                 ? { mouse: controls.mouse, top: workspaceTop, list: controls.scrollList, details: detailPaging.scroll }

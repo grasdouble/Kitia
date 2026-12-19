@@ -932,8 +932,99 @@ test('The startup loading modal fits after Inventory filters in short terminals'
     );
     assert.match(
       frame,
-      /Search resources…[\s\S]*All kinds▾[\s\S]*All catalogs▾[\s\S]*All licenses▾[\s\S]*Hidden▾[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘/,
+      /Search[\s\S]*Kind[\s\S]*Catalog[\s\S]*License[\s\S]*Unmanaged[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘/,
     );
+  }
+});
+
+test('startup still reports progress when there is no space below the filters', async () => {
+  const frame = await captureDashboardFrame(() => new Promise(() => {}), {}, [], { columns: 40, rows: 12 });
+  assert.match(frame, /┌─ LOADING [\s\S]*Loading inventory[\s\S]*└─+┘/);
+  assert.equal(frame.split(/\r?\n/).length, 12);
+});
+
+test('dashboard dialogs keep the resource workspaces and shortcut panel in place', async () => {
+  for (const kind of ['skill', 'agent', 'instruction']) {
+    const resource = { id: `${kind}-fixture`, kind, scope: 'project', managed: true, status: 'current' };
+    const catalogResources = [{ ...resource, id: `${kind}-candidate`, catalog: 'alpha' }];
+    const dashboard = await startInteractiveDashboard(
+      [resource],
+      { catalogResources, execute: async () => assert.fail('opening a dialog must not execute it') },
+      { columns: 160, rows: 55 },
+    );
+    try {
+      const beforeInventory = await dashboard.wait((frame) => frame.includes('SHORTCUTS'), 'Inventory shortcuts');
+      dashboard.input.write('\x1b[3~');
+      const uninstall = await dashboard.wait((frame) => frame.includes('CONFIRM UNINSTALL'), 'uninstall dialog');
+      for (const label of ['INSTALLED RESOURCES', resource.id, 'SHORTCUTS']) {
+        const { row, start } = renderedTextCell(beforeInventory, label);
+        assert.equal(uninstall.split(/\r?\n/)[row].slice(start, start + label.length), label);
+      }
+      dashboard.input.write('\x1b');
+      await dashboard.wait((frame) => !frame.includes('CONFIRM UNINSTALL'), 'uninstall dismissed');
+      dashboard.input.write('b');
+      const beforeBrowse = await dashboard.wait(
+        (frame) => frame.includes(catalogResources[0].id) && frame.includes('CATALOG RESOURCES'),
+        'Browse resources',
+      );
+      dashboard.input.write('\r');
+      const options = await dashboard.wait((frame) => frame.includes('INSTALL OPTIONS'), 'install dialog');
+      for (const label of ['CATALOG RESOURCES', catalogResources[0].id, 'SHORTCUTS']) {
+        const { row, start } = renderedTextCell(beforeBrowse, label);
+        assert.equal(options.split(/\r?\n/)[row].slice(start, start + label.length), label);
+      }
+    } finally {
+      await dashboard.stop();
+    }
+  }
+});
+
+test('an oversized dialog scrolls by keyboard and wheel without moving the background or exposing hidden buttons', async () => {
+  const paths = Array.from({ length: 19 }, (_, index) => `/fixtures/tracked-path-${index + 1}`);
+  const resources = ['long-uninstall', 'other-resource'].map((id) => ({
+    id,
+    kind: 'skill',
+    scope: 'project',
+    managed: true,
+    status: 'current',
+    paths,
+  }));
+  const dashboard = await startInteractiveDashboard(
+    resources,
+    { execute: async () => assert.fail('cancel must not uninstall anything') },
+    { columns: 120, rows: 27 },
+  );
+  try {
+    const before = await dashboard.wait((frame) => /›\s+long-uninstall/.test(frame), 'first inventory resource');
+    const otherRow = renderedTextCell(before, 'other-resource');
+    dashboard.input.write('\x1b[3~');
+    const opened = await dashboard.wait((frame) => frame.includes('Shift+↑/↓ scroll'), 'clipped dialog');
+    assert.match(opened, /CONFIRM UNINSTALL/);
+    assert.doesNotMatch(opened, /tracked-path-19|│ CANCEL │/);
+    assert.equal(
+      dashboard.mouse.getRegions().some(({ target }) => target.type === 'modal-choice'),
+      false,
+    );
+    clickAt(dashboard.input, otherRow);
+    dashboard.input.write(`\x1b[<65;${otherRow.x};${otherRow.y}M`);
+    const caption = renderedTextCell(opened, 'Shift+↑/↓ scroll');
+    dashboard.input.write('\x1b[1;2B');
+    await dashboard.wait((frame) => !frame.includes('CONFIRM UNINSTALL'), 'keyboard scrolls the title out of view');
+    for (let count = 0; count < paths.length + 10 && !dashboard.frame().includes('│ CANCEL │'); count += 1) {
+      const previous = dashboard.frame();
+      dashboard.input.write(`\x1b[<65;${caption.x};${caption.y}M`);
+      await dashboard.wait((frame) => frame !== previous, 'wheel scrolls the next dialog row');
+    }
+    const scrolled = dashboard.frame();
+    assert.match(scrolled, /tracked-path-19/);
+    clickRenderedTarget(dashboard, (target) => target.type === 'modal-choice' && target.index === 0, '│ CANCEL │');
+    const closed = await dashboard.wait(
+      (frame) => !frame.includes('Shift+↑/↓ scroll'),
+      'Cancel closes the scrolled dialog',
+    );
+    assert.equal(closed, before, 'background selection and layout are unchanged after modal input');
+  } finally {
+    await dashboard.stop();
   }
 });
 
@@ -4326,60 +4417,32 @@ test('revision viewport keeps the selected commit and separated shortcuts bounde
     { columns: 80, rows: 18 },
   ]) {
     const selectedIndex = 9;
-    const frame = await captureDashboardFrame(
-      [resource],
-      {
-        listSourceVersions: () => versions,
-      },
-      ['v', ...Array(selectedIndex).fill('\u001b[B')],
-      dimensions,
-    );
-    const lines = frame.split(/\r?\n/);
-    const revisions = separatedPanelFrame(frame, 'RESOURCE REVISIONS', true);
-    const shortcuts = separatedPanelFrame(frame, 'SHORTCUTS');
-    assert.equal(lines.length, dimensions.rows, 'the overlay stays inside the terminal height');
-    assert.equal(revisions.topIndex, 0, 'the unchanged revision viewport uses the full short-terminal height');
-    assert.ok(shortcuts.bottomIndex < dimensions.rows, 'the complete shortcut frame stays visible');
-    assert.equal(shortcuts.topIndex, revisions.bottomIndex + 2);
-    assert.ok(
-      revisions.body.some((line) => line.startsWith(`› ${versions[selectedIndex].prefix}`)),
-      `selection stays in the revision viewport at ${dimensions.columns}x${dimensions.rows}`,
-    );
-    assert.ok(
-      revisions.header
-        .map((line) => line.trim())
-        .join(' ')
-        .includes('platform-team / skill:assistant-helper'),
-    );
-    assert.equal(
-      revisions.header.length,
-      dimensions.columns === 40 ? 2 : 1,
-      'short layouts keep the resource label visible without optional metadata',
-    );
-    assert.doesNotMatch(revisions.body.join('\n'), /Showing|Select a commit|platform-team/);
-    const revisionRows = revisions.body.filter((line) => /^\s*(?:› )?[0-9a-f]{7}(?:\s|$)/.test(line));
-    assert.equal(
-      revisionRows.length,
-      dimensions.columns === 40 ? 1 : 3,
-      'metadata relocation preserves the selected revision viewport count',
-    );
-    assert.equal(
-      revisions.body.length,
-      revisionRows.length + (dimensions.columns === 40 ? 0 : 1),
-      'only the existing optional gap remains alongside commit rows below the divider',
-    );
-    for (const hint of ['↑↓ SELECT', 'ENTER UPDATE', 'ESC BACK']) {
-      assert.ok(shortcuts.body.join(' ').includes(hint), `the complete ${hint} hint stays visible`);
-    }
-    for (const panel of [revisions, shortcuts]) {
-      assert.ok(panel.right < dimensions.columns);
-      for (const line of lines.slice(panel.topIndex, panel.bottomIndex + 1)) {
-        assert.equal(
-          line[panel.left],
-          line === lines[panel.topIndex] ? '┌' : line === lines[panel.bottomIndex] ? '└' : '│',
-        );
-        assert.ok(line.length <= dimensions.columns);
+    const dashboard = await startInteractiveDashboard([resource], { listSourceVersions: () => versions }, dimensions);
+    try {
+      dashboard.input.write('v');
+      let frame = await dashboard.wait(
+        (frame) => frame.includes('RESOURCE REVISIONS') && frame.includes(versions[0].prefix),
+        'revision table',
+      );
+      assert.match(frame, /platform-team \//);
+      assert.match(frame, /skill:assistant-helper/);
+      for (const version of versions.slice(1, selectedIndex + 1)) {
+        dashboard.input.write('\x1b[B');
+        frame = await dashboard.wait((frame) => frame.includes(`› ${version.prefix}`), 'selected revision');
+        assert.equal(frame.split(/\r?\n/).length, dimensions.rows, 'the overlay stays inside the terminal height');
       }
+      while (frame.includes('↓ Shift+↑/↓ scroll')) {
+        const previous = frame;
+        dashboard.input.write('\x1b[1;2B');
+        frame = await dashboard.wait((frame) => frame !== previous, 'scroll toward revision shortcuts');
+      }
+      const shortcuts = separatedPanelFrame(frame, 'SHORTCUTS');
+      for (const hint of ['↑↓ SELECT', 'ENTER UPDATE', 'ESC BACK']) {
+        assert.ok(shortcuts.body.join(' ').includes(hint), `the complete ${hint} hint is reachable`);
+      }
+      assert.ok(shortcuts.right < dimensions.columns && shortcuts.bottomIndex < dimensions.rows);
+    } finally {
+      await dashboard.stop();
     }
   }
 });
@@ -5259,7 +5322,7 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   assert.ok(installOptions.includes('ENTER / SPACE ACTIVATE'));
   assert.ok(installOptions.includes('ESC BACK'));
   assert.ok(!installOptions.includes('ENTER select'));
-  assert.ok(!installOptions.includes('C catalog'));
+  assert.ok(installOptions.includes('C catalog'), 'the modal does not remove the Browse shortcut panel');
 
   const catalogManagement = await captureDashboardFrame([], actions, ['b', 'g'], compactDimensions);
   assert.match(catalogManagement, sectionNavigation);
@@ -5330,9 +5393,9 @@ test('Catalogs cards, actions, and shortcuts stay reachable in short and narrow 
   }
 });
 
-test('Catalog refresh keeps the loading modal above the shortcuts in standard and short terminals', async () => {
+test('Catalog refresh keeps the existing shortcut layout in standard and short terminals', async () => {
   for (const [columns, rows, key, target] of [
-    [80, 30, 'r', 'alpha'],
+    [80, 44, 'r', 'alpha'],
     [47, 18, 'R', 'all catalogs'],
   ]) {
     const loading = Promise.withResolvers();
@@ -5345,11 +5408,11 @@ test('Catalog refresh keeps the loading modal above the shortcuts in standard an
       { columns, rows },
     );
     try {
-      await dashboard.wait((frame) => frame.includes('Search resources…'), 'Inventory is ready');
+      await dashboard.wait((frame) => frame.includes('Refresh') || frame.includes('Unmanaged'), 'Inventory is ready');
       clickMouseTarget(dashboard, (target) => target.type === 'section' && target.section === 'catalog');
       await dashboard.wait((frame) => frame.includes('Manage catalogs (G)'), 'Catalog actions are ready');
       clickMouseTarget(dashboard, (target) => target.type === 'action' && target.action === 'manage-catalogs');
-      await dashboard.wait(
+      const before = await dashboard.wait(
         (frame) => frame.includes('REPOSITORY example/alpha'),
         `Manage Catalogs is open at ${columns}×${rows}`,
       );
@@ -5358,10 +5421,9 @@ test('Catalog refresh keeps the loading modal above the shortcuts in standard an
         (frame) => frame.includes(`Refreshing ${target}...`),
         `refresh loading dialog at ${columns}×${rows}`,
       );
-      assert.match(
-        pending,
-        /Catalog 0[\s\S]*┌─ LOADING [\s\S]*Refreshing [^\n]+[\s\S]*└─+┘[\s\S]*SHORTCUTS[\s\S]*R refresh/,
-      );
+      assert.match(pending, /Catalog 0[\s\S]*┌─ LOADING [\s\S]*Refreshing [^\n]+[\s\S]*└─+┘/);
+      const shortcutRow = (frame) => frame.split(/\r?\n/).findIndex((line) => line.includes('SHORTCUTS'));
+      assert.equal(shortcutRow(pending), shortcutRow(before), 'refresh does not relayout the shortcut panel');
       if (columns === 80) assert.match(pending, /SHORTCUTS[\s\S]*Shift\+R refresh all[\s\S]*Q quit/);
       loading.resolve({ refreshed: [{ name: 'alpha', count: 1 }] });
       await dashboard.wait(

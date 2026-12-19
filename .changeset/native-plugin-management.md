@@ -13,6 +13,8 @@ Manage native plugin packages in Kitia
     - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently. Sort grouped registrations by marketplace name or by client beside Search in the dashboard.
     - Sort Inventory by name or kind, Catalog by name or source catalog, and Marketplace offers by name, marketplace, or client. Changing the sort keeps the selected item.
     - In the dashboard's marketplace details, list registered clients together and show native registration names only when they differ from the title. Refresh or remove a registration, or contribute a plugin, from the same panel.
+    - Discover unregistered marketplaces from configured catalogs in dashboard and local Web management, or with `plugin marketplace list --include-discovered`. Register them explicitly before browsing native offers.
+    - Keep marketplace lists loaded while switching tabs in the dashboard and local Web. Reload explicitly to pick up changes made outside Kitia.
     - Confirm marketplace registration once for all selected clients in the CLI, dashboard, or local Web and see a result for each client, including partial failures.
     - Install the exact native offer from Selection Details. Preview a shared verified package directly, or choose by source, path, and manifest when clients offer different packages.
     - Preview and audit external GitHub marketplace packages declared at a full commit SHA, including packages in a repository subdirectory, without installing them.

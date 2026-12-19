@@ -28,6 +28,7 @@ export interface SourceCatalogIndex {
   source_ref: string;
   resources: CatalogResource[];
   plugins?: CatalogPluginEntry[];
+  marketplaces?: string[];
 }
 
 function sourceMetadata(file: string): Map<string, unknown> {
@@ -170,7 +171,8 @@ function createSourceIndex(
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
   const mappings = configuration.mode === 'custom' ? configuration.entries : null;
-  const plugins = discoverCatalogPlugins(checkout);
+  const marketplaces = new Set<string>();
+  const plugins = discoverCatalogPlugins(checkout, (marketplace) => marketplaces.add(marketplace));
   const resourceDirectories: DiscoveredResource[] = [];
   if (mappings) {
     for (const mapping of mappings) {
@@ -352,6 +354,7 @@ function createSourceIndex(
     source_ref: sourceRef,
     resources,
     ...(plugins.length ? { plugins } : {}),
+    ...(marketplaces.size ? { marketplaces: [...marketplaces] } : {}),
   };
   validateSourceCatalog(catalog, { name, repositoryId: sourceRepository });
   return catalog;

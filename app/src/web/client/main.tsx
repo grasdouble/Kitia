@@ -11,7 +11,7 @@ import { BrowseCatalog } from './catalog.js';
 import { Inventory, InventorySummary } from './inventory.js';
 import { GettingStarted, guideSteps, MigrationNotice, VersionMaintenance } from './maintenance.js';
 import { PageLoader } from './page-loader.js';
-import { PluginManagement } from './plugins.js';
+import { createMarketplaceRead, PluginManagement } from './plugins.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 
 import './style.css';
@@ -35,7 +35,12 @@ function App() {
   const [section, setSection] = useState<keyof typeof sections>('inventory');
   const [scope, setScope] = useState<InstallationScope>('user');
   const [showUnmanaged, setShowUnmanaged] = useState(false);
-  const [data, setData] = useState<{ snapshot: SessionInventory; token: string; info: SessionInfo }>();
+  const [data, setData] = useState<{
+    snapshot: SessionInventory;
+    token: string;
+    info: SessionInfo;
+    marketplaceRead: ReturnType<typeof createMarketplaceRead>;
+  }>();
   const [guide, setGuide] = useState<number>();
   const [guideError, setGuideError] = useState<string>();
   const [savingGuide, setSavingGuide] = useState(false);
@@ -64,7 +69,7 @@ function App() {
     ]).then(
       ([snapshot, info]) => {
         if (controller.signal.aborted) return;
-        setData({ snapshot, token: session, info });
+        setData({ snapshot, token: session, info, marketplaceRead: createMarketplaceRead(session) });
         if (info.showOnboarding) setGuide(0);
       },
       (failure: unknown) => {
@@ -179,15 +184,22 @@ function App() {
         ) : !data ? (
           <PageLoader label="Loading inventory…" />
         ) : section === 'plugins' ? (
-          <PluginManagement token={data.token} />
+          <PluginManagement token={data.token} listing={data.marketplaceRead} />
         ) : section === 'catalogs' ? (
-          <CatalogManagement token={data.token} onChanged={reloadInventory} />
+          <CatalogManagement
+            token={data.token}
+            onChanged={() => {
+              data.marketplaceRead.invalidate();
+              return reloadInventory();
+            }}
+          />
         ) : section === 'browse' ? (
           <BrowseCatalog
             inventory={data.snapshot.inventory}
             targets={data.snapshot.targets}
             token={data.token}
             onInstalled={applyInventory}
+            onPluginsChanged={data.marketplaceRead.invalidate}
           />
         ) : (
           <>
@@ -213,6 +225,7 @@ function App() {
               showUnmanaged={showUnmanaged}
               onShowUnmanagedChange={setShowUnmanaged}
               onChanged={applyInventory}
+              onPluginsChanged={data.marketplaceRead.invalidate}
               onRefresh={refreshInventory}
               refreshing={inventoryRefresh?.status === 'pending'}
             />

@@ -111,6 +111,81 @@ test('dashboard tabs keep search beside sorting and retain the selected row when
   );
 });
 
+test('Marketplace reuses an in-progress or loaded listing until an explicit reload succeeds', async (t) => {
+  const { runDashboard } = await import('../dashboard.mts');
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
+  let rendered = '';
+  output.on('data', (chunk) => {
+    rendered += chunk;
+  });
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const market = { client: 'claude', name: 'team', source: 'acme/team' };
+  let name = 'original-offer';
+  let reads = 0;
+  let fail = false;
+  const done = runDashboard([], input, output, [], {
+    catalogResources: [{ id: 'catalog-only', kind: 'skill', catalog: 'sample' }],
+    plugins: {
+      inventory: async () => ({ plugins: [], clients: [], marketplaces: [market] }),
+      browseRegistered: async () => {
+        const id = `${name}@team`;
+        if (++reads === 1) {
+          started.resolve();
+          await finish.promise;
+        }
+        if (fail) throw new Error('Native marketplace unavailable');
+        return { offers: [{ market, plugin: { id, operations: [] } }], issues: [] };
+      },
+    },
+  });
+  t.after(async () => {
+    finish.resolve();
+    input.destroy();
+    await done;
+    output.destroy();
+  });
+  const wait = (text, start = 0) =>
+    waitForDashboardFrame(
+      output,
+      () => rendered,
+      typeof text === 'string' ? (frame) => frame.includes(text) : text,
+      String(text),
+      start,
+    );
+  const press = (key, text) => {
+    const start = rendered.length;
+    input.write(key);
+    return wait(text, start);
+  };
+  await wait('INSTALLED RESOURCES');
+  await press('m', 'Reading native marketplaces…');
+  await started.promise;
+  await press('b', 'CATALOG RESOURCES');
+  await press('m', 'Reading native marketplaces…');
+  finish.resolve();
+  await wait('original-offer');
+  assert.equal(reads, 1, 'switching tabs during the first read shares the same native request');
+
+  name = 'refreshed-offer';
+  await press('i', 'INSTALLED RESOURCES');
+  const cached = await press('m', 'original-offer');
+  assert.doesNotMatch(cached, /refreshed-offer|Reading native marketplaces/);
+  assert.equal(reads, 1);
+
+  await press('r', 'refreshed-offer');
+  assert.equal(reads, 2);
+  fail = true;
+  await press('r', 'Native marketplace unavailable');
+  await press('\u001b', (frame) => frame.includes('refreshed-offer') && !frame.includes('MARKETPLACE ACTION FAILED'));
+  await press('i', 'INSTALLED RESOURCES');
+  await press('m', 'refreshed-offer');
+  assert.equal(reads, 3, 'a failed reload retains the last successful listing');
+  input.write('q');
+  assert.equal(await done, true);
+});
+
 test('Marketplace filters registered offers, separates administration, and reviews the selected installation', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
@@ -339,6 +414,11 @@ test('Marketplace filters registered offers, separates administration, and revie
   const register = await wait('REGISTER MARKETPLACE', at);
   assert.match(register, /MANAGE MARKETPLACES/);
   assert.match(register, /Marketplace URL, repository or directory/);
+  for (const text of ['Register marketplace', 'MANAGE MARKETPLACES']) {
+    const rowOf = (frame) => frame.split(/\r?\n/).findIndex((line) => line.includes(text));
+    assert.notEqual(rowOf(afterContribution), -1, text);
+    assert.equal(rowOf(register), rowOf(afterContribution), `${text} stays in place behind the form`);
+  }
   at = rendered.length;
   click(register, 'CANCEL');
   const backToAdmin = await wait(
@@ -460,6 +540,10 @@ test('Marketplace confirms selected clients together, reports partial success, a
   let differentPackages = false;
   let refuseOmp = true;
   const done = runDashboard([], input, output, [], {
+    loadCatalogMarketplaces: () => [
+      { name: 'tools-alias', catalog: 'tooling-catalog', repository: 'acme/tooling' },
+      { name: 'z-discovered', catalog: 'fresh-catalog', repository: 'acme/fresh' },
+    ],
     plugins: {
       inventory: async () => ({ clients: [], plugins: [], marketplaces: [...registered] }),
       browseRegistered: async (markets) => ({
@@ -486,7 +570,9 @@ test('Marketplace confirms selected clients together, reports partial success, a
               refuseOmp = false;
               return { result: { ok: false, message: 'Fixture catalog unavailable' } };
             }
-            if (request.operation === 'marketplace-add') {
+            if (request.operation === 'marketplace-add' && request.target === 'https://github.com/acme/fresh') {
+              registered.push({ client: request.client, name: 'fresh-native', source: 'GitHub: ACME/fresh' });
+            } else if (request.operation === 'marketplace-add') {
               registered.push({
                 client: request.client,
                 name: `team-${request.client}`,
@@ -566,8 +652,15 @@ test('Marketplace confirms selected clients together, reports partial success, a
   }
   await wait('INSTALLED RESOURCES');
   await press('m', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('2 results'));
-  await press('g', (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('› other'));
-  await press('\u001b[B', (frame) => frame.includes('› team') && frame.includes('Add to clients…'));
+  const discovered = await press('g', (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('› other'));
+  assert.match(discovered, /3 results/);
+  assert.match(discovered, /z-discovered\s+Not registered/);
+  assert.doesNotMatch(discovered, /tools-alias/);
+  const registeredDetails = await press(
+    '\u001b[B',
+    (frame) => frame.includes('› team') && frame.includes('Add to clients…'),
+  );
+  assert.match(registeredDetails, /tooling-catalog/);
   await press('a', 'Marketplace URL, repository or directory');
   await press('acme/new-market', 'acme/new-market▏');
   const registration = await press('\r', '[ ] Claude Code');
@@ -604,7 +697,7 @@ test('Marketplace confirms selected clients together, reports partial success, a
     '\u001b',
     (frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('MARKETPLACE REGISTRATION RESULTS'),
   );
-  assert.match(partial, /2 results/);
+  assert.match(partial, /3 results/);
   assert.match(partial, /team\s+Claude\/Copilot/);
 
   const remaining = await press('+', (frame) => frame.includes('REGISTER MARKETPLACE'));
@@ -617,7 +710,7 @@ test('Marketplace confirms selected clients together, reports partial success, a
     '\r',
     (frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('MARKETPLACE REGISTRATION RESULTS'),
   );
-  assert.match(complete, /2 results/);
+  assert.match(complete, /3 results/);
   assert.match(complete, /team\s+Claude\/Copilot\/OMP/);
   const details = complete.split('\n').flatMap((line) => {
     const cells = line.split('│');
@@ -668,6 +761,19 @@ test('Marketplace confirms selected clients together, reports partial success, a
   });
   assert.equal(applied.length, 3, 'registration and inspection must not install a plugin');
   await press('\u001b', (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('CONFIRM INSTALL'));
+  await press('g', (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('› team'));
+  const ready = await press('\u001b[B', (frame) => frame.includes('› z-discovered') && frame.includes('fresh-catalog'));
+  assert.doesNotMatch(ready, /Refresh registration|Remove registration|Contribute plugin/);
+  const clients = await click(ready, 'Add to clients…', '[ ] Claude Code');
+  assert.match(clients, /https:\/\/github\.com\/acme\/fresh/);
+  const selected = await click(clients, '[ ] Claude Code', '[x] Claude Code');
+  await click(selected, 'Continue to review', 'CONFIRM REGISTRATION');
+  assert.equal(applied.length, 3, 'discovery and reviewing must not register the marketplace');
+  await press('y', 'Claude Code — Registered: Applied for claude');
+  const merged = await press('\r', (frame) => frame.includes('› fresh-native') && frame.includes('fresh-catalog'));
+  assert.match(merged, /3 results/);
+  assert.doesNotMatch(merged, /z-discovered|Not registered/);
+  await press('\u001b', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'));
   input.write('q');
   assert.equal(await done, true);
 });

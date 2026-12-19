@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 
-import { readCatalogPlugins } from '../application/catalog-plugins.js';
+import { readCatalogMarketplaces, readCatalogPlugins } from '../application/catalog-plugins.js';
 import { prepareMarketplaceRegistration } from '../application/marketplace-registration.js';
 import { readPluginContributionRequest } from '../application/plugin-contribution.js';
 import { inspectCatalogPlugin, listCatalogPluginRevisions } from '../application/plugin-preview.js';
@@ -17,11 +17,15 @@ import {
 import { CatalogError } from '../core/resources/model.js';
 import { contributionReviewLines, safeContributionTerminalText } from '../presentation/contribution-format.js';
 import { formatAuditLines } from '../presentation/inspection-format.js';
-import { marketplaceRegistrationResultLine, marketplaceRegistrationReviewLines } from '../presentation/marketplaces.js';
+import {
+  groupMarketplaces,
+  marketplaceRegistrationResultLine,
+  marketplaceRegistrationReviewLines,
+} from '../presentation/marketplaces.js';
 
 const usage = `Usage:
   kitia plugin list [--client <claude|copilot|omp>] [--json]
-  kitia plugin marketplace list [--client <client>] [--json]
+  kitia plugin marketplace list [--client <client> | --include-discovered] [--json]
   kitia plugin marketplace browse <name> --client <client> [--json]
   kitia plugin marketplace add <source> --client <client> [--client <client> ...]
   kitia plugin marketplace update <name> --client <client>
@@ -252,7 +256,8 @@ export async function runPluginCommand(args: string[]) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('-')) positional.push(arg);
-    else if (arg === '--json' || arg === '--help' || arg === '-h') options.set(arg, 'true');
+    else if (arg === '--json' || arg === '--help' || arg === '-h' || arg === '--include-discovered')
+      options.set(arg, 'true');
     else if (arg === '--client' && args[i + 1] && !args[i + 1].startsWith('-')) requested.push(args[++i]);
     else if (arg === '--scope' && args[i + 1] && !args[i + 1].startsWith('-') && !options.has(arg))
       options.set(arg, args[++i]);
@@ -272,6 +277,12 @@ export async function runPluginCommand(args: string[]) {
   if (new Set(requested).size !== requested.length)
     throw new CatalogError('Choose distinct native clients for this marketplace registration.', 'INVALID_ARGUMENT');
   const client = requested[0];
+  const includeDiscovered = options.has('--include-discovered');
+  if (includeDiscovered && (first !== 'marketplace' || second !== 'list' || positional.length !== 2 || scope || client))
+    throw new CatalogError(
+      '--include-discovered requires marketplace list without --client or --scope.',
+      'INVALID_ARGUMENT',
+    );
   const print = (value: object, lines: string[]) =>
     console.log(json ? JSON.stringify(value, null, 2) : lines.join('\n'));
   if (
@@ -289,6 +300,15 @@ export async function runPluginCommand(args: string[]) {
           (entry) =>
             `${pluginClients[entry.client]} · ${entry.id} · ${entry.scope ?? 'No selectable scope'} · ${entry.enabled === undefined ? 'Enabled state unknown' : entry.enabled ? 'Enabled' : 'Disabled'}${entry.version ? ` · ${entry.version}` : ''}${entry.status ? ` · ${entry.status}` : ''}`,
         ),
+        ...issues,
+      ]);
+    } else if (includeDiscovered) {
+      const groups = groupMarketplaces(result.marketplaces, readCatalogMarketplaces());
+      print({ marketplaces: result.marketplaces, clients: result.clients, groups }, [
+        ...groups.map(({ name, source, registrations, catalogs }) => {
+          const registered = [...new Set(registrations.map(({ client }) => pluginClients[client]))];
+          return `${name} · ${source} · ${registered.join(', ') || 'Not registered'}${catalogs.length ? ` · Detected in: ${catalogs.join(', ')}` : ''}`;
+        }),
         ...issues,
       ]);
     } else

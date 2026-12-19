@@ -14,11 +14,7 @@ import {
   type ControlsProps,
 } from '../components/controls/control-layout-plan.mjs';
 import { Panel } from '../components/panel.mjs';
-import {
-  categorizedShortcutLines,
-  sectionNavigationHints,
-  wrappedShortcutLines,
-} from '../components/shortcuts/shortcut-lines.mjs';
+import { categorizedShortcutLines, sectionNavigationHints } from '../components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel, shortcutsPanelRows } from '../components/shortcuts/shortcuts-panel.mjs';
 import { useResourceTableWindow } from '../components/table/resource-table.mjs';
 import { Controls } from '../controls.mjs';
@@ -154,45 +150,36 @@ export function CatalogManagementScreen({
   };
   const headingActionRows = dashboardActionButtonRows(headingActions, contentWidth);
   const cardActionRows = dashboardActionButtonRows(cardActions, contentWidth);
-  let shortcutLines =
-    modalActive && !loadingMessage
-      ? []
-      : categorizedShortcutLines(
-          {
-            Actions: [
-              ...(canAdd ? ['A add', 'P presets'] : []),
-              ...(canEdit && selected ? ['E edit'] : []),
-              ...(canRefresh && selected ? ['R refresh', 'Shift+R refresh all'] : []),
-              ...(canRemove && selected ? ['Delete remove'] : []),
-              ...(canTransfer ? ['Shift+I import', 'X export'] : []),
-            ],
-            Display: ['? guide', 'D details'],
-            Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Esc back', 'Q quit'],
-          },
-          rows <= 40 || columns < 94 ? 'packed' : 'inline',
-        );
+  const shortcutLines = categorizedShortcutLines(
+    {
+      Actions: [
+        ...(canAdd ? ['A add', 'P presets'] : []),
+        ...(canEdit && selected ? ['E edit'] : []),
+        ...(canRefresh && selected ? ['R refresh', 'Shift+R refresh all'] : []),
+        ...(canRemove && selected ? ['Delete remove'] : []),
+        ...(canTransfer ? ['Shift+I import', 'X export'] : []),
+      ],
+      Display: ['? guide', 'D details'],
+      Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Esc back', 'Q quit'],
+    },
+    rows <= 40 || columns < 94 ? 'packed' : 'inline',
+  );
   const chromeRows = DASHBOARD_HEADER_ROWS + controlsLayout.height;
   const rowsBelowTabs = rows - chromeRows;
   let shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2);
-  const compactShortcuts = Boolean(loadingMessage) && shortcutRows > rowsBelowTabs - 3;
-  if (compactShortcuts) {
-    // Reserve room for the framed loader and the compact shortcut header and borders.
-    shortcutLines = wrappedShortcutLines(shortcutLines, columns - 2).slice(0, Math.max(0, rowsBelowTabs - 6));
-    shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2, true);
-  }
   const cardBaseRows = 5;
   const selectedExtraRows = selected ? (showDetails ? detailsContent.length : 0) + cardActionRows : 0;
   const minimumWorkspaceRows = headingActionRows + 2 + (selected ? cardBaseRows + selectedExtraRows + 1 : 1);
-  if (!loadingMessage && minimumWorkspaceRows + shortcutRows > rowsBelowTabs) shortcutRows = 0;
-  const loadingRows = rowsBelowTabs - shortcutRows;
+  if (minimumWorkspaceRows + shortcutRows > rowsBelowTabs) shortcutRows = 0;
+  const loadingTop = Math.min(chromeRows, Math.max(0, rows - 3));
+  const loadingRows = rows - loadingTop - shortcutRows;
   const fixedRows = chromeRows + headingActionRows + shortcutRows + 2;
-  const showWorkspace = !loadingMessage || loadingRows >= minimumWorkspaceRows;
   const availableCardRows = Math.max(cardBaseRows + 1, rows - fixedRows - selectedExtraRows);
   const viewport = Math.max(1, Math.floor(availableCardRows / (cardBaseRows + 1)));
   const { first, items: page } = useResourceTableWindow(catalogs, activeIndex, viewport);
   const rowRegions: NonNullable<Parameters<NonNullable<ControlsProps['mouse']>['replace']>[1]> = [];
   let cardTop = chromeRows + 2 + headingActionRows + 1;
-  const cardNodes = (showWorkspace ? page : []).map((catalog, index) => {
+  const cardNodes = page.map((catalog, index) => {
     const absoluteIndex = first + index;
     const isSelected = absoluteIndex === activeIndex;
     const counts = catalogCounts(catalog.name);
@@ -340,18 +327,19 @@ export function CatalogManagementScreen({
     },
     h(DashboardHeader, { versionLabel, columns }),
     h(Controls, tabControls),
-    showWorkspace ? h(React.Fragment, null, heading, cardNodes.length ? cardNodes : empty) : null,
+    heading,
+    cardNodes.length ? cardNodes : empty,
     shortcutRows ? h(Box, { flexGrow: 1 }) : null,
-    shortcutRows ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts }) : null,
+    shortcutRows ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2 }) : null,
     loadingMessage && loadingRows > 0
       ? h(
           Box,
-          { position: 'absolute', top: chromeRows, left: 0, width: columns, height: loadingRows },
+          { position: 'absolute', top: loadingTop, left: 0, width: columns, height: loadingRows },
           h(ModalOverlay, {
             modal: loadingModal({ message: loadingMessage, frame: loadingFrame, columns, maxRows: loadingRows }),
             columns,
             rows: loadingRows,
-            tabStripBottom: 0,
+            backgroundRows: 0,
           }),
         )
       : null,

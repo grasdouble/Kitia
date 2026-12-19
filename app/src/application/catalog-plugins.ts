@@ -1,6 +1,8 @@
-import { loadCatalogPlugins } from '../core/catalogs/indexes.js';
+import { loadCatalogMarketplaces, loadCatalogPlugins } from '../core/catalogs/indexes.js';
 import type { CatalogPlugin } from '../core/plugins/model.js';
 import { CatalogError } from '../core/resources/model.js';
+
+export const readCatalogMarketplaces = loadCatalogMarketplaces;
 
 export function readCatalogPlugins(names?: string[]): CatalogPlugin[] {
   return loadCatalogPlugins(names);

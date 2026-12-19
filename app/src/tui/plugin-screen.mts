@@ -7,6 +7,7 @@ import {
   pluginClients,
   pluginReviewLines,
   pluginScopes,
+  type CatalogMarketplace,
   type NativeMarketplace,
   type NativePlugin,
   type PluginClient,
@@ -26,6 +27,7 @@ import {
   type MarketplaceGroup,
   type MarketplaceOffer,
 } from '../presentation/marketplaces.js';
+import { createSessionRead } from '../presentation/session-read.js';
 import { DASHBOARD_THEME, resolveRowColor } from './colors.js';
 import { ActionButtons } from './components/button/button-layout.mjs';
 import type { ControlsProps } from './components/controls/control-layout-plan.mjs';
@@ -101,8 +103,28 @@ type Review = {
   ok?: boolean;
 };
 
+export function createMarketplaceListing(native: PluginManager) {
+  return createSessionRead(async () => {
+    const inventory = await native.inventory();
+    const { offers, issues } = await native.browseRegistered(inventory.marketplaces);
+    return {
+      inventory,
+      offers,
+      issues: [
+        ...inventory.clients.flatMap(({ client, issues }) =>
+          issues.map((issue) => `${pluginClients[client]}: ${issue}`),
+        ),
+        ...issues,
+      ],
+    };
+  });
+}
+
 export function PluginScreen({
   manager,
+  listing,
+  onInventory,
+  loadCatalogMarketplaces,
   versionLabel,
   columns,
   rows,
@@ -114,6 +136,9 @@ export function PluginScreen({
   onQuit,
 }: {
   manager?: PluginManager;
+  listing?: ReturnType<typeof createMarketplaceListing>;
+  onInventory: (inventory: PluginInventory) => void;
+  loadCatalogMarketplaces?: () => CatalogMarketplace[];
   versionLabel: string;
   columns: number;
   rows: number;
@@ -125,10 +150,12 @@ export function PluginScreen({
   onQuit: () => void;
 }) {
   const [admin, setAdmin] = useState(false);
-  const [inventory, setInventory] = useState<PluginInventory>();
-  const [offers, setOffers] = useState<MarketplaceOffer[]>([]);
-  const [issues, setIssues] = useState<string[]>([]);
-  const [loading, setLoading] = useState(Boolean(manager));
+  const [snapshot, setSnapshot] = useState(() => listing?.current);
+  const [detected, setDetected] = useState<CatalogMarketplace[]>();
+  const [loadIssue, setLoadIssue] = useState('');
+  const [loading, setLoading] = useState(Boolean(listing && !listing.current));
+  const { inventory, offers = [], issues: nativeIssues = [] } = snapshot ?? {};
+  const issues = loadIssue ? [loadIssue, ...nativeIssues] : nativeIssues;
   const loadVersion = useRef(0);
   const [marketList, setMarketList] = useState<ListState>({ query: '', selected: 0 });
   const [marketSort, setMarketSort] = useState<'marketplace' | 'clients'>('marketplace');
@@ -149,8 +176,8 @@ export function PluginScreen({
   const { inspection } = inspector;
   const { query, selected, key: selectedKey } = admin ? marketList : offerList;
   const setList = admin ? setMarketList : setOfferList;
-  const groups = groupMarketplaces(inventory?.marketplaces ?? []);
-  const labels = marketplaceLabels(groups);
+  const groups = groupMarketplaces(inventory?.marketplaces ?? [], admin ? detected : undefined);
+  const labels = admin ? new Map<string, string>() : marketplaceLabels(groups);
   const clientOptions = ['all', ...clients.map((client) => pluginClients[client])];
   const marketplaceOptions = ['all', ...labels.values()];
   const filters = [
@@ -197,7 +224,12 @@ export function PluginScreen({
   }
   const visible: MarketEntry[] = admin
     ? groups
-        .filter(({ registrations }) => registrations.some((market) => matches(market)))
+        .filter(
+          ({ name, source, catalogs, registrations }) =>
+            !needle ||
+            [name, source, ...catalogs].some((value) => value.toLowerCase().includes(needle)) ||
+            registrations.some((market) => matches(market)),
+        )
         .sort(
           (a, b) =>
             (clientSortKeys && (clientSortKeys.get(a.key) ?? '').localeCompare(clientSortKeys.get(b.key) ?? '')) ||
@@ -234,9 +266,9 @@ export function PluginScreen({
     : selection
       ? [
           ...(missing.length ? [{ id: 'add-clients', label: 'Add to clients…' }] : []),
-          { id: 'refresh', label: 'Refresh registration' },
+          ...(selection.registrations.length ? [{ id: 'refresh', label: 'Refresh registration' }] : []),
           ...(removable.length ? [{ id: 'remove', label: 'Remove registration' }] : []),
-          { id: 'contribute', label: 'Contribute plugin' },
+          ...(selection.registrations.length ? [{ id: 'contribute', label: 'Contribute plugin' }] : []),
         ]
       : [];
   const actions = [...toolbarActions, ...selectionActions];
@@ -268,7 +300,7 @@ export function PluginScreen({
     {
       Actions: admin
         ? [
-            ...(selection ? ['R refresh', 'C contribute'] : []),
+            ...(selection?.registrations.length ? ['R refresh', 'C contribute'] : []),
             'A register',
             ...(missing.length ? ['+ add to clients'] : []),
             ...(removable.length ? ['Delete remove'] : []),
@@ -318,23 +350,20 @@ export function PluginScreen({
     setConfirm(false);
     setReview(next);
   }
-  async function load(native: PluginManager) {
+  async function load(force = true) {
+    if (!listing) return;
     const generation = ++loadVersion.current;
-    setLoading(true);
+    if (force || !listing.current) setLoading(true);
     try {
-      const next = await native.inventory();
+      const next = await (force ? listing.reload() : listing.read());
       if (generation !== loadVersion.current) return;
-      const result = await native.browseRegistered(next.marketplaces);
-      if (generation !== loadVersion.current) return;
-      setInventory(next);
+      setSnapshot(next);
+      onInventory(next.inventory);
+      setLoadIssue('');
+      setDetected(loadCatalogMarketplaces?.());
       setMarketplaceFilter((value) =>
-        next.marketplaces.some((market) => marketplaceGroupKey(market) === value) ? value : 'all',
+        next.inventory.marketplaces.some((market) => marketplaceGroupKey(market) === value) ? value : 'all',
       );
-      setOffers(result.offers);
-      setIssues([
-        ...next.clients.flatMap(({ client, issues }) => issues.map((issue) => `${pluginClients[client]}: ${issue}`)),
-        ...result.issues,
-      ]);
     } catch (error) {
       if (generation === loadVersion.current) throw error;
     } finally {
@@ -342,16 +371,16 @@ export function PluginScreen({
     }
   }
   useEffect(() => {
-    if (!manager) return;
+    if (!listing) return;
     let active = true;
-    void load(manager).catch((error: unknown) => {
-      if (active) setIssues([error instanceof Error ? error.message : String(error)]);
+    void load(false).catch((error: unknown) => {
+      if (active) setLoadIssue(error instanceof Error ? error.message : String(error));
     });
     return () => {
       active = false;
       loadVersion.current += 1;
     };
-  }, [manager]);
+  }, [listing, loadCatalogMarketplaces, onInventory]);
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => setLoadingFrame((frame) => frame + 1), 250);
@@ -403,7 +432,7 @@ export function PluginScreen({
       }
       const lines = [result.message];
       try {
-        await load(manager);
+        await load();
       } catch (error) {
         lines.push(`Could not refresh inventory: ${String(error)}`);
       }
@@ -462,7 +491,7 @@ export function PluginScreen({
                   const results = await prepared.apply();
                   const lines = results.map(marketplaceRegistrationResultLine);
                   try {
-                    await load(manager);
+                    await load();
                   } catch (error) {
                     lines.push(`Could not refresh inventory: ${String(error)}`);
                   }
@@ -568,7 +597,7 @@ export function PluginScreen({
       setFocus('sort');
     } else if (action === 'issues')
       openReview({ title: 'NATIVE CLIENT AND MARKETPLACE ISSUES', lines: issues, ok: false });
-    else if (action === 'reload' && !loading) void run('Reloading native clients…', () => load(manager));
+    else if (action === 'reload' && !loading) void run('Reloading native clients…', load);
     else if (action === 'register') setForm({ kind: 'register', value: '' });
     else if (action === 'add-clients' && selection?.registrationTarget && missing.length) {
       setMarketList({ query, selected: index, key: selection.key });
@@ -783,6 +812,7 @@ export function PluginScreen({
     const character = input.toLowerCase();
     const activateKey = key.return || input === ' ';
     if (key.ctrl && character === 'c') return onQuit();
+    if (modal && key.shift && (key.upArrow || key.downArrow)) return;
     if (busy) return;
     if (inspection) return inspector.handleInput(input, key);
     if (review) {
@@ -861,7 +891,7 @@ export function PluginScreen({
     else if (admin && key.delete) activate('remove');
   });
 
-  let modal;
+  let modal: ReturnType<typeof modalFrame> | undefined;
   if (busy) modal = loadingModal({ message: busy, frame: loadingFrame, columns, maxRows: rows - chromeRows });
   else if (review) {
     modal = modalFrame(
@@ -998,15 +1028,23 @@ export function PluginScreen({
       ? SelectionDetails({
           kind: 'marketplace',
           id: clean(selection.name),
-          description: selection.registrations[0].builtIn ? 'Built-in marketplace' : 'Registered marketplace',
+          description: !selection.registrations.length
+            ? 'Not registered'
+            : selection.registrations.every(({ builtIn }) => builtIn)
+              ? 'Built-in marketplace'
+              : 'Registered marketplace',
           width: detailsWidth,
           metadata: [
             ...field('SOURCE', selection.source),
+            ...(selection.catalogs.length ? field('CATALOGS', selection.catalogs.join(', ')) : []),
             h(
               Text,
               { key: 'clients-label', color: semantic.accents.label, bold: true },
               fitText('CLIENTS', detailsWidth),
             ),
+            ...(!selection.registrations.length
+              ? detailValue('clients-none', 'No clients', detailsWidth, Infinity)
+              : []),
             ...selection.registrations.flatMap((market, index) =>
               detailValue(
                 `clients-${index}`,
@@ -1082,14 +1120,18 @@ export function PluginScreen({
                   return {
                     key: entry.key,
                     color: 'offers' in entry ? resolveRowColor('plugin', selected) : undefined,
-                    text: listLine(entry.name, labels.join('/'), selected ? '›' : ''),
+                    text: listLine(
+                      entry.name,
+                      registrations.length ? labels.join('/') : clientWidth < 14 ? 'No clients' : 'Not registered',
+                      selected ? '›' : '',
+                    ),
                   };
                 },
               }),
               detailsTitle: 'SELECTION DETAILS',
               details: detailPaging.visibleLines,
               detailsFooter: actionRows ? ActionButtons({ controls: plan.controlsState, width: detailsWidth }) : null,
-              detailsHint: detailPaging.canPage ? 'PgUp/PgDn' : undefined,
+              detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,
               scroll:
                 mouse && !modalActive && !menu
                   ? { mouse, top: workspaceTop, list: moveList, details: detailPaging.scroll }
@@ -1100,6 +1142,6 @@ export function PluginScreen({
       showShortcuts ? h(ShortcutsPanel, { lines: shortcuts, width, compact: true }) : null,
     ),
     menu && !modalActive ? h(Controls, { ...plan.filterProps, menuOverlayOnly: true }) : null,
-    modal ? h(ModalOverlay, { modal, columns, rows, mouse, tabStripBottom: chromeRows }) : null,
+    modal ? h(ModalOverlay, { modal, columns, rows, mouse, backgroundRows: chromeRows }) : null,
   );
 }

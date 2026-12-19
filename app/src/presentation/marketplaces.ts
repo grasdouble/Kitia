@@ -2,7 +2,13 @@ import type {
   MarketplaceRegistrationResult,
   MarketplaceRegistrationReview,
 } from '../application/marketplace-registration.js';
-import { pluginClients, type NativeMarketplace, type NativePlugin, type PluginClient } from '../core/plugins/model.js';
+import {
+  pluginClients,
+  type CatalogMarketplace,
+  type NativeMarketplace,
+  type NativePlugin,
+  type PluginClient,
+} from '../core/plugins/model.js';
 import { githubMarketplaceRepository } from '../core/plugins/repository.js';
 
 export type MarketplaceOffer = { market: NativeMarketplace; plugin: NativePlugin };
@@ -12,12 +18,13 @@ export type MarketplaceGroup = {
   source: string;
   registrationTarget?: string;
   registrations: NativeMarketplace[];
+  catalogs: string[];
 };
 
 export const marketplaceClients = Object.keys(pluginClients) as PluginClient[];
 
-function marketplaceSource(market: NativeMarketplace) {
-  if (market.builtIn) return;
+function marketplaceSource(market: NativeMarketplace, includeBuiltIn = false) {
+  if (market.builtIn && !includeBuiltIn) return;
   const [raw, ref, ...extra] = market.source.split(' # ');
   if (extra.length) return;
   const source = raw.replace(/^Local:\s+/i, '');
@@ -29,17 +36,31 @@ function marketplaceSource(market: NativeMarketplace) {
   return { source: repository, target: ref === undefined ? repository : undefined, ref };
 }
 
+const sourceKey = (source: string, ref?: string) => JSON.stringify(['source', source, ref]);
+
 export function marketplaceGroupKey(market: NativeMarketplace) {
   const source = marketplaceSource(market);
-  return JSON.stringify(
-    source ? ['source', source.source, source.ref] : ['registration', market.client, market.name, market.source],
-  );
+  return source
+    ? sourceKey(source.source, source.ref)
+    : JSON.stringify(['registration', market.client, market.name, market.source]);
 }
 
-export function groupMarketplaces(markets: readonly NativeMarketplace[]) {
+export function groupMarketplaces(markets: readonly NativeMarketplace[], detected: readonly CatalogMarketplace[] = []) {
+  const sources = new Map<string, { name: string; source: string; catalogs: string[] }>();
+  for (const { name, catalog, repository } of detected) {
+    const repo = githubMarketplaceRepository(repository);
+    if (!repo) continue;
+    const source = `https://github.com/${repo.toLowerCase()}`;
+    const key = sourceKey(source);
+    const existing = sources.get(key);
+    if (!existing) sources.set(key, { name, source, catalogs: [catalog] });
+    else if (!existing.catalogs.includes(catalog)) existing.catalogs.push(catalog);
+  }
   const groups = new Map<string, MarketplaceGroup>();
   for (const market of markets) {
-    const key = marketplaceGroupKey(market);
+    const builtIn = market.builtIn && marketplaceSource(market, true);
+    const builtInKey = builtIn && sourceKey(builtIn.source, builtIn.ref);
+    const key = builtInKey && sources.has(builtInKey) ? builtInKey : marketplaceGroupKey(market);
     const group = groups.get(key);
     if (group) group.registrations.push(market);
     else
@@ -49,7 +70,17 @@ export function groupMarketplaces(markets: readonly NativeMarketplace[]) {
         source: market.source,
         registrationTarget: marketplaceSource(market)?.target,
         registrations: [market],
+        catalogs: [],
       });
+  }
+  for (const [key, detected] of sources) {
+    const group = groups.get(key);
+    if (group) {
+      group.catalogs = detected.catalogs;
+      group.registrationTarget = detected.source;
+    } else {
+      groups.set(key, { key, ...detected, registrationTarget: detected.source, registrations: [] });
+    }
   }
   return Array.from(groups.values());
 }

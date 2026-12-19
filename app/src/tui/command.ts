@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { readCatalogPlugins } from '../application/catalog-plugins.js';
+import { readCatalogMarketplaces, readCatalogPlugins } from '../application/catalog-plugins.js';
 import {
   contributionDestinations,
   contributionOptions,
@@ -45,6 +45,7 @@ export async function runDashboardCommand({
   const actions: DashboardActions = {
     plugins: createPluginManager(targets.project),
     loadCatalogPlugins: () => readCatalogPlugins(),
+    loadCatalogMarketplaces: readCatalogMarketplaces,
     previewPlugin: (selector) => inspectCatalogPlugin(selector, true),
     listCatalogPluginRevisions,
     prepareSelfUpdate: async () => {
