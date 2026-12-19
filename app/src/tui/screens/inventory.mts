@@ -31,6 +31,8 @@ export function InventoryScreen({
   resources,
   visible,
   pluginInventoryIncomplete = false,
+  pluginInventoryUnavailable = false,
+  pluginInventoryOnly = false,
   errors,
   refreshError,
   actionNotice,
@@ -58,6 +60,8 @@ export function InventoryScreen({
   resources: CatalogResource[];
   visible: (CatalogResource | NativePlugin)[];
   pluginInventoryIncomplete?: boolean;
+  pluginInventoryUnavailable?: boolean;
+  pluginInventoryOnly?: boolean;
   errors: ScanError[];
   refreshError?: string;
   actionNotice?: string;
@@ -94,6 +98,9 @@ export function InventoryScreen({
   const resourceActions = controls.actions?.filter(({ id }) => !inventoryActions.some((action) => action.id === id));
   const resourceActionIndex = resourceActions?.findIndex(({ id }) => id === activeAction?.id) ?? -1;
   const compactShortcuts = rows < 30 || columns < 76;
+  const navigationHints = compactShortcuts
+    ? ['I Inv', 'B Catalog', 'N Plugins', 'M Market', '1 User/2 Proj', '↑↓', 'Q quit']
+    : sectionNavigationHints;
   const shortcutLines = categorizedShortcutLines(
     filterMode
       ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
@@ -103,7 +110,7 @@ export function InventoryScreen({
             ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
               ? ['Shift+U update all']
               : []),
-            ...(canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
+            ...(!pluginInventoryOnly && canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
             ...(selectedPlugin ? ['Enter manage plugin'] : []),
             ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
             ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
@@ -113,17 +120,19 @@ export function InventoryScreen({
           ],
           Filters: [
             'F filter',
-            ...(hasScopeResources ? ['C catalog'] : []),
-            ...(controls.filters?.find(({ id }) => id === 'kind')?.options.length ? ['K kind'] : []),
-            ...(hasScopeResources ? ['L license'] : []),
-            'H unmanaged',
+            ...(!pluginInventoryOnly && hasScopeResources ? ['C catalog'] : []),
+            ...(!pluginInventoryOnly && controls.filters?.find(({ id }) => id === 'kind')?.options.length
+              ? ['K kind']
+              : []),
+            ...(!pluginInventoryOnly && hasScopeResources ? ['L license'] : []),
+            ...(!pluginInventoryOnly ? ['H unmanaged'] : []),
+            ...(compactShortcuts ? ['? guide', 'D details'] : []),
           ],
-          Display: ['? guide', 'D details'],
+          ...(!compactShortcuts ? { Display: ['? guide', 'D details'] } : {}),
           Navigation: [
-            ...sectionNavigationHints,
-            ...(controls.inventoryScope ? ['1 User / 2 Project', '←/→ scope'] : []),
-            '↑↓ navigate',
-            'Q quit',
+            ...navigationHints,
+            ...(controls.inventoryScope && !compactShortcuts ? ['1 User / 2 Project', '←/→ scope'] : []),
+            ...(!compactShortcuts ? ['↑↓ navigate', 'Q quit'] : []),
           ],
         },
     rows <= 45 || columns < 94 ? 'packed' : 'inline',
@@ -131,9 +140,14 @@ export function InventoryScreen({
   const warningLines = errors.flatMap((error) =>
     wrapText(`${error.scope.toUpperCase()} · ${error.code}: ${error.message}`, Math.max(1, columns - 2)),
   );
-  if (pluginInventoryIncomplete)
+  if (pluginInventoryUnavailable)
+    warningLines.push(...wrapText('Native plugin inventory is unavailable in this demo.', Math.max(1, columns - 2)));
+  else if (pluginInventoryIncomplete)
     warningLines.push(
-      ...wrapText('Native plugin inventory is incomplete. Open Marketplace (M) for details.', Math.max(1, columns - 2)),
+      ...wrapText(
+        'Native plugin inventory is incomplete. Open Inventory Marketplace (N) for details.',
+        Math.max(1, columns - 2),
+      ),
     );
   const refreshErrorLines = refreshError ? wrapText(refreshError, Math.max(1, columns - 2)) : [];
   const actionNoticeLines = actionNotice ? wrapText(actionNotice, Math.max(1, columns - 2)) : [];
@@ -221,22 +235,20 @@ export function InventoryScreen({
   const ultraCompactTable = listContentWidth < 28;
   const compactTable = listContentWidth < 58;
   const widths = ultraCompactTable
-    ? [0, listContentWidth, 0, 0, 0]
+    ? [0, listContentWidth, 0, 0]
     : adaptiveColumnWidths(listContentWidth, [
         { contentWidth: 2, minWidth: compactTable ? 1 : 2, maxWidth: 2, shrinkWeight: 0 },
         { contentWidth: Math.max(12, visibleIds), minWidth: compactTable ? 4 : 8, growWeight: 4 },
         { contentWidth: compactTable ? 5 : 11, minWidth: compactTable ? 3 : 5, growWeight: 1 },
-        { contentWidth: compactTable ? 5 : 7, minWidth: compactTable ? 3 : 5, growWeight: 1 },
         { contentWidth: compactTable ? 8 : 17, minWidth: compactTable ? 4 : 6, growWeight: 2 },
       ]);
-  const [markerWidth, resourceWidth, kindWidth, scopeWidth, statusWidth] = widths;
+  const [markerWidth, resourceWidth, kindWidth, statusWidth] = widths;
   const tableHeader = ultraCompactTable
     ? fitText('RESOURCE', listContentWidth)
     : tableLine([
         ['', markerWidth],
         ['RESOURCE', resourceWidth],
         ['KIND', kindWidth],
-        ['SCOPE', scopeWidth],
         ['STATUS', statusWidth],
       ]);
   const tableWindow = useResourceTableWindow(visible, activeIndex, workspaceLayout.listRows);
@@ -262,12 +274,6 @@ export function InventoryScreen({
             [selectedRow ? '›' : '', markerWidth],
             [name, resourceWidth],
             [kind, kindWidth],
-            [
-              safeContributionTerminalText(
-                ('client' in resource ? nativePluginScopeLabel(resource) : resource.scope) || '-',
-              ),
-              scopeWidth,
-            ],
             [label, statusWidth],
           ]);
       return {
@@ -463,7 +469,7 @@ export function InventoryScreen({
             height: workspaceHeight,
             layout: workspaceLayout,
             showDetails: showWorkspaceDetails,
-            listTitle: 'INSTALLED RESOURCES',
+            listTitle: pluginInventoryOnly ? 'INVENTORY MARKETPLACE' : 'INSTALLED RESOURCES',
             listMeta: `${visible.length} results`,
             listHeader: tableHeader,
             listRows: tableRows,

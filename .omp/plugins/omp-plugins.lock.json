@@ -1,0 +1,10 @@
+{
+  "plugins": {
+    "exemple-all": {
+      "version": "1.1.0",
+      "enabledFeatures": null,
+      "enabled": true
+    }
+  },
+  "settings": {}
+}

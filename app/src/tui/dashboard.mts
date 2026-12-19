@@ -231,10 +231,9 @@ export function Dashboard({
     inventoryLabels,
     inventoryLicenseFilter,
   );
-  const includePlugins = inventoryCatalogFilter === 'all' && inventoryLicenseFilter === 'all';
   const unsortedInventory =
-    includePlugins && (inventoryKindFilter === 'all' || inventoryKindFilter === 'plugin')
-      ? [...visibleResources, ...scopedPlugins.filter((plugin) => !query || matchesInstalledPlugin(plugin, query))]
+    screenMode === 'plugins'
+      ? scopedPlugins.filter((plugin) => !query || matchesInstalledPlugin(plugin, query))
       : visibleResources;
   const inventorySortModes = ['Default', 'Name', 'Kind'] as const;
   function orderInventory(mode: number) {
@@ -314,7 +313,9 @@ export function Dashboard({
       ? 'catalogs'
       : screenMode === 'catalog' || screenMode === 'install-options'
         ? 'browse'
-        : 'inventory';
+        : screenMode === 'plugins'
+          ? 'plugins'
+          : 'inventory';
   const catalogSelection = visibleCatalog[activeCatalogIndex];
   const selectedPlugin =
     catalogSelection?.kind === 'plugin' && 'targets' in catalogSelection ? catalogSelection : undefined;
@@ -327,10 +328,7 @@ export function Dashboard({
     inventoryLicenseFilter,
     userCatalogs,
   );
-  const inventoryKinds =
-    includePlugins && scopedPlugins.length
-      ? ['all', ...[...standaloneKinds.slice(1), 'plugin'].sort((a, b) => a.localeCompare(b))]
-      : standaloneKinds;
+  const inventoryKinds = standaloneKinds;
   const inventoryControlsFilters: DashboardControlFilter[] = [
     { id: 'kind', value: inventoryKindFilter, options: inventoryKinds },
     {
@@ -411,25 +409,28 @@ export function Dashboard({
   const inventoryActions: DashboardControlButton[] =
     controlSection === 'inventory'
       ? [
-          ...(actions.refreshInventory || actions.plugins
-            ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }]
-            : []),
+          ...(actions.refreshInventory ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }] : []),
           ...(actions.updateSkills
             ? [{ id: 'update-all', label: `Update all (${skillUpdateCount})`, disabled: skillUpdateCount === 0 }]
             : []),
         ]
-      : [];
+      : controlSection === 'plugins' && actions.plugins
+        ? [{ id: 'refresh-inventory', label: 'Refresh inventory' }]
+        : [];
   const catalogNavigationAction: DashboardControlButton =
     controlSection === 'catalogs'
       ? { id: 'back-to-catalog', label: 'Back to Catalog' }
       : { id: 'manage-catalogs', label: 'Manage catalogs (G)' };
   const topActions =
-    controlSection === 'inventory' ? inventoryActions : controlSection === 'browse' ? [catalogNavigationAction] : [];
+    controlSection === 'inventory' || controlSection === 'plugins'
+      ? inventoryActions
+      : controlSection === 'browse'
+        ? [catalogNavigationAction]
+        : [];
   const controlActions: DashboardControlButton[] =
     controlSection === 'inventory'
       ? [
           ...inventoryActions.filter(({ disabled }) => !disabled),
-          ...(selectedInstalledPlugin ? [{ id: 'manage-installed-plugin', label: 'Manage plugin' }] : []),
           ...(selectedResource &&
           selectedResource.managed !== false &&
           dashboardStatus(selectedResource) === 'update' &&
@@ -458,66 +459,86 @@ export function Dashboard({
             ? [{ id: 'revision', label: 'Revisions' }]
             : []),
         ]
-      : controlSection === 'browse'
+      : controlSection === 'plugins'
         ? [
-            catalogNavigationAction,
-            ...(selectedPlugin && actions.previewPlugin ? [{ id: 'browse-plugin', label: 'Preview / audit' }] : []),
-            ...(selectedPlugin?.sourcePath && actions.listCatalogPluginRevisions
-              ? [{ id: 'plugin-revisions', label: 'Revisions' }]
-              : []),
-            ...(selectedPlugin?.targets.length && actions.plugins ? [{ id: 'install', label: 'Install plugin' }] : []),
-            ...(selectedCandidate && actions.execute ? [{ id: 'install', label: 'Install resource' }] : []),
-            ...(selectedCandidate && actions.execute ? [{ id: 'preview', label: 'Preview / audit' }] : []),
-            ...(selectedCandidate?.source_repository &&
-            selectedCandidate?.source_path &&
-            actions.listSourceVersions &&
-            actions.execute
-              ? [{ id: 'revision', label: 'Revisions' }]
-              : []),
+            ...inventoryActions.filter(({ disabled }) => !disabled),
+            ...(selectedInstalledPlugin ? [{ id: 'manage-installed-plugin', label: 'Manage plugin' }] : []),
           ]
-        : [
-            catalogNavigationAction,
-            ...(actions.addCatalog
-              ? [
-                  { id: 'add-catalog', label: 'Add catalog' },
-                  { id: 'presets', label: 'Presets' },
-                ]
-              : []),
-            ...(userCatalogs.length && actions.refreshCatalog
-              ? [{ id: 'refresh-all-catalogs', label: 'Refresh all' }]
-              : []),
-            ...(actions.transferCatalogs
-              ? [
-                  { id: 'import-catalogs', label: 'Import' },
-                  { id: 'export-catalogs', label: 'Export' },
-                ]
-              : []),
-            ...(userCatalogs.length && actions.updateCatalog ? [{ id: 'edit-catalog', label: 'Edit' }] : []),
-            ...(userCatalogs.length && actions.refreshCatalog ? [{ id: 'refresh-catalog', label: 'Refresh' }] : []),
-            ...(userCatalogs.length && actions.removeCatalog ? [{ id: 'remove-catalog', label: 'Remove' }] : []),
-          ];
+        : controlSection === 'browse'
+          ? [
+              catalogNavigationAction,
+              ...(selectedPlugin && actions.previewPlugin ? [{ id: 'browse-plugin', label: 'Preview / audit' }] : []),
+              ...(selectedPlugin?.sourcePath && actions.listCatalogPluginRevisions
+                ? [{ id: 'plugin-revisions', label: 'Revisions' }]
+                : []),
+              ...(selectedPlugin?.targets.length && actions.plugins
+                ? [{ id: 'install', label: 'Install plugin' }]
+                : []),
+              ...(selectedCandidate && actions.execute ? [{ id: 'install', label: 'Install resource' }] : []),
+              ...(selectedCandidate && actions.execute ? [{ id: 'preview', label: 'Preview / audit' }] : []),
+              ...(selectedCandidate?.source_repository &&
+              selectedCandidate?.source_path &&
+              actions.listSourceVersions &&
+              actions.execute
+                ? [{ id: 'revision', label: 'Revisions' }]
+                : []),
+            ]
+          : [
+              catalogNavigationAction,
+              ...(actions.addCatalog
+                ? [
+                    { id: 'add-catalog', label: 'Add catalog' },
+                    { id: 'presets', label: 'Presets' },
+                  ]
+                : []),
+              ...(userCatalogs.length && actions.refreshCatalog
+                ? [{ id: 'refresh-all-catalogs', label: 'Refresh all' }]
+                : []),
+              ...(actions.transferCatalogs
+                ? [
+                    { id: 'import-catalogs', label: 'Import' },
+                    { id: 'export-catalogs', label: 'Export' },
+                  ]
+                : []),
+              ...(userCatalogs.length && actions.updateCatalog ? [{ id: 'edit-catalog', label: 'Edit' }] : []),
+              ...(userCatalogs.length && actions.refreshCatalog ? [{ id: 'refresh-catalog', label: 'Refresh' }] : []),
+              ...(userCatalogs.length && actions.removeCatalog ? [{ id: 'remove-catalog', label: 'Remove' }] : []),
+            ];
   const scrollList = (direction: -1 | 1) => {
     const move = (length: number, setIndex: typeof setSelectedIndex) => {
       if (length) setIndex((current) => Math.max(0, Math.min(length - 1, Math.min(current, length - 1) + direction)));
     };
-    if (controlSection === 'inventory') move(visibleInventory.length, setSelectedIndex);
+    if (controlSection === 'inventory' || controlSection === 'plugins') move(visibleInventory.length, setSelectedIndex);
     else if (controlSection === 'browse') move(visibleCatalog.length, setCatalogIndex);
     else move(userCatalogs.length, setCatalogManagementIndex);
   };
   const controlsBase: Omit<ControlsProps, 'modalActive'> = {
     columns,
     rows,
-    section: controlSection === 'inventory' ? 'inventory' : 'catalog',
+    section:
+      controlSection === 'plugins'
+        ? 'plugins'
+        : controlSection === 'inventory'
+          ? 'inventory'
+          : controlSection === 'browse'
+            ? 'catalog'
+            : 'inventory',
     sectionCounts: {
-      inventory: installedResources.length + installedPlugins.length,
+      inventory: installedResources.length,
       catalog: candidates.length + catalogPluginGroups.length,
+      plugins: installedPlugins.length,
     },
     focus: controlFocus,
     query: controlSection === 'browse' ? catalogQuery : query,
-    searchActive: controlSection === 'browse' ? catalogFilterMode : controlSection === 'inventory' ? filterMode : false,
+    searchActive:
+      controlSection === 'browse'
+        ? catalogFilterMode
+        : controlSection === 'inventory' || controlSection === 'plugins'
+          ? filterMode
+          : false,
     showSearch: controlSection !== 'catalogs',
     sort:
-      controlSection === 'inventory'
+      controlSection === 'inventory' || controlSection === 'plugins'
         ? inventorySortModes[inventorySort]
         : controlSection === 'browse'
           ? catalogSortModes[catalogSort]
@@ -525,9 +546,11 @@ export function Dashboard({
     actionsInToolbar: !showDetails,
     ...(controlSection === 'inventory'
       ? { filters: inventoryControlsFilters, inventoryScope }
-      : controlSection === 'browse'
-        ? { filters: browseControlsFilters }
-        : {}),
+      : controlSection === 'plugins'
+        ? { inventoryScope }
+        : controlSection === 'browse'
+          ? { filters: browseControlsFilters }
+          : {}),
     menuFilter: filterMenu,
     menuOptions: filterMenu
       ? (controlSection === 'inventory' ? inventoryControlsFilters : browseControlsFilters).find(
@@ -641,9 +664,11 @@ export function Dashboard({
   };
   const activateControlAction = (action: string) => {
     if (action === 'sort') {
-      if (controlSection === 'inventory') {
+      if (controlSection === 'inventory' || controlSection === 'plugins') {
         const next = cycleIndex(inventorySortModes.length, inventorySort, 1);
-        setSelectedIndex(inventorySelection ? orderInventory(next).indexOf(inventorySelection) : 0);
+        setSelectedIndex(
+          inventorySelection ? orderInventory(next).findIndex((item) => item === inventorySelection) : 0,
+        );
         setInventorySort(next);
       } else if (controlSection === 'browse') {
         const next = cycleIndex(catalogSortModes.length, catalogSort, 1);
@@ -656,10 +681,14 @@ export function Dashboard({
       setFilterMenu(null);
       return;
     }
-    if (controlSection === 'inventory') {
+    if (controlSection === 'plugins') {
       if (action === 'manage-installed-plugin' && selectedInstalledPlugin)
         pluginActions.openInstalled(selectedInstalledPlugin);
-      else if (action === 'refresh-inventory') refreshInventory();
+      else if (action === 'refresh-inventory') reloadPlugins();
+      return;
+    }
+    if (controlSection === 'inventory') {
+      if (action === 'refresh-inventory') refreshInventory();
       else if (action === 'update-all') {
         if (skillUpdateCount) void operations.updateSkills(inventoryScope);
       } else if (action === 'preview' && selectedResource)
@@ -782,7 +811,7 @@ export function Dashboard({
     )
       return;
     if (target.type === 'section') openSection(target.section);
-    else if (target.type === 'inventory-scope' && controlSection === 'inventory')
+    else if (target.type === 'inventory-scope' && (controlSection === 'inventory' || controlSection === 'plugins'))
       chooseInventoryScope(target.scope, 'scope');
     else if (target.type === 'focus') {
       setControlFocus(target.focus);
@@ -809,7 +838,7 @@ export function Dashboard({
   });
   const controlFocusOrder: DashboardControlFocus[] = [
     'tabs',
-    ...(controlSection === 'inventory' ? ['scope' as const] : []),
+    ...(controlSection === 'inventory' || controlSection === 'plugins' ? ['scope' as const] : []),
     ...(controlsBase.showSearch ? ['search' as const] : []),
     ...(controlsBase.filters || []).map(({ id }) => id),
     ...(controlsBase.sort ? ['sort' as const] : []),
@@ -954,7 +983,11 @@ export function Dashboard({
       moveControlFocus(key.shift);
       return;
     }
-    if (controlSection === 'inventory' && controlFocus === 'scope' && (key.leftArrow || key.rightArrow)) {
+    if (
+      (controlSection === 'inventory' || controlSection === 'plugins') &&
+      controlFocus === 'scope' &&
+      (key.leftArrow || key.rightArrow)
+    ) {
       chooseInventoryScope(key.leftArrow ? 'user' : 'project', 'scope');
       return;
     }
@@ -982,18 +1015,22 @@ export function Dashboard({
         return;
       }
     }
-    const activeFilter = screenMode === 'catalog' ? catalogFilterMode : screenMode === 'inventory' && filterMode;
+    const activeFilter =
+      screenMode === 'catalog'
+        ? catalogFilterMode
+        : (screenMode === 'inventory' || screenMode === 'plugins') && filterMode;
     if ((key.ctrl && character === 'c') || (character === 'q' && !activeFilter)) {
       onFinish(!lastActionFailed);
       return;
     }
 
     if (!activeFilter) {
-      if (screenMode === 'inventory' && (character === '1' || character === '2'))
+      if ((screenMode === 'inventory' || screenMode === 'plugins') && (character === '1' || character === '2'))
         return chooseInventoryScope(character === '1' ? 'user' : 'project', 'list');
       if (character === 'g' && screenMode === 'catalog') return openSection('catalog-management');
       if (character === 'i' && screenMode !== 'inventory') return openSection('inventory');
       if (character === 'b' && screenMode !== 'catalog') return openSection('catalog');
+      if (character === 'n') return openSection('plugins');
       if (character === 'm') return openSection('marketplace');
       if (key.escape && screenMode === 'catalog-management') return openSection('catalog');
     }
@@ -1072,6 +1109,17 @@ export function Dashboard({
         setQuery((value) => value + input);
         setSelectedIndex(0);
       }
+      return;
+    }
+    if (controlSection === 'plugins') {
+      if (key.upArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, -1));
+      else if (key.downArrow) setSelectedIndex(cycleIndex(visibleInventory.length, activeInventoryIndex, 1));
+      else if (character === 'd') setShowDetails((value) => !value);
+      else if (character === 'r') reloadPlugins();
+      else if (character === 'f') {
+        setFilterMode(true);
+        setControlFocus('search');
+      } else if (key.return && selectedInstalledPlugin) activateControlAction('manage-installed-plugin');
       return;
     }
     if (input === 'U' && controlSection === 'inventory' && actions.updateSkills) {
@@ -1323,13 +1371,16 @@ export function Dashboard({
     });
   } else {
     baseScreen = h(InventoryScreen, {
-      resources: installedResources,
+      resources: screenMode === 'plugins' ? [] : installedResources,
+      pluginInventoryOnly: screenMode === 'plugins',
       visible: visibleInventory,
+      pluginInventoryUnavailable: screenMode === 'plugins' && !actions.plugins,
       pluginInventoryIncomplete:
-        pluginInventory === null ||
-        pluginInventory?.clients.some(({ issues }) =>
-          issues.some((message) => message.startsWith('Installed plugins unavailable:')),
-        ),
+        screenMode === 'plugins' &&
+        (pluginInventory === null ||
+          pluginInventory?.clients.some(({ issues }) =>
+            issues.some((message) => message.startsWith('Installed plugins unavailable:')),
+          )),
       errors: scanErrors.filter(({ scope }) => scope === inventoryScope || scope === 'catalog'),
       refreshError: operations.inventoryRefreshError,
       actionNotice: operations.inventoryUpdateScope === inventoryScope ? operations.inventoryUpdateNotice : undefined,

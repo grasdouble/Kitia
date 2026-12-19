@@ -202,7 +202,10 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
   const part = props.part || 'all';
   let row = 0;
   if (part !== 'filters') {
-    const sectionNames = { inventory: 'Inventory', catalog: 'Catalog', marketplace: 'Marketplace' } as const;
+    const compactTabs = props.columns < 43;
+    const sectionNames = compactTabs
+      ? { inventory: 'Inventory', catalog: 'Catalog', plugins: 'Plug', marketplace: 'Market' }
+      : { inventory: 'Inventory', catalog: 'Catalog', plugins: 'Plugins', marketplace: 'Marketplace' };
     const tabMetrics = sectionTabMetrics(width);
     const availableTabWidth = Math.max(1, width - 2 - tabMetrics.inset * 2);
     const tabs: LayoutItem[] = dashboardSections.map((section) => {

@@ -664,7 +664,7 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
       const screenHeader = screenPlain
         .split(/\r?\n/)
         .find((line) =>
-          screen ? /RESOURCE\s+KIND\s+SCOPE\s+STATUS/.test(line) : /RESOURCE\s+KIND\s+CATALOG\s+INSTALLED/.test(line),
+          screen ? /RESOURCE\s+KIND\s+STATUS/.test(line) : /RESOURCE\s+KIND\s+CATALOG\s+INSTALLED/.test(line),
         );
       assert.ok(screenHeader);
       assert.ok(screenHeader.indexOf('RESOURCE') < screenHeader.indexOf('KIND'));
@@ -2460,7 +2460,7 @@ test('Inventory details order installed metadata and pair only contextual action
       false,
       'contextual buttons directly follow details without a redundant heading',
     );
-    assert.match(frame, /Navigation: I Inventory · B Catalog/, 'Inventory and Browse are navigation shortcuts');
+    assert.match(frame, /Navigation: I Inventory · B Catalog · N Plugins/, 'dashboard sections are navigable');
     assert.equal(
       frame.includes('Install resource'),
       false,
@@ -4199,8 +4199,9 @@ test('inventory keeps full resource context available across viewport sizes', as
     rows: 56,
   });
   const narrowPlain = narrowFrame.replace(ansi, '');
-  const narrowHeader = narrowPlain.split(/\r?\n/).find((line) => line.includes('STATUS') && line.includes('SCOPE'));
+  const narrowHeader = narrowPlain.split(/\r?\n/).find((line) => line.includes('RESOURCE') && line.includes('STATUS'));
   assert.ok(narrowHeader);
+  assert.doesNotMatch(narrowHeader, /SCOPE/);
   assert.equal(narrowHeader.includes('CATALOG'), false);
   assert.ok(narrowPlain.includes('short-id'));
   assert.ok(narrowPlain.includes('PgUp/PgDn'), 'clipped metadata exposes its detail paging hint');
@@ -4228,14 +4229,13 @@ test('inventory columns align in the joined workspace at 80, 120, and 160 column
     assert.ok(plain.includes('Search resources'));
     assert.ok(lines.some((line) => line.includes('CATALOG')));
     assert.ok(lines.some((line) => line.includes(catalog)));
-    const header = lines.find(
-      (line) => line.includes('RESOURCE') && line.includes('KIND') && line.includes('SCOPE') && line.includes('STATUS'),
-    );
-    const row = lines.find((line) => line.includes(id) && line.includes('project'));
+    const header = lines.find((line) => line.includes('RESOURCE') && line.includes('KIND') && line.includes('STATUS'));
+    const row = lines.find((line) => line.includes(id) && line.includes('Current'));
     assert.ok(header && row, `inventory row should render at ${dimensions.columns} columns`);
+    assert.doesNotMatch(header, /SCOPE/);
+    assert.doesNotMatch(row, /project/i);
     assert.equal(header.indexOf('RESOURCE'), row.indexOf(id));
     assert.equal(header.indexOf('KIND'), row.indexOf('skill'));
-    assert.equal(header.indexOf('SCOPE'), row.indexOf('project'));
     assert.equal(header.indexOf('STATUS'), row.indexOf('Current'));
     const innerWidth = dimensions.columns - 4;
     const listWidth = dimensions.columns >= 94 ? Math.floor((innerWidth - 1) * 0.76) : innerWidth;
@@ -4434,7 +4434,7 @@ test('dashboard lists widen when detail columns are hidden', async () => {
         .split(/\r?\n/)
         .find((line) =>
           entry.resources.length
-            ? /RESOURCE\s+KIND\s+SCOPE\s+STATUS/.test(line)
+            ? /RESOURCE\s+KIND\s+STATUS/.test(line)
             : /RESOURCE\s+KIND\s+CATALOG\s+INSTALLED/.test(line),
         );
     assert.ok(withDetails.includes(entry.label) && withoutDetails.includes(entry.label));
@@ -4689,7 +4689,10 @@ test('inventory detail pages preserve update paths and keep shortcuts inside sho
       const frameLines = frame.split(/\r?\n/);
       assert.equal(frameLines.length, rows, `the rendered frame should occupy ${rows} rows`);
       assert.ok(
-        frame.includes('B Catalog') && frame.includes('M Marketplace') && frame.includes('F filter'),
+        frame.includes('B Catalog') &&
+          frame.includes('N Plugins') &&
+          /M Market(?:place)?/.test(frame) &&
+          frame.includes('F filter'),
         'section and filter navigation stay visible',
       );
       const shortcuts = separatedPanelFrame(frame, 'SHORTCUTS', false, rows < 30 || columns < 76);
@@ -5470,7 +5473,7 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   const compactDimensions = { columns: 80, rows: 80 };
 
   const inventory = await captureDashboardFrame([], actions, [], compactDimensions);
-  const sectionNavigation = /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*M Marketplace/;
+  const sectionNavigation = /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/;
   assert.match(inventory, sectionNavigation);
   assert.doesNotMatch(inventory, /A install|1\/2\/3 sections/);
 

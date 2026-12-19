@@ -92,15 +92,13 @@ test('dashboard renders the resource list and selection panel at wide and narrow
     assert.doesNotMatch(frame, /DESC\s/);
     const header = frame
       .split(/\r?\n/)
-      .find(
-        (line) =>
-          line.includes('RESOURCE') && line.includes('KIND') && line.includes('SCOPE') && line.includes('STATUS'),
-      );
+      .find((line) => line.includes('RESOURCE') && line.includes('KIND') && line.includes('STATUS'));
     assert.ok(header, 'inventory header is rendered');
+    assert.doesNotMatch(header, /SCOPE/);
     const column = (label) => header.indexOf(label);
     assert.ok(
-      column('RESOURCE') < column('KIND') && column('KIND') < column('SCOPE') && column('SCOPE') < column('STATUS'),
-      'inventory columns preserve their resource/kind/scope/status order',
+      column('RESOURCE') < column('KIND') && column('KIND') < column('STATUS'),
+      'inventory columns preserve their resource/kind/status order',
     );
     input.write('q');
     assert.equal(await done, true);
@@ -309,9 +307,7 @@ for (const [screen, dimensions] of [
         assert.ok(plain.includes(tableTitle));
         if (screen !== 'management') {
           const headerPattern =
-            screen === 'inventory'
-              ? /RESOURCE\s+KIND\s+SCOPE\s+STATUS/
-              : /RESOURCE\s+KIND\s+CATALOG\s+INST(?:ALLED|\.\.\.)/;
+            screen === 'inventory' ? /RESOURCE\s+KIND\s+STATUS/ : /RESOURCE\s+KIND\s+CATALOG\s+INST(?:ALLED|\.\.\.)/;
           const tableHeader = lines.find((line) => headerPattern.test(line));
           assert.ok(tableHeader, 'resource column headings remain visible');
           assert.match(tableHeader, headerPattern);
@@ -336,8 +332,8 @@ for (const [screen, dimensions] of [
         const shortcuts = plain.match(/^ *┌─+┐\r?\n *│ SHORTCUTS +│\r?\n(?: *│[^\r\n]*│\r?\n)+ *└─+┘/m)?.[0];
         assert.ok(shortcuts, 'the shortcut panel retains its complete frame');
         assert.match(shortcuts, /Display: \? guide/);
-        const navigation = ['I Inventory', 'B Catalog', 'M Marketplace'];
-        assert.match(shortcuts, /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*M Marketplace/);
+        const navigation = ['I Inventory', 'B Catalog', 'N Plugins', 'M Marketplace'];
+        assert.match(shortcuts, /Navigation: I Inventory[\s\S]*B Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/);
         if (screen !== 'management') assert.match(shortcuts, /Filters: F filter/);
         if (screen === 'catalog') assert.match(shortcuts, /Actions: G manage catalogs/);
         const shortcutTokens =

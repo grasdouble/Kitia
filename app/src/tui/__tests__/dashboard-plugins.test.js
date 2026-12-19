@@ -192,6 +192,72 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   assert.equal(await done, true);
 });
 
+test('installed marketplace plugins live in Inventory Marketplace, not resource Inventory', async (t) => {
+  const { runDashboard } = await import('../dashboard.mts');
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
+  let rendered = '';
+  output.on('data', (chunk) => {
+    rendered += chunk;
+  });
+  const done = runDashboard(
+    [{ id: 'resource-skill', kind: 'skill', catalog: 'sample', scope: 'user', status: 'current', managed: true }],
+    input,
+    output,
+    [],
+    {
+      plugins: {
+        inventory: async () => ({
+          plugins: [
+            {
+              client: 'claude',
+              id: 'review@team',
+              marketplace: 'team',
+              scope: 'user',
+              enabled: true,
+              installed: true,
+              operations: ['disable'],
+            },
+          ],
+          marketplaces: [],
+          clients: [{ client: 'claude', issues: [] }],
+        }),
+        prepare: async (request) => ({
+          review: { ...request, provenance: 'team' },
+          apply: async () => ({ result: { ok: true, message: 'Plugin disabled' } }),
+        }),
+      },
+    },
+  );
+  t.after(async () => {
+    input.destroy();
+    await done;
+    output.destroy();
+  });
+  const wait = (text, start = 0) =>
+    waitForDashboardFrame(
+      output,
+      () => rendered,
+      (frame) => frame.includes(text),
+      text,
+      start,
+    );
+  const inventory = await wait('INSTALLED RESOURCES');
+  assert.match(inventory, /resource-skill/);
+  assert.doesNotMatch(inventory, /review@team/);
+  let at = rendered.length;
+  input.write('n');
+  const pluginInventory = await wait('INVENTORY MARKETPLACE', at);
+  assert.match(pluginInventory, /review@team/);
+  assert.match(pluginInventory, /Enter manage plugin/);
+  assert.doesNotMatch(pluginInventory, /resource-skill/);
+  at = rendered.length;
+  input.write('\r');
+  const options = await wait('MANAGE PLUGIN', at);
+  assert.match(options, /team/);
+  input.write('q');
+});
+
 test('Marketplace filters registered offers, separates administration, and reviews the selected installation', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
@@ -500,7 +566,7 @@ test('Marketplace filters registered offers, separates administration, and revie
     at,
   );
   at = rendered.length;
-  click(back, 'Catalog 1');
+  click(back, 'Catalog');
   const catalog = await wait(
     (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('catalog-only-skill'),
     at,
@@ -838,21 +904,6 @@ test('installed plugin rows are filterable and manage the selected client and sc
       text,
       start,
     );
-  const user = await wait('review@team [copilot]');
-  assert.match(user, /INSTALLED RESOURCES[^\n]*1 results/);
-  assert.match(user, /review@team \[copilot\].*profile.*Enabled/);
-  assert.doesNotMatch(user, /plain-skill|review@team \[claude\]|openwiki|computer-use|bundled-tool/);
-  input.write('2');
-  const installed = await wait('review@team [claude]');
-  assert.match(installed, /INSTALLED RESOURCES[^\n]*2 results/);
-  assert.match(installed, /plain-skill/);
-  assert.match(installed, /review@team \[claude\].*project.*Disabled/);
-  assert.doesNotMatch(installed, /review@team \[copilot\]/);
-  const filteredAt = rendered.length;
-  input.write('k');
-  const filtered = await wait('Enter manage plugin', filteredAt);
-  assert.match(filtered, /INSTALLED RESOURCES[^\n]*1 results/);
-  assert.doesNotMatch(filtered, /plain-skill/);
   function click(frame, text, wheel) {
     const lines = frame.split(/\r?\n/);
     const row = lines.findIndex((line) => line.includes(text));
@@ -860,12 +911,39 @@ test('installed plugin rows are filterable and manage the selected client and sc
     const x = lines[row].indexOf(text) + Math.ceil(text.length / 2);
     return input.write(wheel ? `\u001b[<65;${x};${row + 1}M` : `\u001b[<0;${x};${row + 1}M\u001b[<0;${x};${row + 1}m`);
   }
-  const toolbar = (frame) =>
-    frame.split(/\r?\n/).filter((line) => /Search resources|Refresh inventory|Marketplaces \(G\)/.test(line));
+  const initialInventory = await wait('INSTALLED RESOURCES');
+  assert.doesNotMatch(initialInventory, /plain-skill|review@team/);
+  let at = rendered.length;
+  input.write('2');
+  const projectInventory = await wait('plain-skill', at);
+  assert.doesNotMatch(projectInventory, /review@team/);
+  at = rendered.length;
+  input.write('n');
+  const projectPlugins = await wait('review@team [claude]', at);
+  assert.match(projectPlugins, /INVENTORY MARKETPLACE[^\n]*1 results/);
+  assert.doesNotMatch(projectPlugins, /plain-skill/);
+  const projectPluginRow = projectPlugins.split(/\r?\n/).find((line) => line.includes('review@team [claude]'));
+  assert.match(projectPluginRow, /plugin\s+Disabled/);
+  assert.doesNotMatch(projectPluginRow, /project|scope/i);
+  assert.doesNotMatch(projectPlugins, /review@team \[copilot\]/);
+  at = rendered.length;
+  click(projectPlugins, 'User');
+  const userPlugins = await wait('review@team [copilot]', at);
+  assert.match(userPlugins, /│› User │/);
+  assert.doesNotMatch(userPlugins, /review@team \[claude\]/);
+  at = rendered.length;
+  click(userPlugins, 'Project');
+  const installed = await wait('review@team [claude]', at);
+  const filtered = installed;
+  assert.match(filtered, /Enter manage plugin/);
+  assert.match(filtered, /INVENTORY MARKETPLACE[^\n]*1 results/);
+  assert.doesNotMatch(filtered, /plain-skill/);
+
+  const toolbar = (frame) => frame.split(/\r?\n/).filter((line) => /Search resources|Refresh inventory/.test(line));
   assert.equal(toolbar(filtered).length, 2);
   click(filtered, 'Manage plugin');
   const menu = await wait('MANAGE PLUGIN');
-  assert.match(menu, /INSTALLED RESOURCES/);
+  assert.match(menu, /INVENTORY MARKETPLACE/);
   assert.match(menu, /Claude Code · project/);
   assert.deepEqual(toolbar(menu), toolbar(filtered));
   const menuAt = rendered.length;
@@ -920,11 +998,16 @@ test('installed plugin rows are filterable and manage the selected client and sc
   await waitForDashboardFrame(
     output,
     () => rendered,
-    (frame) =>
-      /INSTALLED RESOURCES[^\n]*1 results/.test(frame) &&
-      /review@team \[claude\].*project.*Enabled/.test(frame) &&
-      !frame.includes('PLUGIN ACTION COMPLETE'),
-    'updated Claude row in Installed resources',
+    (frame) => {
+      const row = frame.split(/\r?\n/).find((line) => line.includes('review@team [claude]'));
+      return (
+        /INVENTORY MARKETPLACE[^\n]*1 results/.test(frame) &&
+        row !== undefined &&
+        /plugin\s+Enabled/.test(row) &&
+        !frame.includes('PLUGIN ACTION COMPLETE')
+      );
+    },
+    'updated Claude row in Inventory Marketplace',
     backAt,
   );
   input.write('q');

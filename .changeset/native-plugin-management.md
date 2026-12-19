@@ -4,12 +4,13 @@
 
 Manage native plugin packages in Kitia
   - **User-Facing**
-    - Discover native plugins alongside skills, agents, and instructions in the CLI, dashboard, and local web catalog views, and manage installed plugins from the inventory.
+    - Discover native plugins alongside skills, agents, and instructions in the CLI, dashboard, and local web catalog views; manage installed plugins from Inventory Marketplace in the dashboard.
     - Show one Browse row for a plugin shared by multiple native clients, with installation scope and activation for each client in the details.
     - Count a shared plugin once in catalog totals and indexing summaries, matching Browse resources.
-    - List installed marketplace plugins as resources without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
-    - Manage installed plugins from the resource inventory; keep Kitia-indexed packages in Catalog and native marketplace offers in Marketplace, with separate contextual management views.
-    - Navigate the dashboard with I for Inventory, B for Catalog, and M for Marketplace; use the management buttons or G in Catalog and Marketplace, and Esc to return to the parent list.
+    - List installed marketplace plugins without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
+    - Manage installed plugins from the dedicated Inventory Marketplace screen, separate from resource Inventory, Kitia-indexed Catalog packages, and native Marketplace offers. Switch its User / Project scope with the mouse or keyboard and manage a selected plugin from its details.
+    - Remove the redundant Scope column from Inventory and Inventory Marketplace tables; the User / Project switch still controls which entries appear.
+    - Navigate the dashboard with I for Inventory, B for Catalog, N for Inventory Marketplace, and M for Marketplace; use the management buttons or G in Catalog and Marketplace, and Esc to return to the parent list.
     - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently. Sort grouped registrations by marketplace name or by client beside Search in the dashboard.
     - Sort Inventory by name or kind, Catalog by name or source catalog, and Marketplace offers by name, marketplace, or client. Changing the sort keeps the selected item.
     - In the dashboard's marketplace details, list registered clients together and show native registration names only when they differ from the title. Refresh or remove a registration, or contribute a plugin, from the same panel.
