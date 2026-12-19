@@ -355,6 +355,10 @@ export function stageInstalledContribution(
       'The proposal changes which other artifacts the catalog discovers. Exclude files that define separate artifacts.',
     );
   }
+  return { id, ...stageContributionPatch(checkout, files) };
+}
+
+export function stageContributionPatch(checkout: string, files: ProposedFile[]) {
   const staged = stageTree(checkout, files);
   const patches = new Map<string, string>();
   for (const file of files) {
@@ -377,5 +381,5 @@ export function stageInstalledContribution(
     );
     patches.set(file.path, diff);
   }
-  return { id, ...staged, patches };
+  return { ...staged, patches };
 }

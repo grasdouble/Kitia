@@ -4,13 +4,16 @@ import { PassThrough, Transform, type TransformCallback } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
-export type DashboardSection = 'inventory' | 'browse' | 'catalogs';
-export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged';
-export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'actions' | 'list';
+export const dashboardSections = ['inventory', 'catalog', 'marketplace'] as const;
+export type DashboardSection = (typeof dashboardSections)[number];
+export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged' | 'client' | 'marketplace';
+export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'sort' | 'actions' | 'list';
 
 type ScrollDirection = -1 | 1;
 export type ModalSelectGroup =
   | 'scope'
+  | 'plugin-client'
+  | 'plugin-action'
   | 'destination'
   | 'catalog'
   | 'copy'
@@ -55,7 +58,7 @@ export type DashboardMouseTarget =
     }
   | { type: 'modal-select'; action: 'toggle'; group: ModalSelectGroup }
   | { type: 'modal-select'; action: 'dismiss' | 'surface' }
-  | { type: 'row'; screen: DashboardSection; index: number }
+  | { type: 'row'; screen: 'inventory' | 'browse' | 'catalogs' | 'marketplaces'; index: number }
   | { type: 'action'; action: string };
 
 interface MouseBounds {
@@ -119,15 +122,15 @@ export class DashboardMouseRegions {
     // Modified reports are reserved for terminal shortcuts such as text selection.
     if (modifiers.shift || modifiers.alt || modifiers.ctrl) return;
     const contains = ({ left, right, top, bottom }: MouseBounds) => x >= left && x <= right && y >= top && y <= bottom;
+    const modalRegions = this.owners.get('modal');
+    const modal = modalRegions?.find(contains);
     if (button === 64 || button === 65) {
-      const modal = this.owners.get('modal')?.find(contains);
-      (modal ? modal.scroll : this.scrollRegions.find(contains)?.move)?.(button === 64 ? -1 : 1);
+      (modalRegions ? modal?.scroll : this.scrollRegions.find(contains)?.move)?.(button === 64 ? -1 : 1);
       return;
     }
     if (this.clickPending) return;
-    const modal = this.owners.get('modal')?.find(contains);
-    if (modal) {
-      this.dispatchClick(modal.target);
+    if (modalRegions) {
+      if (modal) this.dispatchClick(modal.target);
       return;
     }
     for (const regions of this.owners.values()) {

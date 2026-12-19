@@ -184,6 +184,238 @@ This command updates Kitia itself, not installed skills, agents, or instructions
 
 
 
+## Native plugin packages
+
+See the [native plugin guide](native-plugins.md) for the distinction between
+catalogs and native marketplaces, scope behavior, version pins, and the
+AI-Kit-Test walkthrough.
+
+Preview a catalog plugin at its indexed commit with
+`kitia preview plugin <name|name@marketplace> --catalog <catalog> [--path <package-path>] [--audit]`.
+A package shared by several clients needs no client selection. If a name refers
+to different packages in the same catalog, select the repository-relative
+package directory with `--path`. The optional `--client` filter is still accepted.
+In the dashboard's **Catalog** tab and local Web's **Browse resources**, select
+a plugin and choose **Preview / audit** directly. Choose the client only when installing.
+The preview reads the verified package directory, not the native installation
+or a floating branch. Choose **Revisions** from Catalog (`V` in the dashboard)
+to see the commit date, SHA, and versions declared in the package or its
+marketplace entries. Selecting a revision opens a read-only preview and audit.
+The history follows the indexed package directory and first parent for up to
+256 repository commits ending at the index pin. It does not follow directory
+renames or inspect newer commits until the catalog is refreshed.
+
+```sh
+kitia versions plugin exemple-all --catalog AI-Kit-Test
+kitia preview plugin exemple-all --catalog AI-Kit-Test --version 1.1.0 --audit
+kitia preview plugin exemple-all --catalog AI-Kit-Test --ref 482231e --audit
+```
+
+`--version` matches a declaration, not a Git tag or an installed version. If
+different package contents declare the same version, use `--ref` to choose
+the displayed commit. A revision never changes the catalog pin or the native
+installation target. The preview does not register a marketplace, install a
+plugin, run code, or fetch dependencies. External and unresolved package paths
+are not previewable.
+Refresh an older index to collect package paths. Static audit warnings flag
+configuration and code to review; binary or oversized files, symlinks, and
+submodules can limit coverage. This report does not certify safety or attest
+to the version a native client will install.
+
+In the terminal dashboard, **Install** from **Catalog** opens the
+standard **Install Options** dialog. Use `Tab` to move between controls and
+`Enter` or `Space` to activate them. Select one client and, where available,
+a native scope. **Validate** opens a review without making changes. If the
+marketplace is not registered, confirm registration before reviewing and
+confirming installation separately.
+
+Kitia catalogs discover supported native marketplace manifests alongside
+standalone skills, agents, and instructions. Catalog add and refresh only
+index metadata. The CLI lists each native offer separately so that scripts can
+select its client and marketplace. The dashboard Catalog and local Web Browse views group offers that resolve to the same package path and name in the same catalog
+revision. The details show each client's installation state, scope, and
+activation, or report that the native inventory is unavailable. Choose a client
+before reviewing an install. Identical names alone do not group packages.
+Refresh catalogs indexed before this feature to collect their package paths.
+A package's bundled skills and agents are not copied as standalone Kitia installations.
+
+```sh
+kitia list --kind plugin --catalog ai-kit-test
+kitia install plugin exemple-claude --catalog ai-kit-test --client claude --scope project
+kitia check --kind plugin --client claude
+```
+
+For a native installation, if the selected client has not registered the
+marketplace, Kitia first asks to register its GitHub repository, then separately
+reviews the selected package installation. Canceling the second step leaves
+the confirmed registration in place. Copilot Project activation uses
+[repository settings](#copilot-repository-activation) instead. Kitia refuses
+to reuse a same-named marketplace pointing elsewhere. The index describes
+the catalog revision; the native client selects and installs the package
+version.
+
+From the installed inventory, use the native plugin's client and scope with
+`update plugin`, `uninstall plugin`, `enable plugin`, or `disable plugin`.
+These actions use the installed plugin ID (for example
+`exemple-claude@ai-kit-test`), without requiring a Kitia catalog.
+`check --kind plugin --json` reports installed marketplace plugins and client errors,
+not the standalone resource inventory report. Neither `check --kind plugin`
+nor `plugin list` includes built-in or non-marketplace extensions.
+There is no bulk update, forced mutation, or Kitia revision pin for plugins.
+The `plugin` subcommands below also work with native marketplaces and
+packages that are not in a Kitia catalog.
+
+On macOS and Linux, if the selected asdf shim reports that no version is set,
+Kitia tries the next native executable on `PATH` (or the default Homebrew
+binary directory on macOS). A working shim keeps priority; other native
+errors and policy refusals are not retried. Kitia does not change `.tool-versions`
+or install another runtime.
+
+`kitia plugin list [--client <claude|copilot|omp>] [--json]` shows installed
+marketplace packages and marketplace information. Each client remains authoritative for
+its registry and installed/enabled state. The JSON inventory includes per-client
+issues; read failures do not imply that a client has no installations. The
+command exits with status 2 if one or more requested reads fail. An enabled
+setting does not guarantee that the current native session has loaded the package.
+
+```sh
+kitia plugin marketplace list
+kitia plugin marketplace list --include-discovered
+kitia plugin marketplace add ./.agents --client claude
+kitia plugin marketplace add org/team-tools --client claude --client copilot --client omp
+kitia plugin marketplace browse team-tools --client claude
+kitia plugin install review-tools@team-tools --client claude --scope project
+```
+
+`plugin marketplace list --include-discovered` groups recognized sources across
+clients and includes marketplaces detected in configured catalog indexes, even
+before registration. With `--json`, these groups are in `groups`; the existing
+`marketplaces` array still represents native registrations. The option is not
+combined with `--client`.
+
+Registration requires an existing native marketplace manifest at the selected
+source. `.agents` is a possible source directory, never a package install
+destination; Kitia does not require a plugin subdirectory layout, rewrite a
+catalog, extract components, or register or activate anything automatically.
+`plugin marketplace update <name>` refreshes only the catalog, while
+`plugin update <plugin>` updates one installed package. The CLI requires a
+terminal and explicit confirmation; no unattended approval or `--force` is
+provided. Repeat `--client` with `marketplace add` to confirm one source for all
+selected clients. Registrations run independently, with one result per client.
+The command exits with status 1 if any selected client could not be registered;
+successful registrations are not rolled back. In the dashboard and local Web, manage installed
+packages from the resource inventory or use the dashboard's **Marketplace** tab
+and **Manage marketplaces** subview to manage registrations and browse offers.
+The dashboard and local Web group recognized registrations by source and offers
+by plugin name within each source. **Add to clients…** reuses the source and
+confirms the whole selection once, with a separate result for each client.
+Other native mutations still target one client at a time. The dashboard's **Catalog** tab remains
+the place to inspect Kitia-indexed packages. The
+public website demo exposes all three tabs but explicitly marks Marketplace
+unavailable and includes no native fixtures.
+
+`plugin marketplace` commands do not accept `--scope`. Kitia adds and removes
+Claude marketplace registrations at user scope, including first-time
+registration from Catalog before a project or local plugin install. Kitia
+never removes project or local declarations; use Claude Code directly to
+manage those.
+
+| Native client | Marketplace remove | Browse / refresh marketplace | Install / update / enable / disable / uninstall |
+| --- | --- | --- | --- |
+| Claude Code | User registration only, no selectable scope | Named marketplace, no scope | Marketplace install and maintenance at `user`, `project`, or `local`; `managed` is update-only. Synced plugins may support native toggles without a selectable scope. Inline and built-in entries do not expose package actions. |
+| GitHub Copilot CLI | No selectable scope; built-in marketplace removal unavailable | Named marketplace, no scope | Install defaults to `user`; `project` declares repository activation for a GitHub marketplace. Native maintenance affects the shared installation; it does not take a scope. Kitia refuses ambiguous installed names. Built-in plugins expose toggles only. |
+| Oh My Pi | No selectable scope | Named marketplace, no scope | Native marketplace packages use `user` or `project`. Installed npm, Git, and linked packages have no selectable scope. Marketplace package update uses native `upgrade`. |
+
+### Copilot repository activation
+
+```sh
+kitia install plugin exemple-copilot --catalog AI-Kit-Test --client copilot --scope project
+```
+
+**Project** reviews a change to `.github/copilot/settings.json` at the root of
+the current Git working tree. On confirmation, Kitia adds the plugin under
+`enabledPlugins` and declares its GitHub marketplace in the same file if
+needed. The change is shareable with collaborators. Copilot resolves and
+activates the plugin on the next session in that project, subject to its own
+policy. Kitia does not run a global install or change an existing user
+activation. A project declaration does not create a separate installed copy or
+pin a version. Repeat the action from each project that needs the plugin.
+
+This works from the dashboard Catalog and local Web Browse. The native
+marketplace install route also supports Project for a registered GitHub
+marketplace. To remove a repository activation, remove its `enabledPlugins`
+entry; native uninstall is a separate action on the shared installation.
+
+Native installation otherwise uses a plugin offered by a registered marketplace. Unmanaged package
+linking and temporary `--plugin-dir` session loads are not installation
+workflows. GitHub Copilot CLI expects a registered marketplace for new installs;
+Kitia does not use its deprecated direct-install syntax. Client versions
+without the required output or flags report the unsupported read/action
+instead of reporting an empty or successful result. Native command shapes
+were verified with Claude Code 2.1.332, GitHub Copilot CLI 1.0.127, and Oh My Pi
+19.7.0; these are verified versions, not minimum-version claims.
+
+Before installation, update, or activation, Kitia shows provenance, client,
+scope, and reported components or an unknown indicator. This is not a security
+audit. If Claude requires approval for a particular command, Kitia shows the
+command separately and accepts only its native digest after a second explicit
+confirmation. Kitia does not bypass policy refusals. Removing the last
+Claude marketplace declaration can uninstall its plugins and delete their
+saved data; removing an Oh My Pi marketplace retains installed plugins.
+Copilot CLI can refuse removal while plugins from that marketplace remain.
+Native sessions may need a reload or restart to apply changes.
+
+### Contribute a plugin to a marketplace
+
+```sh
+kitia plugin contribute add ./review-tools --client claude --marketplace team-tools \
+  --destination plugins/review-tools --preview-only
+kitia plugin contribute update ./review-tools --client claude --marketplace team-tools \
+  --plugin review-tools --preview-only
+```
+
+Select an editable package directory, not an installed copy or marketplace cache.
+For a new package, select an unused repository-relative package path. For an
+update, select the existing marketplace entry by name; its repository directory
+and package identity must already be verifiable. The edited directory is the
+complete replacement tree, so an upstream file missing locally appears as a
+deletion. Use a copy of the complete current package before editing. Files are
+not extracted, built, loaded, or run.
+
+Use a configured GitHub repository marketplace on its default branch and an
+in-repository package. Kitia does not change pinned marketplace registrations,
+sparse or custom-path registrations, local marketplaces, direct catalog URLs,
+external package sources, repositories whose root is the plugin, submodules,
+or manifestless packages.
+
+| Client | Marketplace manifest (in discovery order) | Editable package manifest |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/plugins/marketplace-reference) | `.claude-plugin/marketplace.json` | `.claude-plugin/plugin.json` |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference) | `marketplace.json`, `.plugin/marketplace.json`, `.github/plugin/marketplace.json`, `.claude-plugin/marketplace.json` | Agent Plugins 1.0/1.1 at root `plugin.json`; legacy `.plugin/plugin.json`, `plugin.json`, `.github/plugin/plugin.json`, `.claude-plugin/plugin.json` |
+| [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/marketplace.md) | `.omp-plugin/marketplace.json`, `.claude-plugin/marketplace.json` | `.claude-plugin/plugin.json`, `plugin.json`, `package.json` |
+
+Review additions, modifications, deletions, and the target GitHub revision
+and repository. A new plugin adds a marketplace entry; an update preserves the
+entry's source and other metadata and updates an explicit catalog version to
+match the package version. Unrelated entries are left untouched. If another
+client uses that same package directory, its manifest is not edited. Binary
+files are identified by their size and SHA-256. Symlinks, unsafe paths,
+Git-ignored files, installed dependencies, and empty directories must be
+resolved locally instead of omitting parts of a package. A detected potential
+secret blocks submission; review is not an exhaustive audit.
+
+An authenticated `gh` session is required even for preview. `--preview-only`
+does not create remote state. Omit it in an interactive terminal to review
+and explicitly confirm the pull request. In the dashboard, open the **Marketplace**
+tab (`M`), then press `G` for **Manage marketplaces** and `C` on the selected marketplace.
+In local Web, select **Contribute plugin** for the marketplace. The dashboard
+uses the displayed suggested PR title and description; the CLI and Web let
+you edit them. A stale package, target, or base requires a new review. Kitia
+opens a pull request using the catalog repository or a verified fork; it never
+merges, installs, updates, or activates a native plugin as part of this flow.
+
+## Resource installation
+
 The installation target defaults to the current directory; `--target <dir>`
 overrides that base directory at project scope. A **destination** determines
 where Kitia writes an artifact, not which clients can discover it. Skills
@@ -306,11 +538,11 @@ animated spinner and progress label. Input is ignored until the operation ends.
 Section tabs stay visible behind dialogs and progress popups when the terminal
 has room for both. They cannot be activated while a dialog blocks navigation.
 Resource actions keep the dashboard section from which they were started.
-For example, after installing or updating from **Browse resources**, the
-dashboard refreshes the installed state in Browse without opening **Inventory**.
+For example, after installing or updating from **Catalog**, the dashboard
+refreshes the installed state there without opening **Inventory**.
 Operations that can block run in a worker thread so rendering and animation
 continue during the work.
-When Inventory or Browse selection details are clipped, PageUp/PageDown moves the
+When Inventory or Catalog selection details are clipped, PageUp/PageDown moves the
 detail viewport without changing the selected resource. Paging is available
 while list or contextual-action focus is active; Search, filter menus, and modals
 retain their own keyboard input. The footer and panel hint show the paging
@@ -371,14 +603,16 @@ blockquote or list containers. Shell aliases use the Bash grammar, and SQL uses
 a generic SQL grammar rather than dialect-specific parsing. These lexical source
 colors are not a rendered CommonMark or MDX view.
 This presentation does not change CLI output, JSON output or command syntax.
-The compact header is followed by section tabs, summary cards, and a responsive
-controls row. The terminal-rendered tabs are `Inventory`, `Browse resources`,
-and `Catalogs`, with live counts of installed resources, available candidates,
-and connected catalogs respectively; the counts are unfiltered. The selected
-tab has a thin underline. Project and User cards report resource totals with
-managed and unmanaged counts; Updates reports its count plus current and warning
-totals.
-Inventory and Browse combine a bordered Search field with outlined Kind,
+The compact header is followed by section tabs and responsive controls.
+The terminal-rendered tabs are `Inventory`, `Catalog`, and
+`Marketplace`. Inventory shows installed resources; Catalog shows candidates
+from configured Kitia indexes, including verified plugin packages; Marketplace
+shows offers from native marketplace registrations. Marketplace offers are
+separate from app extensions. The selected tab has a thin underline. Catalog
+and Marketplace have separate management subviews. In Inventory, the Project
+and User cards report managed and unmanaged counts; Updates reports its count
+plus current and warning totals.
+Inventory and Catalog combine a bordered Search field with outlined Kind,
 Catalog, and License selectors, in that visual order. Rounded outlined action
 buttons use semantic primary, danger, and neutral emphasis. Keyboard navigation
 follows the visible control order. Below 40 terminal rows, these controls use
@@ -386,23 +620,25 @@ compact single-row fields with side borders and no top or bottom borders; at
 shorter heights, dashboard summaries also switch to a compact presentation.
 These are terminal-rendering conventions, not pixel-identical browser controls.
 
-Inventory and Browse use joined list/details workspaces. Inventory columns are
-`RESOURCE`, `KIND`, `SCOPE`, and `STATUS`; Browse columns are `RESOURCE`, `KIND`,
+Inventory and Catalog use joined list/details workspaces. Inventory columns are
+`RESOURCE`, `KIND`, `SCOPE`, and `STATUS`; Catalog columns are `RESOURCE`, `KIND`,
 `CATALOG`, and `INSTALLED`. On wide terminals, the list and selection details
 share a divider; on narrow terminals, they stack. Inventory details include the
 catalog label, license, status, full revision, paths, source location, and
-resource metadata. Browse details include description, catalog, license,
+resource metadata. Catalog details include description, catalog, license,
 installed scopes, and pinned source. Long values wrap instead of being silently
 truncated; PageUp/PageDown paginate clipped details without changing selection.
 
-Catalogs is a selectable card list, not a table. Cards show repository, resource
-and installed counts, and freshness. The selected card contains its details and
-Edit, Refresh, and Remove actions; Add and Presets remain above the card list.
+Manage catalogs is a selectable card list, not a table. Cards show repository,
+resource and installed counts, and freshness. The selected card contains its
+details and Edit, Refresh, and Remove actions; Add and Presets remain above the
+card list. Manage marketplaces separately handles native registrations, offers,
+refresh, removal, and contribution.
 
 Rows use semantic theme colors: skills are yellow, agents cyan, and instructions
 green. Selected rows use the blue selection surface and `›` marker in Inventory
-and Browse; the selected Catalogs card uses the same blue surface with a white
-foreground. Unknown kinds use the status-based Inventory fallback or the
+and Catalog; the selected catalog-management card uses the same blue surface
+with a white foreground. Unknown kinds use the status-based Inventory fallback or the
 proprietary-license Browse warning color. CLI text tables retain their existing
 format.
 
@@ -410,10 +646,13 @@ The dashboard groups keyboard hints into Actions, Filters, Display, and
 Navigation in the bordered `SHORTCUTS` panel. Short or narrow terminals pack
 groups onto the same line when there is room. Search shows its own filtering hints,
 and modals keep their context-specific shortcut panels.
-Use `I` for Inventory, `B` to browse resources, and `M` to manage catalogs from
-any dashboard section. Tabs remain available by mouse or keyboard. Use `Q`
-to quit the dashboard; `Esc` does not switch sections or quit. In Manage
-Catalogs, use `Shift+I` to import catalog configuration.
+Use `I` for Inventory, `B` for Catalog, and `M` for Marketplace from any
+dashboard section. Press `G` or use the corresponding button to manage catalogs
+from Catalog or marketplaces from Marketplace. Inventory has no marketplace
+management shortcut. Press `Esc` from a management subview to return to its
+parent list. Use `Q` to quit the dashboard.
+In Manage catalogs, use `Shift+I` to import catalog configuration. These
+dashboard navigation changes do not alter CLI commands or local Web navigation.
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
 controls. The panel reserves its full height before pane pagination is sized.
@@ -459,7 +698,7 @@ are independent. Click **Validate** to open confirmation with the full paths,
 **Replace** to review a revision replacement, or **Cancel** to return to the
 catalog without installing. These buttons also work with `Tab` and `Enter`
 or `Space`; `Esc` cancels when no menu is open. Validate and Replace do not
-execute anything until confirmed. After installing, Browse resources keeps
+execute anything until confirmed. After installing, Catalog keeps
 the active filters and selected resource.
 Update and uninstall confirmations show the tracked destination paths.
 Instructions remain project-scoped. In the catalog browser, `F` enters
@@ -586,11 +825,14 @@ local definition and index. Installed artifacts from that source stay in place.
   in `agents/`, `.agents/agents/`, `.claude/agents/`, `.github/agents/`,
   `.copilot/agents/`, `instructions/`, `.agents/instructions/`, `.claude/rules/`,
   and `.github/instructions/`. Agent and instruction IDs come from the basename.
-  Basic and Custom instructions without scope frontmatter apply globally
-  (`["**"]`); `apply_to`, `applyTo`, or `paths` narrows that scope. **Custom**
-  indexes only user-added entries with an explicit kind and repository-relative
-  path. Skills use the directory containing `SKILL.md`; agents and instructions
-  use a Markdown file. IDs come from the basename.
+  Basic and Custom also discover supported native marketplace manifests at
+  the repository root or the applicable native metadata path, independently
+  of the standalone resource mappings. Instructions without scope frontmatter
+  apply globally (`["**"]`); `apply_to`, `applyTo`, or `paths` narrows that scope.
+  For standalone artifacts, **Custom** indexes only user-added entries with
+  an explicit kind and repository-relative path. Skills use the directory
+  containing `SKILL.md`; agents and instructions use a Markdown file. IDs come
+  from the basename.
 
 The dashboard inventory scans the project and user installation locations
 listed above, plus `.agents/agents/` and `.agents/instructions/` for unmanaged

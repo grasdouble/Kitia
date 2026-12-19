@@ -1,11 +1,12 @@
 'use strict';
 
-import type {
-  DashboardControlFocus,
-  DashboardFilter,
-  DashboardMouseRegion,
-  DashboardMouseRegions,
-  DashboardSection,
+import {
+  dashboardSections,
+  type DashboardControlFocus,
+  type DashboardFilter,
+  type DashboardMouseRegion,
+  type DashboardMouseRegions,
+  type DashboardSection,
 } from '../../input-transport.mjs';
 import { DASHBOARD_HEADER_ROWS } from '../../sections/header.mjs';
 
@@ -34,6 +35,7 @@ export interface ControlsProps {
   searchActive: boolean;
   showSearch?: boolean;
   filters?: DashboardControlFilter[];
+  sort?: string;
   actionsUnderFilters?: DashboardControlButton[];
   filterActionsCompact?: boolean;
   underFilterActionIndex?: number;
@@ -42,7 +44,6 @@ export interface ControlsProps {
   menuIndex?: number;
   menuOverlayOnly?: boolean;
   modalActive?: boolean;
-  keepFiltersVisible?: boolean;
   /** Keep action pairs together when they fit, without mixing adjacent groups on narrow panels. */
   actionPairs?: boolean;
   /** Omit the heading row when contextual buttons directly follow selection details. */
@@ -127,14 +128,21 @@ export function sectionTabMetrics(width: number) {
   return { inset: compact ? 0 : 1, itemPadding: compact ? 0 : 1, gap: compact ? 1 : 2 };
 }
 
+const filterLabels: Record<DashboardFilter, string> = {
+  kind: 'Kind',
+  catalog: 'Catalog',
+  license: 'License',
+  unmanaged: 'Unmanaged',
+  client: 'Client',
+  marketplace: 'Marketplace',
+};
+
 function filterLabel(filter: DashboardFilter) {
-  if (filter === 'unmanaged') return 'Unmanaged';
-  return filter === 'kind' ? 'Kind' : filter === 'catalog' ? 'Catalog' : 'License';
+  return filterLabels[filter];
 }
 
 function filterValue(filter: DashboardControlFilter) {
-  if (filter.value !== 'all') return filter.value;
-  return filter.id === 'kind' ? 'All kinds' : filter.id === 'catalog' ? 'All catalogs' : 'All licenses';
+  return filter.value === 'all' ? `All ${filterLabel(filter.id).toLowerCase()}s` : filter.value;
 }
 
 function filterWidth(filter: DashboardControlFilter, width: number) {
@@ -143,7 +151,7 @@ function filterWidth(filter: DashboardControlFilter, width: number) {
 }
 
 function actionButtonLines(props: ControlsProps, width: number) {
-  if (props.actionsInToolbar || props.modalActive || !props.actions?.length) return [];
+  if (props.actionsInToolbar || !props.actions?.length) return [];
   const safeWidth = Math.max(1, width);
   const stride = props.compactActions ? 1 : 3;
   const items = props.actions.map((action): LayoutItem => ({
@@ -192,31 +200,22 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
   const part = props.part || 'all';
   let row = 0;
   if (part !== 'filters') {
-    const sectionNames: Record<DashboardSection, string> = {
-      inventory: 'Inventory',
-      browse: 'Browse resources',
-      catalogs: 'Manage Catalogs',
-    };
+    const sectionNames = { inventory: 'Inventory', catalog: 'Catalog', marketplace: 'Marketplace' } as const;
     const tabMetrics = sectionTabMetrics(width);
-    const sections = ['inventory', 'browse', 'catalogs'] as const;
-    const tabWidth = (section: DashboardSection) =>
-      sectionNames[section].length +
-      String(props.sectionCounts?.[section] ?? 0).length +
-      1 +
-      tabMetrics.itemPadding * 2;
     const availableTabWidth = Math.max(1, width - 2 - tabMetrics.inset * 2);
-    // Leave room for the focus marker so focusing a tab does not wrap the strip.
-    const preferredTabWidth = () =>
-      sections.reduce((total, section) => total + tabWidth(section), 2 + 2 * tabMetrics.gap);
-    if (preferredTabWidth() > availableTabWidth) sectionNames.browse = 'Browse';
-    if (preferredTabWidth() > availableTabWidth) sectionNames.catalogs = 'Manage…';
-    const tabs: LayoutItem[] = sections.map((section) => ({
-      id: section,
-      label: sectionNames[section],
-      text: `${sectionNames[section]} ${props.sectionCounts?.[section] ?? 0}`,
-      width: tabWidth(section) + Number(props.focus === 'tabs' && props.section === section) * 2,
-      target: { type: 'section', section },
-    }));
+    const tabs: LayoutItem[] = dashboardSections.map((section) => {
+      const label = sectionNames[section];
+      const count = props.sectionCounts?.[section] ?? (section === 'marketplace' ? undefined : 0);
+      const text = count === undefined ? label : `${label} ${count}`;
+      return {
+        id: section,
+        label,
+        text,
+        width:
+          text.length + tabMetrics.itemPadding * 2 + Number(props.focus === 'tabs' && props.section === section) * 2,
+        target: { type: 'section', section },
+      };
+    });
     const tabLines = splitControlLines(tabs, availableTabWidth, row, 'tabs', 3, tabMetrics.gap);
     for (const tabLine of tabLines) {
       lines.push(
@@ -227,10 +226,9 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
     row += tabLines.length * 3;
   }
-  if (part === 'tabs' || (props.modalActive && !props.keepFiltersVisible))
-    return { width, height: row, compactFields, lines, menu: undefined };
+  if (part === 'tabs') return { width, height: row, compactFields, lines, menu: undefined };
 
-  const filters = ['kind', 'catalog', 'license', 'unmanaged'].flatMap((id) =>
+  const filters = ['kind', 'catalog', 'license', 'unmanaged', 'client', 'marketplace'].flatMap((id) =>
     (props.filters || []).filter((filter) => filter.id === id),
   );
   const showSearch = props.showSearch !== false;
@@ -248,45 +246,72 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     width: filterWidth(filter, width),
     target: { type: 'filter-open', filter: filter.id },
   }));
-  const selectorWidth = selectorItems.reduce((total, item, index) => total + item.width + Number(index > 0), 0);
-  const canUseToolbar =
-    props.layout === 'toolbar' &&
-    showSearch &&
-    selectorItems.length > 0 &&
-    selectorWidth + 18 + Number(selectorItems.length) <= width;
-  if (canUseToolbar) {
-    const searchWidth = width - selectorWidth - selectorItems.length;
-    const items = [searchItem(searchWidth), ...selectorItems];
-    lines.push({ row, kind: 'labels', items }, { row: row + 1, kind: 'fields', items });
-    row += fieldRows;
-  } else {
-    if (showSearch) {
-      const item = searchItem(width);
-      lines.push({ row, kind: 'labels', items: [item] }, { row: row + 1, kind: 'fields', items: [item] });
-      row += fieldRows;
-    }
-    const selectorLines = splitControlLines(selectorItems, width, row, 'fields', fieldRows);
-    for (const selectorLine of selectorLines) {
-      lines.push(
-        { row: selectorLine.row, kind: 'labels', items: selectorLine.items },
-        { ...selectorLine, row: selectorLine.row + 1 },
-      );
-      row += fieldRows;
+  const sortItem: LayoutItem | undefined = props.sort
+    ? {
+        id: 'sort',
+        label: 'Sort by',
+        text: props.sort,
+        width: Math.min(
+          width,
+          selectorItems.length ? Math.max(16, props.sort.length + 4) : Math.max(16, Math.floor((width - 1) / 3)),
+        ),
+        target: { type: 'action', action: 'sort' },
+      }
+    : undefined;
+  const selectors = sortItem ? [...selectorItems, sortItem] : selectorItems;
+  const withSearch = props.layout === 'toolbar' && showSearch;
+  let selectorWidth = selectors.reduce((total, item) => total + item.width + 1, 0);
+  if (withSearch && sortItem && compactFields && selectorWidth + 18 > width) {
+    const minimumWidth = selectorItems.reduce(
+      (total, item) => total + Math.max(8, item.label.length) + 1,
+      sortItem.width + 1,
+    );
+    if (minimumWidth + 18 <= width) {
+      let excess = selectorWidth + 18 - width;
+      for (const item of selectorItems) {
+        const trim = Math.min(excess, Math.max(0, item.width - Math.max(8, item.label.length)));
+        item.width -= trim;
+        selectorWidth -= trim;
+        excess -= trim;
+        if (!excess) break;
+      }
     }
   }
+  const inline =
+    withSearch && selectorWidth + 18 <= width
+      ? selectors
+      : withSearch && sortItem && sortItem.width + 19 <= width
+        ? [sortItem]
+        : [];
+  if (showSearch) {
+    const searchWidth = width - inline.reduce((total, item) => total + item.width + 1, 0);
+    const items = [searchItem(searchWidth), ...inline];
+    lines.push({ row, kind: 'labels', items }, { row: row + 1, kind: 'fields', items });
+    row += fieldRows;
+  }
+  for (const selectorLine of splitControlLines(
+    inline.length ? selectors.filter((item) => !inline.includes(item)) : selectors,
+    width,
+    row,
+    'fields',
+    fieldRows,
+  )) {
+    lines.push(
+      { row: selectorLine.row, kind: 'labels', items: selectorLine.items },
+      { ...selectorLine, row: selectorLine.row + 1 },
+    );
+    row += fieldRows;
+  }
 
-  if (!props.modalActive || props.keepFiltersVisible) {
-    const actions = props.actionsUnderFilters || [];
-    const items: LayoutItem[] = actions.map((action) => ({
-      ...action,
-      text: action.label,
-      width: Math.min(width, action.label.length + 4),
-      target: { type: 'action', action: action.id },
-    }));
-    for (const line of splitControlLines(items, width, row, 'actions', props.filterActionsCompact ? 1 : 3)) {
-      lines.push(line);
-      row += props.filterActionsCompact ? 1 : 3;
-    }
+  const filterActions: LayoutItem[] = (props.actionsUnderFilters || []).map((action) => ({
+    ...action,
+    text: action.label,
+    width: Math.min(width, action.label.length + 4),
+    target: { type: 'action', action: action.id },
+  }));
+  for (const line of splitControlLines(filterActions, width, row, 'actions', props.filterActionsCompact ? 1 : 3)) {
+    lines.push(line);
+    row += props.filterActionsCompact ? 1 : 3;
   }
 
   let menu: ControlMenu | undefined;
@@ -310,14 +335,13 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
       const count = Math.min(5, options.length, Math.max(1, availableRows - 2));
       const panelHeight = count + 2;
       if (availableRows < panelHeight) top = Math.max(0, terminalBottom - panelHeight);
-      const availableWidth = Math.max(1, width - localLeft);
       const allLabel = filterValue({ ...filter, value: 'all' });
       const longestOption = Math.max(...options.map((value) => Array.from(value === 'all' ? allLabel : value).length));
       const desiredWidth = Math.max(anchor.width, Math.min(32, longestOption + 7));
-      const menuWidth = Math.min(availableWidth, desiredWidth);
+      const menuWidth = Math.min(width, desiredWidth);
       const first = Math.max(0, Math.min((props.menuIndex || 0) - count + 1, options.length - count));
       menu = {
-        left: localLeft,
+        left: Math.min(localLeft, width - menuWidth),
         top,
         width: menuWidth,
         first,
@@ -328,7 +352,7 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
     }
   }
 
-  if (!props.modalActive && props.actionsInToolbar && props.actions?.length) {
+  if (props.actionsInToolbar && props.actions?.length) {
     const actionItems = props.actions.map((action): LayoutItem => ({
       id: action.id,
       label: action.label,

@@ -291,7 +291,6 @@ export function useResourceWorkflow(
     setInstallFocus(userSupported ? 'scope' : 'destinations');
     setInstallMenu(null);
     setScreenMode('install-options');
-    setActionMessage('');
   };
   const chooseConfirmation = (choice: number) => {
     if (!confirmation) return;

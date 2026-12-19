@@ -1,3 +1,4 @@
+import type { SourceInspection } from '../application/catalog-preview.js';
 import type {
   ContributionOptions,
   ContributionRequest,
@@ -5,10 +6,13 @@ import type {
   ContributionSelector,
   ContributionSubmission,
 } from '../application/contribution.js';
+import type { CatalogPluginPreviewSelector, CatalogPluginRevision } from '../application/plugin-preview.js';
+import type { PluginManager } from '../application/plugins.js';
 import type { ResourceAction, ResourceActionOptions } from '../application/resource-actions.js';
 import type { SkillUpdatesResult } from '../application/skill-updates.js';
 import type { InventorySnapshot } from '../application/snapshot.js';
 import type { AddCatalogRequest, UserCatalog } from '../core/catalogs/model.js';
+import type { CatalogMarketplace, CatalogPlugin } from '../core/plugins/model.js';
 import type { CatalogResource } from '../core/resources/model.js';
 import type { DashboardActionResult } from './action-result.js';
 import type { CatalogFreshnessStatus } from './catalog-freshness.mjs';
@@ -37,7 +41,12 @@ export type SourceVersionOption = { sha: string; prefix: string; date: string; s
 export type DashboardSelfUpdate = { manager: 'npm' | 'pnpm'; request: () => void };
 
 export interface DashboardActions {
+  plugins?: PluginManager;
   catalogResources?: CatalogResource[];
+  loadCatalogPlugins?: () => CatalogPlugin[];
+  loadCatalogMarketplaces?: () => CatalogMarketplace[];
+  previewPlugin?: (selector: CatalogPluginPreviewSelector) => Promise<SourceInspection>;
+  listCatalogPluginRevisions?: (selector: CatalogPluginPreviewSelector) => Promise<CatalogPluginRevision[]>;
   refreshInventory?: () => Promise<InventorySnapshot>;
   updateSkills?: (onProgress?: (message: string) => void) => Promise<SkillUpdatesResult>;
   execute?: (

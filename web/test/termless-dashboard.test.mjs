@@ -286,7 +286,7 @@ async function assertShortcutsFrame(session, hints) {
 const inventoryIds = ['ask-matt', 'grill-me'];
 const allInventoryIds = ['ask-matt', 'unmanaged', 'grill-me'];
 const catalogIds = ['ask-matt', 'grill-me', 'plan-review', 'release-helper', 'review-guide'];
-const sectionNavigationHints = ['I Inventory', 'B Browse resources', 'M Manage catalogs'];
+const sectionNavigationHints = ['I Inventory', 'B Catalog', 'M Marketplace'];
 const screenShortcutHints = {
   '': [
     'R refresh inventory',
@@ -303,6 +303,7 @@ const screenShortcutHints = {
     'Q quit',
   ],
   b: [
+    'G manage catalogs',
     'ENTER install',
     'V revisions',
     'P preview/audit',
@@ -316,7 +317,7 @@ const screenShortcutHints = {
     '↑↓ navigate',
     'Q quit',
   ],
-  m: ['? guide', 'D details', ...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
+  g: ['? guide', 'D details', ...sectionNavigationHints, '↑↓ navigate', 'Esc back', 'Q quit'],
 };
 const searchShortcutHints = ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear', '↑↓ navigate'];
 const previewShortcutHints = [
@@ -810,7 +811,7 @@ test(
           (grid) => {
             if (!grid.includes('CONNECTED CATALOGS 2')) return false;
             const shortcuts = screenShortcutsFrame(grid, session.output.columns);
-            if (shortcuts?.lastRow !== session.output.rows - 1 || !hasHints(shortcuts.text, screenShortcutHints.m))
+            if (shortcuts?.lastRow !== session.output.rows - 1 || !hasHints(shortcuts.text, screenShortcutHints.g))
               return false;
             return (
               catalogs.every(({ name }, index) => {
@@ -848,7 +849,9 @@ test(
         }
       };
       await assertTableSurface(session, '');
-      session.input.write('m');
+      session.input.write('b');
+      await assertTableSurface(session, 'b');
+      session.input.write('g');
       await assertCards(0, true);
       for (const size of layoutSizes) {
         resizeDashboard(session, size);
@@ -864,7 +867,7 @@ test(
       await assertCards(0, true);
       session.input.write('b');
       await assertTableSurface(session, 'b', { dismissed: ['CONNECTED CATALOGS'] });
-      session.input.write('m');
+      session.input.write('g');
       await assertCards(0, true);
       session.input.write('i');
       await assertTableSurface(session, '', { dismissed: ['CONNECTED CATALOGS'] });
@@ -885,7 +888,7 @@ test('Termless opens Browse even without catalog resources', { timeout: 15000 },
     await assertTableSurface(session, '');
     session.input.write('b');
     await assertTableSurface(session, 'b', { ids: [], dismissed: ['INSTALLED RESOURCES'] });
-    session.input.write('m');
+    session.input.write('g');
     await waitForGrid(
       session,
       (grid) => {
@@ -894,10 +897,10 @@ test('Termless opens Browse even without catalog resources', { timeout: 15000 },
           grid.includes('CONNECTED CATALOGS 1') &&
           !grid.includes('CATALOG RESOURCES') &&
           shortcuts?.lastRow === session.output.rows - 1 &&
-          hasHints(shortcuts.text, screenShortcutHints.m)
+          hasHints(shortcuts.text, screenShortcutHints.g)
         );
       },
-      'Catalogs opens from an empty Browse view',
+      'Manage catalogs opens from an empty Catalog view',
     );
     session.input.write('b');
     await assertTableSurface(session, 'b', { ids: [], dismissed: ['CONNECTED CATALOGS'] });
@@ -2270,7 +2273,7 @@ test(
         (value) => value.includes('LOADING') && value.includes('Removing skill:unmanaged'),
         'the second confirmation shows removal progress',
       );
-      assert.match(progress, /Inventory 3\s+Browse resources 5\s+Manage Catalogs 1/);
+      assert.match(progress, /Inventory 3\s+Catalog 5\s+Marketplace 1/);
       // The dashboard yields after rendering progress and before invoking the handler.
       await actionStarted;
       assert.equal(actions.length, 1);

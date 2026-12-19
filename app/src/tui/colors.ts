@@ -9,6 +9,7 @@ export const DASHBOARD_THEME = {
       skill: 'yellow',
       agent: 'cyan',
       instruction: 'green',
+      plugin: 'magenta',
     },
     ...TERMINAL_RESOURCE_COLORS,
     selectedForeground: 'whiteBright',

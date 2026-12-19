@@ -70,11 +70,19 @@ Only the demo's operation handlers use in-memory fixtures: lifecycle actions, so
 
 Use the [dashboard-demo-maintenance skill](https://github.com/grasdouble/Kitia/blob/main/.agents/skills/dashboard-demo-maintenance/SKILL.md) when changing the demo or TUI behavior that affects it. It covers shared-renderer parity, fixture contracts, browser lifecycle, route preservation, and focused verification.
 
+The public demo exposes Inventory, Catalog, and Marketplace tabs, but
+Marketplace explicitly reports that native marketplace access is unavailable.
+There are no native marketplace fixtures and no connection to native clients.
+Native plugin inventory and mutations are excluded from the demo. Verify them
+with isolated client configuration and controlled executable fixtures; never
+install or run third-party plugins for verification.
+
 The browser demo does not check the package registry or offer Kitia self-update. Verify that flow in the native dashboard with an isolated global npm or pnpm installation.
 
-The public demo does not offer catalog contribution: creating GitHub pull
-requests requires the native CLI, dashboard, or local web session and an
-authenticated GitHub CLI.
+The public demo does not offer catalog or plugin marketplace contribution:
+creating GitHub pull requests requires the native CLI, dashboard, or local web
+session and an authenticated GitHub CLI. Verify plugin contribution previews and
+submission safeguards against isolated repository and GitHub API fixtures.
 
 ## Versioning and releases
 

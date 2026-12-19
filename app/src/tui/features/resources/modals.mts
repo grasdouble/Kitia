@@ -7,10 +7,52 @@ import { DASHBOARD_THEME } from '../../colors.js';
 import { wrappedShortcutLines } from '../../components/shortcuts/shortcut-lines.mjs';
 import type { SourceVersionOption } from '../../contracts.js';
 import { fitColumn, fitText, wrapText } from '../../helpers.mjs';
+import type { DashboardMouseTarget } from '../../input-transport.mjs';
 import { modalFrame, choiceGroup, categorizeShortcutHint } from '../../modals.mjs';
 import type { PendingDashboardAction } from './types.js';
 const { semantic } = DASHBOARD_THEME;
 const scopeLabel = (scope: InstallationScope) => (scope === 'user' ? 'User' : 'Project');
+
+export function installSelectField(
+  label: string,
+  value: string,
+  group: Extract<DashboardMouseTarget, { type: 'modal-option' }>['group'],
+  { focused, open, enabled = true, rows }: { focused: boolean; open: boolean; enabled?: boolean; rows: number },
+) {
+  return [
+    {
+      text: `${focused ? '› ' : ''}${label}`,
+      bold: true,
+      color: focused ? semantic.accents.primary : semantic.accents.label,
+    },
+    {
+      text: `${value}${enabled ? (open ? '▴' : '▾') : ''}`,
+      selectInput: { compact: rows < 40 },
+      focused,
+      mouseTarget: enabled ? { type: 'modal-select' as const, action: 'toggle' as const, group } : undefined,
+    },
+  ];
+}
+
+export function installOptionButtons(focus: string, label: string, canReview: boolean, contentWidth: number) {
+  const button = (action: 'review' | 'cancel', label: string) => ({
+    label,
+    color: semantic.selected,
+    mouseTarget: { type: 'modal-install-action' as const, action },
+  });
+  const cancel = button('cancel', 'Cancel');
+  const buttons = canReview ? [button('review', label), cancel] : [cancel];
+  const buttonGroup = choiceGroup(
+    '',
+    buttons,
+    buttons.findIndex(({ mouseTarget }) => mouseTarget.action === focus),
+  );
+  return (
+    buttonGroup.text.length <= contentWidth
+      ? [buttonGroup]
+      : buttons.map((option) => choiceGroup('', [option], option.mouseTarget.action === focus ? 0 : -1))
+  ).map((row) => ({ ...row, alignRight: true }));
+}
 
 export function optionsModal({
   resource,
@@ -47,22 +89,13 @@ export function optionsModal({
   const compact = rows < 19;
   const fixedScope = scopeChoices.length === 1;
   const allInstalled = destinations.length > 0 && destinations.every(({ tracked }) => tracked);
-  const selectField = (label: string, value: string, group: 'scope' | 'destination', enabled = true) => {
-    const focused = focus === (group === 'scope' ? 'scope' : 'destinations');
-    return [
-      {
-        text: `${focused ? '› ' : ''}${label}`,
-        bold: true,
-        color: focused ? semantic.accents.primary : semantic.accents.label,
-      },
-      {
-        text: `${value}${enabled ? (menu?.group === group ? '▴' : '▾') : ''}`,
-        selectInput: { compact: rows < 40 },
-        focused,
-        mouseTarget: enabled ? { type: 'modal-select' as const, action: 'toggle' as const, group } : undefined,
-      },
-    ];
-  };
+  const selectField = (label: string, value: string, group: 'scope' | 'destination', enabled = true) =>
+    installSelectField(label, value, group, {
+      focused: focus === (group === 'scope' ? 'scope' : 'destinations'),
+      open: menu?.group === group,
+      rows,
+      enabled,
+    });
   const selected = destinations.filter(({ selected }) => selected);
   const names = selected
     .slice(0, 2)
@@ -71,24 +104,7 @@ export function optionsModal({
   const extra = selected.length > 2 ? ` +${selected.length - 2}` : '';
   const summary =
     names && names.length + extra.length <= contentWidth - 5 ? `${names}${extra}` : `${selected.length} selected`;
-  const button = (action: 'review' | 'cancel', label: string) => ({
-    label,
-    color: semantic.selected,
-    mouseTarget: { type: 'modal-install-action' as const, action },
-  });
-  const cancel = button('cancel', 'Cancel');
-  const review = button('review', replacing ? 'Replace' : 'Validate');
-  const buttons = canReview ? [review, cancel] : [cancel];
-  const buttonGroup = choiceGroup(
-    '',
-    buttons,
-    buttons.findIndex(({ mouseTarget }) => mouseTarget.action === focus),
-  );
-  const buttonRows = (
-    buttonGroup.text.length <= contentWidth
-      ? [buttonGroup]
-      : buttons.map((option) => choiceGroup('', [option], option.mouseTarget.action === focus ? 0 : -1))
-  ).map((row) => ({ ...row, alignRight: true }));
+  const buttonRows = installOptionButtons(focus, replacing ? 'Replace' : 'Validate', canReview, contentWidth);
   const frame = modalFrame(
     'INSTALL OPTIONS',
     [

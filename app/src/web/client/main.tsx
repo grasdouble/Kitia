@@ -11,6 +11,7 @@ import { BrowseCatalog } from './catalog.js';
 import { Inventory, InventorySummary } from './inventory.js';
 import { GettingStarted, guideSteps, MigrationNotice, VersionMaintenance } from './maintenance.js';
 import { PageLoader } from './page-loader.js';
+import { createMarketplaceRead, PluginManagement } from './plugins.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 
 import './style.css';
@@ -19,15 +20,27 @@ type SessionInventory = InventoryWorkspace & { targets: InstallationTargets };
 
 const sections = {
   inventory: { label: 'Inventory', description: 'Review resources installed for this project or your user account.' },
-  browse: { label: 'Browse resources', description: 'Discover skills, agents, and instructions from your catalogs.' },
+  browse: {
+    label: 'Browse resources',
+    description: 'Discover skills, agents, instructions, and native plugins from your catalogs.',
+  },
   catalogs: { label: 'Catalogs', description: 'Manage the sources that make resources available to Kitia.' },
+  plugins: {
+    label: 'Marketplaces',
+    description: 'Manage native plugin marketplaces for Claude Code, GitHub Copilot CLI, and Oh My Pi.',
+  },
 } as const;
 
 function App() {
   const [section, setSection] = useState<keyof typeof sections>('inventory');
   const [scope, setScope] = useState<InstallationScope>('user');
   const [showUnmanaged, setShowUnmanaged] = useState(false);
-  const [data, setData] = useState<{ snapshot: SessionInventory; token: string; info: SessionInfo }>();
+  const [data, setData] = useState<{
+    snapshot: SessionInventory;
+    token: string;
+    info: SessionInfo;
+    marketplaceRead: ReturnType<typeof createMarketplaceRead>;
+  }>();
   const [guide, setGuide] = useState<number>();
   const [guideError, setGuideError] = useState<string>();
   const [savingGuide, setSavingGuide] = useState(false);
@@ -56,7 +69,7 @@ function App() {
     ]).then(
       ([snapshot, info]) => {
         if (controller.signal.aborted) return;
-        setData({ snapshot, token: session, info });
+        setData({ snapshot, token: session, info, marketplaceRead: createMarketplaceRead(session) });
         if (info.showOnboarding) setGuide(0);
       },
       (failure: unknown) => {
@@ -170,14 +183,23 @@ function App() {
           <p role="alert">{error}</p>
         ) : !data ? (
           <PageLoader label="Loading inventory…" />
+        ) : section === 'plugins' ? (
+          <PluginManagement token={data.token} listing={data.marketplaceRead} />
         ) : section === 'catalogs' ? (
-          <CatalogManagement token={data.token} onChanged={reloadInventory} />
+          <CatalogManagement
+            token={data.token}
+            onChanged={() => {
+              data.marketplaceRead.invalidate();
+              return reloadInventory();
+            }}
+          />
         ) : section === 'browse' ? (
           <BrowseCatalog
             inventory={data.snapshot.inventory}
             targets={data.snapshot.targets}
             token={data.token}
             onInstalled={applyInventory}
+            onPluginsChanged={data.marketplaceRead.invalidate}
           />
         ) : (
           <>
@@ -203,6 +225,7 @@ function App() {
               showUnmanaged={showUnmanaged}
               onShowUnmanagedChange={setShowUnmanaged}
               onChanged={applyInventory}
+              onPluginsChanged={data.marketplaceRead.invalidate}
               onRefresh={refreshInventory}
               refreshing={inventoryRefresh?.status === 'pending'}
             />

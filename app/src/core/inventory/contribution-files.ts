@@ -23,7 +23,7 @@ const SECRET_FILENAME =
   /^(?:\.env(?:\.(?!example$|sample$|template$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials\.json|\.netrc|\.npmrc)$/i;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-type ContributionLocalFile = {
+export type ContributionLocalFile = {
   source: string;
   relative: string;
   content: Buffer;
@@ -127,7 +127,7 @@ export function containsContributionSecret(value: string): boolean {
   return SECRET.test(value);
 }
 
-function contributionLocalFile(
+export function contributionLocalFile(
   source: string,
   relative: string,
   content: Buffer,
@@ -244,6 +244,40 @@ export function readTrackedContributionFiles(
     result.push(contributionLocalFile(source, relative, bytes.content, bytes.executable, sha256));
   }
   return { files: result, excluded: [...automatic].sort() };
+}
+
+export function readPluginPackageFiles(root: string) {
+  const sources: string[] = [];
+  let entries = 0;
+  function visit(folder: string) {
+    const children = fs.readdirSync(folder ? localPath(root, folder) : root, { withFileTypes: true });
+    let count = 0;
+    for (const entry of children) {
+      // Only a package checkout's own Git bookkeeping is not part of the package.
+      if (!folder && entry.name === '.git' && (entry.isFile() || entry.isDirectory())) continue;
+      const source = folder ? `${folder}/${entry.name}` : entry.name;
+      if (++entries > MAX_ENTRIES) throw new CatalogError(`Plugin packages are limited to ${MAX_ENTRIES} entries.`);
+      if (EXCLUDED.test(entry.name))
+        throw new CatalogError(`Remove local metadata or dependencies before reviewing: ${source}`);
+      if (entry.isDirectory()) visit(source);
+      else if (entry.isFile()) sources.push(source);
+      else throw new CatalogError(`Only regular files and directories can be contributed: ${source}`);
+      count++;
+    }
+    if (!count) throw new CatalogError(`Git cannot preserve an empty package directory: ${folder || root}`);
+  }
+  visit('');
+  const ignored = gitIgnored(root, sources);
+  if (ignored.size)
+    throw new CatalogError(
+      `Remove Git-ignored files from the editable package before reviewing: ${[...ignored].sort().join(', ')}`,
+    );
+  let remaining = MAX_TOTAL_SIZE;
+  return sources.sort().map((source) => {
+    const { content, executable } = readRegularFile(root, source, remaining);
+    remaining -= content.length;
+    return contributionLocalFile(source, source, content, executable);
+  });
 }
 
 export function readContributionFiles(root: string, kind: ResourceKind, copy: string, excluded: string[]) {

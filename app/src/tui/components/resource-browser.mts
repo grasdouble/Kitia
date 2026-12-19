@@ -41,6 +41,22 @@ export interface ResourceBrowserPlan {
   detailsContentWidth: number;
 }
 
+export function resourceBrowserChromePlan(controls: ControlsProps, columns: number, rows: number) {
+  const tabsProps = { ...controls, part: 'tabs' as const, showSearch: false };
+  const tabsHeight = dashboardControlsLayout(tabsProps).height;
+  const ultraCompactSummary = rows < 40;
+  const compactSummary = rows < 50 || columns < 76;
+  const summaryRows = controls.section === 'inventory' ? (ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4)) : 0;
+  const filterProps = {
+    ...controls,
+    part: 'filters' as const,
+    layout: 'toolbar' as const,
+    rowOffset: tabsHeight + summaryRows,
+  };
+  const chromeRows = DASHBOARD_HEADER_ROWS + tabsHeight + summaryRows + dashboardControlsLayout(filterProps).height;
+  return { tabsProps, filterProps, tabsHeight, summaryRows, ultraCompactSummary, compactSummary, chromeRows };
+}
+
 export function resourceBrowserPlan({
   controls,
   modalActive,
@@ -49,6 +65,7 @@ export function resourceBrowserPlan({
   warningRows,
   shortcutRows,
   showDetails,
+  priorityDetailRows = 0,
 }: {
   controls: ControlsProps;
   modalActive: boolean;
@@ -58,22 +75,13 @@ export function resourceBrowserPlan({
   warningRows: number;
   shortcutRows: number;
   showDetails: boolean;
+  /** Prefer this many selection detail rows over boxed actions and shortcuts. */
+  priorityDetailRows?: number;
 }): ResourceBrowserPlan {
   let controlsState = { ...controls, modalActive, actionPairs: true, hideActionHeading: true };
-  const tabsProps = { ...controlsState, part: 'tabs' as const, showSearch: false };
-  const tabsLayout = dashboardControlsLayout(tabsProps);
-  const ultraCompactSummary = rows < 40;
-  const compactSummary = rows < 50 || columns < 76;
-  const summaryRows = ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4);
-  const filterProps = {
-    ...controlsState,
-    part: 'filters' as const,
-    layout: 'toolbar' as const,
-    rowOffset: tabsLayout.height + summaryRows,
-  };
-  const filterLayout = dashboardControlsLayout(filterProps);
+  const chrome = resourceBrowserChromePlan(controlsState, columns, rows);
+  const { chromeRows } = chrome;
   const workspaceGap = rows < 30 || (columns >= 45 && columns < 76) ? 0 : 1;
-  const chromeRows = DASHBOARD_HEADER_ROWS + tabsLayout.height + summaryRows + filterLayout.height;
   const availableWorkspaceHeight = rows - chromeRows - warningRows - workspaceGap;
   let showShortcuts = shortcutRows > 0 && availableWorkspaceHeight - shortcutRows >= minimumWorkspaceHeight;
   let workspaceHeight = Math.max(1, availableWorkspaceHeight - (showShortcuts ? shortcutRows : 0));
@@ -88,10 +96,18 @@ export function resourceBrowserPlan({
   let toolbarActionRows = 0;
   if (actionRows) {
     workspaceLayout = layoutWorkspace(true, actionRows);
-    if (workspaceLayout.detailsContentRows < 4 || workspaceHeight < minimumWorkspaceHeight) {
+    if (
+      workspaceLayout.detailsContentRows < Math.max(4, priorityDetailRows) ||
+      workspaceHeight < minimumWorkspaceHeight
+    ) {
       controlsState = { ...controlsState, compactActions: true };
       actionRows = dashboardActionButtonRows(controlsState, detailsContentWidth);
       workspaceLayout = layoutWorkspace(true, actionRows);
+      if (showShortcuts && workspaceLayout.detailsContentRows < priorityDetailRows) {
+        workspaceHeight += shortcutRows;
+        showShortcuts = false;
+        workspaceLayout = layoutWorkspace(true, actionRows);
+      }
       if (actionRows > workspaceLayout.detailsRows || workspaceHeight < minimumWorkspaceHeight) {
         // A short stacked pane may not have any body rows. Keep its actions on
         // the full-width resource toolbar instead, with their own height budget.
@@ -112,13 +128,7 @@ export function resourceBrowserPlan({
   if (showDetails && !showWorkspaceDetails) workspaceLayout = layoutWorkspace(false);
   return {
     controlsState,
-    tabsProps,
-    filterProps,
-    tabsHeight: tabsLayout.height,
-    summaryRows,
-    ultraCompactSummary,
-    compactSummary,
-    chromeRows,
+    ...chrome,
     workspaceGap,
     workspaceHeight,
     workspaceTop: chromeRows + toolbarActionRows + warningRows + workspaceGap + 1,
@@ -133,7 +143,7 @@ export function resourceBrowserPlan({
   };
 }
 
-// ResourceBrowserChrome: tabs → inventory summary → filters → optional compact actions.
+// ResourceBrowserChrome: tabs, an Inventory-only summary, and contextual controls.
 export function ResourceBrowserChrome({
   plan,
   resources,
@@ -147,13 +157,15 @@ export function ResourceBrowserChrome({
     React.Fragment,
     null,
     h(Controls, plan.tabsProps),
-    h(InventorySummaryCards, {
-      resources,
-      width: columns - 2,
-      compact: plan.compactSummary,
-      ultraCompact: plan.ultraCompactSummary,
-      marginTop: plan.ultraCompactSummary ? 0 : 1,
-    }),
+    plan.summaryRows
+      ? h(InventorySummaryCards, {
+          resources,
+          width: columns - 2,
+          compact: plan.compactSummary,
+          ultraCompact: plan.ultraCompactSummary,
+          marginTop: plan.ultraCompactSummary ? 0 : 1,
+        })
+      : null,
     h(Controls, plan.filterProps),
     plan.toolbarActions ? ActionButtons({ controls: plan.toolbarActions, width: columns - 2 }) : null,
   );

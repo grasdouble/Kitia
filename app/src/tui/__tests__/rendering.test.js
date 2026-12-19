@@ -13,7 +13,7 @@ test('section tabs stay clipped when there is no room for border corners', async
     columns: 3,
     part: 'tabs',
     section: 'inventory',
-    sectionCounts: { inventory: 1, browse: 2, catalogs: 3 },
+    sectionCounts: { inventory: 1, catalog: 2 },
     focus: 'tabs',
     query: '',
     searchActive: false,

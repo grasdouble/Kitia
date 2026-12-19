@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import type {
   ContributionOptions,
@@ -9,6 +9,46 @@ import type {
 } from '../../application/contribution.js';
 import { postSessionJson, readSessionJson } from './session-api.js';
 import { SessionDialog } from './session-dialog.js';
+
+export function ContributionFiles({
+  review,
+  fileActions,
+}: {
+  review: ContributionReview;
+  fileActions?: (file: ContributionReview['files'][number]) => ReactNode;
+}) {
+  return (
+    <>
+      <h3>Files</h3>
+      <ul>
+        {review.files.map((file) => (
+          <li key={file.source}>
+            {file.change ? `${file.change.toUpperCase()} ` : ''}
+            {file.source} → {file.path}
+            {file.change !== 'delete'
+              ? ` (${file.size} bytes${file.executable ? ', executable' : ''}${file.sha256 ? ` · SHA-256 ${file.sha256}` : ''})`
+              : ''}
+            {file.patch !== undefined || file.text !== null ? (
+              <details>
+                <summary>{file.patch !== undefined ? 'Inspect change' : 'Inspect file'}</summary>
+                <pre>{file.patch ?? file.text}</pre>
+              </details>
+            ) : review.blocked.includes(file.source) ? (
+              <p>Text withheld because a potential secret was detected.</p>
+            ) : (
+              <p>
+                {fileActions
+                  ? 'Binary file; inspect size and hash above.'
+                  : 'Text preview unavailable; inspect the file metadata above.'}
+              </p>
+            )}
+            {fileActions?.(file)}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 function selectorParams({ scope, kind, id, installed, catalog }: ContributionSelector) {
   const params = new URLSearchParams({ scope, kind, id });
@@ -284,35 +324,18 @@ export function ContributionDialog({
               <strong>Source path:</strong> <code>{state.review.sourcePath}</code>
             </p>
           ) : null}
-          <h3>Files</h3>
-          <ul>
-            {state.review.files.map((file) => (
-              <li key={file.source}>
-                {file.change ? `${file.change.toUpperCase()} ` : ''}
-                {file.source} → {file.path}
-                {file.change !== 'delete'
-                  ? ` (${file.size} bytes${file.executable ? ', executable' : ''}${file.sha256 ? ` · SHA-256 ${file.sha256}` : ''})`
-                  : ''}
-                {file.patch !== undefined || file.text !== null ? (
-                  <details>
-                    <summary>{file.patch !== undefined ? 'Inspect change' : 'Inspect file'}</summary>
-                    <pre>{file.patch ?? file.text}</pre>
-                  </details>
-                ) : state.review.blocked.includes(file.source) ? (
-                  <p>Text withheld because a potential secret was detected.</p>
-                ) : (
-                  <p>Binary file; inspect size and hash above.</p>
-                )}
-                {options?.sourcePath || file.source !== copy ? (
-                  <button type="button" disabled={busy} onClick={() => void review([...exclude, file.source])}>
-                    Exclude this optional file
-                  </button>
-                ) : (
-                  <p>Required entry file</p>
-                )}
-              </li>
-            ))}
-          </ul>
+          <ContributionFiles
+            review={state.review}
+            fileActions={(file) =>
+              options?.sourcePath || file.source !== copy ? (
+                <button type="button" disabled={busy} onClick={() => void review([...exclude, file.source])}>
+                  Exclude this optional file
+                </button>
+              ) : (
+                <p>Required entry file</p>
+              )
+            }
+          />
           {state.review.excluded.length ? <p>Excluded files: {state.review.excluded.join(', ')}</p> : null}
           {exclude.length ? (
             <ul>

@@ -158,12 +158,14 @@ export function InspectionDialog({
   endpoint,
   token,
   onClose,
+  auditScope = 'Catalog audit covers the pinned source entry file.',
 }: {
   title: string;
   subtitle: string;
   endpoint: string;
   token: string;
   onClose: () => void;
+  auditScope?: string;
 }) {
   const [result, setResult] = useState<{
     inspection: Inspection;
@@ -224,7 +226,7 @@ export function InspectionDialog({
             </section>
             <section className="panel" aria-labelledby="audit-heading">
               <h3 id="audit-heading">Audit report</h3>
-              {'origin' in result.inspection ? <p>Catalog audit covers the pinned source entry file.</p> : null}
+              {'origin' in result.inspection ? <p>{auditScope}</p> : null}
               {!audit ? (
                 <p>Audit report unavailable; no result was returned.</p>
               ) : (

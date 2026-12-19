@@ -44,6 +44,7 @@ try {
     'dist/core/collections/manifest.js',
     'docs/cli-contract.md',
     'docs/inventory-migrations.md',
+    'docs/native-plugins.md',
     'docs/resource-audit.md',
     'docs/resource-collections.md',
     'schemas/catalog-lock-v1.schema.json',
