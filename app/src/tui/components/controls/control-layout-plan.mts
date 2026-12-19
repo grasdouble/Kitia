@@ -1,5 +1,6 @@
 'use strict';
 
+import type { InstallationScope } from '../../../core/installations/model.js';
 import {
   dashboardSections,
   type DashboardControlFocus,
@@ -30,6 +31,7 @@ export interface ControlsProps {
   rows?: number;
   section: DashboardSection;
   sectionCounts?: Partial<Record<DashboardSection, number>>;
+  inventoryScope?: InstallationScope;
   focus: DashboardControlFocus;
   query: string;
   searchActive: boolean;

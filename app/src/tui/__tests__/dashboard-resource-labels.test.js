@@ -483,7 +483,9 @@ test('inventory TUI renders multiple configured custom folders and preserves oth
     const selected = selectedListRow(value);
     return inventoryFrameReady(value) && selected && detailBodyText(value).startsWith(`skill${selected}`);
   };
-  let frame = await waitForDashboardFrame(output, () => rendered, inventorySelection, 'initial Inventory selection');
+  await waitForDashboardFrame(output, () => rendered, inventoryFrameReady, 'initial Inventory');
+  input.write('2');
+  let frame = await waitForDashboardFrame(output, () => rendered, inventorySelection, 'initial Project selection');
   input.write('h');
   frame = await waitForDashboardFrame(
     output,

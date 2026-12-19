@@ -315,6 +315,7 @@ export function createTuiDemoSession(): { resources: CatalogResource[]; actions:
     return { ...catalogResult(), catalog: config.name, count: indexed.entries.length };
   };
   const actions: Actions = {
+    targets: { user: '/demo/user', project: '/demo/project' },
     get catalogResources() {
       return sourceSnapshot();
     },
@@ -325,11 +326,11 @@ export function createTuiDemoSession(): { resources: CatalogResource[]; actions:
     async refreshInventory() {
       return { resources: inventory(), errors: [] };
     },
-    async updateSkills(onProgress) {
+    async updateSkills(scope, onProgress) {
       const updated: string[] = [];
       const failures: Array<{ scope: InstallationScope; message: string }> = [];
-      for (const resource of inventory().filter(isSkillUpdateAvailable)) {
-        const scope = resource.scope!;
+      for (const resource of inventory()) {
+        if (resource.scope !== scope || !isSkillUpdateAvailable(resource)) continue;
         const installed = installations.get(key(resource));
         const source = findSource(resource);
         if (!installed || !source) {

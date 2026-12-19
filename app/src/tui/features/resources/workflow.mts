@@ -36,17 +36,19 @@ export function useResourceWorkflow(
   const [inventoryUpdatingSkills, setInventoryUpdatingSkills] = useState(false);
   const [inventoryUpdateNotice, setInventoryUpdateNotice] = useState<string>();
   const [inventoryUpdateError, setInventoryUpdateError] = useState<string>();
-  const updateSkills = async () => {
+  const [inventoryUpdateScope, setInventoryUpdateScope] = useState<InstallationScope>();
+  const updateSkills = async (scope: InstallationScope) => {
     if (!actions.updateSkills || actionPending) return;
     setActionPending(true);
     setInventoryUpdatingSkills(true);
+    setInventoryUpdateScope(scope);
     setLastActionFailed(false);
     setInventoryUpdateNotice(undefined);
     setInventoryUpdateError(undefined);
     setActionMessage('Updating eligible skills...');
     await yieldToRenderer();
     try {
-      const result = await actions.updateSkills((message) => setActionMessage(message));
+      const result = await actions.updateSkills(scope, (message) => setActionMessage(message));
       setInstalledResources([...result.resources]);
       setScanErrors([...result.errors]);
       setInventoryUpdateNotice(result.messages.filter(Boolean).join('\\n') || undefined);
@@ -72,7 +74,7 @@ export function useResourceWorkflow(
     Partial<Record<InstallationScope, readonly InstallationDestination[]>>
   >({});
   const [installFocus, setInstallFocus] = useState<'scope' | 'destinations' | 'review' | 'cancel'>('scope');
-  const [installMenu, setInstallMenu] = useState<{ group: 'scope' | 'destination'; index: number } | null>(null);
+  const [installMenu, setInstallMenu] = useState<number | null>(null);
   const [confirmation, setConfirmation] = useState<PendingDashboardAction | null>(null);
   const [confirmationChoice, setConfirmationChoice] = useState(0);
   const [confirmationStage, setConfirmationStage] = useState(1);
@@ -93,16 +95,16 @@ export function useResourceWorkflow(
   const scopeChoices = installResource
     ? installationScopes.filter((scope) => availableInstallationDestinations(installResource.kind, scope).length)
     : [];
-  const installed = installResource
-    ? installedResources.find(
-        (resource) =>
-          resource.managed !== false &&
-          resource.scope === installScope &&
-          resource.catalog === installResource.catalog &&
-          resource.kind === installResource.kind &&
-          resource.id === installResource.id,
-      )
-    : undefined;
+  const findInstallation = (candidate: CatalogResource, scope: InstallationScope) =>
+    installedResources.find(
+      (resource) =>
+        resource.managed !== false &&
+        resource.scope === scope &&
+        resource.catalog === candidate.catalog &&
+        resource.kind === candidate.kind &&
+        resource.id === candidate.id,
+    );
+  const installed = installResource ? findInstallation(installResource, installScope) : undefined;
   const replacing = Boolean(installed && installRef);
   const scopeError = scanErrors.find((error) => error.scope === installScope);
   const selection = installResource
@@ -288,7 +290,16 @@ export function useResourceWorkflow(
     const userSupported = availableInstallationDestinations(resource.kind, 'user').length > 0;
     setInstallScope(userSupported ? 'user' : 'project');
     setDestinationSelections({});
-    setInstallFocus(userSupported ? 'scope' : 'destinations');
+    const replacingProject = !userSupported && ref && findInstallation(resource, 'project');
+    setInstallFocus(
+      userSupported
+        ? 'scope'
+        : replacingProject
+          ? scanErrors.some(({ scope }) => scope === 'project')
+            ? 'cancel'
+            : 'review'
+          : 'destinations',
+    );
     setInstallMenu(null);
     setScreenMode('install-options');
   };
@@ -354,7 +365,7 @@ export function useResourceWorkflow(
     else if (key.return) chooseConfirmation(confirmationChoice);
   };
   const reviewOptions = () => {
-    if (!installResource || !canReview || installMenu) return;
+    if (!installResource || !canReview || installMenu !== null) return;
     setInstallFocus('review');
     if (installed && installRef) {
       requestConfirmation({ action: 'update', resource: installed, scope: installScope, ref: installRef }, 1);
@@ -372,19 +383,17 @@ export function useResourceWorkflow(
     setScreenMode('catalog');
     setInstallResource(null);
   };
-  const chooseOption = (group: 'scope' | 'destination', index: number) => {
-    if (installMenu?.group !== group) return;
-    if (group === 'scope') {
-      const scope = scopeChoices[index];
-      if (!scope) return;
-      setInstallScope(scope);
-      setInstallFocus('scope');
-      setInstallMenu(null);
-      return;
-    }
+  const chooseScope = (scope: InstallationScope) => {
+    if (scopeChoices.length < 2 || !scopeChoices.includes(scope)) return;
+    setInstallScope(scope);
+    setInstallFocus('scope');
+    setInstallMenu(null);
+  };
+  const chooseDestination = (index: number) => {
+    if (installMenu === null) return;
     const choice = destinationChoices[index];
     if (!choice) return;
-    setInstallMenu({ group, index });
+    setInstallMenu(index);
     if (choice.tracked) return;
     setDestinationSelections((current) => {
       const selected = current[installScope] ?? selection;
@@ -396,24 +405,21 @@ export function useResourceWorkflow(
       };
     });
   };
-  const toggleInstallMenu = (group: 'scope' | 'destination') => {
-    if (group === 'scope' ? scopeChoices.length < 2 : !destinationChoices.length) return;
-    setInstallFocus(group === 'scope' ? 'scope' : 'destinations');
+  const toggleDestinationMenu = () => {
+    if (!destinationChoices.length) return;
+    setInstallFocus('destinations');
     setInstallMenu((current) => {
-      if (current?.group === group) return null;
-      if (group === 'scope') return { group, index: scopeChoices.indexOf(installScope) };
+      if (current !== null) return null;
       const selected = destinationChoices.findIndex((choice) => choice.selected);
       const available = destinationChoices.findIndex((choice) => !choice.tracked);
-      return { group, index: selected >= 0 ? selected : Math.max(0, available) };
+      return selected >= 0 ? selected : Math.max(0, available);
     });
   };
   const closeInstallMenu = () => setInstallMenu(null);
   const moveInstallMenu = (direction: -1 | 1) => {
-    setInstallMenu((menu) => {
-      if (!menu) return null;
-      const count = menu.group === 'scope' ? scopeChoices.length : destinationChoices.length;
-      return { ...menu, index: Math.max(0, Math.min(count - 1, menu.index + direction)) };
-    });
+    setInstallMenu((menu) =>
+      menu === null ? null : Math.max(0, Math.min(destinationChoices.length - 1, menu + direction)),
+    );
   };
   const handleOptionsInput = (input: string, key: Key) => {
     if (!installResource) return;
@@ -429,17 +435,19 @@ export function useResourceWorkflow(
       setInstallFocus(controls[cycleIndex(controls.length, index, key.shift ? -1 : 1)]);
       return;
     }
-    if (installMenu) {
+    if (installMenu !== null) {
       if (key.escape) closeInstallMenu();
       else if (key.upArrow || key.downArrow) moveInstallMenu(key.upArrow ? -1 : 1);
-      else if (input === ' ' || (key.return && installMenu.group === 'scope'))
-        chooseOption(installMenu.group, installMenu.index);
+      else if (input === ' ') chooseDestination(installMenu);
       return;
     }
     if (key.escape) cancelOptions();
-    else if (key.return || input === ' ') {
-      if (installFocus === 'scope') toggleInstallMenu('scope');
-      else if (installFocus === 'destinations') toggleInstallMenu('destination');
+    else if (installFocus === 'scope' && (key.leftArrow || key.rightArrow)) {
+      chooseScope(
+        scopeChoices[cycleIndex(scopeChoices.length, scopeChoices.indexOf(installScope), key.rightArrow ? 1 : -1)],
+      );
+    } else if (key.return || input === ' ') {
+      if (installFocus === 'destinations') toggleDestinationMenu();
       else if (installFocus === 'review') reviewOptions();
       else if (installFocus === 'cancel') cancelOptions();
     }
@@ -467,6 +475,7 @@ export function useResourceWorkflow(
         resource: installResource,
         scope: installScope,
         scopeChoices,
+        scopeTarget: actions.targets?.[installScope],
         destinations: destinationChoices,
         ref: installRef,
         focus: installFocus,
@@ -488,6 +497,7 @@ export function useResourceWorkflow(
     inventoryUpdatingSkills,
     inventoryUpdateNotice,
     inventoryUpdateError,
+    inventoryUpdateScope,
     refreshInventory,
     reloadInventory,
     updateSkills,
@@ -500,8 +510,9 @@ export function useResourceWorkflow(
     runConfirmedAction,
     requestConfirmation,
     chooseConfirmation,
-    chooseOption,
-    toggleInstallMenu,
+    chooseScope,
+    chooseDestination,
+    toggleDestinationMenu,
     closeInstallMenu,
     reviewOptions,
     cancelOptions,

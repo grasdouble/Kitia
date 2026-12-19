@@ -172,6 +172,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
     markUpdateStarted = resolve;
   });
   const done = runDashboard([installed], input, output, [], {
+    targets: { project: '/fixtures/project', user: '/fixtures/user' },
     catalogResources: [
       {
         catalog: 'Test',
@@ -234,7 +235,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
   assert.match(revisionFrame, /Inventory 1\s+Catalog 1\s+Marketplace/);
   const revisionBody = assertSeparatedPanelHeader(revisionFrame, 'RESOURCE REVISIONS', '', [
     'Test / skill:revision-skill',
-    'Select a commit to update; the catalog pin remains unchanged.',
+    'Select a commit, then choose the installation scope.',
   ]).filter((line) => line.trim());
   assert.equal(revisionBody.length, 2, 'unpaginated revision rows stay below the divider without new column labels');
   assert.match(revisionBody[0], /› aaaaaaa\s+2026-11-09\s+Current pin/);
@@ -242,6 +243,19 @@ test('dashboard replaces an installed skill with the selected full revision thro
   input.write('\x1b[B');
   const selectedFrame = await waitForFrame((frame) => frame.includes('› bbbbbbb'), 'second revision selection');
   assert.ok(selectedFrame.includes('› bbbbbbb'), 'the second revision is selected before Enter');
+  input.write('\r');
+  await waitForFrame(
+    (frame) => frame.includes('[User] [Project]') && frame.includes('Target: /fixtures/user'),
+    'initial scope options',
+  );
+  input.write('\x1b[C');
+  await waitForFrame(
+    (frame) =>
+      frame.includes('› Scope') && frame.includes('Target: /fixtures/project') && frame.includes('│ REPLACE │'),
+    'Project replacement',
+  );
+  input.write('\t');
+  await waitForFrame((frame) => frame.includes('│ REPLACE │') && !frame.includes('› Scope'), 'focused Replace');
   input.write('\r');
   const confirmationFrame = (
     await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'update confirmation')
@@ -423,6 +437,11 @@ test('dashboard revision picker applies a selected full SHA to a confirmed instr
     await waitForDashboardFrame(
       output,
       () => rendered,
+      (frame) => frame.includes('│› User │'),
+      'initial Inventory',
+    );
+    await press(
+      '2',
       (frame) => selectedListRow(frame) === 'review' && frame.includes('Revisions') && frame.includes('V revisions'),
       'selected instruction with a revision action and its shortcut',
     );

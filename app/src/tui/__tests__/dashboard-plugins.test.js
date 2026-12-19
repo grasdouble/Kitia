@@ -81,8 +81,14 @@ test('dashboard tabs keep search beside sorting and retain the selected row when
       assert.match(table, /› +zeta\s/);
     }
   }
+  await waitForDashboardFrame(
+    output,
+    () => rendered,
+    (frame) => frame.includes('│› User │'),
+    'initial Inventory',
+  );
   await checkModes(
-    '',
+    '2',
     'INSTALLED RESOURCES',
     ['Name', 'Kind'],
     [
@@ -832,16 +838,20 @@ test('installed plugin rows are filterable and manage the selected client and sc
       text,
       start,
     );
-  const installed = await wait('review@team [copilot]');
-  assert.match(installed, /INSTALLED RESOURCES[^\n]*3 results/);
+  const user = await wait('review@team [copilot]');
+  assert.match(user, /INSTALLED RESOURCES[^\n]*1 results/);
+  assert.match(user, /review@team \[copilot\].*profile.*Enabled/);
+  assert.doesNotMatch(user, /plain-skill|review@team \[claude\]|openwiki|computer-use|bundled-tool/);
+  input.write('2');
+  const installed = await wait('review@team [claude]');
+  assert.match(installed, /INSTALLED RESOURCES[^\n]*2 results/);
   assert.match(installed, /plain-skill/);
   assert.match(installed, /review@team \[claude\].*project.*Disabled/);
-  assert.match(installed, /review@team \[copilot\].*profile.*Enabled/);
-  assert.doesNotMatch(installed, /openwiki|computer-use|bundled-tool/);
+  assert.doesNotMatch(installed, /review@team \[copilot\]/);
   const filteredAt = rendered.length;
   input.write('k');
   const filtered = await wait('Enter manage plugin', filteredAt);
-  assert.match(filtered, /INSTALLED RESOURCES[^\n]*2 results/);
+  assert.match(filtered, /INSTALLED RESOURCES[^\n]*1 results/);
   assert.doesNotMatch(filtered, /plain-skill/);
   function click(frame, text, wheel) {
     const lines = frame.split(/\r?\n/);
@@ -911,7 +921,7 @@ test('installed plugin rows are filterable and manage the selected client and sc
     output,
     () => rendered,
     (frame) =>
-      /INSTALLED RESOURCES[^\n]*2 results/.test(frame) &&
+      /INSTALLED RESOURCES[^\n]*1 results/.test(frame) &&
       /review@team \[claude\].*project.*Enabled/.test(frame) &&
       !frame.includes('PLUGIN ACTION COMPLETE'),
     'updated Claude row in Installed resources',

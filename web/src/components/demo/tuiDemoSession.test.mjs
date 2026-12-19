@@ -33,9 +33,17 @@ test('Update all changes only eligible skill fixtures in their existing scopes',
   const instruction = before.resources.find((entry) => entry.kind === 'instruction' && entry.id === 'typescript');
   const beforeAgent = await session.actions.execute('preview', agent, {});
   const beforeInstruction = await session.actions.execute('preview', instruction, {});
-  const result = await session.actions.updateSkills();
+  const projectResult = await session.actions.updateSkills('project');
+  assert.deepEqual(projectResult.failures, []);
+  assert.match(projectResult.messages.join('\n'), /code-review \(project\)/);
+  assert.doesNotMatch(projectResult.messages.join('\n'), /testing \(user\)/);
+  assert.ok(
+    projectResult.resources
+      .find((entry) => entry.id === 'testing' && entry.scope === 'user')
+      .issues.some((issue) => issue.code === 'UPDATE_AVAILABLE'),
+  );
+  const result = await session.actions.updateSkills('user');
   assert.deepEqual(result.failures, []);
-  assert.match(result.messages.join('\n'), /code-review \(project\)/);
   assert.match(result.messages.join('\n'), /testing \(user\)/);
   const projectSkill = result.resources.find(
     (entry) => entry.kind === 'skill' && entry.id === 'code-review' && entry.scope === 'project',
@@ -50,7 +58,7 @@ test('Update all changes only eligible skill fixtures in their existing scopes',
   const afterInstruction = await session.actions.execute('preview', instruction, {});
   assert.deepEqual(afterAgent.previewFiles, beforeAgent.previewFiles);
   assert.deepEqual(afterInstruction.previewFiles, beforeInstruction.previewFiles);
-  const noOp = await session.actions.updateSkills();
+  const noOp = await session.actions.updateSkills('user');
   assert.deepEqual(noOp.messages, ['No skill updates available.']);
   assert.deepEqual(noOp.failures, []);
 });

@@ -27,6 +27,7 @@ type ModalContentLine = {
   focused?: boolean;
   selected?: boolean;
   alignRight?: boolean;
+  compactChoices?: boolean;
   color?: string;
   borderColor?: string;
   selectInput?: { compact: boolean };
@@ -105,10 +106,11 @@ export function choiceGroup(
   choices: Array<string | ModalOption>,
   selectedIndex: number,
   focused = true,
+  compactChoices = false,
 ): ChoiceGroupEntry {
   const options = choices.map((choice) => (typeof choice === 'string' ? { label: choice } : choice));
   const prefix = label ? `${label.padEnd(8)} ` : '';
-  const text = `${prefix}${options.map((choice) => choiceOutline(choice.label)).join(' ')}`;
+  const text = `${prefix}${options.map(({ label }) => (compactChoices ? `[${label}]` : choiceOutline(label))).join(' ')}`;
   return {
     type: 'choice-group',
     text,
@@ -116,6 +118,7 @@ export function choiceGroup(
     options,
     selectedIndex,
     focused,
+    compactChoices,
   };
 }
 
@@ -189,6 +192,7 @@ export function modalFrame(
       focused: row.focused,
       selected: row.selected,
       alignRight: row.alignRight,
+      compactChoices: row.compactChoices,
       color: row.color,
       bold: row.bold,
       dimColor: row.dimColor,
@@ -282,6 +286,34 @@ function ChoiceGroup({
 }) {
   const width = line.text.length;
   const borderColor = line.borderColor || semantic.accents.muted;
+  if (line.compactChoices) {
+    const content = line.bodyText ?? '';
+    return h(
+      Box,
+      { width, height: 1, flexShrink: 0, ref: rowRef },
+      fixedModalText('│ ', { backgroundColor: MODAL_BACKGROUND, color: borderColor }),
+      ...line.options.map(({ label }, index) => {
+        const active = line.selectedIndex === index;
+        return h(
+          Box,
+          { key: index, marginLeft: index ? 1 : 0, flexShrink: 0, ref: optionRefs[index] },
+          h(
+            Text,
+            {
+              backgroundColor: active ? semantic.selected : MODAL_BACKGROUND,
+              color: active ? semantic.selectedForeground : semantic.accents.neutral,
+              bold: active && line.focused,
+            },
+            `[${label}]`,
+          ),
+        );
+      }),
+      fixedModalText(`${' '.repeat(Math.max(0, width - content.length - 4))} │`, {
+        backgroundColor: MODAL_BACKGROUND,
+        color: borderColor,
+      }),
+    );
+  }
   const rightBorder = line.alignRight ? ' │' : '│';
   const contentWidth = Math.max(0, width - 2 - rightBorder.length);
   const buttonWidths = line.options.map((option) => choiceButtonWidth(option.label));
@@ -404,7 +436,7 @@ function isSelectableOptionLine(line: ModalRenderedLine): line is SelectableOpti
 
 function modalLineHeight(line: ModalRenderedLine): number {
   if (line.block) return line.block.height;
-  return isChoiceGroupLine(line) || (line.selectInput && !line.selectInput.compact) ? 3 : 1;
+  return (isChoiceGroupLine(line) && !line.compactChoices) || (line.selectInput && !line.selectInput.compact) ? 3 : 1;
 }
 
 function modalSelect(line: ModalRenderedLine, compact: boolean, rowRef?: ModalElementRef) {

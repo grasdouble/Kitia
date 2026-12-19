@@ -157,7 +157,11 @@ async function captureDashboardFrame(
     });
   try {
     await waitForFrame((frame) => Boolean(frame), 'initial dashboard');
-    for (const key of keys) {
+    const projectOnly =
+      Array.isArray(resources) &&
+      resources.some(({ scope }) => scope === 'project') &&
+      !resources.some(({ scope }) => scope === 'user');
+    for (const key of projectOnly ? ['2', ...keys] : keys) {
       const previousFrame = latestFrame();
       input.write(key);
       const expectedScreen =
@@ -295,7 +299,11 @@ async function startInteractiveDashboard(resources, actions = {}, dimensions = {
     }
   };
   input.once('close', () => onFinish(false));
-  await wait((value) => Boolean(value), 'initial interactive frame');
+  const initialFrame = await wait((value) => Boolean(value), 'initial interactive frame');
+  if (resources.some(({ scope }) => scope === 'project') && !resources.some(({ scope }) => scope === 'user')) {
+    input.write('2');
+    await wait((value) => value !== initialFrame, 'Project inventory for project-only fixtures');
+  }
   return {
     input,
     output,
@@ -1028,10 +1036,56 @@ test('an oversized dialog scrolls by keyboard and wheel without moving the backg
   }
 });
 
+test('Inventory switches the list between User and Project without showing target paths', async () => {
+  const resources = [
+    { id: 'user-skill', kind: 'skill', scope: 'user', managed: true },
+    { id: 'project-skill', kind: 'skill', scope: 'project', managed: true },
+    { id: 'project-instruction', kind: 'instruction', scope: 'project', managed: true },
+    { id: 'user-agent', kind: 'agent', scope: 'user', managed: true },
+  ];
+  const dashboard = await startInteractiveDashboard(resources, {
+    targets: { project: '/test/workspace', user: '/test/home' },
+  });
+  try {
+    const initial = dashboard.frame();
+    assert.match(initial, /user-skill[\s\S]*user-agent/);
+    assert.doesNotMatch(initial, /project-skill|project-instruction|\/test\/home/);
+    assert.match(initial, /╭─+┬─+╮\n │› User │  Project │\n ╰─+┴─+╯/);
+    const shortcutPanel = initial.slice(initial.indexOf('SHORTCUTS'));
+    assert.match(shortcutPanel, /1 User \/ 2 Project/);
+    assert.match(shortcutPanel, /←\/→ scope/);
+    assert.doesNotMatch(initial.slice(0, initial.indexOf('SHORTCUTS')), /switch scope|1 User \/ 2 Project/);
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'inventory-scope' && target.scope === 'project',
+      '│  Project │',
+    );
+    const project = await dashboard.wait(
+      (frame) => frame.includes('│  User │› Project │') && frame.includes('project-instruction'),
+      'Project scope and rows',
+    );
+    assert.match(project, /│  User │› Project │/);
+    assert.match(project, /project-skill/);
+    assert.doesNotMatch(project, /user-skill|user-agent|\/test\/workspace/);
+    dashboard.input.write('\x1b[D');
+    await dashboard.wait(
+      (frame) => frame.includes('│› User │') && frame.includes('user-skill'),
+      'User rows after Left',
+    );
+    dashboard.input.write('2');
+    await dashboard.wait(
+      (frame) => frame.includes('│› Project │') && frame.includes('project-skill'),
+      'Project rows after direct shortcut',
+    );
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test('Inventory refresh repopulates an empty view, preserves filters, and keeps the previous list on failure', async () => {
   let snapshot = {
     resources: [
-      { id: 'existing', kind: 'skill', scope: 'project', managed: true, status: 'current' },
+      { id: 'existing', kind: 'skill', scope: 'user', managed: true, status: 'current' },
       { id: 'local-review', kind: 'agent', scope: 'user', managed: false, status: 'unmanaged' },
     ],
     errors: [],
@@ -1086,7 +1140,7 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
 
     fail = false;
     snapshot = {
-      resources: [{ id: 'local-rules', kind: 'instruction', scope: 'project', managed: false, status: 'unmanaged' }],
+      resources: [{ id: 'local-rules', kind: 'agent', scope: 'user', managed: false, status: 'unmanaged' }],
       errors: [],
     };
     dashboard.input.write('r');
@@ -1116,50 +1170,60 @@ test('Update all is independent of inventory filters and ignores non-skill updat
     update('agent', 'project-agent', 'project'),
     update('instruction', 'project-instruction', 'project'),
   ];
-  let received = 0;
+  const received = [];
   const updatePending = Promise.withResolvers();
   const dashboard = await startInteractiveDashboard(resources, {
-    updateSkills: async () => {
-      received += 1;
+    updateSkills: async (scope) => {
+      received.push(scope);
       await updatePending.promise;
       return {
         resources: [{ ...resources[0], status: 'current', issues: [] }, ...resources.slice(1)],
         errors: [],
         messages: ['Updated project-skill.'],
-        failures: [{ scope: 'user', message: 'User inventory could not be updated.' }],
+        failures: [],
       };
     },
   });
   try {
-    assert.ok(dashboard.frame().includes('Update all (2)'));
+    assert.ok(dashboard.frame().includes('Update all (1)'));
+    dashboard.input.write('2');
+    await dashboard.wait(
+      (frame) => frame.includes('│› Project │') && frame.includes('project-agent'),
+      'Project inventory',
+    );
     dashboard.input.write('f');
     await dashboard.wait((frame) => frame.includes('Search') && frame.includes('▏'), 'search input focus');
     dashboard.input.write('project-agent');
     const filtered = await dashboard.wait(
-      (frame) => frame.includes('project-agent▏') && frame.includes('Update all (2)'),
-      'filtered inventory retains the whole-inventory Update all action',
+      (frame) => frame.includes('project-agent▏') && frame.includes('Update all (1)'),
+      'filtered inventory retains the active-scope Update all action',
     );
     assert.doesNotMatch(filtered, /project-skill[^\r\n]*\n/);
     clickRenderedTarget(
       dashboard,
       (target) => target.type === 'action' && target.action === 'update-all',
-      'Update all (2)',
+      'Update all (1)',
     );
     const pending = await dashboard.wait(
-      (frame) => frame.includes('Updating eligible skills...') && frame.includes('Update all (2)'),
+      (frame) => frame.includes('Updating eligible skills...') && frame.includes('Update all (1)'),
       'bulk update keeps Inventory controls visible while loading',
     );
     assert.match(pending, /All kinds▾.*All catalogs▾/);
     assert.match(pending, /SHORTCUTS/);
     updatePending.resolve();
     await dashboard.wait(
-      (frame) =>
-        frame.includes('Updated project-skill.') &&
-        frame.includes('user: User inventory could not be updated.') &&
-        frame.includes('Update all (1)'),
-      'partial success reduces the count and leaves the failed skill eligible',
+      (frame) => frame.includes('Updated project-skill.') && frame.includes('Update all (0)'),
+      'the active scope finishes and has no updates left',
     );
-    assert.equal(received, 1);
+    assert.deepEqual(received, ['project']);
+    dashboard.input.write('\r');
+    await dashboard.wait((frame) => !frame.includes('project-agent▏'), 'leave search before using a scope shortcut');
+    dashboard.input.write('1');
+    const user = await dashboard.wait(
+      (frame) => frame.includes('user-skill') && frame.includes('Update all (1)'),
+      'the User update remains available',
+    );
+    assert.doesNotMatch(user, /Updated project-skill\./);
   } finally {
     await dashboard.stop();
   }
@@ -1226,11 +1290,11 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
   const hasResults = (count) => (frame) => new RegExp(`\\b${count} results`).test(frame);
   try {
     const hidden = await dashboard.wait(
-      (frame) => frame.includes('Hidden▾') && hasResults(5)(frame),
-      'only tracked artifacts are shown by default',
+      (frame) => frame.includes('Hidden▾') && hasResults(2)(frame),
+      'only tracked User artifacts are shown by default',
     );
     assert.match(hidden, /Inventory 10\b/);
-    for (const { id, managed } of resources) assert.equal(hidden.includes(id), managed, id);
+    for (const { id, managed, scope } of resources) assert.equal(hidden.includes(id), managed && scope === 'user', id);
 
     clickRenderedTarget(
       dashboard,
@@ -1243,14 +1307,17 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
       (target) => target.type === 'filter-option' && target.filter === 'unmanaged' && target.value === 'Shown',
       'Shown',
     );
-    const shown = await dashboard.wait(hasResults(10), 'the selector restores all artifacts');
-    for (const { id } of resources) assert.ok(shown.includes(id), id);
+    const shown = await dashboard.wait(hasResults(4), 'the selector restores unmanaged User artifacts');
+    for (const { id, scope } of resources) assert.equal(shown.includes(id), scope === 'user', id);
+    dashboard.input.write('2');
+    const project = await dashboard.wait(hasResults(6), 'the unmanaged preference persists across scopes');
+    for (const { id, scope } of resources) assert.equal(project.includes(id), scope === 'project', id);
     dashboard.input.write('f');
     await dashboard.wait((frame) => frame.includes('TYPE to search'), 'Inventory search is active');
     dashboard.input.write('local-');
-    await dashboard.wait((frame) => frame.includes('local-▏') && hasResults(5)(frame), 'search finds the local copies');
+    await dashboard.wait((frame) => frame.includes('local-▏') && hasResults(3)(frame), 'search finds the local copies');
     dashboard.input.write('\r');
-    await dashboard.wait((frame) => !frame.includes('TYPE to search') && hasResults(5)(frame), 'search is committed');
+    await dashboard.wait((frame) => !frame.includes('TYPE to search') && hasResults(3)(frame), 'search is committed');
     dashboard.input.write('h');
     await dashboard.wait((frame) => frame.includes('Hidden▾') && hasResults(0)(frame), 'visibility intersects search');
   } finally {
@@ -2528,6 +2595,13 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
     execute: async () => ({ code: 0, resources: [] }),
     listSourceVersions: async () => [],
   };
+  const detailsActions = (dashboard, frame) => {
+    const heading = renderedTextCell(frame, 'SELECTION DETAILS');
+    return dashboard.mouse
+      .getRegions()
+      .filter(({ target, top }) => target.type === 'action' && top > heading.y)
+      .sort((left, right) => left.top - right.top || left.left - right.left);
+  };
   const openBrowse = async (resources, catalogActions, name) => {
     const dashboard = await startInteractiveDashboard(resources, catalogActions, {
       columns: 200,
@@ -2587,13 +2661,10 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
       false,
       'contextual Browse actions omit the redundant heading',
     );
-    const pairedActionRegions = allActions.dashboard.mouse
-      .getRegions()
-      .filter(({ target }) => target.type === 'action' && target.action !== 'manage-catalogs')
-      .sort((left, right) => left.top - right.top || left.left - right.left);
+    const pairedActionRegions = detailsActions(allActions.dashboard, allActions.frame);
     assert.deepEqual(
       pairedActionRegions.map(({ target }) => target.action),
-      ['install', 'preview', 'revision', 'update'],
+      ['install', 'preview', 'revision'],
       'Browse keeps its candidate-specific action order',
     );
     assert.equal(
@@ -2601,26 +2672,17 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
       pairedActionRegions[1].top,
       'Install and Preview / audit share a row when space permits',
     );
-    assert.equal(
-      pairedActionRegions[2].top,
-      pairedActionRegions[3].top,
-      'Revisions and Update share a row when space permits',
-    );
   } finally {
     await allActions.dashboard.stop();
   }
 
   const notInstalled = await openBrowse([], actions, 'not-installed candidate');
   try {
-    const actionIds = notInstalled.dashboard.mouse
-      .getRegions()
-      .filter(({ target }) => target.type === 'action' && target.action !== 'manage-catalogs')
-      .sort((left, right) => left.top - right.top || left.left - right.left)
-      .map(({ target }) => target.action);
+    const actionIds = detailsActions(notInstalled.dashboard, notInstalled.frame).map(({ target }) => target.action);
     assert.deepEqual(
       actionIds,
       ['install', 'preview', 'revision'],
-      'Update appears only when the candidate is installed in a scope',
+      'Browse offers the same actions for a candidate that is not installed',
     );
     assert.ok(detailBodyText(notInstalled.frame).includes('INSTALLEDINnone'));
   } finally {
@@ -2654,24 +2716,27 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
       'incomplete pinned-source metadata uses explicit unknown placeholders',
     );
     assert.ok(details.includes('INSTALLEDINproject'), 'a single installed scope is named directly');
-    const actionIds = noProvenance.dashboard.mouse
-      .getRegions()
-      .filter(({ target }) => target.type === 'action' && target.action !== 'manage-catalogs')
-      .sort((left, right) => left.top - right.top || left.left - right.left)
-      .map(({ target }) => target.action);
+    const actionIds = detailsActions(noProvenance.dashboard, noProvenance.frame).map(({ target }) => target.action);
     assert.deepEqual(
       actionIds,
-      ['install', 'preview', 'update'],
-      'Update remains available for an installed candidate while Revisions requires a source path',
+      ['install', 'preview'],
+      'Revisions requires a source path even for an installed candidate',
     );
+    assert.match(noProvenance.frame, /ENTER install/);
+    assert.match(noProvenance.frame, /P preview\/audit/);
+    assert.doesNotMatch(noProvenance.frame, /V revisions/);
   } finally {
     await noProvenance.dashboard.stop();
   }
+  let revisionRequests = 0;
   const noExecute = await openBrowse(
     installedBoth,
     {
       catalogResources: [candidate],
-      listSourceVersions: async () => [],
+      listSourceVersions: async () => {
+        revisionRequests++;
+        return [];
+      },
     },
     'candidate without an execute handler',
   );
@@ -2679,13 +2744,93 @@ test('Browse details mirror Inventory hierarchy and retain catalog-specific meta
     assert.deepEqual(
       noExecute.dashboard.mouse
         .getRegions()
-        .filter(({ target }) => target.type === 'action')
+        .filter(({ target }) => target.type === 'action' && target.action !== 'sort')
         .map(({ target }) => target.action),
       ['manage-catalogs'],
       'Catalog administration remains accessible without resource execution',
     );
+    assert.doesNotMatch(noExecute.frame, /ENTER install|V revisions|P preview\/audit/);
+    for (const key of ['\r', 'v', 'p']) {
+      noExecute.dashboard.input.write(key);
+      await noExecute.dashboard.flush();
+      assert.equal(noExecute.dashboard.frame(), noExecute.frame, 'unavailable shortcut does not open a dialog');
+    }
+    assert.equal(revisionRequests, 0);
   } finally {
     await noExecute.dashboard.stop();
+  }
+});
+
+test('Catalog keeps revision selection separate from available updates for every resource kind', async () => {
+  for (const [kind, source_path] of [
+    ['skill', 'skills/review'],
+    ['agent', 'agents/review.md'],
+    ['instruction', 'instructions/review.md'],
+  ]) {
+    const candidate = { catalog: 'sample', kind, id: 'review', source_repository: 'org/repo', source_path };
+    const installed = {
+      ...candidate,
+      managed: true,
+      scope: 'project',
+      status: 'attention',
+      issues: [{ code: 'UPDATE_AVAILABLE' }],
+    };
+    const dashboard = await startInteractiveDashboard([installed], {
+      catalogResources: [candidate],
+      targets: { project: '/fixtures/project', user: '/fixtures/user' },
+      execute: async () => assert.fail('updates require confirmation'),
+      listSourceVersions: async () => [
+        { sha: 'a'.repeat(40), prefix: 'aaaaaaa', date: '2025-01-02T00:00:00Z', subject: 'An earlier revision' },
+      ],
+    });
+    try {
+      assert.match(dashboard.frame(), /Update available[\s\S]*Update resource/);
+      dashboard.input.write('b');
+      const browse = await dashboard.wait(
+        (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('Revisions'),
+        `${kind} Catalog actions`,
+      );
+      assert.doesNotMatch(browse, /Update resource/);
+      clickRenderedTarget(dashboard, (target) => target.type === 'action' && target.action === 'revision', 'Revisions');
+      const revisions = await dashboard.wait(
+        (frame) => frame.includes('An earlier revision'),
+        `${kind} revision picker`,
+      );
+      assert.match(revisions, /RESOURCE REVISIONS/);
+      assert.match(revisions, /ENTER CONTINUE/);
+      dashboard.input.write('\r');
+      let options = await dashboard.wait(
+        (frame) =>
+          frame.includes('INSTALL OPTIONS') &&
+          frame.includes(kind === 'instruction' ? 'Target: /fixtures/project' : 'Target: /fixtures/user'),
+        `${kind} revision scope options`,
+      );
+      if (kind === 'instruction') {
+        assert.match(options, /Instructions are project-scoped/);
+        assert.doesNotMatch(options, /\[Project\]|\[User\]/);
+      } else {
+        assert.match(options, /Destinations/);
+        assert.doesNotMatch(options, /│ REPLACE │/);
+        assert.match(options, /\[User\] \[Project\]/);
+        dashboard.input.write('\x1b[C');
+        options = await dashboard.wait(
+          (frame) => frame.includes('Target: /fixtures/project') && frame.includes('│ REPLACE │'),
+          'replacement in the installed project scope',
+        );
+        assert.doesNotMatch(options, /Destinations▾/);
+        dashboard.input.write('\t');
+        await dashboard.flush();
+      }
+      dashboard.input.write('\r');
+      const confirmation = await dashboard.wait(
+        (frame) => frame.includes('CONFIRM UPDATE'),
+        `${kind} replacement review`,
+      );
+      assert.match(confirmation, /project scope\?/);
+      assert.match(confirmation, /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/);
+    } finally {
+      await dashboard.stop();
+    }
   }
 });
 
@@ -3191,6 +3336,7 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
   const installation = Promise.withResolvers();
   const dashboard = await startInteractiveDashboard([installed], {
     catalogResources: candidates,
+    targets: { project: '/fixtures/project', user: '/fixtures/user' },
     listSourceVersions: () => [{ sha, prefix: sha.slice(0, 7), date: '2026-11-24', subject: 'Earlier revision' }],
     execute: async (operation, resource, options) => {
       calls.push({ operation, id: resource.id, options });
@@ -3227,8 +3373,8 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
       'Install resource',
     );
     const defaults = await dashboard.wait(
-      (frame) => frame.includes('INSTALL OPTIONS') && frame.includes('│ User▾'),
-      'default User scope',
+      (frame) => frame.includes('INSTALL OPTIONS') && frame.includes('[User] [Project]'),
+      'inline scope choices',
     );
     assert.equal(defaults.split(/\r?\n/)[inventoryTab.row], tabRow);
     const search = renderedTextCell(selectedFrame, 'Search resources…');
@@ -3248,11 +3394,6 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
     clickAt(dashboard.input, inventoryTab);
     await dashboard.flush();
     assert.ok(dashboard.frame().includes('INSTALL OPTIONS'));
-    const scopeField = renderedTextCell(defaults, '│ User▾');
-    const destinationField = renderedTextCell(defaults, '│ Standard▾');
-    const border = (field) => defaults.split(/\r?\n/)[field.row - 1].slice(field.start).match(/^╭─+╮/)?.[0];
-    assert.ok(border(scopeField));
-    assert.equal(border(scopeField), border(destinationField));
     clickRenderedButtonRow(
       dashboard,
       (target) => target.type === 'modal-install-action' && target.action === 'cancel',
@@ -3267,24 +3408,18 @@ test('mouse selects rendered resources, destination checkboxes, and install conf
     assert.deepEqual(calls, []);
     dashboard.input.write('\r');
     await dashboard.wait((frame) => frame.includes('INSTALL OPTIONS'), 'reopened install options');
-    for (const [current, next] of [
-      ['User', 'Project'],
-      ['Project', 'User'],
+    for (const [scope, label] of [
+      ['project', '[Project]'],
+      ['user', '[User]'],
     ]) {
       clickRenderedTarget(
         dashboard,
-        (target) => target.type === 'modal-select' && target.action === 'toggle' && target.group === 'scope',
-        `${current}▾`,
-      );
-      await dashboard.wait((frame) => frame.includes(`✓ ${current}`), 'scope menu shows the current choice');
-      clickRenderedTarget(
-        dashboard,
-        (target) => target.type === 'modal-option' && target.group === 'scope',
-        `│   ${next} `,
+        (target) => target.type === 'modal-install-scope' && target.scope === scope,
+        label,
       );
       await dashboard.wait(
-        (frame) => frame.includes(`│ ${next}▾`) && !frame.includes(`✓ ${current}`),
-        'selecting a scope closes the menu',
+        (frame) => frame.includes(`Target: /fixtures/${scope}`),
+        `${scope} target after direct click`,
       );
     }
     const field = await dashboard.wait((frame) => frame.includes('│ Standard▾'), 'closed destination field');
@@ -3392,6 +3527,7 @@ test('install options keep scope selections independent and only add newly selec
   const calls = [];
   const dashboard = await startInteractiveDashboard([installed], {
     catalogResources: [source],
+    targets: { project: '/fixtures/project', user: '/fixtures/user' },
     execute: async (action, resource, { scope, destinations }) => {
       calls.push({ action, id: resource.id, scope, destinations });
       return { code: 0, resources: [{ ...installed, paths: [standardPath, copilotPath] }] };
@@ -3403,7 +3539,7 @@ test('install options keep scope selections independent and only add newly selec
   };
   try {
     await press('b', 'CATALOG RESOURCES');
-    await press('\r', '│ User▾');
+    await press('\r', 'Target: /fixtures/user');
     dashboard.input.write('\x1b[Z');
     await dashboard.wait(
       (frame) => frame.includes('│ CANCEL │') && !frame.includes('› Scope'),
@@ -3412,16 +3548,9 @@ test('install options keep scope selections independent and only add newly selec
     dashboard.input.write(' ');
     await dashboard.wait((frame) => !frame.includes('INSTALL OPTIONS'), 'Space activates Cancel');
     assert.deepEqual(calls, []);
-    await press('\r', '│ User▾');
-    await press('\r', '› ✓ User');
-    await press('\x1b[B', '› Project');
-    await press('\x1b', '│ User▾');
-    const changeScope = async (key, choice) => {
-      await press('\r', choice === 'Project' ? '› ✓ User' : '› ✓ Project');
-      await press(key, `› ${choice}`);
-      return press('\r', `│ ${choice}▾`);
-    };
-    const options = await changeScope('\x1b[B', 'Project');
+    await press('\r', 'Target: /fixtures/user');
+    const changeScope = (key, scope) => press(key, `Target: /fixtures/${scope}`);
+    const options = await changeScope('\x1b[C', 'project');
     assert.ok(options.includes('│ 0 selected▾') && !options.includes('Standard [Installed]'));
     assert.ok(options.includes('Select at least one new destination.'));
     assert.ok(!options.includes('│ VALIDATE │'), 'an installed destination cannot be added again');
@@ -3437,10 +3566,10 @@ test('install options keep scope selections independent and only add newly selec
     await press('\x1b', '│ GitHub Copilot▾');
     dashboard.input.write('\x1b[Z');
     await dashboard.wait((frame) => !frame.includes('› Destinations'), 'focus returns to scope');
-    const userOptions = await changeScope('\x1b[A', 'User');
+    const userOptions = await changeScope('\x1b[D', 'user');
     assert.ok(userOptions.includes('│ Standard▾'));
     assert.ok(!userOptions.includes('□ GitHub Copilot'));
-    const projectOptions = await changeScope('\x1b[B', 'Project');
+    const projectOptions = await changeScope('\x1b[C', 'project');
     assert.ok(projectOptions.includes('│ GitHub Copilot▾'));
     await press('\t', '› Destinations');
     await press(' ', '› ✓ GitHub Copilot');
@@ -3472,24 +3601,23 @@ test('install options keep scope selections independent and only add newly selec
 
 test('install options use kind defaults and block a scope with an inventory scan error', async () => {
   const candidate = { catalog: 'sample', kind: 'instruction', id: 'review' };
-  const actions = { catalogResources: [candidate] };
+  const actions = { catalogResources: [candidate], execute: async () => assert.fail('options do not execute') };
   const dimensions = { columns: 80, rows: 40 };
   const project = await captureDashboardFrame([], actions, ['b', '\r', '\r'], dimensions);
-  assert.ok(project.includes('│ Project ') && project.includes('Instructions are project-scoped.'));
-  assert.ok(!project.includes('Project▾') && !project.includes('Project▴'));
+  assert.ok(project.includes('Scope: Project') && project.includes('Instructions are project-scoped.'));
+  assert.doesNotMatch(project, /\[User\]|\[Project\]/);
   assert.ok(project.includes('✓ GitHub Copilot'));
   assert.ok(project.includes('.github/instructions/'));
   assert.ok(project.includes('.claude/rules/'));
   assert.ok(!project.includes('□ Standard'));
   assert.ok(!project.includes('Mistral Vibe'));
-  assert.ok(!project.includes('User▾'));
   const userFrame = (keys) =>
-    captureDashboardFrame([], { catalogResources: [{ ...candidate, kind: 'agent' }] }, keys, dimensions, [
+    captureDashboardFrame([], { ...actions, catalogResources: [{ ...candidate, kind: 'agent' }] }, keys, dimensions, [
       { scope: 'user', code: 'CATALOG_ERROR', message: 'Cannot read user inventory.' },
     ]);
   const user = await userFrame(['b', '\r', '\t', '\r']);
   assert.ok(user.includes('USER unavailable: CATALOG_ERROR'));
-  assert.ok(user.includes('│ User▾'));
+  assert.match(user, /\[User\] \[Project\]/);
   assert.ok(user.includes('~/.copilot/agents/'));
   assert.ok(!user.includes('Mistral Vibe'));
   const closed = await userFrame(['b', '\r']);
@@ -3500,7 +3628,10 @@ test('install options use kind defaults and block a scope with an inventory scan
 
 test('destination menu opens above the field and scrolls at short terminal heights', async () => {
   const source = { catalog: 'sample', kind: 'skill', id: 'review' };
-  const dashboard = await startInteractiveDashboard([], { catalogResources: [source] });
+  const dashboard = await startInteractiveDashboard([], {
+    catalogResources: [source],
+    execute: async () => assert.fail('destination selection does not execute'),
+  });
   const press = (key, marker) => {
     dashboard.input.write(key);
     return dashboard.wait((frame) => frame.includes(marker), marker);
@@ -4136,7 +4267,7 @@ test('Inventory keeps its summary and Catalog keeps source controls at layout br
   const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
   for (const size of sizes) {
-    const inventory = (await captureDashboardFrame([], {}, [], size, [warning])).replace(ansi, '');
+    const inventory = (await captureDashboardFrame([], {}, ['2'], size, [warning])).replace(ansi, '');
     const browse = (await captureDashboardFrame([], actions, ['b'], size)).replace(ansi, '');
     assert.ok(inventory.includes('INSTALLED RESOURCES'));
     assert.ok(inventory.includes('SCAN_FAILED'));
@@ -4485,6 +4616,13 @@ test('narrow inventory terminal links wrapped URL fragments to the complete loca
     (text) => text.includes('\u001b[?2026l'),
     'the initial dashboard frame',
   );
+  input.write('2');
+  await waitForOutput(
+    output,
+    () => rendered,
+    (text) => text.includes(url),
+    'the Project resource location',
+  );
   input.write('q');
   assert.equal(await done, true);
   input.destroy();
@@ -4628,6 +4766,8 @@ test('managed inventory U confirms an update and renders the successful result',
 
   try {
     await waitForFrame((frame) => frame.includes('↑↓ navigate'), 'the Inventory screen');
+    input.write('2');
+    await waitForFrame((frame) => frame.includes(resource.id), 'the Project resource');
     input.write('u');
     const confirmation = await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'the update confirmation');
     const confirmationText = confirmation.replace(/[│]/g, ' ').replace(/\s+/g, ' ');
@@ -4727,6 +4867,8 @@ test('managed inventory U selects Update and Enter executes the confirmed action
 
   try {
     await waitForFrame((frame) => frame.includes('↑↓ navigate'), 'the Inventory screen');
+    input.write('2');
+    await waitForFrame((frame) => frame.includes(resource.id), 'the Project resource');
     input.write('u');
     const confirmation = await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'the update confirmation');
     assert.ok(confirmation.includes('UPDATE'), 'the confirmation offers the Update action');
@@ -4857,7 +4999,12 @@ test('local conflicts and GH force-required updates require explicit retry conse
             error.userMessage = 'GitHub CLI says this skill is already installed and requires --force.';
             throw error;
           }
-          return { code: 0, messages: ['Update complete'], resources: [resource], errors: [] };
+          return {
+            code: 0,
+            messages: ['Update complete'],
+            resources: [{ ...resource, status: 'current' }],
+            errors: [],
+          };
         },
       });
       const latestFrame = () => {
@@ -4874,6 +5021,8 @@ test('local conflicts and GH force-required updates require explicit retry conse
 
       try {
         await waitForFrame((frame) => frame.includes('↑↓ navigate'), 'inventory');
+        input.write('2');
+        await waitForFrame((frame) => frame.includes(resource.id), 'the Project resource');
         input.write('u');
         await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'update confirmation');
         input.write('\r');
@@ -4967,8 +5116,8 @@ test('local conflicts and GH force-required updates require explicit retry conse
             assert.equal(await done, false);
           } else {
             await waitForFrame(
-              (frame) => frame.replace(/[│]/g, ' ').replace(/\s+/g, ' ').includes('Update complete'),
-              'forced update result',
+              (frame) => new RegExp(`${resource.id}[^\\n]*Current`).test(frame),
+              'forced update result in Project',
             );
             assert.equal(calls.length, 2);
             const { onProgress: retryProgress, ...retryOptions } = calls[1][2];
@@ -5087,6 +5236,8 @@ test('failed managed updates show an actionable error modal in compact and norma
 
     try {
       await waitForFrame((frame) => frame.includes('↑↓ navigate'), 'the Inventory screen');
+      input.write('2');
+      await waitForFrame((frame) => frame.includes(resource.id), 'the Project resource');
       input.write('u');
       await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'the update confirmation');
       input.write('y');
@@ -5248,6 +5399,13 @@ test('InventoryScreen renders supported shortcuts in the spacious details column
     (text) => text.includes('B Catalog') && text.includes('\u001b[?2026l'),
     'initial shortcuts panel',
   );
+  input.write('2');
+  await waitForOutput(
+    output,
+    () => rendered,
+    (text) => text.includes('U update'),
+    'the Project update shortcut',
+  );
   input.write('q');
   assert.equal(await done, true);
   input.destroy();
@@ -5281,6 +5439,12 @@ test('Inventory omits action shortcuts that are unavailable in this inventory', 
   assert.ok(!frame.includes('Delete uninstall'));
 });
 
+test('Catalog does not advertise resource action shortcuts when no candidates are visible', async () => {
+  const frame = await captureDashboardFrame([], { execute: async () => assert.fail() }, ['b']);
+  assert.match(frame, /G manage catalogs/);
+  assert.doesNotMatch(frame, /ENTER install|V revisions|P preview\/audit/);
+});
+
 test('all dashboard modes show visible shortcuts for active controls', async () => {
   const candidate = {
     catalog: 'sample',
@@ -5294,6 +5458,7 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   };
   const actions = {
     catalogResources: [candidate],
+    execute: async () => assert.fail('opening options does not execute an installation'),
     userCatalogs: [{ name: 'sample', repository: 'https://github.com/org/repo' }],
     addCatalog: async () => ({ success: true }),
     removeCatalog: async () => ({ success: true }),
@@ -5319,7 +5484,7 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   assert.ok(installOptions.includes('│ Standard▾'));
   assert.match(installOptions, /┌─ INSTALL OPTIONS /, 'non-table modal title bars stay unchanged');
   assert.ok(installOptions.includes('TAB MOVE'));
-  assert.ok(installOptions.includes('ENTER / SPACE ACTIVATE'));
+  assert.ok(installOptions.includes('←/→ SWITCH SCOPE'));
   assert.ok(installOptions.includes('ESC BACK'));
   assert.ok(!installOptions.includes('ENTER select'));
   assert.ok(installOptions.includes('C catalog'), 'the modal does not remove the Browse shortcut panel');

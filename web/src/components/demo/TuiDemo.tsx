@@ -29,6 +29,8 @@ const navigationKeys = [
 ] as const;
 const actionKeys = [
   ['I', 'Inventory'],
+  ['1', 'User inventory'],
+  ['2', 'Project inventory'],
   ['B', 'Catalog'],
   ['M', 'Marketplace'],
   ['G', 'Manage sources'],
@@ -169,12 +171,13 @@ export function TuiDemo() {
           or details, or to page through the active preview pane. Scroll long dialogs with the wheel or{' '}
           <kbd>Shift+↑</kbd>/<kbd>Shift+↓</kbd>. Click inside the terminal to use your keyboard. Press <kbd>I</kbd> for
           Inventory, <kbd>B</kbd> for Catalog, <kbd>M</kbd> for Marketplace, or <kbd>G</kbd> to manage sources in the
-          current section. <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> moves between controls. In Install Options, open Scope or
-          Destinations with a click, <kbd>Enter</kbd>, or <kbd>Space</kbd>. Use arrows and <kbd>Enter</kbd> to pick a
-          scope, or <kbd>Space</kbd> to toggle destinations. Use <kbd>Tab</kbd> to reach Validate, Replace, or Cancel,
-          then <kbd>Enter</kbd> or <kbd>Space</kbd> to activate the button. <kbd>Esc</kbd> closes the menu or leaves
-          Install Options. Press <kbd>?</kbd> for the guide. When search is focused, type normally. The buttons below
-          send the same keys.
+          current section. In Inventory, click User or Project or press <kbd>1</kbd> or <kbd>2</kbd> to switch lists.{' '}
+          <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> moves between controls. In Install Options, click User or Project, or
+          switch with <kbd>←</kbd>/<kbd>→</kbd> when Scope is focused. The target path updates with the selection. Open
+          Destinations with a click, <kbd>Enter</kbd>, or <kbd>Space</kbd>, and use <kbd>Space</kbd> to toggle
+          destinations. Use <kbd>Tab</kbd> to reach Validate, Replace, or Cancel, then <kbd>Enter</kbd> or{' '}
+          <kbd>Space</kbd> to activate the button. <kbd>Esc</kbd> closes the menu or leaves Install Options. Press{' '}
+          <kbd>?</kbd> for the guide. When search is focused, type normally. The buttons below send the same keys.
         </p>
         <div className={styles.screen}>
           <div

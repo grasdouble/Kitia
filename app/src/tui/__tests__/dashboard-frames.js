@@ -84,7 +84,7 @@ function inventoryFrameReady(frame) {
 }
 
 function browseFrameReady(frame) {
-  return frame.includes('CATALOG RESOURCES') && frame.includes('P preview/audit') && frame.includes('Q quit');
+  return frame.includes('CATALOG RESOURCES') && frame.includes('G manage catalogs') && frame.includes('Q quit');
 }
 
 function detailBodyText(frame) {

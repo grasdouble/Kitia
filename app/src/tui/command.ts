@@ -43,6 +43,7 @@ export async function runDashboardCommand({
 
   let applySelfUpdate: (() => Promise<string>) | undefined;
   const actions: DashboardActions = {
+    targets,
     plugins: createPluginManager(targets.project),
     loadCatalogPlugins: () => readCatalogPlugins(),
     loadCatalogMarketplaces: readCatalogMarketplaces,
@@ -59,8 +60,8 @@ export async function runDashboardCommand({
       };
     },
     refreshInventory: async () => (await runOperation({ task: 'inventory-read', targets, sourceResources })).inventory,
-    updateSkills: (onProgress) =>
-      runOperation({ task: 'inventory-update-skills', targets, sourceResources }, onProgress),
+    updateSkills: (scope, onProgress) =>
+      runOperation({ task: 'inventory-update-skills', targets, sourceResources, scope }, onProgress),
     addCatalog: (request) => runOperation({ task: 'catalog-add', request }),
     updateCatalog: (originalName, request) => runOperation({ task: 'catalog-update', originalName, request }),
     checkCatalogFreshness: (names) => checkCatalogFreshness(undefined, names),

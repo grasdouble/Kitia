@@ -23,6 +23,7 @@ import type { CatalogResource } from '../../core/resources/model.js';
 import {
   matchesInstalledPlugin,
   nativePluginActivation,
+  nativePluginInventoryScope,
   nativePluginScopeLabel,
 } from '../../presentation/native-plugin-inventory.js';
 import { ContributionDialog } from './contribution.js';
@@ -129,7 +130,7 @@ export function Inventory({
   const { inventory, catalogs } = data;
   const labels = useMemo(() => inventoryCatalogLabels(inventory.resources, catalogs), [inventory.resources, catalogs]);
   const pluginResources = (pluginInventory?.plugins ?? []).filter(
-    (plugin) => (plugin.scope === 'project' || plugin.scope === 'local' ? 'project' : 'user') === scope,
+    (plugin) => nativePluginInventoryScope(plugin) === scope,
   );
   const visiblePlugins =
     (filters.kind === 'all' || filters.kind === 'plugin') && filters.catalog === 'all' && filters.license === 'all'

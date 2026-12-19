@@ -50,6 +50,8 @@ test('dashboard renders the resource list and selection panel at wide and narrow
       await done.catch(() => {});
       if (!output.destroyed) output.destroy();
     });
+    await waitForDashboardFrame(output, () => rendered, inventoryFrameReady, 'initial Inventory');
+    input.write('2');
     let frame = await waitForDashboardFrame(
       output,
       () => rendered,
@@ -260,7 +262,13 @@ for (const [screen, dimensions] of [
         repository: `org/repo-${index}`,
       }));
       const done = runDashboard(screen === 'inventory' ? resources : [], input, output, [], {
-        ...(screen === 'catalog' ? { catalogResources: resources } : {}),
+        ...(screen === 'catalog'
+          ? {
+              catalogResources: resources,
+              execute: async () => assert.fail('navigation and filters do not execute resource actions'),
+              listSourceVersions: async () => assert.fail('navigation and filters do not fetch revisions'),
+            }
+          : {}),
         ...(screen === 'management' ? { userCatalogs: catalogs } : {}),
       });
       const title = (index) =>
@@ -379,16 +387,11 @@ for (const [screen, dimensions] of [
         }
       };
       try {
-        const inventory = await waitForDashboardFrame(
-          output,
-          () => rendered,
-          screen === 'inventory' ? ready(0) : inventoryFrameReady,
-          'initial Inventory',
-        );
+        await waitForDashboardFrame(output, () => rendered, inventoryFrameReady, 'initial Inventory');
         if (screen === 'management') await press('b', (frame) => frame.includes('CATALOG RESOURCES'), 'Catalog ready');
         const initial =
           screen === 'inventory'
-            ? inventory
+            ? await press('2', ready(0), 'Project inventory ready')
             : await press(screen === 'catalog' ? 'b' : 'g', ready(0), `${screen} ready`);
         assertSelection(initial, 0);
         assertSelection(await press('\u001b[A', ready(59), 'wrapped to the last selection'), 59);

@@ -2,6 +2,7 @@ import { installationPath, resolveInstallationDestinations } from '../../../core
 import type { InstallationScope } from '../../../core/installations/model.js';
 import type { ScanError } from '../../../core/inventory/checks.js';
 import type { CatalogResource } from '../../../core/resources/model.js';
+import { safeContributionTerminalText } from '../../../presentation/contribution-format.js';
 import { adaptiveColumnWidths } from '../../../presentation/table-layout.js';
 import { DASHBOARD_THEME } from '../../colors.js';
 import { wrappedShortcutLines } from '../../components/shortcuts/shortcut-lines.mjs';
@@ -58,6 +59,7 @@ export function optionsModal({
   resource,
   scope,
   scopeChoices,
+  scopeTarget,
   destinations,
   focus,
   menu,
@@ -72,9 +74,10 @@ export function optionsModal({
   resource: CatalogResource;
   scope: InstallationScope;
   scopeChoices: InstallationScope[];
+  scopeTarget?: string;
   destinations: { label: string; directory: string; tracked: boolean; selected: boolean }[];
   focus: 'scope' | 'destinations' | 'review' | 'cancel';
-  menu: { group: 'scope' | 'destination'; index: number } | null;
+  menu: number | null;
   moveMenu: (direction: -1 | 1) => void;
   replacing: boolean;
   scopeError?: ScanError;
@@ -82,20 +85,13 @@ export function optionsModal({
   columns: number;
   rows: number;
   ref?: string | null;
-}) {
+}): ReturnType<typeof modalFrame> {
   const source = (resource.catalog || '-').toUpperCase();
   const modalWidth = Math.max(20, Math.min(64, columns - 4));
   const contentWidth = modalWidth - 4;
   const compact = rows < 19;
   const fixedScope = scopeChoices.length === 1;
   const allInstalled = destinations.length > 0 && destinations.every(({ tracked }) => tracked);
-  const selectField = (label: string, value: string, group: 'scope' | 'destination', enabled = true) =>
-    installSelectField(label, value, group, {
-      focused: focus === (group === 'scope' ? 'scope' : 'destinations'),
-      open: menu?.group === group,
-      rows,
-      enabled,
-    });
   const selected = destinations.filter(({ selected }) => selected);
   const names = selected
     .slice(0, 2)
@@ -124,8 +120,24 @@ export function optionsModal({
             { text: scopeError.message, color: semantic.accents.error },
           ]
         : []),
-      ...selectField('Scope', scopeLabel(scope), 'scope', !fixedScope),
-      ...(fixedScope ? [{ text: 'Instructions are project-scoped.', dimColor: true }] : []),
+      ...(fixedScope
+        ? [{ text: 'Scope: Project' }, { text: 'Instructions are project-scoped.', dimColor: true }]
+        : [
+            { text: focus === 'scope' ? '› Scope' : 'Scope', color: semantic.accents.label, bold: true },
+            choiceGroup(
+              '',
+              scopeChoices.map((choice) => ({
+                label: scopeLabel(choice),
+                mouseTarget: { type: 'modal-install-scope', scope: choice },
+              })),
+              scopeChoices.indexOf(scope),
+              focus === 'scope',
+              true,
+            ),
+          ]),
+      ...(scopeTarget
+        ? [{ text: `Target: ${safeContributionTerminalText(scopeTarget)}`, color: semantic.accents.label }]
+        : []),
       ...(replacing
         ? [
             {
@@ -134,7 +146,11 @@ export function optionsModal({
             },
           ]
         : [
-            ...selectField('Destinations', summary, 'destination'),
+            ...installSelectField('Destinations', summary, 'destination', {
+              focused: focus === 'destinations',
+              open: menu !== null,
+              rows,
+            }),
             ...(!canReview && !scopeError
               ? [
                   {
@@ -162,11 +178,12 @@ export function optionsModal({
       ...(!compact
         ? [
             {
-              text: !menu
-                ? 'TAB MOVE · ENTER / SPACE ACTIVATE · ESC BACK'
-                : menu.group === 'scope'
-                  ? '↑↓ MOVE · ENTER SELECT · TAB / ESC CLOSE'
-                  : '↑↓ MOVE · SPACE TOGGLE · TAB / ESC CLOSE',
+              text:
+                menu !== null
+                  ? '↑↓ MOVE · SPACE TOGGLE · TAB / ESC CLOSE'
+                  : focus === 'scope'
+                    ? '←/→ SWITCH SCOPE · TAB MOVE · ESC BACK'
+                    : 'TAB MOVE · ENTER / SPACE ACTIVATE · ESC BACK',
               dimColor: true,
             },
           ]
@@ -175,20 +192,18 @@ export function optionsModal({
     columns,
     semantic.selected,
   );
-  if (!menu) return frame;
+  if (menu === null) return frame;
   return {
     ...frame,
     selectMenu: {
-      ...menu,
+      group: 'destination',
+      index: menu,
       move: moveMenu,
-      items:
-        menu.group === 'scope'
-          ? scopeChoices.map((choice) => ({ title: `${choice === scope ? '✓ ' : ''}${scopeLabel(choice)}` }))
-          : destinations.map(({ label, directory, selected, tracked }) => ({
-              title: tracked ? `${label} [Installed]` : `${selected ? '✓' : '□'} ${label}`,
-              detail: `${scope === 'user' ? '~/' : ''}${directory}/`,
-              color: tracked ? semantic.inventoryStatus.attention : undefined,
-            })),
+      items: destinations.map(({ label, directory, selected, tracked }) => ({
+        title: tracked ? `${label} [Installed]` : `${selected ? '✓' : '□'} ${label}`,
+        detail: `${scope === 'user' ? '~/' : ''}${directory}/`,
+        color: tracked ? semantic.inventoryStatus.attention : undefined,
+      })),
     },
   };
 }
@@ -432,13 +447,17 @@ export function sourceVersionsModal({
 }) {
   const width = Math.max(20, columns - 4);
   const lineWidth = width - 4;
-  const shortcutHint = `↑↓ SELECT · ENTER ${action.toUpperCase()} · ESC BACK`;
+  const shortcutHint = `↑↓ SELECT · ENTER ${action === 'update' ? 'UPDATE' : 'CONTINUE'} · ESC BACK`;
   const shortcutsRows = wrappedShortcutLines(categorizeShortcutHint(shortcutHint), width).length + 4;
   const compactContext = rows <= 18;
   const rangeRows = compactContext
     ? 0
     : wrapText(`Showing ${versions.length}-${versions.length} of ${versions.length} commits.`, lineWidth).length;
-  const instruction = compactContext ? '' : `Select a commit to ${action}; the catalog pin remains unchanged.`;
+  const instruction = compactContext
+    ? ''
+    : action === 'update'
+      ? 'Select a commit to update; the catalog pin remains unchanged.'
+      : 'Select a commit, then choose the installation scope.';
   const resourceLabel = `${resource.catalog || 'source'} / ${resource.kind}:${resource.id}`;
   const instructionRows = instruction ? wrapText(instruction, lineWidth) : [];
   const contextBudget = rows - 4 - shortcutsRows - 1 - rangeRows - 1;

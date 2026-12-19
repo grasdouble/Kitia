@@ -1,8 +1,11 @@
 'use strict';
 
+import { Box, Text } from 'ink';
 import React from 'react';
 
+import { installationScopes } from '../../core/installations/destinations.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { DASHBOARD_THEME } from '../colors.js';
 import { Controls } from '../controls.mjs';
 import { joinedWorkspaceLayout, type JoinedWorkspaceLayout } from '../layouts/joined-workspace.mjs';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
@@ -27,6 +30,7 @@ export interface ResourceBrowserPlan {
   summaryRows: number;
   ultraCompactSummary: boolean;
   compactSummary: boolean;
+  scopeSwitchHeight: 1 | 3;
   chromeRows: number;
   workspaceGap: number;
   workspaceHeight: number;
@@ -47,14 +51,25 @@ export function resourceBrowserChromePlan(controls: ControlsProps, columns: numb
   const ultraCompactSummary = rows < 40;
   const compactSummary = rows < 50 || columns < 76;
   const summaryRows = controls.section === 'inventory' ? (ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4)) : 0;
+  const scopeSwitchHeight: ResourceBrowserPlan['scopeSwitchHeight'] = rows < 34 || columns < 60 ? 1 : 3;
+  const scopeRows = controls.inventoryScope ? scopeSwitchHeight : 0;
   const filterProps = {
     ...controls,
     part: 'filters' as const,
     layout: 'toolbar' as const,
-    rowOffset: tabsHeight + summaryRows,
+    rowOffset: tabsHeight + summaryRows + scopeRows,
   };
-  const chromeRows = DASHBOARD_HEADER_ROWS + tabsHeight + summaryRows + dashboardControlsLayout(filterProps).height;
-  return { tabsProps, filterProps, tabsHeight, summaryRows, ultraCompactSummary, compactSummary, chromeRows };
+  const chromeRows = DASHBOARD_HEADER_ROWS + filterProps.rowOffset + dashboardControlsLayout(filterProps).height;
+  return {
+    tabsProps,
+    filterProps,
+    tabsHeight,
+    summaryRows,
+    ultraCompactSummary,
+    compactSummary,
+    scopeSwitchHeight,
+    chromeRows,
+  };
 }
 
 export function resourceBrowserPlan({
@@ -143,6 +158,65 @@ export function resourceBrowserPlan({
   };
 }
 
+const scopes = installationScopes.map((scope) => {
+  const label = scope === 'user' ? 'User' : 'Project';
+  return { scope, label, width: label.length + 3 };
+});
+const scopeRule = scopes.map(({ width }) => '─'.repeat(width));
+
+function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsProps; top: number; height: 1 | 3 }) {
+  const { inventoryScope, mouse, modalActive, focus } = controls;
+  React.useLayoutEffect(() => {
+    if (!mouse || modalActive) return;
+    let left = 2;
+    mouse.replace(
+      'inventory-scope',
+      scopes.map(({ scope, width }, index) => {
+        const right = left + width + Number(index === scopes.length - 1);
+        const region = {
+          left,
+          right,
+          top,
+          bottom: top + height - 1,
+          target: { type: 'inventory-scope' as const, scope },
+        };
+        left = right + 1;
+        return region;
+      }),
+    );
+    return () => mouse.replace('inventory-scope', []);
+  }, [mouse, modalActive, top, height]);
+  const { semantic } = DASHBOARD_THEME;
+  const borderColor = focus === 'scope' ? semantic.selected : semantic.accents.muted;
+  return h(
+    Box,
+    { flexDirection: 'column', flexShrink: 0 },
+    height === 3 ? h(Text, { color: borderColor }, `╭${scopeRule.join('┬')}╮`) : null,
+    h(
+      Text,
+      { color: borderColor },
+      ...scopes.flatMap(({ scope, label }) => {
+        const selected = scope === inventoryScope;
+        return [
+          '│',
+          h(
+            Text,
+            {
+              key: scope,
+              color: selected ? semantic.selectedForeground : semantic.accents.neutral,
+              backgroundColor: selected ? semantic.selected : undefined,
+              bold: selected,
+            },
+            `${selected ? '› ' : '  '}${label} `,
+          ),
+        ];
+      }),
+      '│',
+    ),
+    height === 3 ? h(Text, { color: borderColor }, `╰${scopeRule.join('┴')}╯`) : null,
+  );
+}
+
 // ResourceBrowserChrome: tabs, an Inventory-only summary, and contextual controls.
 export function ResourceBrowserChrome({
   plan,
@@ -164,6 +238,13 @@ export function ResourceBrowserChrome({
           compact: plan.compactSummary,
           ultraCompact: plan.ultraCompactSummary,
           marginTop: plan.ultraCompactSummary ? 0 : 1,
+        })
+      : null,
+    plan.controlsState.inventoryScope
+      ? h(InventoryScopeSwitch, {
+          controls: plan.controlsState,
+          top: DASHBOARD_HEADER_ROWS + plan.tabsHeight + plan.summaryRows + 1,
+          height: plan.scopeSwitchHeight,
         })
       : null,
     h(Controls, plan.filterProps),

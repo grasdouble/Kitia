@@ -76,7 +76,7 @@ export function InventoryDetails({
           </>
         ) : (
           <>
-            {resource.source_repository && !resource.issues?.some(({ code }) => code === 'REMOVED_FROM_CATALOG') ? (
+            {resource.source_repository && dashboardStatus(resource) === 'update' ? (
               <button type="button" onClick={() => onAction('update')}>
                 Update
               </button>

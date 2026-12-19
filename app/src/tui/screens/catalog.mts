@@ -77,19 +77,16 @@ export function CatalogScreen({
   const compactShortcuts = rows < 30 || columns < 76;
   const activeAction = controls.actions?.[controls.actionIndex ?? 0];
   const resourceActions = controls.actions?.filter(({ id }) => id !== 'manage-catalogs');
+  const hasAction = (action: string) => resourceActions?.some(({ id, disabled }) => id === action && !disabled);
   const shortcutLines = categorizedShortcutLines(
     filterMode
       ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
       : {
           Actions: [
             'G manage catalogs',
-            ...(selected?.kind === 'plugin'
-              ? [
-                  'ENTER install plugin',
-                  ...(controls.actions?.some(({ id }) => id === 'plugin-revisions') ? ['V revisions'] : []),
-                  ...(controls.actions?.some(({ id }) => id === 'browse-plugin') ? ['P preview/audit'] : []),
-                ]
-              : ['ENTER install', 'V revisions', 'P preview/audit']),
+            ...(hasAction('install') ? [selected?.kind === 'plugin' ? 'ENTER install plugin' : 'ENTER install'] : []),
+            ...(hasAction('revision') || hasAction('plugin-revisions') ? ['V revisions'] : []),
+            ...(hasAction('preview') || hasAction('browse-plugin') ? ['P preview/audit'] : []),
           ],
           Filters: ['F filter', 'C catalog', 'K kind', 'L license'],
           Display: ['? guide', 'D details'],

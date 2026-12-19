@@ -82,6 +82,9 @@ export function InventoryScreen({
   inventoryLabels: Map<CatalogResource, string>;
   tourStep?: number | null;
 }) {
+  const hasScopeResources = resources.some(
+    ({ scope }) => !controls.inventoryScope || scope === controls.inventoryScope,
+  );
   const activeIndex = Math.min(selectedIndex, Math.max(0, visible.length - 1));
   const selection = visible[activeIndex];
   const selected = selection && 'kind' in selection ? selection : undefined;
@@ -110,13 +113,18 @@ export function InventoryScreen({
           ],
           Filters: [
             'F filter',
-            ...(resources.length ? ['C catalog'] : []),
+            ...(hasScopeResources ? ['C catalog'] : []),
             ...(controls.filters?.find(({ id }) => id === 'kind')?.options.length ? ['K kind'] : []),
-            ...(resources.length ? ['L license'] : []),
+            ...(hasScopeResources ? ['L license'] : []),
             'H unmanaged',
           ],
           Display: ['? guide', 'D details'],
-          Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
+          Navigation: [
+            ...sectionNavigationHints,
+            ...(controls.inventoryScope ? ['1 User / 2 Project', '←/→ scope'] : []),
+            '↑↓ navigate',
+            'Q quit',
+          ],
         },
     rows <= 45 || columns < 94 ? 'packed' : 'inline',
   );
@@ -394,7 +402,7 @@ export function InventoryScreen({
             },
             errors.length
               ? 'No resource selected; see scan warnings above.'
-              : resources.length
+              : hasScopeResources
                 ? 'No matching resource selected.'
                 : 'No resources found.',
           ),

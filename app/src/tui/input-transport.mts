@@ -4,10 +4,12 @@ import { PassThrough, Transform, type TransformCallback } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
+import type { InstallationScope } from '../core/installations/model.js';
+
 export const dashboardSections = ['inventory', 'catalog', 'marketplace'] as const;
 export type DashboardSection = (typeof dashboardSections)[number];
 export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged' | 'client' | 'marketplace';
-export type DashboardControlFocus = 'tabs' | 'search' | DashboardFilter | 'sort' | 'actions' | 'list';
+export type DashboardControlFocus = 'tabs' | 'scope' | 'search' | DashboardFilter | 'sort' | 'actions' | 'list';
 
 type ScrollDirection = -1 | 1;
 export type ModalSelectGroup =
@@ -22,6 +24,7 @@ export type ModalSelectGroup =
 
 export type DashboardMouseTarget =
   | { type: 'section'; section: DashboardSection }
+  | { type: 'inventory-scope'; scope: InstallationScope }
   | { type: 'focus'; focus: DashboardControlFocus }
   | { type: 'filter-open'; filter: DashboardFilter }
   | { type: 'filter-option'; filter: DashboardFilter; value: string }
@@ -29,6 +32,7 @@ export type DashboardMouseTarget =
   | { type: 'modal-choice'; index: number }
   | { type: 'modal-option'; group: ModalSelectGroup; index: number }
   | { type: 'modal-install-action'; action: 'review' | 'cancel' }
+  | { type: 'modal-install-scope'; scope: InstallationScope }
   | {
       type: 'catalog-modal-button';
       action: 'accept' | 'dismiss' | 'details' | 'add-entry' | 'remove-entry' | 'transfer';
