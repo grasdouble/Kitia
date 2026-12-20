@@ -1650,12 +1650,16 @@ for (const dimensions of [
     );
     const waitForContributionLoader = async (message, heading) => {
       const loading = await dashboard.wait(
-        (frame) => frame.includes('LOADING') && frame.includes(message) && frame.includes('(-.-  )___'),
+        (frame) =>
+          frame.includes('LOADING') &&
+          frame.includes(message) &&
+          (frame.includes('(-.-  )___') || frame.includes('(-.-)')),
         `shared contribution loader: ${message}`,
       );
       assert.ok(loading.includes(heading));
       assert.ok(loading.includes('Version '));
       assert.ok(loading.indexOf('Version ') < loading.indexOf('LOADING'));
+      return loading;
     };
     try {
       await dashboard.wait(
@@ -1935,7 +1939,8 @@ for (const dimensions of [
         'Escape leaves the edited description visible',
       );
       dashboard.input.write('s');
-      await waitForContributionLoader('Validating the proposal', 'REVIEW CONTRIBUTION');
+      const validating = await waitForContributionLoader('Validating the proposal', 'REVIEW CONTRIBUTION');
+      assert.match(validating, /CONTINUE/);
       finalReview.resolve();
       await dashboard.wait(
         (frame) => frame.includes('Files or destination changed') && !frame.includes('CREATE PR'),
@@ -1966,7 +1971,9 @@ for (const dimensions of [
         (target) => target.type === 'contribution-action' && target.action === 'create',
         'CREATE PR',
       );
-      await waitForContributionLoader('Submitting contribution', 'REVIEW CONTRIBUTION');
+      const submitting = await waitForContributionLoader('Submitting contribution', 'CREATE PULL REQUEST');
+      assert.match(submitting, /CREATE PULL REQUEST/);
+      assert.match(submitting, /CREATE PR/);
       publication.resolve();
       await dashboard.wait(
         (frame) => frame.includes('PULL REQUEST CREATED') && frame.includes('/pull/12') && frame.includes('CLOSE'),

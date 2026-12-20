@@ -1,5 +1,5 @@
 import { Box, type Key } from 'ink';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   ContributionOptions,
@@ -16,7 +16,7 @@ import { SourcePane, wrapSource } from '../components/source-pane.mjs';
 import type { DashboardActions } from '../contracts.js';
 import { fitText, wrapText } from '../helpers.mjs';
 import type { DashboardMouseTarget } from '../input-transport.mjs';
-import { choiceGroup, modalFrame } from '../modals.mjs';
+import { choiceGroup, compactSleepingCat, modalFrame } from '../modals.mjs';
 import { adjacentTreeFile, fileSearch, previewTreeRows, treeWindow, treeWindowStart } from '../preview-tree.js';
 const h = React.createElement;
 
@@ -120,7 +120,13 @@ function matchesReviewedProposal(state: FormState, previous: ContributionReview,
 export function useContribution(actions: DashboardActions, columns: number, rows: number) {
   const requestId = useRef(0);
   const [form, setForm] = useState<FormState | null>(null);
+  const [loadingFrame, setLoadingFrame] = useState(0);
   const callbacks = actions;
+  useEffect(() => {
+    if (!form?.loading) return;
+    const timer = setInterval(() => setLoadingFrame((frame) => frame + 1), 450);
+    return () => clearInterval(timer);
+  }, [form?.loading]);
   const update = (change: Partial<FormState>) => setForm((current) => (current ? { ...current, ...change } : current));
   const open = async (resource: CatalogResource) => {
     const id = ++requestId.current;
@@ -383,7 +389,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
   const dirty = Boolean(form && form.excluded !== form.reviewedExclusions);
   const blockedCount = form?.review?.blocked.filter((source) => !form.excluded.has(source)).length ?? 0;
   const reviewProblem = dirty ? undefined : form?.review?.problem;
-  const canContinue = Boolean(form?.review && !form.loading && !blockedCount && !reviewProblem);
+  const canContinue = Boolean(form?.review && !blockedCount && !reviewProblem);
   const excludedPaths = form ? proposedExclusions(form) : [];
   const selectedExclusion = form?.selectedExclusion ?? 0;
   const excludedSource = excludedPaths[selectedExclusion];
@@ -757,11 +763,11 @@ export function useContribution(actions: DashboardActions, columns: number, rows
         !spacious,
       );
     };
-    const buttons = (choices: [ContributionAction, string][], focused?: ContributionAction) => {
-      const options = choices.map(([action, label]) => ({
+    const buttons = (choices: [ContributionAction, string, boolean?][], focused?: ContributionAction) => {
+      const options = choices.map(([action, label, disabled]) => ({
         label,
-        color: selected,
-        mouseTarget: { type: 'contribution-action' as const, action },
+        color: disabled ? accents.muted : selected,
+        ...(!disabled ? { mouseTarget: { type: 'contribution-action' as const, action } } : {}),
       }));
       const group = choiceGroup(
         '',
@@ -773,7 +779,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
         for (const option of options)
           lines.push({
             text: fitText(`[ ${option.label} ]`, width),
-            color: option.mouseTarget.action === focused ? selected : accents.label,
+            color: option.color ?? (option.mouseTarget?.action === focused ? selected : accents.label),
             mouseTarget: option.mouseTarget,
           });
     };
@@ -1010,11 +1016,15 @@ export function useContribution(actions: DashboardActions, columns: number, rows
         (form.options.sourcePath || file.source !== form.options.copies[form.copyIndex])
           ? [['toggle', form.excluded.has(file.source) ? 'Include file' : 'Exclude file']]
           : [];
-      const footer: [ContributionAction, string][] = [...(!form.editor ? page() : []), ...fileToggle, ['back', 'Back']];
+      const footer: [ContributionAction, string, boolean?][] = [
+        ...(!form.editor ? page() : []),
+        ...fileToggle,
+        ['back', 'Back'],
+      ];
       if (form.page === 'files' && !split)
         footer.unshift(['switch-pane', form.filePane === 'tree' ? 'Preview' : 'File tree']);
       if (form.page === 'excluded' && canInclude) footer.unshift(['include', 'Include file']);
-      if (canContinue) footer.push(['confirm', 'Continue']);
+      if (canContinue) footer.push(['confirm', 'Continue', Boolean(form.loading)]);
       if (!reviewProblem && !blockedCount && !visibleMessage) gap();
       buttons(footer);
       line(
@@ -1055,7 +1065,7 @@ export function useContribution(actions: DashboardActions, columns: number, rows
       : frame;
   };
   const confirmation = () => {
-    if (!form?.confirming || !form.review || form.submittedUrl || form.loading) return null;
+    if (!form?.confirming || !form.review || form.submittedUrl) return null;
     const { review } = form;
     const deletions = review.files.filter(({ change }) => change === 'delete').length;
     return modalFrame(
@@ -1079,11 +1089,33 @@ export function useContribution(actions: DashboardActions, columns: number, rows
               },
             ]
           : []),
+        ...(form.loading
+          ? [
+              {
+                text: `LOADING · ${safeTerminalText(form.message || 'Submitting contribution…')}`,
+                color: selected,
+                bold: true,
+              },
+              { text: compactSleepingCat(loadingFrame), color: accents.primary },
+            ]
+          : []),
         choiceGroup(
           '',
           [
-            { label: 'Back', mouseTarget: { type: 'contribution-action', action: 'back' } },
-            { label: 'Create PR', mouseTarget: { type: 'contribution-action', action: 'create' } },
+            {
+              label: 'Back',
+              color: form.loading ? accents.muted : undefined,
+              ...(!form.loading
+                ? { mouseTarget: { type: 'contribution-action' as const, action: 'back' as const } }
+                : {}),
+            },
+            {
+              label: 'Create PR',
+              color: form.loading ? accents.muted : undefined,
+              ...(!form.loading
+                ? { mouseTarget: { type: 'contribution-action' as const, action: 'create' as const } }
+                : {}),
+            },
           ],
           1,
         ),

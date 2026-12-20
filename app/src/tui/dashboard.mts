@@ -1365,8 +1365,9 @@ export function Dashboard({
     );
   }
   let baseScreen;
-  const contributionScreen = contribution.screen();
   const contributionConfirmation = contribution.confirmation();
+  const contributionScreen =
+    contribution.loadingMessage && contributionConfirmation ? contributionConfirmation : contribution.screen();
   let modal: ReturnType<typeof modalFrame> | null = null;
   if (migrationScopes.length) {
     modal = inventoryMigrationModal({ scopes: migrationScopes, columns });
@@ -1424,9 +1425,11 @@ export function Dashboard({
     );
   } else if (showLoader) {
     modal =
-      inventoryLoading || catalogManagementLoading
+      contribution.active && contributionConfirmation
         ? null
-        : loadingModal({ message: loaderMessage, frame: loadingFrame, columns });
+        : inventoryLoading || catalogManagementLoading
+          ? null
+          : loadingModal({ message: loaderMessage, frame: loadingFrame, columns });
   } else if (pluginPreviewError) {
     modal = modalFrame(
       'PLUGIN PREVIEW FAILED',

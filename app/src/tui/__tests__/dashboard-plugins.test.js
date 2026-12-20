@@ -137,6 +137,8 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   });
   const started = Promise.withResolvers();
   const finish = Promise.withResolvers();
+  const reloadStarted = Promise.withResolvers();
+  const finishReload = Promise.withResolvers();
   const market = { client: 'claude', name: 'team', source: 'acme/team' };
   let name = 'original-offer';
   let reads = 0;
@@ -147,9 +149,13 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
       inventory: async () => ({ plugins: [], clients: [], marketplaces: [market] }),
       browseRegistered: async () => {
         const id = `${name}@team`;
-        if (++reads === 1) {
+        const currentRead = ++reads;
+        if (currentRead === 1) {
           started.resolve();
           await finish.promise;
+        } else if (currentRead === 2) {
+          reloadStarted.resolve();
+          await finishReload.promise;
         }
         if (fail) throw new Error('Native marketplace unavailable');
         return { offers: [{ market, plugin: { id, operations: [] } }], issues: [] };
@@ -194,7 +200,11 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   assert.doesNotMatch(cached, /refreshed-offer|Reading native marketplaces/);
   assert.equal(reads, 1);
 
-  await press('r', 'refreshed-offer');
+  const reloading = await press('r', (frame) => frame.includes('LOADING') && frame.includes('Reload list'));
+  assert.match(reloading, /Reload list/);
+  await reloadStarted.promise;
+  finishReload.resolve();
+  await wait('refreshed-offer');
   assert.equal(reads, 2);
   fail = true;
   await press('r', 'Native marketplace unavailable');

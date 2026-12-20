@@ -71,6 +71,19 @@ const clientTags = { claude: ['Claude', 'CC'], copilot: ['Copilot', 'CP'], omp: 
 const registeredClients = (registrations: readonly NativeMarketplace[]) =>
   clients.filter((client) => registrations.some((market) => market.client === client));
 
+function nextEnabledActionIndex(
+  actions: readonly { id: string; label: string; disabled?: boolean }[],
+  current: number,
+  direction: -1 | 1,
+) {
+  let index = current;
+  for (let checked = 0; checked < actions.length; checked += 1) {
+    index = (index + direction + actions.length) % actions.length;
+    if (!actions[index].disabled) return index;
+  }
+  return current;
+}
+
 function marketplaceLabels(groups: readonly MarketplaceGroup[]) {
   const counts = new Map<string, number>();
   for (const { name } of groups) counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -260,7 +273,7 @@ export function PluginScreen({
       : manager
         ? [{ id: 'back-to-installed', label: 'Back to Marketplace' }]
         : []),
-    ...(manager && !loading ? [{ id: 'reload', label: 'Reload list' }] : []),
+    ...(manager ? [{ id: 'reload', label: 'Reload list', disabled: loading }] : []),
     ...(issues.length ? [{ id: 'issues', label: `Client / marketplace issues (${issues.length})` }] : []),
   ];
   const selectionActions = offer
@@ -872,7 +885,7 @@ export function PluginScreen({
     if (focus === 'sort' && activateKey) return activate('sort');
     if (focus === 'actions' && actions.length) {
       if (key.leftArrow || key.rightArrow)
-        return setActionIndex(cycleIndex(actions.length, activeAction, key.rightArrow ? 1 : -1));
+        return setActionIndex(nextEnabledActionIndex(actions, activeAction, key.rightArrow ? 1 : -1));
       if (activateKey) return activate(actions[activeAction].id);
     }
     if (key.upArrow || key.downArrow) return moveList(key.upArrow ? -1 : 1);
