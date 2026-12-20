@@ -16,7 +16,8 @@ const maxBytes = 1024 * 1024;
 function projectRoot(cwd: string): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
   try {
-    const directory = fs.realpathSync(cwd);
+    const directory = path.resolve(cwd);
+    const realDirectory = fs.realpathSync(directory);
     const root = fs.realpathSync(
       execFileSync('git', ['rev-parse', '--show-toplevel'], {
         cwd: directory,
@@ -26,7 +27,7 @@ function projectRoot(cwd: string): string {
         timeout: 5000,
       }).replace(/\r?\n$/, ''),
     );
-    if (isWithin(directory, root)) return root;
+    if (isWithin(realDirectory, root)) return root;
   } catch {
     // Project activation is only defined inside a Git working tree.
   }

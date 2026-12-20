@@ -32,7 +32,7 @@ Manage native plugin packages in Kitia
     - Use an available native executable when an asdf shim cannot resolve a version, without changing project settings.
     - Preview and audit a plugin's indexed package, or browse revisions and inspect a declared version without running or installing it.
     - Install intact plugins for Claude Code, GitHub Copilot CLI, or Oh My Pi using the dashboard's standard Install Options and confirmation dialogs, with a separate confirmation for first-time marketplace registration.
-    - Declare Copilot plugin activation for one Git repository without changing user activation or other projects.
+    - Declare Copilot plugin activation for one Git repository, including from Windows paths, without changing user activation or other projects.
     - Review a plugin's provenance and target before installing, updating, or enabling it, without bypassing the native client's approval or policy.
     - Add or remove marketplaces without choosing a scope. Kitia changes only Claude user registrations, leaves project and local registrations untouched, and keeps plugin installation scopes unchanged.
     - Propose new or updated plugin packages to configured GitHub marketplaces by reviewing exact file changes before creating a pull request.
