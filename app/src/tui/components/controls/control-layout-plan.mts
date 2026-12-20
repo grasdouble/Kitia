@@ -205,13 +205,13 @@ export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
   if (part !== 'filters') {
     const compactTabs = props.columns < 43;
     const sectionNames = compactTabs
-      ? { inventory: 'Catalog', plugins: 'Plug', marketplace: 'Market' }
-      : { inventory: 'Catalog', plugins: 'Plugins', marketplace: 'Marketplace' };
+      ? { inventory: 'Catalog', marketplace: 'Market' }
+      : { inventory: 'Catalog', marketplace: 'Marketplace' };
     const tabMetrics = sectionTabMetrics(width);
     const availableTabWidth = Math.max(1, width - 2 - tabMetrics.inset * 2);
     const tabs: LayoutItem[] = dashboardSections.map((section) => {
       const label = sectionNames[section];
-      const count = props.sectionCounts?.[section] ?? (section === 'marketplace' ? undefined : 0);
+      const count = props.sectionCounts?.[section];
       const text = count === undefined ? label : `${label} ${count}`;
       return {
         id: section,

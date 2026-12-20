@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import type { InstallationScope } from '../core/installations/model.js';
 
-export const dashboardSections = ['inventory', 'plugins', 'marketplace'] as const;
+export const dashboardSections = ['inventory', 'marketplace'] as const;
 export type DashboardSection = (typeof dashboardSections)[number];
 export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged' | 'client' | 'marketplace';
 export type DashboardControlFocus = 'tabs' | 'scope' | 'search' | DashboardFilter | 'sort' | 'actions' | 'list';

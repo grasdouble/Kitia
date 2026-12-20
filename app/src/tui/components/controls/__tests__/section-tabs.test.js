@@ -32,11 +32,11 @@ test('SectionTabs renders planned section labels and reports tab hit regions', a
     rows: 8,
   });
   assert.ok(frame.includes('Catalog 4'));
-  assert.ok(frame.includes('Plugins 2'));
+  assert.ok(!frame.includes('Plugins 2'));
   assert.ok(frame.includes('Marketplace'));
   assert.deepEqual(
     regions.map(({ id }) => id),
-    ['inventory', 'plugins', 'marketplace'],
+    ['inventory', 'marketplace'],
   );
   assert.ok(regions.every(({ top, bottom }) => bottom === top + 1));
 });

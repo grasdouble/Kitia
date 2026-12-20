@@ -215,7 +215,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
     (frame) => frame.includes('Loading commit history for revision-skill'),
     'revision history loading popup',
   );
-  assert.match(historyLoading, /Catalog 1\s+Plugins 0\s+Marketplace/);
+  assert.match(historyLoading, /Catalog 1\s+Marketplace/);
   assert.match(historyLoading, /\(-\.- {2}\)___/);
   resolveHistory([
     {
@@ -232,7 +232,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
     },
   ]);
   const revisionFrame = await waitForFrame((frame) => frame.includes('RESOURCE REVISIONS'), 'revision picker');
-  assert.match(revisionFrame, /Catalog 1\s+Plugins 0\s+Marketplace/);
+  assert.match(revisionFrame, /Catalog 1\s+Marketplace/);
   const revisionBody = assertSeparatedPanelHeader(revisionFrame, 'RESOURCE REVISIONS', '', [
     'Test / skill:revision-skill',
     'Select a commit, then choose the installation scope.',
@@ -345,7 +345,7 @@ test('dashboard shows the loading popup for consecutive actions', async () => {
     await waitFor((frame) => frame.includes('ADD FROM CATALOG'), 'open catalog');
     input.write('p');
     const firstLoading = await waitFor((frame) => frame.includes('LOADING'), 'show the first loading popup');
-    assert.match(require('node:util').stripVTControlCharacters(firstLoading), /Catalog 0\s+Plugins 0\s+Marketplace/);
+    assert.match(require('node:util').stripVTControlCharacters(firstLoading), /Catalog 0\s+Marketplace/);
     assert.match(require('node:util').stripVTControlCharacters(firstLoading), /\(-\.- {2}\)___/);
     await waitFor((frame) => frame.includes('Preview ready.'), 'finish the first preview');
     assert.equal(callCount, 1);

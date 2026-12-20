@@ -99,14 +99,18 @@ export function InventoryScreen({
   const resourceActionIndex = resourceActions?.findIndex(({ id }) => id === activeAction?.id) ?? -1;
   const compactShortcuts = rows < 30 || columns < 76;
   const navigationHints = compactShortcuts
-    ? ['I Catalog', 'N Plugins', 'M Market', '1 User/2 Proj', '↑↓', 'Q quit']
+    ? ['I Catalog', 'M Market', '1 User/2 Proj', '↑↓', 'Q quit']
     : sectionNavigationHints;
   const shortcutLines = categorizedShortcutLines(
     filterMode
       ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
       : {
           Actions: [
-            ...(!pluginInventoryOnly ? ['A Add', 'G Manage Catalog'] : []),
+            ...(!pluginInventoryOnly
+              ? ['A Add', 'G Manage Catalog']
+              : inventoryActions.some(({ id }) => id === 'add-resource')
+                ? ['A Add', 'G Manage Marketplace']
+                : []),
             ...(inventoryActions.some(({ id }) => id === 'refresh-inventory') ? ['R refresh inventory'] : []),
             ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
               ? ['Shift+U update all']
@@ -142,10 +146,10 @@ export function InventoryScreen({
     wrapText(`${error.scope.toUpperCase()} · ${error.code}: ${error.message}`, Math.max(1, columns - 2)),
   );
   if (pluginInventoryUnavailable)
-    warningLines.push(...wrapText('Native plugin inventory is unavailable in this demo.', Math.max(1, columns - 2)));
+    warningLines.push(...wrapText('Native plugin inventory is unavailable.', Math.max(1, columns - 2)));
   else if (pluginInventoryIncomplete)
     warningLines.push(
-      ...wrapText('Native plugin inventory is incomplete. Open Plugins (N) for details.', Math.max(1, columns - 2)),
+      ...wrapText('Native plugin inventory is incomplete. Open Marketplace (M) for details.', Math.max(1, columns - 2)),
     );
   const refreshErrorLines = refreshError ? wrapText(refreshError, Math.max(1, columns - 2)) : [];
   const actionNoticeLines = actionNotice ? wrapText(actionNotice, Math.max(1, columns - 2)) : [];

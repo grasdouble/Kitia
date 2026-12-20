@@ -129,6 +129,7 @@ export function PluginScreen({
   columns,
   rows,
   section,
+  initialAdmin = false,
   sectionCounts,
   mouse,
   mouseHandler,
@@ -143,13 +144,14 @@ export function PluginScreen({
   columns: number;
   rows: number;
   section: DashboardSection;
+  initialAdmin?: boolean;
   sectionCounts: ControlsProps['sectionCounts'];
   mouse?: DashboardMouseRegions;
   mouseHandler: React.RefObject<((target: DashboardMouseTarget) => void) | null>;
   onNavigate: (section: DashboardSection) => void;
   onQuit: () => void;
 }) {
-  const [admin, setAdmin] = useState(false);
+  const admin = initialAdmin;
   const [snapshot, setSnapshot] = useState(() => listing?.current);
   const [detected, setDetected] = useState<CatalogMarketplace[]>();
   const [loadIssue, setLoadIssue] = useState('');
@@ -249,11 +251,11 @@ export function PluginScreen({
   const toolbarActions = [
     ...(admin
       ? [
-          { id: 'back-to-offers', label: 'Back to offers' },
+          { id: 'back-to-installed', label: 'Back to Marketplace' },
           { id: 'register', label: 'Register marketplace' },
         ]
       : manager
-        ? [{ id: 'manage', label: 'Manage marketplaces (G)' }]
+        ? [{ id: 'back-to-installed', label: 'Back to Marketplace' }]
         : []),
     ...(manager && !loading ? [{ id: 'reload', label: 'Reload list' }] : []),
     ...(issues.length ? [{ id: 'issues', label: `Client / marketplace issues (${issues.length})` }] : []),
@@ -309,7 +311,7 @@ export function PluginScreen({
         : [
             ...(installable.length ? ['Enter install'] : []),
             ...(offer ? ['P preview/audit'] : []),
-            ...(manager ? ['G manage marketplaces', 'R reload'] : []),
+            ...(manager ? ['Esc back', 'R reload'] : []),
           ],
       Filters: manager ? (admin ? ['/ search'] : ['/ search', 'Tab to Client / Marketplace']) : [],
       Navigation: [
@@ -401,12 +403,7 @@ export function PluginScreen({
       setBusy('');
     }
   }
-  function switchView(manage: boolean) {
-    setAdmin(manage);
-    setFocus('list');
-    setActionIndex(0);
-    setMenu(undefined);
-  }
+
   function openFilter(filter: OfferFilter) {
     const field = filters.find(({ id }) => id === filter)!;
     setMenu({ filter, index: Math.max(0, field.options.indexOf(field.value)) });
@@ -588,8 +585,7 @@ export function PluginScreen({
   }
   function activate(action: string) {
     if (!manager) return;
-    if (action === 'manage') switchView(true);
-    else if (action === 'back-to-offers') switchView(false);
+    if (action === 'back-to-installed') onNavigate(section);
     else if (action === 'sort') {
       setList({ query, selected: index, key: current?.key });
       if (admin) setMarketSort((sort) => (sort === 'marketplace' ? 'clients' : 'marketplace'));
@@ -767,8 +763,7 @@ export function PluginScreen({
         return;
       }
       if (target.type === 'section') {
-        if (target.section === section) switchView(false);
-        else onNavigate(target.section);
+        onNavigate(target.section);
       } else if (target.type === 'focus' && target.focus === 'search') {
         setMenu(undefined);
         setFocus('search');
@@ -863,14 +858,14 @@ export function PluginScreen({
       else if (input >= ' ' && !key.ctrl && !key.meta) setList({ query: (query + input).slice(0, 200), selected: 0 });
       return;
     }
-    if (key.escape && admin) return switchView(false);
+    if (key.escape && admin) return onNavigate(section);
+    if (key.escape && manager) return onNavigate(section);
     if ((focus === 'client' || focus === 'marketplace') && activateKey) return openFilter(focus);
     if (character === 'q') return onQuit();
-    if (character === 'i' || character === 'n' || character === 'm')
-      return onNavigate(sections[['i', 'n', 'm'].indexOf(character)]);
+    if (character === 'i' || character === 'm') return onNavigate(sections[['i', 'm'].indexOf(character)]);
     if (focus === 'tabs' && (key.leftArrow || key.rightArrow))
       return onNavigate(sections[cycleIndex(sections.length, sections.indexOf(section), key.rightArrow ? 1 : -1)]);
-    if (focus === 'tabs' && activateKey) return switchView(false);
+    if (focus === 'tabs' && activateKey) return onNavigate(section);
     if (focus === 'sort' && activateKey) return activate('sort');
     if (focus === 'actions' && actions.length) {
       if (key.leftArrow || key.rightArrow)
@@ -881,7 +876,6 @@ export function PluginScreen({
     if ((key.pageUp || key.pageDown) && !detailPaging.canPage)
       return moveList(key.pageUp ? -layout.listRows : layout.listRows);
     if (manager && (input === '/' || character === 'f')) return setFocus('search');
-    if (character === 'g' && !admin) return activate('manage');
     if (character === 'r') return activate(!admin || input === 'R' ? 'reload' : 'refresh');
     if (key.return && !admin) return activate('install');
     if (character === 'p' && !admin) return activate('preview');

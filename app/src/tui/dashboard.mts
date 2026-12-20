@@ -108,7 +108,7 @@ export function Dashboard({
       active = false;
     };
   }, [installedVersion, prepareSelfUpdate, startup]);
-  type DashboardScreenMode = DashboardSection | 'catalog' | 'catalog-management' | 'install-options';
+  type DashboardScreenMode = DashboardSection | 'plugins' | 'catalog' | 'catalog-management' | 'install-options';
   const [screenMode, setScreenMode] = useState<DashboardScreenMode>('inventory');
   const marketplaceMouse = useRef<((target: DashboardMouseTarget) => void) | null>(null);
   const [pluginPreviewError, setPluginPreviewError] = useState<string>();
@@ -119,6 +119,7 @@ export function Dashboard({
   } | null>(null);
   const [pluginInventory, setPluginInventory] = useState<PluginInventory | null>();
   const [pluginInventoryRevision, setPluginInventoryRevision] = useState(0);
+  const [marketplaceInitialAdmin, setMarketplaceInitialAdmin] = useState(false);
   const marketplaceListing = useMemo(
     () => actions.plugins && createMarketplaceListing(actions.plugins),
     [actions.plugins],
@@ -426,7 +427,13 @@ export function Dashboard({
     controlSection === 'inventory'
       ? [...inventoryActions, { id: 'add-resource', label: 'Add' }, { id: 'manage-catalogs', label: 'Manage Catalog' }]
       : controlSection === 'plugins'
-        ? inventoryActions
+        ? actions.plugins
+          ? [
+              ...inventoryActions,
+              { id: 'add-resource', label: 'Add' },
+              { id: 'manage-marketplaces', label: 'Manage Marketplace' },
+            ]
+          : []
         : controlSection === 'browse'
           ? [catalogNavigationAction]
           : [];
@@ -522,7 +529,7 @@ export function Dashboard({
     rows,
     section:
       controlSection === 'plugins'
-        ? 'plugins'
+        ? 'marketplace'
         : controlSection === 'inventory'
           ? 'inventory'
           : controlSection === 'browse'
@@ -530,7 +537,6 @@ export function Dashboard({
             : 'inventory',
     sectionCounts: {
       inventory: installedResources.length,
-      plugins: installedPlugins.length,
     },
     showInventorySummary: controlSection === 'inventory',
     focus: controlFocus,
@@ -591,7 +597,7 @@ export function Dashboard({
         ).chromeRows;
   const pluginActions = useDashboardPluginActions(actions.plugins, activity, reloadPlugins, columns, rows, chromeRows);
 
-  const openSection = (destination: DashboardSection | 'catalog' | 'catalog-management') => {
+  const openSection = (destination: DashboardSection | 'plugins' | 'catalog' | 'catalog-management') => {
     setFilterMenu(null);
     setFilterMode(false);
     setCatalogFilterMode(false);
@@ -690,6 +696,13 @@ export function Dashboard({
       if (action === 'manage-installed-plugin' && selectedInstalledPlugin)
         pluginActions.openInstalled(selectedInstalledPlugin);
       else if (action === 'refresh-inventory') reloadPlugins();
+      else if (action === 'add-resource') {
+        setMarketplaceInitialAdmin(false);
+        openSection('marketplace');
+      } else if (action === 'manage-marketplaces') {
+        setMarketplaceInitialAdmin(true);
+        openSection('marketplace');
+      }
       return;
     }
     if (controlSection === 'inventory') {
@@ -817,7 +830,7 @@ export function Dashboard({
       screenMode === 'install-options'
     )
       return;
-    if (target.type === 'section') openSection(target.section);
+    if (target.type === 'section') openSection(target.section === 'marketplace' ? 'plugins' : target.section);
     else if (target.type === 'inventory-scope' && (controlSection === 'inventory' || controlSection === 'plugins'))
       chooseInventoryScope(target.scope, 'scope');
     else if (target.type === 'focus') {
@@ -1000,7 +1013,10 @@ export function Dashboard({
     }
     if (controlFocus === 'tabs' && (key.leftArrow || key.rightArrow)) {
       const index = dashboardSections.indexOf(controlsBase.section);
-      openSection(dashboardSections[cycleIndex(dashboardSections.length, index, key.rightArrow ? 1 : -1)]);
+      {
+        const section = dashboardSections[cycleIndex(dashboardSections.length, index, key.rightArrow ? 1 : -1)];
+        openSection(section === 'marketplace' ? 'plugins' : section);
+      }
       return;
     }
     if (key.return || input === ' ') {
@@ -1036,9 +1052,16 @@ export function Dashboard({
         return chooseInventoryScope(character === '1' ? 'user' : 'project', 'list');
       if (character === 'g' && screenMode === 'inventory') return openSection('catalog-management');
       if (character === 'a' && screenMode === 'inventory') return openSection('catalog');
+      if (character === 'a' && screenMode === 'plugins' && actions.plugins) {
+        setMarketplaceInitialAdmin(false);
+        return openSection('marketplace');
+      }
+      if (character === 'g' && screenMode === 'plugins' && actions.plugins) {
+        setMarketplaceInitialAdmin(true);
+        return openSection('marketplace');
+      }
       if (character === 'i' && screenMode !== 'inventory') return openSection('inventory');
-      if (character === 'n') return openSection('plugins');
-      if (character === 'm') return openSection('marketplace');
+      if (character === 'm') return openSection('plugins');
       if (key.escape && screenMode === 'catalog-management') return openSection('inventory');
     }
 
@@ -1215,10 +1238,11 @@ export function Dashboard({
         columns,
         rows,
         section: 'marketplace',
+        initialAdmin: marketplaceInitialAdmin,
         sectionCounts: controlsBase.sectionCounts,
         mouse,
         mouseHandler: marketplaceMouse,
-        onNavigate: openSection,
+        onNavigate: (section) => openSection(section === 'marketplace' ? 'plugins' : section),
         onQuit: () => onFinish(!lastActionFailed),
       }),
     );

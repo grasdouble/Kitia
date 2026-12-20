@@ -34,7 +34,7 @@ Press `?` in the dashboard to reopen the getting-started guide.
 | `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run --json` returns a plan, not an executed operation |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
-| `dashboard` | Interactive Catalog, Plugins, and Marketplace tabs; `A` opens catalog discovery, `G` manages sources; `U`/Delete request confirmed update/uninstall actions |
+| `dashboard` | Interactive Catalog and Marketplace tabs; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
 | `web [--no-open]` | Start a local browser session to search and inspect inventories and catalog resources |
 | `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
 | `check` | Report installation state; `--json` returns a versioned report |
@@ -306,14 +306,14 @@ provided. Repeat `--client` with `marketplace add` to confirm one source for all
 selected clients. Registrations run independently, with one result per client.
 The command exits with status 1 if any selected client could not be registered;
 successful registrations are not rolled back. In the dashboard, manage installed
-packages from **Plugins**; in local Web, use **Inventory**. Use the dashboard's
-**Marketplace** tab and **Manage marketplaces** subview to manage registrations
+packages from **Marketplace**; in local Web, use **Inventory**. Use the dashboard's
+**Marketplace** tab and **Manage Marketplace** subview to manage registrations
 and browse offers. The dashboard and local Web group recognized registrations
 by source and offers by plugin name within each source. **Add to clients…**
 reuses the source and confirms the whole selection once, with a separate result
 for each client. Other native mutations still target one client at a time.
 The dashboard **Add** view is the place to inspect Kitia-indexed packages. The
-public website demo exposes all three tabs but explicitly marks Marketplace
+public website demo exposes the shared two-tab layout but explicitly marks native plugin and marketplace access
 unavailable and includes no native fixtures.
 
 `plugin marketplace` commands do not accept `--scope`. Kitia adds and removes
@@ -408,7 +408,7 @@ secret blocks submission; review is not an exhaustive audit.
 An authenticated `gh` session is required even for preview. `--preview-only`
 does not create remote state. Omit it in an interactive terminal to review
 and explicitly confirm the pull request. In the dashboard, open the **Marketplace**
-tab (`M`), then press `G` for **Manage marketplaces** and `C` on the selected marketplace.
+tab (`M`), then press `G` for **Manage Marketplace** and `C` on the selected marketplace.
 In local Web, select **Contribute plugin** for the marketplace. The dashboard
 uses the displayed suggested PR title and description; the CLI and Web let
 you edit them. A stale package, target, or base requires a new review. Kitia
@@ -605,11 +605,12 @@ a generic SQL grammar rather than dialect-specific parsing. These lexical source
 colors are not a rendered CommonMark or MDX view.
 This presentation does not change CLI output, JSON output or command syntax.
 The compact header is followed by section tabs and responsive controls.
-The terminal-rendered tabs are `Catalog`, `Plugins`, and `Marketplace`.
+The terminal-rendered tabs are `Catalog` and `Marketplace`.
 Catalog shows installed resources; its **Add** subview browses candidates from
-configured Kitia indexes, including verified plugin packages. Plugins shows
-installed native plugins, and Marketplace shows offers from native marketplace
-registrations. Marketplace offers are separate from app extensions. The selected
+configured Kitia indexes, including verified plugin packages. Marketplace shows
+installed native plugins by default; its **Add** action opens offers from native
+marketplace registrations, and **Manage Marketplace** opens registration
+management. Native marketplace offers are separate from app extensions. The selected
 tab has a thin underline. Catalog and Marketplace have separate management
 subviews. In Catalog, the Project and User cards report managed and unmanaged
 counts; Updates reports its count plus current and warning totals.
@@ -634,8 +635,8 @@ PageUp/PageDown paginate clipped details without changing selection.
 Manage Catalog is a selectable card list, not a table. Cards show repository,
 resource and installed counts, and freshness. The selected card contains its
 details and Edit, Refresh, and Remove actions; Add and Presets remain above the
-card list. Manage marketplaces separately handles native registrations, offers,
-refresh, removal, and contribution.
+card list. Marketplace shows installed native plugins; Add opens native offers,
+and Manage Marketplace handles registrations, refresh, removal, and contribution.
 
 Rows use semantic theme colors: skills are yellow, agents cyan, and instructions
 green. Selected rows use the blue selection surface and `›` marker in Catalog
@@ -648,9 +649,8 @@ The dashboard groups keyboard hints into Actions, Filters, Display, and
 Navigation in the bordered `SHORTCUTS` panel. Short or narrow terminals pack
 groups onto the same line when there is room. Search shows its own filtering hints,
 and modals keep their context-specific shortcut panels.
-Use `I` for Catalog, `N` for Plugins, and `M` for Marketplace from any
-dashboard section. In Catalog, `A` opens Add and `G` opens Manage Catalog.
-In Marketplace, `G` opens Manage marketplaces. Press `Esc` from Add or a
+Use `I` for Catalog and `M` for Marketplace from any dashboard section. In Catalog, `A` opens Add and `G` opens Manage Catalog.
+In Marketplace, `A` opens marketplace offers and `G` opens Manage Marketplace. Press `Esc` from Add or a
 management subview to return to its parent list. Use `Q` to quit the dashboard.
 In Manage Catalog, use `Shift+I` to import catalog configuration. These
 dashboard navigation changes do not alter CLI commands or local Web navigation.

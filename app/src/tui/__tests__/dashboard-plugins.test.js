@@ -60,7 +60,17 @@ test('dashboard tabs keep search beside sorting and retain the selected row when
     );
   async function checkModes(tab, title, modes, orders) {
     const start = tab ? rendered.length : 0;
-    if (tab) input.write(tab);
+    if (tab === 'm') {
+      input.write('m');
+      await waitForDashboardFrame(
+        output,
+        () => rendered,
+        (frame) => frame.includes('PLUGINS'),
+        'Marketplace tab',
+        start,
+      );
+      input.write('a');
+    } else if (tab) input.write(tab);
     let frame = await wait(title, 'Default', start);
     const lines = frame.split('\n');
     const y = lines.findIndex((line) => line.includes('Sort by'));
@@ -166,18 +176,21 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
     return wait(text, start);
   };
   await wait('INSTALLED RESOURCES');
-  await press('m', 'Reading native marketplaces…');
+  await press('m', 'PLUGINS');
+  await press('a', 'Reading native marketplaces…');
   await started.promise;
   await press('i', 'INSTALLED RESOURCES');
   await press('a', 'ADD FROM CATALOG');
-  await press('m', 'Reading native marketplaces…');
+  await press('m', 'PLUGINS');
+  await press('a', 'Reading native marketplaces…');
   finish.resolve();
   await wait('original-offer');
   assert.equal(reads, 1, 'switching tabs during the first read shares the same native request');
 
   name = 'refreshed-offer';
   await press('i', 'INSTALLED RESOURCES');
-  const cached = await press('m', 'original-offer');
+  await press('m', 'PLUGINS');
+  const cached = await press('a', 'original-offer');
   assert.doesNotMatch(cached, /refreshed-offer|Reading native marketplaces/);
   assert.equal(reads, 1);
 
@@ -187,13 +200,14 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   await press('r', 'Native marketplace unavailable');
   await press('\u001b', (frame) => frame.includes('refreshed-offer') && !frame.includes('MARKETPLACE ACTION FAILED'));
   await press('i', 'INSTALLED RESOURCES');
-  await press('m', 'refreshed-offer');
+  await press('m', 'PLUGINS');
+  await press('a', 'refreshed-offer');
   assert.equal(reads, 3, 'a failed reload retains the last successful listing');
   input.write('q');
   assert.equal(await done, true);
 });
 
-test('installed marketplace plugins live in Plugins, separate from resource Catalog', async (t) => {
+test('installed marketplace plugins share the Marketplace tab with native offers', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const output = Object.assign(new PassThrough(), { isTTY: true, columns: 120, rows: 35 });
@@ -223,6 +237,7 @@ test('installed marketplace plugins live in Plugins, separate from resource Cata
           marketplaces: [],
           clients: [{ client: 'claude', issues: [] }],
         }),
+        browseRegistered: async () => ({ offers: [], issues: [] }),
         prepare: async (request) => ({
           review: { ...request, provenance: 'team' },
           apply: async () => ({ result: { ok: true, message: 'Plugin disabled' } }),
@@ -247,11 +262,37 @@ test('installed marketplace plugins live in Plugins, separate from resource Cata
   assert.match(inventory, /resource-skill/);
   assert.doesNotMatch(inventory, /review@team/);
   let at = rendered.length;
-  input.write('n');
+  input.write('m');
   const pluginInventory = await wait('PLUGINS', at);
   assert.match(pluginInventory, /review@team/);
   assert.match(pluginInventory, /Enter manage plugin/);
+  assert.match(pluginInventory, /Add/);
+  assert.match(pluginInventory, /Manage Marketplace/);
   assert.doesNotMatch(pluginInventory, /resource-skill/);
+  at = rendered.length;
+  input.write('g');
+  const management = await wait('MANAGE MARKETPLACES', at);
+  assert.match(management, /Back to Marketplace/);
+  at = rendered.length;
+  input.write('\u001b');
+  const returnedToPlugins = await wait('PLUGINS', at);
+  assert.match(returnedToPlugins, /Manage Marketplace/);
+  at = rendered.length;
+  input.write('a');
+  await wait('MARKETPLACE OFFERS', at);
+  at = rendered.length;
+  input.write('\u001b');
+  await wait('PLUGINS', at);
+  at = rendered.length;
+  input.write('a');
+  await wait('MARKETPLACE OFFERS', at);
+  at = rendered.length;
+  input.write('i');
+  const catalog = await wait('INSTALLED RESOURCES', at);
+  assert.match(catalog, /resource-skill/);
+  at = rendered.length;
+  input.write('m');
+  await wait('PLUGINS', at);
   at = rendered.length;
   input.write('\r');
   const options = await wait('MANAGE PLUGIN', at);
@@ -359,18 +400,24 @@ test('Marketplace filters registered offers, separates administration, and revie
     input.write(wheel ? `\u001b[<65;${x};${y + 1}M` : `\u001b[<0;${x};${y + 1}M\u001b[<0;${x};${y + 1}m`);
   }
   const inventoryFrame = await wait('INSTALLED RESOURCES');
-  assert.doesNotMatch(inventoryFrame, /Marketplaces \(G\)/);
+  assert.match(inventoryFrame, /Marketplace/);
   let at = rendered.length;
   click(inventoryFrame, 'Marketplace');
+  const installedPlugins = await wait((frame) => frame.includes('PLUGINS'), at);
+  assert.match(installedPlugins, /Add/);
+  assert.match(installedPlugins, /Manage Marketplace/);
+  at = rendered.length;
+  click(installedPlugins, 'Add');
   const offers = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'), at);
-  assert.match(offers, /Catalog 0.*Plugins 0.*Marketplace/);
+  assert.match(offers, /Catalog 0.*Marketplace/);
+  assert.match(offers, /Back to Marketplace/);
   assert.match(offers, /DETAILS/);
   assert.match(offers, /SHORTCUTS/);
   assert.match(offers, /alpha-tool/);
   assert.match(offers, /extras-tool/);
   assert.doesNotMatch(offers, /catalog-only-skill|Register marketplace|@alpha|@team|@extras/);
   const titleAt = offers.indexOf('MARKETPLACE OFFERS');
-  assert.ok(offers.indexOf('Manage marketplaces (G)') < titleAt);
+  assert.doesNotMatch(offers, /Manage Marketplace/);
   assert.ok(offers.indexOf('Install plugin') > titleAt);
   assert.ok(offers.indexOf('Preview / audit') > titleAt);
   assert.deepEqual(
@@ -424,7 +471,10 @@ test('Marketplace filters registered offers, separates administration, and revie
   const returned = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('AUDIT REPORT'), at);
   assert.match(returned, /review\s*│/);
   at = rendered.length;
-  click(returned, 'Manage marketplaces (G)');
+  input.write('\u001b');
+  await wait((frame) => frame.includes('PLUGINS'), at);
+  at = rendered.length;
+  input.write('g');
   const administration = await wait(
     (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('4 results'),
     at,
@@ -508,10 +558,24 @@ test('Marketplace filters registered offers, separates administration, and revie
   await wait((frame) => frame.includes('MANAGE MARKETPLACES') && !frame.includes('CONFIRM REMOVE'), at);
   at = rendered.length;
   input.write('\u001b');
-  const reopened = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('1 results'), at);
+  await wait((frame) => frame.includes('PLUGINS'), at);
+  at = rendered.length;
+  input.write('a');
+  await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'), at);
+  at = rendered.length;
+  input.write('f');
+  await wait('▏', at);
+  at = rendered.length;
+  input.write('review');
+  await wait('review▏', at);
+  at = rendered.length;
+  input.write('\r');
+  await wait('MARKETPLACE OFFERS', at);
+  at = rendered.length;
+  input.write('\u001b[B');
+  const reopened = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('› review'), at);
   assert.match(reopened, /Reviews pull requests\./);
   assert.match(reopened, /review\s*│/);
-  assert.doesNotMatch(reopened, /alpha-tool|extras-tool/);
   at = rendered.length;
   output.columns = 66;
   output.rows = 23;
@@ -520,7 +584,7 @@ test('Marketplace filters registered offers, separates administration, and revie
     (frame) =>
       frame.includes('Install plugin') &&
       frame.includes('Preview / audit') &&
-      frame.includes('1 results') &&
+      frame.includes('3 results') &&
       /MARKETPLACE OFFERS[^\n]*\n[\s\S]*\n[^\n]*DETAILS/.test(frame),
     at,
   );
@@ -728,7 +792,7 @@ test('Marketplace confirms selected clients together, reports partial success, a
     return press(`\u001b[<0;${x};${y + 1}M\u001b[<0;${x};${y + 1}m`, predicate);
   }
   await wait('INSTALLED RESOURCES');
-  await press('m', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('2 results'));
+  await press('m', 'PLUGINS');
   const discovered = await press('g', (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('› other'));
   assert.match(discovered, /3 results/);
   assert.match(discovered, /z-discovered\s+Not registered/);
@@ -804,10 +868,8 @@ test('Marketplace confirms selected clients together, reports partial success, a
     ['omp', 'https://github.com/acme/tooling', 'marketplace-add'],
   ]);
 
-  const list = await press(
-    '\u001b',
-    (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('MANAGE MARKETPLACES'),
-  );
+  await press('\u001b', (frame) => frame.includes('PLUGINS'));
+  const list = await press('a', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('2 results'));
   assert.match(list, /2 results/);
   assert.match(list, /review\s+Claude\/Copilot\/OMP/);
   assert.match(list, /review\s+Copilot\b/);
@@ -838,7 +900,9 @@ test('Marketplace confirms selected clients together, reports partial success, a
   });
   assert.equal(applied.length, 3, 'registration and inspection must not install a plugin');
   await press('\u001b', (frame) => frame.includes('MARKETPLACE OFFERS') && !frame.includes('CONFIRM INSTALL'));
-  await press('g', (frame) => frame.includes('MANAGE MARKETPLACES') && frame.includes('› team'));
+  await press('\u001b', (frame) => frame.includes('PLUGINS'));
+  const management = await press('g', 'MANAGE MARKETPLACES');
+  await click(management, 'team', (frame) => frame.includes('› team'));
   const ready = await press('\u001b[B', (frame) => frame.includes('› z-discovered') && frame.includes('fresh-catalog'));
   assert.doesNotMatch(ready, /Refresh registration|Remove registration|Contribute plugin/);
   const clients = await click(ready, 'Add to clients…', '[ ] Claude Code');
@@ -850,7 +914,8 @@ test('Marketplace confirms selected clients together, reports partial success, a
   const merged = await press('\r', (frame) => frame.includes('› fresh-native') && frame.includes('fresh-catalog'));
   assert.match(merged, /3 results/);
   assert.doesNotMatch(merged, /z-discovered|Not registered/);
-  await press('\u001b', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'));
+  await press('\u001b', (frame) => frame.includes('PLUGINS'));
+  await press('a', (frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'));
   input.write('q');
   assert.equal(await done, true);
 });
@@ -923,7 +988,7 @@ test('installed plugin rows are filterable and manage the selected client and sc
   const projectInventory = await wait('plain-skill', at);
   assert.doesNotMatch(projectInventory, /review@team/);
   at = rendered.length;
-  input.write('n');
+  input.write('m');
   const projectPlugins = await wait('review@team [claude]', at);
   assert.match(projectPlugins, /PLUGINS[^\n]*1 results/);
   assert.doesNotMatch(projectPlugins, /plain-skill/);

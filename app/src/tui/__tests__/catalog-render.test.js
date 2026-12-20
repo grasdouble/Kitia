@@ -576,13 +576,13 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
   for (let screen = 0; screen < 2; screen++) {
     const initialFrame = frames[screen * 4];
     const plainFrame = initialFrame.replace(ansi, '');
-    assert.match(plainFrame, /Catalog \d+.*Plugins \d+.*Marketplace/);
+    assert.match(plainFrame, /Catalog.*Marketplace/);
     assert.ok(plainFrame.includes('=o.o='), 'the original cat face renders beside the dashboard title');
     assert.ok(plainFrame.includes('\\__|_|__/_/'), 'the complete five-line mascot renders');
     const lines = initialFrame.split(/\r?\n/);
     const plainLines = plainFrame.split(/\r?\n/);
     const tabRow = lines.findIndex(
-      (line) => line.includes('Catalog') && line.includes('Plugins') && !line.includes('Navigation'),
+      (line) => line.includes('Catalog') && line.includes('Marketplace') && !line.includes('Navigation'),
     );
     assert.ok(tabRow >= 5, 'the redesigned tabs follow the full-height dashboard header');
     const activeTab = lines[tabRow];
@@ -592,9 +592,8 @@ test('dashboard colors rows by kind and selection in ANSI', async () => {
     const selectedLabel = 'Catalog';
     const selectedLabelStart = plainLines[tabRow].indexOf(selectedLabel);
     const count = plainLines[tabRow].slice(selectedLabelStart + selectedLabel.length + 1).match(/^[0-9]+/)?.[0];
-    assert.ok(count, 'the selected tab count remains visible');
-    const selectedText = `${selectedLabel} ${count}`;
-    const inactiveText = 'Plugins ';
+    const selectedText = count ? `${selectedLabel} ${count}` : selectedLabel;
+    const inactiveText = 'Marketplace';
     assert.ok(
       activeTab.includes(`${escape}[${primaryAnsi}m${selectedText}`),
       'the selected label and count use the primary accent',
@@ -756,7 +755,7 @@ test('dashboard mouse transport strips fragmented reports without corrupting sea
   }
 });
 
-test('I, N, and M switch tabs; Add and Manage Catalog return to installed Catalog', { timeout: 10_000 }, async () => {
+test('I and M switch tabs; Add and Manage Catalog return to their parent lists', { timeout: 10_000 }, async () => {
   const { setImmediate } = require('node:timers/promises');
   const candidate = {
     catalog: 'sample',
@@ -772,6 +771,10 @@ test('I, N, and M switch tabs; Add and Manage Catalog return to installed Catalo
     catalogResources: [candidate],
     userCatalogs: [{ name: 'sample', repository: 'https://github.com/org/repo' }],
     checkCatalogFreshness: async () => [],
+    plugins: {
+      inventory: async () => ({ plugins: [], clients: [], marketplaces: [] }),
+      browseRegistered: async () => ({ offers: [], issues: [] }),
+    },
   };
   const installed = { ...candidate, id: 'installed', scope: 'project', status: 'current', managed: true };
   const dashboard = await startInteractiveDashboard([installed], actions);
@@ -825,7 +828,8 @@ test('I, N, and M switch tabs; Add and Manage Catalog return to installed Catalo
     await pressToSection('g', catalogs);
     await assertIgnoredKeys(catalogs, ['1', '2', '3']);
     await pressToSection('\x1b', inventory);
-    await pressToSection('m', 'MARKETPLACE OFFERS');
+    await pressToSection('m', 'PLUGINS');
+    await pressToSection('a', 'MARKETPLACE OFFERS');
     await pressToSection('i', inventory);
     dashboard.input.write('q');
     assert.equal(await dashboard.done, true);
@@ -834,8 +838,8 @@ test('I, N, and M switch tabs; Add and Manage Catalog return to installed Catalo
   }
 });
 
-test('A opens Add from Catalog, Marketplace, and catalog management even without resources', async () => {
-  for (const keys of [['a'], ['g', '\u001b', 'a'], ['m', 'i', 'a']]) {
+test('A opens Add from Catalog and catalog management without resources', async () => {
+  for (const keys of [['a'], ['g', '\u001b', 'a']]) {
     const frame = await captureDashboardFrame([], {}, keys);
     assert.ok(frame.includes('ADD FROM CATALOG'));
     assert.ok(frame.includes('No matching catalog resources.'));
@@ -2241,7 +2245,7 @@ test('tabs, compact and boxed filters, and menus stay clickable across responsiv
     try {
       const frame = dashboard.frame();
       const catalogTabLabel = 'Catalog 2';
-      const sectionLabels = [catalogTabLabel, 'Plugins 0', 'Marketplace'];
+      const sectionLabels = [catalogTabLabel, 'Marketplace'];
       assert.ok(
         sectionLabels.every((label) => frame.includes(label)),
         'tabs show current unfiltered section counts',
@@ -2461,7 +2465,7 @@ test('Inventory details order installed metadata and pair only contextual action
       false,
       'contextual buttons directly follow details without a redundant heading',
     );
-    assert.match(frame, /Navigation: I Catalog · N Plugins/, 'dashboard sections are navigable');
+    assert.match(frame, /Navigation: I Catalog · M Marketplace/, 'dashboard sections are navigable');
     assert.equal(
       frame.includes('Install resource'),
       false,
@@ -3802,7 +3806,7 @@ test('inventory action hitboxes follow Ink layout across descriptions, focus, an
       assert.ok(initial.includes('Preview / audit'), `Preview remains visible at ${columns}×${rows}`);
       if (columns === 40) {
         assert.ok(
-          ['Catalog 1', 'Plug 0', 'Market'].every((label) => initial.includes(label)),
+          ['Catalog 1', 'Market'].every((label) => initial.includes(label)),
           'compact tab labels preserve every section count',
         );
       }
@@ -4741,10 +4745,7 @@ test('inventory detail pages preserve update paths and keep shortcuts inside sho
       const frameLines = frame.split(/\r?\n/);
       assert.equal(frameLines.length, rows, `the rendered frame should occupy ${rows} rows`);
       assert.ok(
-        frame.includes('I Catalog') &&
-          frame.includes('N Plugins') &&
-          /M Market(?:place)?/.test(frame) &&
-          frame.includes('F filter'),
+        frame.includes('I Catalog') && /M Market(?:place)?/.test(frame) && frame.includes('F filter'),
         'section and filter navigation stay visible',
       );
       const shortcuts = separatedPanelFrame(frame, 'SHORTCUTS', false, rows < 30 || columns < 76);
@@ -5525,7 +5526,7 @@ test('all dashboard modes show visible shortcuts for active controls', async () 
   const compactDimensions = { columns: 80, rows: 80 };
 
   const inventory = await captureDashboardFrame([], actions, [], compactDimensions);
-  const sectionNavigation = /Navigation: I Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/;
+  const sectionNavigation = /Navigation: I Catalog[\s\S]*M Marketplace/;
   assert.match(inventory, sectionNavigation);
   assert.doesNotMatch(inventory, /A install|1\/2\/3 sections/);
 
@@ -5615,7 +5616,7 @@ test('Manage Catalog rows, actions, and shortcuts stay reachable in short and na
       'X export',
       'D details',
       'I Catalog',
-      'N Plugins',
+      'M Marketplace',
       'Q quit',
     ]) {
       assert.ok(plain.includes(shortcut), `missing Catalogs shortcut at ${dimensions.columns}: ${shortcut}`);

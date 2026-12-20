@@ -286,7 +286,7 @@ async function assertShortcutsFrame(session, hints) {
 const inventoryIds = ['ask-matt', 'grill-me'];
 const allInventoryIds = ['ask-matt', 'unmanaged', 'grill-me'];
 const catalogIds = ['ask-matt', 'grill-me', 'plan-review', 'release-helper', 'review-guide'];
-const sectionNavigationHints = ['I Catalog', 'N Plugins', 'M Marketplace'];
+const sectionNavigationHints = ['I Catalog', 'M Marketplace'];
 const screenShortcutHints = {
   '': [
     'R refresh inventory',

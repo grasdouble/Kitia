@@ -337,8 +337,8 @@ for (const [screen, dimensions] of [
         const shortcuts = plain.match(/^ *┌─+┐\r?\n *│ SHORTCUTS +│\r?\n(?: *│[^\r\n]*│\r?\n)+ *└─+┘/m)?.[0];
         assert.ok(shortcuts, 'the shortcut panel retains its complete frame');
         assert.match(shortcuts, /Display: \? guide/);
-        const navigation = ['I Catalog', 'N Plugins', 'M Marketplace'];
-        assert.match(shortcuts, /Navigation: I Catalog[\s\S]*N Plugins[\s\S]*M Marketplace/);
+        const navigation = ['I Catalog', 'M Marketplace'];
+        assert.match(shortcuts, /Navigation: I Catalog[\s\S]*M Marketplace/);
         if (screen !== 'management') assert.match(shortcuts, /Filters: F filter/);
         if (screen === 'inventory') assert.match(shortcuts, /Actions: A Add · G Manage Catalog/);
         if (screen === 'catalog') assert.doesNotMatch(shortcuts, /G manage catalogs/);
