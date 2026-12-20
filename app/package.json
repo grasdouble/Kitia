@@ -59,16 +59,16 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/prismjs": "1.26.6",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "^19.2.3",
     "ajv": "8.20.0",
     "react-dom": "19.3.1",
-    "rimraf": "^6.1.4",
-    "tsx": "^4.20.6",
+    "rimraf": "^6.1.5",
+    "tsx": "^4.23.16",
     "typescript": "7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   },
   "engines": {
     "node": ">=26"
