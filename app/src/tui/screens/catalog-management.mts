@@ -145,7 +145,7 @@ export function CatalogManagementScreen({
   const cardActions = {
     ...makeActionControls('card', ['edit-catalog', 'refresh-catalog', 'remove-catalog']),
     compactActions,
-    hideActionHeading: compactActions,
+    hideActionHeading: true,
   };
   const headingActionRows = dashboardActionButtonRows(headingActions, contentWidth);
   const cardActionRows = dashboardActionButtonRows(cardActions, contentWidth);
@@ -179,7 +179,7 @@ export function CatalogManagementScreen({
         (selected && !showDetails ? cardActionRows : 0) -
         2,
     );
-  if (workspaceHeight() < 6 && showShortcuts) showShortcuts = false;
+  if (workspaceHeight() < 4 && showShortcuts) showShortcuts = false;
   const availableWorkspaceHeight = Math.max(4, workspaceHeight());
   const stackedWorkspace = columns < 94;
   const outerWorkspaceWidth = columns - 2;
@@ -233,7 +233,8 @@ export function CatalogManagementScreen({
         ],
       })
     : [];
-  const detailActionRows = showWorkspaceDetails ? dashboardActionButtonRows(cardActions, detailsContentWidth) : 0;
+  const detailActionRows =
+    showWorkspaceDetails && rows >= 30 ? dashboardActionButtonRows(cardActions, detailsContentWidth) : 0;
   workspaceLayout = joinedWorkspaceLayout(
     outerWorkspaceWidth,
     initialWorkspaceHeight,
@@ -332,8 +333,8 @@ export function CatalogManagementScreen({
         ? page.map((_, index) => ({
             left: listBounds.x + 1,
             right: Math.min(columns, listBounds.x + listBounds.clientWidth),
-            top: listBounds.y + index + 4,
-            bottom: listBounds.y + index + 4,
+            top: listBounds.y + index + (showWorkspaceDetails ? 4 : 2),
+            bottom: listBounds.y + index + (showWorkspaceDetails ? 4 : 2),
             target: {
               type: 'row' as const,
               screen: 'catalogs' as const,
@@ -392,7 +393,7 @@ export function CatalogManagementScreen({
             listRef: catalogListRef,
             detailsTitle: 'DETAILS',
             details: selectedDetails,
-            detailsFooter: showWorkspaceDetails ? selectedActions : undefined,
+            detailsFooter: showWorkspaceDetails && rows >= 30 ? selectedActions : undefined,
             detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,
             scroll:
               controls.mouse && controls.scrollList && !modalActive

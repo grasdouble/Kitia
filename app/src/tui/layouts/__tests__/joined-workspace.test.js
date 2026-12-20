@@ -21,9 +21,9 @@ test('JoinedWorkspace renders list and details in split and stacked layouts', as
     firstResourceRowOffset: 4,
   });
   const stackedLayout = joinedWorkspaceLayout(80, 18, true, true, 2);
-  assert.equal(stackedLayout.detailsRows, 6);
-  assert.equal(stackedLayout.detailsContentRows, 4);
-  assert.equal(stackedLayout.listRows, 4);
+  assert.equal(stackedLayout.detailsRows, 7);
+  assert.equal(stackedLayout.detailsContentRows, 5);
+  assert.equal(stackedLayout.listRows, 3);
   const renderWorkspace = (stacked) =>
     React.createElement(JoinedWorkspace, {
       width: 80,

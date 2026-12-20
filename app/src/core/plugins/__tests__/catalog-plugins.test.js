@@ -227,6 +227,18 @@ test('Copilot project activation preserves comments, other projects and global n
   const second = path.join(path.dirname(first), 'second');
   fs.mkdirSync(path.join(second, 'nested'), { recursive: true });
   execFileSync('git', ['-C', second, 'init', '-q']);
+  execFileSync('git', [
+    '-C',
+    second,
+    '-c',
+    'user.name=Kitia Fixture',
+    '-c',
+    'user.email=kitia@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'Initialize project fixture',
+  ]);
   const settings = (root) => path.join(root, '.github/copilot/settings.json');
   for (const root of [first, second]) fs.mkdirSync(path.dirname(settings(root)), { recursive: true });
   const firstText = '{"enabledPlugins":{"review@copilot-market":true}}\n';

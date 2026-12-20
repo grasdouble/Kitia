@@ -4572,8 +4572,8 @@ test('dashboard lists widen when detail columns are hidden', async () => {
   const actions = { userCatalogs: [{ name: 'tooling', repository: 'example/tool-catalog' }] };
   const withDetails = await captureDashboardFrame([], actions, ['g'], size);
   const withoutDetails = await captureDashboardFrame([], actions, ['g', 'd'], size);
-  assert.ok(withDetails.includes('Refresh updates metadata only'));
-  assert.ok(!withoutDetails.includes('Refresh updates metadata only'), 'D hides Catalogs details');
+  assert.ok(withDetails.includes('REPOSITORY'));
+  assert.ok(!withoutDetails.includes('REPOSITORY'), 'D hides Catalogs details');
 });
 test('source-version picker adapts SHA, date, and subject columns at 80 and 120 columns', async () => {
   const resource = {
@@ -6079,7 +6079,7 @@ test('Manage Catalog mouse selection scopes row actions and blocks background cl
       'the aligned table cell remains clickable without overlapping the right-pane action',
     );
     await longDashboard.wait(
-      (frame) => frame.includes(`CATALOG ${alignedCatalog.name}`),
+      (frame) => detailBodyText(frame).startsWith(`catalog${alignedCatalog.name}`),
       'the aligned row becomes the selected catalog',
     );
   } finally {

@@ -39,7 +39,7 @@ export function joinedWorkspaceLayout(
   const detailsRows = sideBySide
     ? Math.max(1, contentHeight - 2)
     : stackedDetails
-      ? Math.min(Math.max(0, bodyRows - 1), Math.max(detailsFooterRows + 4, Math.floor(bodyRows * 0.68)))
+      ? Math.min(Math.max(0, bodyRows - 1), Math.max(detailsFooterRows + 5, Math.floor(bodyRows * 0.68)))
       : 0;
   const listRows = stackedDetails ? Math.max(1, bodyRows - detailsRows) : Math.max(1, bodyRows);
   return {

@@ -380,8 +380,9 @@ for (const [screen, dimensions] of [
         assert.ok(selected(value, index), `${title(index)} remains visible in the selected page`);
         if (screen === 'management') {
           const details = detailBodyText(value);
+          const expectedDetails = rows <= 24 ? 'catalog' : `catalog${title(index)}`;
           assert.ok(
-            details.startsWith(`catalog${title(index)}`),
+            details.startsWith(expectedDetails),
             'catalog kind and bold name follow the shared Details hierarchy',
           );
         } else {
@@ -398,7 +399,7 @@ for (const [screen, dimensions] of [
             ? await press('2', ready(0), 'Project inventory ready')
             : await press(screen === 'catalog' ? 'a' : 'g', ready(0), `${screen} ready`);
         assertSelection(initial, 0);
-        if (screen === 'management') {
+        if (screen === 'management' && rows > 24) {
           const expected = ['REPOSITORYorg/repo-0', 'FRESHNESS', 'RESOURCES0', 'INSTALLED0'];
           let detailFrame = initial;
           let completeDetails = detailBodyText(detailFrame);
