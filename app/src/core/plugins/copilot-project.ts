@@ -19,8 +19,7 @@ function projectRoot(cwd: string): string {
     const directory = path.resolve(cwd);
     const realDirectory = fs.realpathSync(directory);
     const root = fs.realpathSync(
-      execFileSync('git', ['rev-parse', '--show-toplevel'], {
-        cwd: directory,
+      execFileSync('git', ['-C', directory, 'rev-parse', '--show-toplevel'], {
         env,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
