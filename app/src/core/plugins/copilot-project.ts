@@ -17,8 +17,8 @@ function projectRoot(cwd: string): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
   try {
     const directory = path.resolve(cwd);
-    const realDirectory = fs.realpathSync(directory);
-    const root = fs.realpathSync(
+    const realDirectory = fs.realpathSync.native(directory);
+    const root = fs.realpathSync.native(
       execFileSync('git', ['-C', directory, 'rev-parse', '--show-toplevel'], {
         env,
         encoding: 'utf8',

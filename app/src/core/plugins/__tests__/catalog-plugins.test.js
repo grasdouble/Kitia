@@ -256,8 +256,8 @@ test('Copilot project activation preserves comments, other projects and global n
   });
 
   const resolvedProject = path.resolve(second);
-  const realProject = fs.realpathSync(resolvedProject);
-  const projectRoot = fs.realpathSync(
+  const realProject = fs.realpathSync.native(resolvedProject);
+  const projectRoot = fs.realpathSync.native(
     execFileSync('git', ['-C', resolvedProject, 'rev-parse', '--show-toplevel'], {
       env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
       encoding: 'utf8',
@@ -271,7 +271,7 @@ test('Copilot project activation preserves comments, other projects and global n
     `Expected Git root ${JSON.stringify(projectRoot)} to contain ${JSON.stringify(realProject)}`,
   );
   const reviewed = await manager.prepareCatalogInstall(plugin, 'project');
-  assert.equal(reviewed.review.projectSettings, settings(fs.realpathSync(second)));
+  assert.equal(reviewed.review.projectSettings, settings(projectRoot));
   assert.equal(fs.readFileSync(settings(second), 'utf8'), original);
   fs.appendFileSync(settings(second), '// A collaborator changed the file after review\n');
   await assert.rejects(reviewed.apply(), /settings changed/i);
