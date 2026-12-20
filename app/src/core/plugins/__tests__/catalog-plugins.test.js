@@ -246,7 +246,7 @@ test('Copilot project activation preserves comments, other projects and global n
     '{\n  // Keep this project setting\n  "enabledPlugins": {"existing@other": false,},\n  "model": "preserve-me",\n}\n';
   fs.writeFileSync(settings(first), firstText);
   fs.writeFileSync(settings(second), original);
-  const manager = createPluginManager(path.join(second, 'nested'), async (client, args) => {
+  const manager = createPluginManager(second, async (client, args) => {
     assert.equal(client, 'copilot');
     assert.ok(
       args[0] === 'list' || (args[0] === 'marketplace' && args[1] === 'list'),
