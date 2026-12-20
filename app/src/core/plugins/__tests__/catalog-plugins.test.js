@@ -255,6 +255,21 @@ test('Copilot project activation preserves comments, other projects and global n
     return { ok: true, stderr: '', stdout: '[]' };
   });
 
+  const resolvedProject = path.resolve(second);
+  const realProject = fs.realpathSync(resolvedProject);
+  const projectRoot = fs.realpathSync(
+    execFileSync('git', ['-C', resolvedProject, 'rev-parse', '--show-toplevel'], {
+      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).replace(/\r?\n$/, ''),
+  );
+  assert.equal(
+    path.relative(projectRoot, realProject),
+    '',
+    `Expected Git root ${JSON.stringify(projectRoot)} to contain ${JSON.stringify(realProject)}`,
+  );
   const reviewed = await manager.prepareCatalogInstall(plugin, 'project');
   assert.equal(reviewed.review.projectSettings, settings(fs.realpathSync(second)));
   assert.equal(fs.readFileSync(settings(second), 'utf8'), original);
