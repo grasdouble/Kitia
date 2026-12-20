@@ -142,12 +142,15 @@ export function Dashboard({
   const [catalogQuery, setCatalogQuery] = useState('');
   const [catalogFilterMode, setCatalogFilterMode] = useState(false);
   const [catalogIndex, setCatalogIndex] = useState(0);
+  const [catalogManagementQuery, setCatalogManagementQuery] = useState('');
+  const [catalogManagementFilterMode, setCatalogManagementFilterMode] = useState(false);
+  const [catalogManagementSort, setCatalogManagementSort] = useState(0);
   const [inventorySort, setInventorySort] = useState(0);
   const [catalogSort, setCatalogSort] = useState(0);
   const [inventoryCatalogFilter, setInventoryCatalogFilter] = useState('all');
   const [inventoryKindFilter, setInventoryKindFilter] = useState('all');
   const [inventoryLicenseFilter, setInventoryLicenseFilter] = useState('all');
-  const [showUnmanaged, setShowUnmanaged] = useState(false);
+  const [showUnmanaged, setShowUnmanaged] = useState(true);
   const [catalogSourceFilter, setCatalogSourceFilter] = useState('all');
   const [catalogKindFilter, setCatalogKindFilter] = useState('all');
   const [catalogLicenseFilter, setCatalogLicenseFilter] = useState('all');
@@ -310,6 +313,40 @@ export function Dashboard({
   }
   const visibleCatalog = orderCatalog(catalogSort);
   const activeCatalogIndex = Math.min(catalogIndex, Math.max(0, visibleCatalog.length - 1));
+  const catalogManagementSortModes = ['Default', 'Name', 'Status', 'Resources', 'Installed'] as const;
+  const matchingManagedCatalogs = userCatalogs
+    .map((catalog, index) => {
+      const resources =
+        catalogCandidates.reduce((total, resource) => total + Number(resource.catalog === catalog.name), 0) +
+        catalogPluginGroups.reduce((total, group) => total + Number(group.catalog === catalog.name), 0);
+      const installed = installedResources.filter(
+        (resource) => resource.managed !== false && resource.catalog === catalog.name,
+      ).length;
+      return { catalog, index, resources, installed };
+    })
+    .filter(({ catalog }) =>
+      `${catalog.name} ${catalog.repository}`.toLocaleLowerCase().includes(catalogManagementQuery.toLocaleLowerCase()),
+    );
+  const visibleManagedCatalogs = matchingManagedCatalogs.slice();
+  const catalogManagementOrder = catalogManagementSortModes[catalogManagementSort];
+  if (catalogManagementOrder !== 'Default') {
+    visibleManagedCatalogs.sort((left, right) => {
+      const order =
+        catalogManagementOrder === 'Name'
+          ? left.catalog.name.localeCompare(right.catalog.name)
+          : catalogManagementOrder === 'Status'
+            ? (catalogFreshness[left.catalog.name] || 'unknown').localeCompare(
+                catalogFreshness[right.catalog.name] || 'unknown',
+              )
+            : catalogManagementOrder === 'Resources'
+              ? right.resources - left.resources
+              : right.installed - left.installed;
+      return order || left.catalog.name.localeCompare(right.catalog.name);
+    });
+  }
+  const activeManagedCatalogIndex = visibleManagedCatalogs.findIndex(({ index }) => index === catalogManagementIndex);
+  const hasSelectedManagedCatalog = activeManagedCatalogIndex >= 0;
+  const selectedManagedCatalogIndex = Math.max(0, activeManagedCatalogIndex);
   const controlSection =
     screenMode === 'catalog-management'
       ? 'catalogs'
@@ -356,11 +393,6 @@ export function Dashboard({
         inventoryLicenseFilter,
         userCatalogs,
       ),
-    },
-    {
-      id: 'unmanaged',
-      value: showUnmanaged ? 'Shown' : 'Hidden',
-      options: ['Shown', 'Hidden'],
     },
   ];
   const browseOptions = (filter: 'kind' | 'catalog' | 'license') => {
@@ -512,9 +544,13 @@ export function Dashboard({
                     { id: 'export-catalogs', label: 'Export' },
                   ]
                 : []),
-              ...(userCatalogs.length && actions.updateCatalog ? [{ id: 'edit-catalog', label: 'Edit' }] : []),
-              ...(userCatalogs.length && actions.refreshCatalog ? [{ id: 'refresh-catalog', label: 'Refresh' }] : []),
-              ...(userCatalogs.length && actions.removeCatalog ? [{ id: 'remove-catalog', label: 'Remove' }] : []),
+              ...(hasSelectedManagedCatalog && actions.updateCatalog ? [{ id: 'edit-catalog', label: 'Edit' }] : []),
+              ...(hasSelectedManagedCatalog && actions.refreshCatalog
+                ? [{ id: 'refresh-catalog', label: 'Refresh' }]
+                : []),
+              ...(hasSelectedManagedCatalog && actions.removeCatalog
+                ? [{ id: 'remove-catalog', label: 'Remove' }]
+                : []),
             ];
   const scrollList = (direction: -1 | 1) => {
     const move = (length: number, setIndex: typeof setSelectedIndex) => {
@@ -522,7 +558,10 @@ export function Dashboard({
     };
     if (controlSection === 'inventory' || controlSection === 'plugins') move(visibleInventory.length, setSelectedIndex);
     else if (controlSection === 'browse') move(visibleCatalog.length, setCatalogIndex);
-    else move(userCatalogs.length, setCatalogManagementIndex);
+    else if (controlSection === 'catalogs') {
+      const next = cycleIndex(visibleManagedCatalogs.length, activeManagedCatalogIndex, direction);
+      setCatalogManagementIndex(visibleManagedCatalogs[next]?.index ?? 0);
+    }
   };
   const controlsBase: Omit<ControlsProps, 'modalActive'> = {
     columns,
@@ -540,23 +579,32 @@ export function Dashboard({
     },
     showInventorySummary: controlSection === 'inventory',
     focus: controlFocus,
-    query: controlSection === 'browse' ? catalogQuery : query,
+    query: controlSection === 'browse' ? catalogQuery : controlSection === 'catalogs' ? catalogManagementQuery : query,
     searchActive:
       controlSection === 'browse'
         ? catalogFilterMode
-        : controlSection === 'inventory' || controlSection === 'plugins'
-          ? filterMode
-          : false,
-    showSearch: controlSection !== 'catalogs',
+        : controlSection === 'catalogs'
+          ? catalogManagementFilterMode
+          : controlSection === 'inventory' || controlSection === 'plugins'
+            ? filterMode
+            : false,
+    showSearch: true,
     sort:
       controlSection === 'inventory' || controlSection === 'plugins'
         ? inventorySortModes[inventorySort]
         : controlSection === 'browse'
           ? catalogSortModes[catalogSort]
-          : undefined,
+          : controlSection === 'catalogs'
+            ? catalogManagementSortModes[catalogManagementSort]
+            : undefined,
     actionsInToolbar: !showDetails,
     ...(controlSection === 'inventory'
-      ? { filters: inventoryControlsFilters, inventoryScope }
+      ? {
+          filters: inventoryControlsFilters,
+          inventoryScope,
+          showUnmanagedToggle: true,
+          showUnmanaged,
+        }
       : controlSection === 'plugins'
         ? { inventoryScope }
         : controlSection === 'browse'
@@ -619,7 +667,6 @@ export function Dashboard({
     if (controlSection === 'inventory') {
       if (filter === 'catalog') setInventoryCatalogFilter(value);
       else if (filter === 'kind') setInventoryKindFilter(value);
-      else if (filter === 'unmanaged') setShowUnmanaged(value === 'Shown');
       else setInventoryLicenseFilter(value);
       setSelectedIndex(0);
     } else if (filter === 'catalog') {
@@ -674,6 +721,20 @@ export function Dashboard({
     }
   };
   const activateControlAction = (action: string) => {
+    if (
+      controlSection === 'catalogs' &&
+      !hasSelectedManagedCatalog &&
+      ['edit-catalog', 'refresh-catalog', 'remove-catalog'].includes(action)
+    )
+      return;
+    if (action === 'toggle-unmanaged' && controlSection === 'inventory') {
+      const wasEditingSearch = filterMode;
+      setShowUnmanaged((value) => !value);
+      setSelectedIndex(0);
+      setFilterMode(false);
+      setControlFocus(wasEditingSearch ? 'search' : 'unmanaged-toggle');
+      return;
+    }
     if (action === 'sort') {
       if (controlSection === 'inventory' || controlSection === 'plugins') {
         const next = cycleIndex(inventorySortModes.length, inventorySort, 1);
@@ -685,10 +746,14 @@ export function Dashboard({
         const next = cycleIndex(catalogSortModes.length, catalogSort, 1);
         setCatalogIndex(catalogSelection ? orderCatalog(next).indexOf(catalogSelection) : 0);
         setCatalogSort(next);
+      } else if (controlSection === 'catalogs') {
+        const next = cycleIndex(catalogManagementSortModes.length, catalogManagementSort, 1);
+        setCatalogManagementSort(next);
       }
       setControlFocus('sort');
       setFilterMode(false);
       setCatalogFilterMode(false);
+      setCatalogManagementFilterMode(false);
       setFilterMenu(null);
       return;
     }
@@ -838,6 +903,7 @@ export function Dashboard({
       setFilterMenu(null);
       setFilterMode(target.focus === 'search' && controlSection === 'inventory');
       setCatalogFilterMode(target.focus === 'search' && controlSection === 'browse');
+      setCatalogManagementFilterMode(target.focus === 'search' && controlSection === 'catalogs');
     } else if (target.type === 'filter-open') openFilterMenu(target.filter);
     else if (target.type === 'filter-option') chooseFilterValue(target.filter, target.value);
     else if (target.type === 'filter-dismiss') {
@@ -850,6 +916,7 @@ export function Dashboard({
       setFilterMenu(null);
       setFilterMode(false);
       setCatalogFilterMode(false);
+      setCatalogManagementFilterMode(false);
       setControlFocus('list');
     } else if (target.type === 'action') activateControlAction(target.action);
   };
@@ -859,6 +926,7 @@ export function Dashboard({
   const controlFocusOrder: DashboardControlFocus[] = [
     'tabs',
     ...(controlSection === 'inventory' || controlSection === 'plugins' ? ['scope' as const] : []),
+    ...(controlSection === 'inventory' ? ['unmanaged-toggle' as const] : []),
     ...(controlsBase.showSearch ? ['search' as const] : []),
     ...(controlsBase.filters || []).map(({ id }) => id),
     ...(controlsBase.sort ? ['sort' as const] : []),
@@ -873,6 +941,7 @@ export function Dashboard({
     setFilterMenu(null);
     setFilterMode(next === 'search' && controlSection === 'inventory');
     setCatalogFilterMode(next === 'search' && controlSection === 'browse');
+    setCatalogManagementFilterMode(next === 'search' && controlSection === 'catalogs');
     if (next === 'actions')
       setControlActionIndex((current) => Math.min(current, Math.max(0, controlActions.length - 1)));
   };
@@ -976,7 +1045,11 @@ export function Dashboard({
       catalogs.handleInput(input, key);
       return;
     }
-    if (screenMode === 'catalog-management' && catalogs.handleShortcut(input, key)) return;
+    if (screenMode === 'catalog-management' && !catalogManagementFilterMode) {
+      const requiresCatalogSelection = key.delete || (!key.shift && ['e', 'r'].includes(character));
+      if (requiresCatalogSelection && !hasSelectedManagedCatalog) return;
+      if (catalogs.handleShortcut(input, key)) return;
+    }
 
     if (confirmation) {
       operations.handleConfirmationInput(input, key);
@@ -1020,6 +1093,7 @@ export function Dashboard({
       return;
     }
     if (key.return || input === ' ') {
+      if (controlFocus === 'unmanaged-toggle') return activateControlAction('toggle-unmanaged');
       if (controlFocus === 'sort') return activateControlAction('sort');
       const control = controlsBase.filters?.find(({ id }) => id === controlFocus);
       if (control) {
@@ -1041,7 +1115,9 @@ export function Dashboard({
     const activeFilter =
       screenMode === 'catalog'
         ? catalogFilterMode
-        : (screenMode === 'inventory' || screenMode === 'plugins') && filterMode;
+        : screenMode === 'catalog-management'
+          ? catalogManagementFilterMode
+          : (screenMode === 'inventory' || screenMode === 'plugins') && filterMode;
     if ((key.ctrl && character === 'c') || (character === 'q' && !activeFilter)) {
       onFinish(!lastActionFailed);
       return;
@@ -1063,6 +1139,44 @@ export function Dashboard({
       if (character === 'i' && screenMode !== 'inventory') return openSection('inventory');
       if (character === 'm') return openSection('plugins');
       if (key.escape && screenMode === 'catalog-management') return openSection('inventory');
+    }
+
+    if (screenMode === 'catalog-management' && catalogManagementFilterMode) {
+      if (key.return) {
+        setCatalogManagementFilterMode(false);
+        setControlFocus('list');
+      } else if (key.escape) {
+        setCatalogManagementFilterMode(false);
+        setCatalogManagementQuery('');
+        setCatalogManagementIndex(0);
+        setControlFocus('list');
+      } else if (key.upArrow || key.downArrow) {
+        const nextIndex = cycleIndex(visibleManagedCatalogs.length, activeManagedCatalogIndex, key.downArrow ? 1 : -1);
+        setCatalogManagementIndex(visibleManagedCatalogs[nextIndex]?.index ?? 0);
+      } else if (key.backspace || key.delete) {
+        const nextQuery = Array.from(catalogManagementQuery).slice(0, -1).join('');
+        setCatalogManagementQuery(nextQuery);
+        setCatalogManagementIndex(
+          Math.max(
+            0,
+            userCatalogs.findIndex(({ name, repository }) =>
+              `${name} ${repository}`.toLocaleLowerCase().includes(nextQuery.toLocaleLowerCase()),
+            ),
+          ),
+        );
+      } else if (input && !key.ctrl && !key.meta && input >= ' ') {
+        const nextQuery = catalogManagementQuery + input;
+        setCatalogManagementQuery(nextQuery);
+        setCatalogManagementIndex(
+          Math.max(
+            0,
+            userCatalogs.findIndex(({ name, repository }) =>
+              `${name} ${repository}`.toLocaleLowerCase().includes(nextQuery.toLocaleLowerCase()),
+            ),
+          ),
+        );
+      }
+      return;
     }
 
     if (screenMode === 'catalog') {
@@ -1116,8 +1230,12 @@ export function Dashboard({
 
     if (screenMode === 'catalog-management') {
       if (character === 'd') setShowDetails((value) => !value);
-      else if (key.upArrow || key.downArrow) {
-        setCatalogManagementIndex(cycleIndex(userCatalogs.length, catalogManagementIndex, key.downArrow ? 1 : -1));
+      else if (character === 'f') {
+        setCatalogManagementFilterMode(true);
+        setControlFocus('search');
+      } else if (key.upArrow || key.downArrow) {
+        const nextIndex = cycleIndex(visibleManagedCatalogs.length, activeManagedCatalogIndex, key.downArrow ? 1 : -1);
+        setCatalogManagementIndex(visibleManagedCatalogs[nextIndex]?.index ?? 0);
       }
       return;
     }
@@ -1192,8 +1310,7 @@ export function Dashboard({
       );
       setSelectedIndex(0);
     } else if (character === 'h') {
-      setShowUnmanaged((value) => !value);
-      setSelectedIndex(0);
+      activateControlAction('toggle-unmanaged');
     } else if (character === 'p' && canPreviewInstalledResource(selectedResource)) {
       void runConfirmedAction({ action: 'preview', resource: selectedResource });
     } else if (
@@ -1358,11 +1475,12 @@ export function Dashboard({
     });
   } else if (screenMode === 'catalog-management') {
     baseScreen = h(CatalogManagementScreen, {
-      catalogs: userCatalogs,
+      catalogs: visibleManagedCatalogs.map(({ catalog }) => catalog),
+      catalogSourceIndexes: visibleManagedCatalogs.map(({ index }) => index),
       catalogResources: candidates,
       catalogPluginGroups,
       installedResources,
-      selectedIndex: catalogManagementIndex,
+      selectedIndex: selectedManagedCatalogIndex,
       freshness: catalogFreshness,
       loadingMessage: catalogManagementLoading,
       loadingFrame,

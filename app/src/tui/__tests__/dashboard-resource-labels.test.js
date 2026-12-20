@@ -409,7 +409,7 @@ test('inventory TUI labels a tracked user skill with its custom source folder', 
       start,
     );
   }
-  assert.doesNotMatch(frame, /manual-skill/, 'the unmanaged resource is hidden by default');
+  assert.match(frame, /manual-skill/, 'unmanaged resources are visible by default');
   let allDetails = detailBodyText(frame);
   assert.ok(
     allDetails.startsWith('skillgrill-meArelentlessinterviewtosharpenaplanordesign.'),
@@ -501,12 +501,11 @@ test('inventory TUI renders multiple configured custom folders and preserves oth
   await waitForDashboardFrame(output, () => rendered, inventoryFrameReady, 'initial Inventory');
   input.write('2');
   let frame = await waitForDashboardFrame(output, () => rendered, inventorySelection, 'initial Project selection');
-  input.write('h');
   frame = await waitForDashboardFrame(
     output,
     () => rendered,
     (value) => inventorySelection(value) && value.includes('manual-skill'),
-    'Inventory with unmanaged resources shown',
+    'Inventory shows unmanaged resources by default',
   );
   const expectedLabels = new Map([
     ['engineering-skill', 'MattPucock[engineering]'],

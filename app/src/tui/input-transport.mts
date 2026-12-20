@@ -8,8 +8,16 @@ import type { InstallationScope } from '../core/installations/model.js';
 
 export const dashboardSections = ['inventory', 'marketplace'] as const;
 export type DashboardSection = (typeof dashboardSections)[number];
-export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'unmanaged' | 'client' | 'marketplace';
-export type DashboardControlFocus = 'tabs' | 'scope' | 'search' | DashboardFilter | 'sort' | 'actions' | 'list';
+export type DashboardFilter = 'catalog' | 'kind' | 'license' | 'client' | 'marketplace';
+export type DashboardControlFocus =
+  | 'tabs'
+  | 'scope'
+  | 'unmanaged-toggle'
+  | 'search'
+  | DashboardFilter
+  | 'sort'
+  | 'actions'
+  | 'list';
 
 type ScrollDirection = -1 | 1;
 export type ModalSelectGroup =

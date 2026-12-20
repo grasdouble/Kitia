@@ -33,6 +33,8 @@ export interface ControlsProps {
   sectionCounts?: Partial<Record<DashboardSection, number>>;
   showInventorySummary?: boolean;
   inventoryScope?: InstallationScope;
+  showUnmanagedToggle?: boolean;
+  showUnmanaged?: boolean;
   focus: DashboardControlFocus;
   query: string;
   searchActive: boolean;
@@ -135,7 +137,6 @@ const filterLabels: Record<DashboardFilter, string> = {
   kind: 'Kind',
   catalog: 'Catalog',
   license: 'License',
-  unmanaged: 'Unmanaged',
   client: 'Client',
   marketplace: 'Marketplace',
 };
@@ -149,7 +150,6 @@ function filterValue(filter: DashboardControlFilter) {
 }
 
 function filterWidth(filter: DashboardControlFilter, width: number) {
-  if (filter.id === 'unmanaged') return Math.min(width, 13);
   return Math.min(width, Math.max(8, filterLabel(filter.id).length, Math.min(22, filterValue(filter).length + 5)));
 }
 
@@ -195,9 +195,7 @@ export function dashboardActionButtonLines(props: ControlsProps, width: number) 
 
 export function dashboardControlsLayout(props: ControlsProps): ControlsLayout {
   const width = Math.max(1, props.columns - 2);
-  const compactFields =
-    Boolean(props.rows && props.rows < 40) ||
-    (props.columns < 64 && Boolean(props.filters?.some(({ id }) => id === 'unmanaged')));
+  const compactFields = Boolean(props.rows && props.rows < 40);
   const fieldRows = compactFields ? 2 : 4;
   const lines: ControlLine[] = [];
   const part = props.part || 'all';

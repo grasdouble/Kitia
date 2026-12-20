@@ -32,6 +32,7 @@ import { DashboardHeader } from '../sections/header.mjs';
 const h = React.createElement;
 export function CatalogManagementScreen({
   catalogs,
+  catalogSourceIndexes,
   catalogResources,
   catalogPluginGroups,
   installedResources,
@@ -53,6 +54,7 @@ export function CatalogManagementScreen({
   tourStep,
 }: {
   catalogs: Array<{ name: string; repository: string }>;
+  catalogSourceIndexes: number[];
   catalogResources: CatalogResource[];
   catalogPluginGroups: CatalogPluginGroup[];
   installedResources: CatalogResource[];
@@ -83,6 +85,13 @@ export function CatalogManagementScreen({
   };
   const controlsLayout = dashboardControlsLayout(tabControls);
   const summaryPlan = resourceBrowserChromePlan(tabControls, columns, rows);
+  const filterControls: ControlsProps = {
+    ...summaryPlan.filterProps,
+    modalActive,
+    actions: [],
+    actionsInToolbar: false,
+  };
+  const filterLayout = dashboardControlsLayout(filterControls);
   const activeIndex = Math.min(selectedIndex, Math.max(0, catalogs.length - 1));
   const selected = catalogs[activeIndex];
   const contentWidth = Math.max(1, columns - 4);
@@ -149,12 +158,13 @@ export function CatalogManagementScreen({
         ...(canRemove && selected ? ['Delete remove'] : []),
         ...(canTransfer ? ['Shift+I import', 'X export'] : []),
       ],
+      Filters: ['F filter', 'Tab focus controls'],
       Display: ['? guide', 'D details'],
       Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Esc back', 'Q quit'],
     },
     rows <= 40 || columns < 94 ? 'packed' : 'inline',
   );
-  const chromeRows = DASHBOARD_HEADER_ROWS + controlsLayout.height + summaryPlan.summaryRows;
+  const chromeRows = DASHBOARD_HEADER_ROWS + controlsLayout.height + summaryPlan.summaryRows + filterLayout.height;
   let shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2);
   const workspaceGap = rows < 30 || columns < 76 ? 0 : 1;
   let showShortcuts = shortcutRows > 0;
@@ -324,7 +334,11 @@ export function CatalogManagementScreen({
             right: Math.min(columns, listBounds.x + listBounds.clientWidth),
             top: listBounds.y + index + 4,
             bottom: listBounds.y + index + 4,
-            target: { type: 'row' as const, screen: 'catalogs' as const, index: first + index },
+            target: {
+              type: 'row' as const,
+              screen: 'catalogs' as const,
+              index: catalogSourceIndexes[first + index] ?? first + index,
+            },
           }))
         : [];
     mouse.replace('catalog-rows', selectableRegions);
@@ -359,7 +373,9 @@ export function CatalogManagementScreen({
           marginTop: summaryPlan.ultraCompactSummary ? 0 : 1,
         })
       : null,
+    h(Controls, filterControls),
     heading,
+
     availableWorkspaceHeight > 0
       ? h(
           Box,

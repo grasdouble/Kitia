@@ -10,6 +10,7 @@ import { Controls } from '../controls.mjs';
 import { joinedWorkspaceLayout, type JoinedWorkspaceLayout } from '../layouts/joined-workspace.mjs';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
 import { ActionButtons } from './button/button-layout.mjs';
+import { ActionButton } from './button/button.mjs';
 import {
   dashboardActionButtonRows,
   dashboardControlsLayout,
@@ -30,7 +31,7 @@ export interface ResourceBrowserPlan {
   summaryRows: number;
   ultraCompactSummary: boolean;
   compactSummary: boolean;
-  scopeSwitchHeight: 1 | 3;
+  scopeSwitchHeight: 1 | 2 | 3;
   scopeSwitchTop: number;
   chromeRows: number;
   workspaceGap: number;
@@ -53,7 +54,8 @@ export function resourceBrowserChromePlan(controls: ControlsProps, columns: numb
   const compactSummary = rows < 50 || columns < 76;
   const showInventorySummary = controls.showInventorySummary ?? controls.section === 'inventory';
   const summaryRows = showInventorySummary ? (ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4)) : 0;
-  const scopeSwitchHeight: ResourceBrowserPlan['scopeSwitchHeight'] = rows < 34 || columns < 60 ? 1 : 3;
+  const scopeSwitchHeight: ResourceBrowserPlan['scopeSwitchHeight'] =
+    controls.showUnmanagedToggle && columns < 45 ? 2 : rows < 34 || columns < 60 ? 1 : 3;
   const scopeRows = controls.inventoryScope ? scopeSwitchHeight : 0;
   const filterProps = {
     ...controls,
@@ -172,31 +174,45 @@ const scopes = installationScopes.map((scope) => {
 });
 const scopeRule = scopes.map(({ width }) => '─'.repeat(width));
 
-function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsProps; top: number; height: 1 | 3 }) {
-  const { inventoryScope, mouse, modalActive, focus } = controls;
+function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsProps; top: number; height: 1 | 2 | 3 }) {
+  const { inventoryScope, mouse, modalActive, focus, showUnmanagedToggle, showUnmanaged } = controls;
+  const compact = height !== 3;
+  const toggleLabel = showUnmanaged ? 'Hide unmanaged' : 'Show unmanaged';
+  const toggleWidth = toggleLabel.length + 4;
   React.useLayoutEffect(() => {
     if (!mouse || modalActive) return;
     let left = 2;
-    mouse.replace(
-      'inventory-scope',
-      scopes.map(({ scope, width }, index) => {
-        const right = left + width + Number(index === scopes.length - 1);
-        const region = {
-          left,
-          right,
-          top,
-          bottom: top + height - 1,
-          target: { type: 'inventory-scope' as const, scope },
-        };
-        left = right + 1;
-        return region;
-      }),
-    );
+    const scopeRegions = scopes.map(({ scope, width }, index) => {
+      const right = left + width + Number(index === scopes.length - 1);
+      const region = {
+        left,
+        right,
+        top,
+        bottom: top + (height === 3 ? 2 : 0),
+        target: { type: 'inventory-scope' as const, scope },
+      };
+      left = right + 1;
+      return region;
+    });
+    const toggleTop = top + (height === 2 ? 1 : 0);
+    const toggleLeft = height === 2 ? 2 : left + 1;
+    const toggleRegions = showUnmanagedToggle
+      ? [
+          {
+            left: toggleLeft,
+            right: toggleLeft + toggleWidth - 1,
+            top: toggleTop,
+            bottom: toggleTop + (height === 3 ? 2 : 0),
+            target: { type: 'action' as const, action: 'toggle-unmanaged' },
+          },
+        ]
+      : [];
+    mouse.replace('inventory-scope', [...scopeRegions, ...toggleRegions]);
     return () => mouse.replace('inventory-scope', []);
-  }, [mouse, modalActive, top, height]);
+  }, [mouse, modalActive, top, height, showUnmanagedToggle, toggleWidth]);
   const { semantic } = DASHBOARD_THEME;
   const borderColor = focus === 'scope' ? semantic.selected : semantic.accents.muted;
-  return h(
+  const scopeControl = h(
     Box,
     { flexDirection: 'column', flexShrink: 0 },
     height === 3 ? h(Text, { color: borderColor }, `╭${scopeRule.join('┬')}╮`) : null,
@@ -222,6 +238,29 @@ function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsPro
       '│',
     ),
     height === 3 ? h(Text, { color: borderColor }, `╰${scopeRule.join('┴')}╯`) : null,
+  );
+  const toggleControl = showUnmanagedToggle
+    ? h(
+        Box,
+        { flexDirection: 'column', width: toggleWidth, height: compact ? 1 : 3, flexShrink: 0 },
+        h(ActionButton, {
+          id: 'toggle-unmanaged',
+          label: toggleLabel,
+          width: toggleWidth,
+          active: focus === 'unmanaged-toggle',
+          color: semantic.accents.neutral,
+          activeColor: semantic.selected,
+          selectedForeground: semantic.selectedForeground,
+          compact,
+        }),
+      )
+    : null;
+  if (height === 2) return h(Box, { flexDirection: 'column', flexShrink: 0 }, scopeControl, toggleControl);
+  return h(
+    Box,
+    { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
+    scopeControl,
+    showUnmanagedToggle ? h(Box, { marginLeft: 1, flexShrink: 0 }, toggleControl) : null,
   );
 }
 

@@ -632,10 +632,11 @@ metadata. Add details include description, catalog, license, installed scopes,
 and pinned source. Long values wrap instead of being silently truncated;
 PageUp/PageDown paginate clipped details without changing selection.
 
-Manage Catalog is a selectable card list, not a table. Cards show repository,
-resource and installed counts, and freshness. The selected card contains its
-details and Edit, Refresh, and Remove actions; Add and Presets remain above the
-card list. Marketplace shows installed native plugins; Add opens native offers,
+Manage Catalog uses a searchable, sortable table. Search matches catalog names
+and repository URLs; `Sort by` cycles through Default, Name, Status, Resources,
+and Installed. The selected catalog contains its details and Edit, Refresh, and
+Remove actions; Add and Presets remain above the table. Marketplace shows
+installed native plugins; Add opens native offers,
 and Manage Marketplace handles registrations, refresh, removal, and contribution.
 
 Rows use semantic theme colors: skills are yellow, agents cyan, and instructions
@@ -678,10 +679,11 @@ Dashboard inventory includes known install locations for skills, agents, and
 instructions. Files without a Kitia installation record appear as unmanaged
 artifacts and can be explicitly removed after confirmation; they are not
 updated or uninstalled as managed resources.
-Unmanaged artifacts are hidden by default. Use the **Unmanaged** filter or press
-`H` in Catalog to show or hide them. The filter applies to all kinds and scopes and
-combines with the other Catalog filters. It changes only the result list and
-selection, not inventory totals, installed files, or non-interactive CLI output.
+Catalog shows unmanaged artifacts by default. Use the **Hide unmanaged** /
+**Show unmanaged** button beside the scope switch or press `H` to toggle them.
+The setting applies to all kinds and scopes and combines with the other Catalog
+filters. It changes only the result list and selection, not inventory totals,
+installed files, or non-interactive CLI output.
 
 In the dashboard, new skill and agent installs default to **User**. Open
 **Scope** to see **User** first and choose **Project** if needed. If the
@@ -716,8 +718,8 @@ metadata, but do not have Catalog browser filter controls.
 In installed Catalog, `L` cycles license within the active Catalog/Kind scope;
 license and text filters intersect, while `C`/`K` retain their paired cycling
 behavior. `Esc` from Catalog search clears only the text query; it preserves
-Catalog, Kind, License, and Unmanaged filters. While search is active, `L` and `H` are
-query text.
+Catalog, Kind, License, and unmanaged visibility. While search is active, `L` and `H`
+are query text.
 `V` on a skill opens its pinned commit history.
 Choosing a commit in Add applies that full SHA to this install only; choosing
 one in installed Catalog applies it to the confirmed update. Neither

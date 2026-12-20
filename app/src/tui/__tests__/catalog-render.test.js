@@ -948,7 +948,7 @@ test('The startup loading modal fits after Inventory filters in short terminals'
     );
     assert.match(
       frame,
-      /Search[\s\S]*Kind[\s\S]*Catalog[\s\S]*License[\s\S]*Unmanaged[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘/,
+      /Search[\s\S]*Kind[\s\S]*Catalog[\s\S]*License[\s\S]*Refresh inventory[\s\S]*Hide unmanaged[\s\S]*┌─ LOADING [\s\S]*Loading inventory and catalogs[\s\S]*└─+┘/,
     );
   }
 });
@@ -1058,7 +1058,7 @@ test('Inventory switches the list between User and Project without showing targe
     const initial = dashboard.frame();
     assert.match(initial, /user-skill[\s\S]*user-agent/);
     assert.doesNotMatch(initial, /project-skill|project-instruction|\/test\/home/);
-    assert.match(initial, /╭─+┬─+╮\n │› User │  Project │\n ╰─+┴─+╯/);
+    assert.match(initial, /╭─+┬─+╮ ╭─+╮\n │› User │  Project │ │ Hide unmanaged │\n ╰─+┴─+╯ ╰─+╯/);
     assert.ok(
       initial.indexOf('Search resources') < initial.indexOf('Manage Catalog') &&
         initial.indexOf('Manage Catalog') < initial.indexOf('│› User │'),
@@ -1129,7 +1129,7 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
     assert.match(pending, /Search resources…/);
     assert.match(
       pending,
-      /All kinds▾.*All catalogs▾.*All licenses▾.*Hidden▾[\s\S]*Refresh inventory[\s\S]*┌─ LOADING [\s\S]*Refreshing inventory[\s\S]*\(___\/____\)[\s\S]*SHORTCUTS[\s\S]*R refresh inventory[\s\S]*Q quit/,
+      /All kinds▾.*All catalogs▾.*All licenses▾[\s\S]*Refresh inventory[\s\S]*Hide unmanaged[\s\S]*┌─ LOADING [\s\S]*Refreshing inventory[\s\S]*\(___\/____\)[\s\S]*SHORTCUTS[\s\S]*R refresh inventory[\s\S]*Q quit/,
     );
     assert.equal(
       dashboard.mouse.getRegions().some(({ target }) => target.type === 'filter-open'),
@@ -1137,12 +1137,14 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
     );
     loading.resolve();
     const initialRefresh = await dashboard.wait(
-      (frame) => frame.includes('existing') && frame.includes('1 results') && frame.includes('Refresh inventory'),
-      'refresh discovers resources without showing unmanaged copies by default',
+      (frame) =>
+        frame.includes('existing') &&
+        frame.includes('local-review') &&
+        frame.includes('2 results') &&
+        frame.includes('Refresh inventory'),
+      'refresh discovers resources and shows unmanaged copies by default',
     );
     assert.doesNotMatch(initialRefresh, /Inventory refreshed/);
-    dashboard.input.write('h');
-    await dashboard.wait((frame) => frame.includes('local-review') && frame.includes('2 results'), 'show unmanaged');
 
     fail = true;
     dashboard.input.write('r');
@@ -1158,8 +1160,12 @@ test('Inventory refresh repopulates an empty view, preserves filters, and keeps 
     };
     dashboard.input.write('r');
     const refreshed = await dashboard.wait(
-      (frame) => frame.includes('local-rules') && frame.includes('1 results') && frame.includes('Refresh inventory'),
-      'retry uses the new scan and preserves the unmanaged filter',
+      (frame) =>
+        frame.includes('local-rules') &&
+        frame.includes('1 results') &&
+        frame.includes('Refresh inventory') &&
+        frame.includes('Hide unmanaged'),
+      'retry uses the new scan and keeps unmanaged resources visible',
     );
     assert.doesNotMatch(refreshed, /Scan unavailable|local-review|existing|Inventory refreshed/);
   } finally {
@@ -1302,26 +1308,40 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
   const dashboard = await startInteractiveDashboard(resources);
   const hasResults = (count) => (frame) => new RegExp(`\\b${count} results`).test(frame);
   try {
-    const hidden = await dashboard.wait(
-      (frame) => frame.includes('Hidden▾') && hasResults(2)(frame),
-      'only tracked User artifacts are shown by default',
+    const shown = await dashboard.wait(
+      (frame) => frame.includes('Hide unmanaged') && hasResults(4)(frame),
+      'User artifacts, including unmanaged copies, are shown by default',
     );
-    assert.match(hidden, /Catalog 10\b/);
-    for (const { id, managed, scope } of resources) assert.equal(hidden.includes(id), managed && scope === 'user', id);
+    assert.match(shown, /Catalog 10\b/);
+    for (const { id, scope } of resources) assert.equal(shown.includes(id), scope === 'user', id);
 
     clickRenderedTarget(
       dashboard,
-      (target) => target.type === 'filter-open' && target.filter === 'unmanaged',
-      'Hidden',
+      (target) => target.type === 'action' && target.action === 'toggle-unmanaged',
+      'Hide unmanaged',
     );
-    await dashboard.wait((frame) => frame.includes('✓ Hidden'), 'Unmanaged selector opens');
+    const hidden = await dashboard.wait(
+      (frame) => frame.includes('Show unmanaged') && hasResults(2)(frame),
+      'the button hides unmanaged User artifacts',
+    );
+    for (const { id, managed, scope } of resources) assert.equal(hidden.includes(id), managed && scope === 'user', id);
     clickRenderedTarget(
       dashboard,
-      (target) => target.type === 'filter-option' && target.filter === 'unmanaged' && target.value === 'Shown',
-      'Shown',
+      (target) => target.type === 'action' && target.action === 'toggle-unmanaged',
+      'Show unmanaged',
     );
-    const shown = await dashboard.wait(hasResults(4), 'the selector restores unmanaged User artifacts');
-    for (const { id, scope } of resources) assert.equal(shown.includes(id), scope === 'user', id);
+    const restored = await dashboard.wait(hasResults(4), 'the button restores unmanaged User artifacts');
+    for (const { id, scope } of resources) assert.equal(restored.includes(id), scope === 'user', id);
+    dashboard.input.write('h');
+    await dashboard.wait(
+      (frame) => frame.includes('Show unmanaged') && hasResults(2)(frame),
+      'H hides unmanaged User artifacts',
+    );
+    dashboard.input.write('h');
+    await dashboard.wait(
+      (frame) => frame.includes('Hide unmanaged') && hasResults(4)(frame),
+      'H restores unmanaged User artifacts',
+    );
     dashboard.input.write('2');
     const project = await dashboard.wait(hasResults(6), 'the unmanaged preference persists across scopes');
     for (const { id, scope } of resources) assert.equal(project.includes(id), scope === 'project', id);
@@ -1329,10 +1349,30 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
     await dashboard.wait((frame) => frame.includes('TYPE to search'), 'Inventory search is active');
     dashboard.input.write('local-');
     await dashboard.wait((frame) => frame.includes('local-▏') && hasResults(3)(frame), 'search finds the local copies');
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'toggle-unmanaged',
+      'Hide unmanaged',
+    );
+    const hiddenSearch = await dashboard.wait(
+      (frame) => frame.includes('Show unmanaged') && frame.includes('local-') && hasResults(0)(frame),
+      'the button closes search editing while preserving its query',
+    );
+    assert.doesNotMatch(hiddenSearch, /local-▏/);
     dashboard.input.write('\r');
-    await dashboard.wait((frame) => !frame.includes('TYPE to search') && hasResults(3)(frame), 'search is committed');
-    dashboard.input.write('h');
-    await dashboard.wait((frame) => frame.includes('Hidden▾') && hasResults(0)(frame), 'visibility intersects search');
+    await dashboard.wait(
+      (frame) => frame.includes('Show unmanaged') && frame.includes('local-') && hasResults(0)(frame),
+      'Enter keeps the search query without toggling the button again',
+    );
+    clickRenderedTarget(
+      dashboard,
+      (target) => target.type === 'action' && target.action === 'toggle-unmanaged',
+      'Show unmanaged',
+    );
+    await dashboard.wait(
+      (frame) => frame.includes('Hide unmanaged') && frame.includes('local-') && hasResults(3)(frame),
+      'the button restores results using the retained query',
+    );
   } finally {
     await dashboard.stop();
   }
@@ -1600,7 +1640,6 @@ for (const dimensions of [
       assert.ok(loading.indexOf('Version ') < loading.indexOf('LOADING'));
     };
     try {
-      dashboard.input.write('h');
       await dashboard.wait(
         (frame) => frame.includes(id) && frame.includes('Contribute'),
         'contribution action is visible',
@@ -2476,7 +2515,8 @@ test('Inventory details order installed metadata and pair only contextual action
       .getRegions()
       .filter(
         ({ target }) =>
-          target.type === 'action' && !['sort', 'add-resource', 'manage-catalogs'].includes(target.action),
+          target.type === 'action' &&
+          !['sort', 'add-resource', 'manage-catalogs', 'toggle-unmanaged'].includes(target.action),
       )
       .sort((left, right) => left.top - right.top || left.left - right.left);
     assert.deepEqual(
@@ -2585,7 +2625,7 @@ test('Inventory lists the matching destinations for managed and unmanaged artifa
       managed: false,
     },
   ]) {
-    const frame = await captureDashboardFrame([{ id, kind, scope, paths, managed }], {}, managed ? [] : ['h'], {
+    const frame = await captureDashboardFrame([{ id, kind, scope, paths, managed }], {}, [], {
       columns: 120,
       rows: 48,
     });
@@ -3724,7 +3764,6 @@ test('Inventory Remove button accepts the production xterm cell click', async ()
     { columns: 159, rows: 48 },
   );
   try {
-    dashboard.input.write('h');
     await dashboard.wait((frame) => frame.includes('Remove') && frame.includes('local-testing'), 'local skill shown');
     const position = clickRenderedTarget(
       dashboard,
@@ -3952,10 +3991,9 @@ test('mouse preserves cancel and two-stage unmanaged removal confirmations', asy
     { columns: 40, rows: 36 },
   );
   try {
-    dashboard.input.write('h');
     await dashboard.wait(
-      (frame) => frame.includes('Shown▾') && frame.includes('orphan'),
-      'unmanaged skill shown before opening removal',
+      (frame) => frame.includes('Hide unmanaged') && frame.includes('orphan'),
+      'unmanaged skill is visible by default before opening removal',
     );
     clickRenderedTarget(dashboard, (target) => target.type === 'action' && target.action === 'remove', 'Remove');
     await dashboard.wait((frame) => frame.includes('CONFIRM REMOVE'), 'first unmanaged removal confirmation');
@@ -4559,7 +4597,9 @@ test('source-version picker adapts SHA, date, and subject columns at 80 and 120 
       versions.length + 1,
       'moving metadata preserves both revision rows and the body gap',
     );
-    const lastFilterRow = lines.findLastIndex((line) => /All kinds|All catalogs|All licenses|Hidden▾/.test(line));
+    const lastFilterRow = lines.findLastIndex((line) =>
+      /All kinds|All catalogs|All licenses|Hide unmanaged/.test(line),
+    );
     assert.ok(
       lastFilterRow >= 0 && revisions.topIndex > lastFilterRow,
       'the revision dialog leaves Inventory controls visible',
@@ -5643,7 +5683,10 @@ test('Catalog refresh keeps the existing shortcut layout in standard and short t
       { columns, rows },
     );
     try {
-      await dashboard.wait((frame) => frame.includes('Refresh') || frame.includes('Unmanaged'), 'Inventory is ready');
+      await dashboard.wait(
+        (frame) => frame.includes('Refresh') || frame.includes('Hide unmanaged'),
+        'Inventory is ready',
+      );
       clickMouseTarget(dashboard, (target) => target.type === 'section' && target.section === 'inventory');
       await dashboard.wait((frame) => frame.includes('Manage Catalog'), 'Catalog actions are ready');
       clickMouseTarget(dashboard, (target) => target.type === 'action' && target.action === 'manage-catalogs');

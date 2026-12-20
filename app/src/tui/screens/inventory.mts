@@ -115,6 +115,7 @@ export function InventoryScreen({
             ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
               ? ['Shift+U update all']
               : []),
+            ...(!pluginInventoryOnly ? ['H unmanaged'] : []),
             ...(!pluginInventoryOnly && canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
             ...(selectedPlugin ? ['Enter manage plugin'] : []),
             ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
@@ -130,7 +131,6 @@ export function InventoryScreen({
               ? ['K kind']
               : []),
             ...(!pluginInventoryOnly && hasScopeResources ? ['L license'] : []),
-            ...(!pluginInventoryOnly ? ['H unmanaged'] : []),
             ...(compactShortcuts ? ['? guide', 'D details'] : []),
           ],
           ...(!compactShortcuts ? { Display: ['? guide', 'D details'] } : {}),
