@@ -53,6 +53,7 @@ export function InventoryDetails({
   ];
   return (
     <aside className="panel details" aria-labelledby="selection-heading">
+      <p className="details-title">Details</p>
       <p className="eyebrow">
         {resource.kind} · {resource.scope}
       </p>

@@ -592,7 +592,7 @@ test('CLI and local Web can preview a marketplace plugin without any remote or n
 
   const child = spawn(process.execPath, [executable, 'web', '--no-open'], {
     cwd: dir,
-    env,
+    env: { ...env, KITIA_PLUGIN_FIXTURE_REPOSITORY_PACKAGE: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = once(child, 'exit');
@@ -618,6 +618,46 @@ test('CLI and local Web can preview a marketplace plugin without any remote or n
   const marketplaceInventory = await marketplaceResponse.json();
   assert.deepEqual(marketplaceInventory.detected, [{ name: 'fixture', catalog: 'sandbox', repository }]);
   assert.equal(marketplaceInventory.marketplaces.length, 3);
+  const nativePreviewURL = new URL('/api/plugins/preview', url);
+  nativePreviewURL.search = new URLSearchParams({
+    client: 'claude',
+    marketplace: 'fixture',
+    plugin: 'review@fixture',
+  });
+  assert.equal((await fetch(nativePreviewURL, { signal: AbortSignal.timeout(6000) })).status, 401);
+  const nativePreview = await fetch(nativePreviewURL, { headers, signal: AbortSignal.timeout(6000) });
+  assert.equal(nativePreview.status, 200);
+  const inspectedNativePackage = await nativePreview.json();
+  assert.ok(
+    inspectedNativePackage.files.some(({ path, content }) => path.endsWith('script.sh') && content.includes('exit 4')),
+  );
+  assert.ok(
+    inspectedNativePackage.audit.findings.some(
+      ({ path, code }) => path.endsWith('script.sh') && code === 'plugin-code',
+    ),
+  );
+  const groupedPreviewURL = new URL('/api/plugins/preview', url);
+  groupedPreviewURL.searchParams.set(
+    'offers',
+    JSON.stringify(
+      ['claude', 'copilot', 'omp'].map((client) => ({
+        client,
+        marketplace: 'fixture',
+        plugin: 'review@fixture',
+      })),
+    ),
+  );
+  const groupedPreview = await fetch(groupedPreviewURL, { headers, signal: AbortSignal.timeout(6000) });
+  assert.equal(groupedPreview.status, 200);
+  const groupedResult = await groupedPreview.json();
+  assert.ok(['preview', 'variants'].includes(groupedResult.kind));
+  if (groupedResult.kind === 'variants') {
+    assert.ok(groupedResult.variants.length);
+    assert.ok(groupedResult.variants.every(({ offers }) => offers.length));
+    assert.ok(groupedResult.variants.flatMap(({ offers }) => offers).every(({ label }) => typeof label === 'string'));
+  }
+  nativePreviewURL.searchParams.set('plugin', 'missing@fixture');
+  assert.equal((await fetch(nativePreviewURL, { headers, signal: AbortSignal.timeout(6000) })).status, 409);
   const pluginHistoryURL = new URL('/api/catalog/plugin-revisions', url);
   pluginHistoryURL.search = new URLSearchParams({
     catalog: 'sandbox',

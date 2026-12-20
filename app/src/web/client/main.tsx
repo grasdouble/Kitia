@@ -19,22 +19,25 @@ import './style.css';
 type SessionInventory = InventoryWorkspace & { targets: InstallationTargets };
 
 const sections = {
-  inventory: { label: 'Inventory', description: 'Review resources installed for this project or your user account.' },
-  browse: {
-    label: 'Browse resources',
-    description: 'Discover skills, agents, instructions, and native plugins from your catalogs.',
+  catalog: {
+    label: 'Catalog',
+    description: 'Review installed resources, browse catalogs, and manage catalog sources.',
   },
-  catalogs: { label: 'Catalogs', description: 'Manage the sources that make resources available to Kitia.' },
-  plugins: {
-    label: 'Marketplaces',
-    description: 'Manage native plugin marketplaces for Claude Code, GitHub Copilot CLI, and Oh My Pi.',
+  marketplace: {
+    label: 'Marketplace',
+    description: 'Manage installed native plugins, marketplace offers, and registrations.',
   },
 } as const;
 
+type CatalogView = 'inventory' | 'browse' | 'catalogs';
+type MarketplaceView = 'plugins' | 'marketplaces' | 'offers';
+
 function App() {
-  const [section, setSection] = useState<keyof typeof sections>('inventory');
+  const [section, setSection] = useState<keyof typeof sections>('catalog');
+  const [catalogView, setCatalogView] = useState<CatalogView>('inventory');
+  const [marketplaceView, setMarketplaceView] = useState<MarketplaceView>('plugins');
   const [scope, setScope] = useState<InstallationScope>('user');
-  const [showUnmanaged, setShowUnmanaged] = useState(false);
+  const [showUnmanaged, setShowUnmanaged] = useState(true);
   const [data, setData] = useState<{
     snapshot: SessionInventory;
     token: string;
@@ -104,8 +107,10 @@ function App() {
   }
 
   function showStep(step: number) {
+    const view = guideSteps[step].section;
     setGuide(step);
-    setSection(guideSteps[step].section);
+    setSection('catalog');
+    setCatalogView(view);
   }
 
   async function closeGuide() {
@@ -171,6 +176,45 @@ function App() {
           <h1>{sections[section].label}</h1>
           <p>{sections[section].description}</p>
         </header>
+        {section === 'catalog' ? (
+          <nav className="workspace-tabs" aria-label="Catalog views">
+            {(
+              [
+                ['inventory', 'Inventory'],
+                ['catalogs', 'Manage catalogs'],
+              ] as const
+            ).map(([view, label]) => (
+              <button
+                key={view}
+                type="button"
+                aria-current={catalogView === view ? 'page' : undefined}
+                onClick={() => setCatalogView(view)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        ) : (
+          <nav className="workspace-tabs" aria-label="Marketplace views">
+            {(
+              [
+                ['plugins', 'Installed plugins'],
+                ['marketplaces', 'Manage marketplaces'],
+              ] as const
+            ).map(([view, label]) => (
+              <button
+                key={view}
+                type="button"
+                aria-current={
+                  marketplaceView === view || (view === 'plugins' && marketplaceView === 'offers') ? 'page' : undefined
+                }
+                onClick={() => setMarketplaceView(view)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
         {data ? (
           <>
             {savingGuide ? <PageLoader label="Saving guide completion…" variant="inline" /> : null}
@@ -183,51 +227,67 @@ function App() {
           <p role="alert">{error}</p>
         ) : !data ? (
           <PageLoader label="Loading inventory…" />
-        ) : section === 'plugins' ? (
-          <PluginManagement token={data.token} listing={data.marketplaceRead} />
-        ) : section === 'catalogs' ? (
-          <CatalogManagement
+        ) : section === 'marketplace' && marketplaceView === 'offers' ? (
+          <PluginManagement
+            key="available-offers"
             token={data.token}
-            onChanged={() => {
-              data.marketplaceRead.invalidate();
-              return reloadInventory();
-            }}
+            listing={data.marketplaceRead}
+            initialOffers
+            onBack={() => setMarketplaceView('plugins')}
           />
-        ) : section === 'browse' ? (
-          <BrowseCatalog
-            inventory={data.snapshot.inventory}
-            targets={data.snapshot.targets}
-            token={data.token}
-            onInstalled={applyInventory}
-            onPluginsChanged={data.marketplaceRead.invalidate}
-          />
-        ) : (
+        ) : section === 'marketplace' && marketplaceView === 'marketplaces' ? (
+          <PluginManagement key="manage-marketplaces" token={data.token} listing={data.marketplaceRead} />
+        ) : section === 'catalog' && catalogView === 'catalogs' ? (
           <>
             <InventorySummary inventory={data.snapshot.inventory} />
-            <nav className="scope-switch" aria-label="Inventory scope">
-              <button type="button" aria-pressed={scope === 'user'} onClick={() => setScope('user')}>
-                User
-              </button>
-              <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>
-                Project
-              </button>
-            </nav>
+            <CatalogManagement
+              token={data.token}
+              onChanged={() => {
+                data.marketplaceRead.invalidate();
+                return reloadInventory();
+              }}
+            />
+          </>
+        ) : section === 'catalog' && catalogView === 'browse' ? (
+          <>
+            <InventorySummary inventory={data.snapshot.inventory} />
+            <BrowseCatalog
+              inventory={data.snapshot.inventory}
+              targets={data.snapshot.targets}
+              token={data.token}
+              onInstalled={applyInventory}
+              onPluginsChanged={data.marketplaceRead.invalidate}
+              onBack={() => setCatalogView('inventory')}
+            />
+          </>
+        ) : (
+          <>
+            {section === 'catalog' ? <InventorySummary inventory={data.snapshot.inventory} /> : null}
             {inventoryRefresh?.status === 'pending' ? (
-              <PageLoader label="Refreshing inventory…" variant="inline" />
+              <PageLoader
+                label={section === 'marketplace' ? 'Refreshing native plugins…' : 'Refreshing inventory…'}
+                variant="inline"
+              />
             ) : null}
             {inventoryRefresh?.status === 'failed' ? <p role="alert">{inventoryRefresh.message}</p> : null}
             <Inventory
-              key={scope}
+              key={`${section}:${scope}`}
               data={data.snapshot}
               scope={scope}
               target={data.snapshot.targets[scope]}
               token={data.token}
               showUnmanaged={showUnmanaged}
               onShowUnmanagedChange={setShowUnmanaged}
+              onScopeChange={setScope}
+              onAdd={() => {
+                if (section === 'catalog') setCatalogView('browse');
+                else setMarketplaceView('offers');
+              }}
               onChanged={applyInventory}
               onPluginsChanged={data.marketplaceRead.invalidate}
               onRefresh={refreshInventory}
               refreshing={inventoryRefresh?.status === 'pending'}
+              pluginsOnly={section === 'marketplace'}
             />
           </>
         )}

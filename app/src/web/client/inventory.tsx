@@ -43,8 +43,8 @@ export function InventorySummary({ inventory }: { inventory: InventorySnapshot }
     <dl className="summary" aria-label="Inventory totals">
       {(
         [
-          ['user', 'User resources', user],
           ['project', 'Project resources', project],
+          ['user', 'User resources', user],
         ] as const
       ).map(([scope, label, counts]) => (
         <div className="panel" key={scope}>
@@ -97,10 +97,13 @@ export function Inventory({
   token,
   showUnmanaged,
   onShowUnmanagedChange,
+  onScopeChange,
+  onAdd,
   onChanged,
   onPluginsChanged,
   onRefresh,
   refreshing,
+  pluginsOnly = false,
 }: {
   data: InventoryWorkspace;
   scope: InstallationScope;
@@ -108,10 +111,13 @@ export function Inventory({
   token: string;
   showUnmanaged: boolean;
   onShowUnmanagedChange: (show: boolean) => void;
+  onScopeChange: (scope: InstallationScope) => void;
+  onAdd?: () => void;
   onChanged: (inventory: InventorySnapshot) => void;
   onPluginsChanged: () => void;
   onRefresh: () => Promise<void>;
   refreshing: boolean;
+  pluginsOnly?: boolean;
 }) {
   const { filters, set } = useResourceFilters();
   const [selection, setSelection] = useState<string>();
@@ -128,17 +134,18 @@ export function Inventory({
     | { step: 'error'; message: string }
   >();
   const { inventory, catalogs } = data;
+  const [sort, setSort] = useState<'default' | 'name' | 'kind'>('default');
   const labels = useMemo(() => inventoryCatalogLabels(inventory.resources, catalogs), [inventory.resources, catalogs]);
-  const pluginResources = (pluginInventory?.plugins ?? []).filter(
-    (plugin) => nativePluginInventoryScope(plugin) === scope,
-  );
+  const pluginResources = pluginsOnly
+    ? (pluginInventory?.plugins ?? []).filter((plugin) => nativePluginInventoryScope(plugin) === scope)
+    : [];
   const visiblePlugins =
     (filters.kind === 'all' || filters.kind === 'plugin') && filters.catalog === 'all' && filters.license === 'all'
       ? pluginResources.filter((plugin) => !filters.query || matchesInstalledPlugin(plugin, filters.query))
       : [];
   const resources = useMemo(
-    () => inventory.resources.filter((resource) => resource.scope === scope),
-    [inventory.resources, scope],
+    () => (pluginsOnly ? [] : inventory.resources.filter((resource) => resource.scope === scope)),
+    [inventory.resources, pluginsOnly, scope],
   );
   const options = useMemo(() => {
     const base = resourceFilterOptions(resources, labels);
@@ -158,6 +165,12 @@ export function Inventory({
     filters.license,
     showUnmanaged,
   );
+  const orderedRows = useMemo(() => {
+    const rows = [...visible, ...visiblePlugins];
+    if (sort === 'default') return rows;
+    const kind = (row: (typeof rows)[number]) => ('kind' in row ? row.kind : 'plugin');
+    return rows.sort((a, b) => (sort === 'kind' ? kind(a).localeCompare(kind(b)) : 0) || a.id.localeCompare(b.id));
+  }, [sort, visible, visiblePlugins]);
   const visibleRowCount = visible.length + visiblePlugins.length;
   const totalRowCount = resources.length + pluginResources.length;
   useEffect(() => {
@@ -220,10 +233,18 @@ export function Inventory({
     await Promise.all([onRefresh(), refreshPlugins()]);
   }
   return (
-    <section aria-label={`${scope === 'project' ? 'Project' : 'User'} inventory`}>
-      <p className="target">
-        <code>{target}</code>
-      </p>
+    <section
+      aria-label={
+        pluginsOnly
+          ? `${scope === 'project' ? 'Project' : 'User'} native plugins`
+          : `${scope === 'project' ? 'Project' : 'User'} inventory`
+      }
+    >
+      {!pluginsOnly ? (
+        <p className="target">
+          <code>{target}</code>
+        </p>
+      ) : null}
       {issues.length ? (
         <ul className="warnings panel" aria-label="Inventory warnings">
           {issues.map(({ scope, code, message }, index) => (
@@ -236,29 +257,61 @@ export function Inventory({
           ))}
         </ul>
       ) : null}
-      <ResourceFilters filters={filters} set={set} options={options} />
+      <ResourceFilters
+        filters={filters}
+        set={set}
+        options={options}
+        sort={sort}
+        sortOptions={[
+          { value: 'default', label: 'Default' },
+          { value: 'name', label: 'Name' },
+          { value: 'kind', label: 'Kind' },
+        ]}
+        onSortChange={(value) => setSort(value as typeof sort)}
+      />
       <div className="inventory-toolbar">
-        <label className="inventory-visibility">
-          <input
-            type="checkbox"
-            checked={showUnmanaged}
-            onChange={(event) => onShowUnmanagedChange(event.target.checked)}
-          />
-          Show unmanaged resources
-        </label>
         <div className="inventory-bulk-actions">
+          {onAdd ? (
+            <button type="button" className="primary-action" onClick={onAdd}>
+              Add
+            </button>
+          ) : null}
           <button type="button" disabled={refreshing || pluginRefreshing} onClick={() => void refreshInventory()}>
-            Refresh inventory
+            {pluginsOnly ? 'Refresh plugins' : 'Refresh inventory'}
           </button>
-          <button type="button" disabled={!skillUpdateCount || refreshing} onClick={() => void updateSkills()}>
-            Update all ({skillUpdateCount})
-          </button>
-          <small>Updates only eligible managed skills in {scope === 'project' ? 'project' : 'user'} scope.</small>
+          {!pluginsOnly ? (
+            <>
+              <button type="button" disabled={!skillUpdateCount || refreshing} onClick={() => void updateSkills()}>
+                Update all ({skillUpdateCount})
+              </button>
+              <small>Updates only eligible managed skills in {scope === 'project' ? 'project' : 'user'} scope.</small>
+            </>
+          ) : null}
+        </div>
+        <div className="inventory-options">
+          <nav className="scope-switch" aria-label={pluginsOnly ? 'Plugin scope' : 'Inventory scope'}>
+            <button type="button" aria-pressed={scope === 'user'} onClick={() => onScopeChange('user')}>
+              User
+            </button>
+            <button type="button" aria-pressed={scope === 'project'} onClick={() => onScopeChange('project')}>
+              Project
+            </button>
+          </nav>
+          {!pluginsOnly ? (
+            <label className="inventory-visibility">
+              <input
+                type="checkbox"
+                checked={showUnmanaged}
+                onChange={(event) => onShowUnmanagedChange(event.target.checked)}
+              />
+              Show unmanaged resources
+            </label>
+          ) : null}
         </div>
       </div>
       <div className="workspace">
         <section className="panel resource-list" aria-labelledby="installed-heading">
-          <h2 id="installed-heading">Installed resources</h2>
+          <h2 id="installed-heading">{pluginsOnly ? 'Installed native plugins' : 'Installed resources'}</h2>
           {pluginError ? <p role="alert">Native plugin inventory: {pluginError}</p> : null}
           {pluginInventory?.clients.flatMap((status) =>
             status.issues.map((message) => (
@@ -269,7 +322,7 @@ export function Inventory({
           )}
           {!pluginInventory && !pluginError ? <p role="status">Reading native plugin inventories…</p> : null}
           <p role="status" className="result-count">
-            {visibleRowCount} of {totalRowCount} installed resources
+            {visibleRowCount} of {totalRowCount} installed {pluginsOnly ? 'plugins' : 'resources'}
           </p>
           {visibleRowCount ? (
             <div className="table-scroll">
@@ -283,43 +336,45 @@ export function Inventory({
                   </tr>
                 </thead>
                 <tbody>
-                  {visible.map((resource) => (
-                    <tr
-                      key={resourceKey(resource)}
-                      data-selected={selected === resource}
-                      onClick={() => setSelection(resourceKey(resource))}
-                    >
-                      <th scope="row">
-                        <button className="row-button" type="button" aria-pressed={selected === resource}>
-                          {resource.id}
-                        </button>
-                      </th>
-                      <td>
-                        <span className="resource-kind">{resource.kind}</span>
-                      </td>
-                      <td>{labels.get(resource) || '—'}</td>
-                      <td>{installationStatus(resource)}</td>
-                    </tr>
-                  ))}
-                  {visiblePlugins.map((plugin) => {
-                    const scopeLabel = nativePluginScopeLabel(plugin);
+                  {orderedRows.map((row) => {
+                    if ('kind' in row) {
+                      return (
+                        <tr
+                          key={resourceKey(row)}
+                          data-selected={selected === row}
+                          onClick={() => setSelection(resourceKey(row))}
+                        >
+                          <th scope="row">
+                            <button className="row-button" type="button" aria-pressed={selected === row}>
+                              {row.id}
+                            </button>
+                          </th>
+                          <td>
+                            <span className="resource-kind">{row.kind}</span>
+                          </td>
+                          <td>{labels.get(row) || '—'}</td>
+                          <td>{installationStatus(row)}</td>
+                        </tr>
+                      );
+                    }
+                    const scopeLabel = nativePluginScopeLabel(row);
                     return (
                       <tr
-                        key={pluginKey(plugin)}
-                        data-selected={selectedPlugin === plugin}
-                        onClick={() => setSelection(pluginKey(plugin))}
+                        key={pluginKey(row)}
+                        data-selected={selectedPlugin === row}
+                        onClick={() => setSelection(pluginKey(row))}
                       >
                         <th scope="row">
-                          <button className="row-button" type="button" aria-pressed={selectedPlugin === plugin}>
-                            {plugin.id} · {pluginClients[plugin.client]}
+                          <button className="row-button" type="button" aria-pressed={selectedPlugin === row}>
+                            {row.id} · {pluginClients[row.client]}
                             {scopeLabel ? ` · ${scopeLabel}` : ''}
                           </button>
                         </th>
                         <td>
                           <span className="resource-kind">plugin</span>
                         </td>
-                        <td>{plugin.marketplace || '—'}</td>
-                        <td>{nativePluginActivation(plugin) ?? 'Installed'}</td>
+                        <td>{row.marketplace || '—'}</td>
+                        <td>{nativePluginActivation(row) ?? 'Installed'}</td>
                       </tr>
                     );
                   })}
@@ -333,13 +388,14 @@ export function Inventory({
               {onlyHiddenResources
                 ? 'Only unmanaged resources are installed in this scope. Select “Show unmanaged resources” to see them.'
                 : totalRowCount
-                  ? 'No resources match the current filters.'
-                  : 'No installed resources in this scope.'}
+                  ? `No ${pluginsOnly ? 'plugins' : 'resources'} match the current filters.`
+                  : `No installed ${pluginsOnly ? 'plugins' : 'resources'} in this scope.`}
             </p>
           )}
         </section>
         {selectedPlugin ? (
           <aside className="panel details" aria-labelledby="selection-heading">
+            <p className="details-title">Details</p>
             <p className="eyebrow">plugin · {pluginClients[selectedPlugin.client]}</p>
             <h2 id="selection-heading">{selectedPlugin.id}</h2>
             <p>{selectedPlugin.description || 'Native plugin installed by the client.'}</p>
@@ -398,7 +454,6 @@ export function Inventory({
           />
         ) : null}
       </div>
-      @@
       {pluginAction ? (
         <PluginActionDialog
           request={pluginAction}

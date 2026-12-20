@@ -6,6 +6,7 @@ import {
   pluginClients,
   type CatalogMarketplace,
   type NativeMarketplace,
+  isInstalledMarketplacePlugin,
   type NativePlugin,
   type PluginClient,
 } from '../core/plugins/model.js';
@@ -96,6 +97,26 @@ export function offerName({ plugin: { id } }: MarketplaceOffer) {
   return separator === -1 ? id : id.slice(0, separator);
 }
 
+export function includeInstalledMarketplaceOffers(
+  markets: readonly NativeMarketplace[],
+  offers: readonly MarketplaceOffer[],
+  installed: readonly NativePlugin[],
+): MarketplaceOffer[] {
+  const result = [...offers];
+  const included = new Set(offers.map(({ market, plugin }) => JSON.stringify([market.client, plugin.id])));
+  for (const plugin of installed) {
+    const key = JSON.stringify([plugin.client, plugin.id]);
+    if (included.has(key) || !isInstalledMarketplacePlugin(plugin)) continue;
+    const market = markets.find(
+      (candidate) => candidate.client === plugin.client && candidate.name === plugin.marketplace,
+    );
+    if (!market) continue;
+    included.add(key);
+    result.push({ market, plugin });
+  }
+  return result;
+}
+
 export function groupMarketplaceOffers(offers: Iterable<MarketplaceOffer>) {
   const groups = new Map<string, { key: string; name: string; offers: MarketplaceOffer[] }>();
   for (const offer of offers) {
@@ -106,6 +127,19 @@ export function groupMarketplaceOffers(offers: Iterable<MarketplaceOffer>) {
     else groups.set(key, { key, name, offers: [offer] });
   }
   return groups.values();
+}
+export function groupOffersByMarketplaceName(offers: Iterable<MarketplaceOffer>) {
+  const groups = new Map<string, MarketplaceOffer[]>();
+  for (const offer of offers) {
+    const group = groups.get(offer.market.name);
+    if (group) group.push(offer);
+    else groups.set(offer.market.name, [offer]);
+  }
+  return groups;
+}
+
+export function marketplaceOfferMarketplaceNames(offers: Iterable<MarketplaceOffer>) {
+  return [...groupOffersByMarketplaceName(offers).keys()];
 }
 
 export function marketplaceRegistrationReviewLines({ source, clients }: MarketplaceRegistrationReview) {

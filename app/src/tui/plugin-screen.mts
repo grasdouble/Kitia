@@ -19,6 +19,7 @@ import { contributionReviewLines, safeContributionTerminalText as safe } from '.
 import {
   groupMarketplaceOffers,
   groupMarketplaces,
+  includeInstalledMarketplaceOffers,
   marketplaceClients,
   marketplaceGroupKey,
   marketplaceRegistrationResultLine,
@@ -107,9 +108,10 @@ export function createMarketplaceListing(native: PluginManager) {
   return createSessionRead(async () => {
     const inventory = await native.inventory();
     const { offers, issues } = await native.browseRegistered(inventory.marketplaces);
+    const groupedOffers = includeInstalledMarketplaceOffers(inventory.marketplaces, offers, inventory.plugins);
     return {
       inventory,
-      offers,
+      offers: groupedOffers,
       issues: [
         ...inventory.clients.flatMap(({ client, issues }) =>
           issues.map((issue) => `${pluginClients[client]}: ${issue}`),
@@ -245,6 +247,7 @@ export function PluginScreen({
   const selection = current && 'registrations' in current ? current : undefined;
   const offer = current && 'offers' in current ? current : undefined;
   const installable = offer?.offers.filter(({ plugin }) => plugin.operations.includes('install')) ?? [];
+  const previewable = offer?.offers.filter(({ plugin }) => !plugin.installed) ?? [];
   const removable = selection?.registrations.filter((market) => !market.builtIn) ?? [];
   const missing = selection ? missingMarketplaceClients(selection) : [];
   const modalActive = Boolean(busy || form || review || inspection);
@@ -263,7 +266,7 @@ export function PluginScreen({
   const selectionActions = offer
     ? [
         ...(installable.length ? [{ id: 'install', label: 'Install plugin' }] : []),
-        { id: 'preview', label: 'Preview / audit' },
+        ...(previewable.length ? [{ id: 'preview', label: 'Preview / audit' }] : []),
       ]
     : selection
       ? [
@@ -310,7 +313,7 @@ export function PluginScreen({
           ]
         : [
             ...(installable.length ? ['Enter install'] : []),
-            ...(offer ? ['P preview/audit'] : []),
+            ...(previewable.length ? ['P preview/audit'] : []),
             ...(manager ? ['Esc back', 'R reload'] : []),
           ],
       Filters: manager ? (admin ? ['/ search'] : ['/ search', 'Tab to Client / Marketplace']) : [],
@@ -606,7 +609,7 @@ export function PluginScreen({
       });
     } else if (action === 'preview' && offer)
       void run('Verifying plugin sources…', async () => {
-        const result = await manager.previewMarketplaceOffers(offer.offers);
+        const result = await manager.previewMarketplaceOffers(previewable);
         const notices = result.issues.map(
           ({ market, message }) => `Not previewed — ${marketLabel(market)}: ${clean(message)}`,
         );
@@ -1011,12 +1014,17 @@ export function PluginScreen({
           offer.offers.find(({ plugin }) => plugin.description)?.plugin.description || 'No description available.',
         ),
         width: detailsWidth,
-        metadata: offer.offers.flatMap(({ market, plugin }) => [
-          ...field('CLIENT', pluginClients[market.client], market),
-          ...field('MARKETPLACE', market.name, market),
-          ...field('SOURCE', plugin.provenance || market.source, market),
-          ...(plugin.version ? field('VERSION', plugin.version, market) : []),
-        ]),
+        metadata: [
+          ...field(
+            'CLIENT',
+            registeredClients(offer.offers.map(({ market }) => market))
+              .map((client) => pluginClients[client])
+              .join(', '),
+          ),
+          ...field('MARKETPLACE', offer.offers[0].market.name),
+          ...field('SOURCE', offer.offers[0].plugin.provenance || offer.offers[0].market.source),
+          ...(offer.offers[0].plugin.version ? field('VERSION', offer.offers[0].plugin.version) : []),
+        ],
       })
     : selection
       ? SelectionDetails({

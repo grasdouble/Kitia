@@ -207,6 +207,96 @@ test('Marketplace reuses an in-progress or loaded listing until an explicit relo
   assert.equal(await done, true);
 });
 
+test('installed marketplace offers keep installed clients in grouped details', async (t) => {
+  const { runDashboard } = await import('../dashboard.mts');
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 160, rows: 46 });
+  let rendered = '';
+  output.on('data', (chunk) => {
+    rendered += chunk;
+  });
+  const marketplace = { name: 'ai-kit-test', source: 'https://github.com/grasdouble/AI-Kit-Test' };
+  const done = runDashboard([], input, output, [], {
+    plugins: {
+      inventory: async () => ({
+        clients: [],
+        marketplaces: [
+          { ...marketplace, client: 'claude' },
+          { ...marketplace, client: 'copilot' },
+        ],
+        plugins: [
+          {
+            client: 'claude',
+            id: 'example-all@ai-kit-test',
+            marketplace: marketplace.name,
+            installed: true,
+            enabled: true,
+            version: '1.1.0',
+            operations: ['enable', 'disable'],
+          },
+        ],
+      }),
+      browseRegistered: async (markets) => ({
+        issues: [],
+        offers: markets
+          .filter(({ client }) => client === 'copilot')
+          .map((market) => ({
+            market,
+            plugin: {
+              client: market.client,
+              id: 'example-all@ai-kit-test',
+              marketplace: market.name,
+              provenance: market.source,
+              version: '1.1.0',
+              installed: false,
+              operations: ['install'],
+            },
+          })),
+      }),
+    },
+  });
+  t.after(async () => {
+    input.destroy();
+    await done;
+    output.destroy();
+  });
+  const wait = (text, start = 0) =>
+    waitForDashboardFrame(
+      output,
+      () => rendered,
+      (frame) => frame.includes(text),
+      text,
+      start,
+    );
+  await wait('INSTALLED RESOURCES');
+  let at = rendered.length;
+  input.write('m');
+  await wait('PLUGINS', at);
+  at = rendered.length;
+  input.write('a');
+  const offers = await waitForDashboardFrame(
+    output,
+    () => rendered,
+    (frame) =>
+      frame.includes('MARKETPLACE OFFERS') &&
+      frame.includes('example-all') &&
+      frame.includes('VERSION') &&
+      frame.includes('GitHub Copilot CLI'),
+    'grouped installed marketplace offer',
+    at,
+  );
+  assert.match(offers, /example-all\s+Claude\/Copilot/);
+  const details = offers.slice(offers.indexOf('DETAILS'));
+  assert.match(details, /CLIENT/);
+  assert.match(details, /Claude Code/);
+  assert.match(details, /GitHub Copilot CLI/);
+  assert.equal((details.match(/MARKETPLACE/g) ?? []).length, 1);
+  assert.equal((details.match(/SOURCE/g) ?? []).length, 1);
+  assert.equal((details.match(/VERSION/g) ?? []).length, 1);
+  assert.match(details, /Install plugin/);
+  input.write('q');
+});
+
 test('installed marketplace plugins share the Marketplace tab with native offers', async (t) => {
   const { runDashboard } = await import('../dashboard.mts');
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });

@@ -25,10 +25,16 @@ export function ResourceFilters({
   filters,
   set,
   options,
+  sort,
+  sortOptions,
+  onSortChange,
 }: {
   filters: typeof initialFilters;
   set: (filters: typeof initialFilters) => void;
   options: Record<'kind' | 'catalog' | 'license', string[]>;
+  sort: string;
+  sortOptions: readonly { value: string; label: string }[];
+  onSortChange: (sort: string) => void;
 }) {
   return (
     <div className="filters" role="search" aria-label="Filter resources">
@@ -64,10 +70,52 @@ export function ResourceFilters({
           </select>
         </label>
       ))}
+      <label>
+        Sort by
+        <select value={sort} onChange={(event) => onSortChange(event.target.value)}>
+          {sortOptions.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
       {filters.query || filters.kind !== 'all' || filters.catalog !== 'all' || filters.license !== 'all' ? (
-        <button type="button" onClick={() => set(initialFilters)}>
-          Clear filters
-        </button>
+        <div className="active-filters" aria-label="Active filters">
+          <span>
+            {Number(Boolean(filters.query)) +
+              Number(filters.kind !== 'all') +
+              Number(filters.catalog !== 'all') +
+              Number(filters.license !== 'all')}{' '}
+            active
+          </span>
+          {filters.query ? (
+            <button type="button" aria-label="Clear search filter" onClick={() => set({ ...filters, query: '' })}>
+              Search: {filters.query} ×
+            </button>
+          ) : null}
+          {(
+            [
+              ['kind', 'Kind'],
+              ['catalog', 'Catalog'],
+              ['license', 'License'],
+            ] as const
+          ).map(([field, label]) =>
+            filters[field] !== 'all' ? (
+              <button
+                key={field}
+                type="button"
+                aria-label={`Clear ${label.toLowerCase()} filter`}
+                onClick={() => set({ ...filters, [field]: 'all' })}
+              >
+                {label}: {filters[field] === '-' ? 'No catalog' : filters[field]} ×
+              </button>
+            ) : null,
+          )}
+          <button type="button" className="clear-filters" onClick={() => set(initialFilters)}>
+            Clear all
+          </button>
+        </div>
       ) : null}
     </div>
   );

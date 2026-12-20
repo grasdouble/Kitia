@@ -29,6 +29,7 @@ type CatalogSession = {
   token: string;
   onInstalled: (inventory: InventorySnapshot) => void;
   onPluginsChanged: () => void;
+  onBack: () => void;
 };
 
 export function BrowseCatalog(session: CatalogSession) {
@@ -98,6 +99,7 @@ function CatalogResources({
   pluginError,
   pluginInventory,
   onPluginInstalled,
+  onBack,
   inventory,
   targets,
   token,
@@ -108,6 +110,7 @@ function CatalogResources({
   pluginError?: string;
   pluginInventory?: PluginInventory | null;
   onPluginInstalled: () => void;
+  onBack: () => void;
 }) {
   const [selection, setSelection] = useState<CatalogResource>();
   const [pluginSelection, setPluginSelection] = useState<CatalogPluginGroup>();
@@ -120,6 +123,7 @@ function CatalogResources({
     | { kind: 'replace'; revision: string; scope: InstallationScope }
   >();
   const { filters, set } = useResourceFilters();
+  const [sort, setSort] = useState<'default' | 'name' | 'catalog'>('default');
   const { resources, catalogs, warnings } = snapshot;
   const labels = useMemo(() => {
     const result = inventoryCatalogLabels(resources, catalogs);
@@ -152,18 +156,37 @@ function CatalogResources({
     if (scopes?.has('user')) return 'User';
     return partial ? 'Unknown' : 'Not installed';
   };
-  const visible = filterCatalogResources(resources, filters.query, filters.catalog, filters.kind, catalogs, {
+  const filtered = filterCatalogResources(resources, filters.query, filters.catalog, filters.kind, catalogs, {
     license: filters.license === 'all' ? undefined : filters.license,
     labels,
   });
-  const pluginGroups = useMemo(() => groupCatalogPlugins(plugins), [plugins]);
-  const pluginVisible = pluginGroups.filter(
-    (group) =>
-      (filters.kind === 'all' || filters.kind === 'plugin') &&
-      (filters.catalog === 'all' || filters.catalog === group.catalog) &&
-      filters.license === 'all' &&
-      matchesCatalogPlugin(group, filters.query),
+  const visible = useMemo(
+    () =>
+      sort === 'default'
+        ? filtered
+        : [...filtered].sort((a, b) => {
+            const byName = sort === 'name' ? a.id.localeCompare(b.id) : 0;
+            const catalogName =
+              sort === 'catalog' ? catalogCandidateLabel(a, labels).localeCompare(catalogCandidateLabel(b, labels)) : 0;
+            return byName || catalogName || a.id.localeCompare(b.id);
+          }),
+    [filtered, labels, sort],
   );
+  const pluginGroups = useMemo(() => groupCatalogPlugins(plugins), [plugins]);
+  const pluginVisible = useMemo(() => {
+    const entries = pluginGroups.filter(
+      (group) =>
+        (filters.kind === 'all' || filters.kind === 'plugin') &&
+        (filters.catalog === 'all' || filters.catalog === group.catalog) &&
+        filters.license === 'all' &&
+        matchesCatalogPlugin(group, filters.query),
+    );
+    return sort === 'default'
+      ? entries
+      : [...entries].sort(
+          (a, b) => (sort === 'catalog' ? a.catalog.localeCompare(b.catalog) : 0) || a.id.localeCompare(b.id),
+        );
+  }, [filters.catalog, filters.kind, filters.license, filters.query, pluginGroups, sort]);
   const activePlugin =
     pluginSelection && pluginVisible.some((group) => group.key === pluginSelection.key)
       ? pluginVisible.find((group) => group.key === pluginSelection.key)
@@ -191,7 +214,23 @@ function CatalogResources({
       ) : null}
       {partial ? <p>Some installed scopes are unavailable. Check Inventory for details.</p> : null}
       {pluginError ? <p role="alert">{pluginError}</p> : null}
-      <ResourceFilters filters={filters} set={set} options={options} />
+      <ResourceFilters
+        filters={filters}
+        set={set}
+        options={options}
+        sort={sort}
+        sortOptions={[
+          { value: 'default', label: 'Default' },
+          { value: 'name', label: 'Name' },
+          { value: 'catalog', label: 'Catalog' },
+        ]}
+        onSortChange={(value) => setSort(value as typeof sort)}
+      />
+      <div className="resource-actions">
+        <button type="button" onClick={onBack}>
+          Back to Inventory
+        </button>
+      </div>
       <div className="workspace">
         <section className="panel resource-list" aria-labelledby="catalog-heading">
           <h2 id="catalog-heading">Catalog resources and plugins</h2>
@@ -269,6 +308,7 @@ function CatalogResources({
         </section>
         {activePlugin ? (
           <aside className="panel details" aria-labelledby="catalog-plugin-heading">
+            <p className="details-title">Details</p>
             <p className="eyebrow">Plugin</p>
             <h2 id="catalog-plugin-heading">{activePlugin.id}</h2>
             <p>{activePlugin.description || 'No description available.'}</p>
@@ -317,6 +357,7 @@ function CatalogResources({
         ) : null}
         {selected ? (
           <aside className="panel details" aria-labelledby="catalog-selection-heading">
+            <p className="details-title">Details</p>
             <p className="eyebrow">{selected.kind}</p>
             <h2 id="catalog-selection-heading">{selected.id}</h2>
             <p>{selected.description || 'No description available.'}</p>
@@ -370,6 +411,74 @@ function CatalogResources({
                 <div>
                   <dt>Status</dt>
                   <dd>{selected.status}</dd>
+                </div>
+              ) : null}
+              {selected.source_path ? (
+                <div>
+                  <dt>Source path</dt>
+                  <dd>
+                    <code>{selected.source_path}</code>
+                  </dd>
+                </div>
+              ) : null}
+              {selected.category ? (
+                <div>
+                  <dt>Category</dt>
+                  <dd>{selected.category}</dd>
+                </div>
+              ) : null}
+              {selected.use_when ? (
+                <div>
+                  <dt>Use when</dt>
+                  <dd>{selected.use_when}</dd>
+                </div>
+              ) : null}
+              {selected.example ? (
+                <div>
+                  <dt>Example</dt>
+                  <dd>{selected.example}</dd>
+                </div>
+              ) : null}
+              {selected.prerequisites?.length ? (
+                <div>
+                  <dt>Prerequisites</dt>
+                  <dd>{selected.prerequisites.join(' · ')}</dd>
+                </div>
+              ) : null}
+              {selected.owner ? (
+                <div>
+                  <dt>Owner</dt>
+                  <dd>{selected.owner}</dd>
+                </div>
+              ) : null}
+              {selected.expected_output ? (
+                <div>
+                  <dt>Expected output</dt>
+                  <dd>{selected.expected_output}</dd>
+                </div>
+              ) : null}
+              {selected.limitations?.length ? (
+                <div>
+                  <dt>Limitations</dt>
+                  <dd>{selected.limitations.join(' · ')}</dd>
+                </div>
+              ) : null}
+              {selected.deprecation_reason ? (
+                <div>
+                  <dt>Deprecation</dt>
+                  <dd>{selected.deprecation_reason}</dd>
+                </div>
+              ) : null}
+              {selected.replacement ? (
+                <div>
+                  <dt>Replacement</dt>
+                  <dd>{selected.replacement}</dd>
+                </div>
+              ) : null}
+              {(selected.apply_to || selected.applyTo)?.length ? (
+                <div>
+                  <dt>Applies to</dt>
+                  <dd>{(selected.apply_to || selected.applyTo)!.join(' · ')}</dd>
                 </div>
               ) : null}
             </dl>

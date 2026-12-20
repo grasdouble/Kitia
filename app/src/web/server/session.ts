@@ -77,6 +77,7 @@ const catalogRevisionsRoute = '/api/catalog/revisions?';
 const catalogInstallRoute = '/api/catalog/install?';
 const catalogPluginsRoute = '/api/catalog/plugins';
 const pluginMarketplacesRoute = '/api/plugins/marketplaces';
+const pluginPreviewRoute = '/api/plugins/preview?';
 const inventoryActionRoute = '/api/inventory/action?';
 const inventoryUpdatesRoute = '/api/inventory/update-skills';
 const inventoryActions: readonly InventoryMutation[] = ['update', 'uninstall', 'remove-unmanaged'];
@@ -307,12 +308,14 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
     const isPluginContributionReview = route === '/api/plugins/contribution/review';
     const isPluginContributionSubmit = route === '/api/plugins/contribution/submit';
     const isPluginBrowse = route.startsWith('/api/plugins/browse?');
+    const isPluginPreview = route.startsWith(pluginPreviewRoute);
     const isPluginRoute =
       route === '/api/plugins' ||
       route === pluginMarketplacesRoute ||
       isPluginReview ||
       isPluginApply ||
       isPluginBrowse ||
+      isPluginPreview ||
       isPluginContributionReview ||
       isPluginContributionSubmit;
     const isSelfUpdate = route === '/api/self-update';
@@ -688,8 +691,13 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
           return;
         }
         if (route === pluginMarketplacesRoute) {
-          const { marketplaces, clients } = await plugins.inventory();
-          sendJson(response, 200, { marketplaces, clients, detected: readCatalogMarketplaces() });
+          const { marketplaces, clients, plugins: installed } = await plugins.inventory();
+          sendJson(response, 200, {
+            marketplaces,
+            clients,
+            plugins: installed,
+            detected: readCatalogMarketplaces(),
+          });
           return;
         }
         if (isPluginBrowse) {
@@ -700,6 +708,127 @@ export async function startWebSession(requestedTargets: InstallationTargets) {
             throw new CatalogError('Choose a native marketplace.', 'INVALID_ARGUMENT');
           }
           sendJson(response, 200, await plugins.browse(client, name));
+          return;
+        }
+        if (isPluginPreview) {
+          const params = new URLSearchParams(route.slice(pluginPreviewRoute.length));
+          const groupedOffers = params.get('offers');
+          if (groupedOffers !== null) {
+            if (params.size !== 1) throw new CatalogError('Choose marketplace offers to preview.', 'INVALID_ARGUMENT');
+            let references: unknown;
+            try {
+              references = JSON.parse(groupedOffers);
+            } catch {
+              throw new CatalogError('Choose marketplace offers to preview.', 'INVALID_ARGUMENT');
+            }
+            if (!Array.isArray(references) || !references.length)
+              throw new CatalogError('Choose marketplace offers to preview.', 'INVALID_ARGUMENT');
+            const offers = await Promise.all(
+              references.map(async (reference) => {
+                if (!reference || typeof reference !== 'object')
+                  throw new CatalogError('Choose a native marketplace offer.', 'INVALID_ARGUMENT');
+                const {
+                  client,
+                  marketplace,
+                  plugin: id,
+                } = reference as {
+                  client?: unknown;
+                  marketplace?: unknown;
+                  plugin?: unknown;
+                };
+                if (
+                  !isPluginClient(client) ||
+                  typeof marketplace !== 'string' ||
+                  !marketplace ||
+                  typeof id !== 'string' ||
+                  !id
+                )
+                  throw new CatalogError('Choose a native marketplace offer.', 'INVALID_ARGUMENT');
+                const { marketplaces } = await plugins.inventory(client);
+                const market = marketplaces.find((candidate) => candidate.name === marketplace);
+                if (!market)
+                  throw new CatalogError('The selected marketplace is no longer registered.', 'STALE_SOURCE');
+                const plugin = (await plugins.browse(client, marketplace)).find(
+                  (candidate) => candidate.id === id && !candidate.installed,
+                );
+                if (!plugin) throw new CatalogError('The selected offer is no longer available.', 'STALE_SOURCE');
+                return { market, plugin };
+              }),
+            );
+            const preview = await plugins.previewMarketplaceOffers(offers);
+            const issues = preview.issues.map(
+              ({ market: source, message }) => `${source.client} · ${source.name}: ${message}`,
+            );
+            if (preview.kind === 'preview') {
+              sendJson(response, 200, {
+                kind: 'preview',
+                offer: {
+                  client: preview.offer.market.client,
+                  marketplace: preview.offer.market.name,
+                  plugin: preview.offer.plugin.id,
+                },
+                issues,
+              });
+              return;
+            }
+            sendJson(response, 200, {
+              kind: 'variants',
+              variants: preview.variants.map(({ path, offers }) => ({
+                path,
+                offers: offers.map(({ market, plugin, manifest }) => ({
+                  client: market.client,
+                  marketplace: market.name,
+                  plugin: plugin.id,
+                  label: `${market.client} · ${market.name} · ${manifest}`,
+                })),
+              })),
+              issues,
+            });
+            return;
+          }
+          const client = params.get('client');
+          const name = params.get('marketplace');
+          const id = params.get('plugin');
+          const selectedPath = params.get('path');
+          if (
+            [...params.keys()].some((key) => !['client', 'marketplace', 'plugin', 'path'].includes(key)) ||
+            params.size < 3 ||
+            params.size > 4 ||
+            !isPluginClient(client) ||
+            !name ||
+            !id ||
+            (selectedPath !== null && !selectedPath)
+          ) {
+            throw new CatalogError('Choose a native marketplace offer.', 'INVALID_ARGUMENT');
+          }
+          const { marketplaces } = await plugins.inventory(client);
+          const market = marketplaces.find((candidate) => candidate.name === name);
+          if (!market) throw new CatalogError('The selected marketplace is no longer registered.', 'STALE_SOURCE');
+          const plugin = (await plugins.browse(client, name)).find(
+            (candidate) => candidate.id === id && !candidate.installed,
+          );
+          if (!plugin) throw new CatalogError('The selected offer is no longer available.', 'STALE_SOURCE');
+          const preview = await plugins.previewMarketplaceOffers([{ market, plugin }]);
+          if (preview.kind === 'preview') {
+            if (selectedPath !== null) throw new CatalogError('Choose a verified package path.', 'INVALID_ARGUMENT');
+            sendJson(response, 200, preview.inspection);
+            return;
+          }
+          if (selectedPath !== null) {
+            const variant = preview.variants.find(({ path: candidate }) => candidate === selectedPath);
+            if (!variant) throw new CatalogError('Choose a verified package path.', 'INVALID_ARGUMENT');
+            sendJson(response, 200, await variant.inspect());
+            return;
+          }
+          sendJson(response, 200, {
+            variants: preview.variants.map(({ path, offers }) => ({
+              path,
+              offers: offers.map(({ manifest, market: source }) => `${source.client} · ${manifest}`),
+            })),
+            issues: preview.issues.map(
+              ({ market: source, message }) => `${source.client} · ${source.name}: ${message}`,
+            ),
+          });
           return;
         }
         if (pluginWrite) {
