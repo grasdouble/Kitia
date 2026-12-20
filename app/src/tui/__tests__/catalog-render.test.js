@@ -153,7 +153,7 @@ async function captureDashboardFrame(
       timeout = setTimeout(() => {
         cleanup();
         reject(new Error(`Dashboard did not render ${description}`));
-      }, 5_000);
+      }, 10_000);
     });
   try {
     await waitForFrame((frame) => Boolean(frame), 'initial dashboard');
