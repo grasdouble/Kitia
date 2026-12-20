@@ -216,6 +216,7 @@ test('marketplace preview groups identical Git trees and pins the selected varia
   await fs.rm(path.join(upstream, 'copilot-review'), { recursive: true });
   await fs.cp(path.join(upstream, 'plugins', 'review'), path.join(upstream, 'copilot-review'), { recursive: true });
   git(upstream, 'add', '-A');
+  git(upstream, 'update-index', '--chmod=+x', 'copilot-review/script.sh');
   git(
     upstream,
     '-c',
