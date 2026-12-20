@@ -178,7 +178,9 @@ function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsPro
   const { inventoryScope, mouse, modalActive, focus, showUnmanagedToggle, showUnmanaged } = controls;
   const compact = height !== 3;
   const toggleLabel = showUnmanaged ? 'Hide unmanaged' : 'Show unmanaged';
-  const toggleWidth = toggleLabel.length + 4;
+  const toggleFocused = focus === 'unmanaged-toggle';
+  const visibleToggleLabel = `${toggleFocused ? '› ' : ''}${toggleLabel}`;
+  const toggleWidth = visibleToggleLabel.length + 4;
   React.useLayoutEffect(() => {
     if (!mouse || modalActive) return;
     let left = 2;
@@ -245,11 +247,10 @@ function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsPro
         { flexDirection: 'column', width: toggleWidth, height: compact ? 1 : 3, flexShrink: 0 },
         h(ActionButton, {
           id: 'toggle-unmanaged',
-          label: toggleLabel,
+          label: visibleToggleLabel,
           width: toggleWidth,
-          active: focus === 'unmanaged-toggle',
+          active: false,
           color: semantic.accents.neutral,
-          activeColor: semantic.selected,
           selectedForeground: semantic.selectedForeground,
           compact,
         }),

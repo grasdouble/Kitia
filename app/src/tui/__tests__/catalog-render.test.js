@@ -1345,6 +1345,24 @@ test('Inventory can hide and restore unmanaged copies without changing inventory
     dashboard.input.write('2');
     const project = await dashboard.wait(hasResults(6), 'the unmanaged preference persists across scopes');
     for (const { id, scope } of resources) assert.equal(project.includes(id), scope === 'project', id);
+    for (let index = 0; index < 3; index += 1) {
+      dashboard.input.write('\t');
+      await require('node:timers/promises').setImmediate();
+    }
+    await dashboard.wait(
+      (frame) => frame.includes('› Hide unmanaged') && hasResults(6)(frame),
+      'Tab focus shows a plain marker on the unmanaged button',
+    );
+    dashboard.input.write('\r');
+    await dashboard.wait(
+      (frame) => frame.includes('› Show unmanaged') && hasResults(3)(frame),
+      'Enter activates the Tab-focused unmanaged button',
+    );
+    dashboard.input.write('\r');
+    await dashboard.wait(
+      (frame) => frame.includes('› Hide unmanaged') && hasResults(6)(frame),
+      'Enter restores unmanaged results without highlighting the button',
+    );
     dashboard.input.write('f');
     await dashboard.wait((frame) => frame.includes('TYPE to search'), 'Inventory search is active');
     dashboard.input.write('local-');
@@ -3851,7 +3869,10 @@ test('inventory action hitboxes follow Ink layout across descriptions, focus, an
       }
       if (focusActions) {
         dashboard.input.write('\x1b[Z');
-        await dashboard.waitRaw((frame) => frame.includes('\x1b[4m'), 'Shift+Tab underlines the focused action');
+        await dashboard.wait(
+          (frame) => frame.includes('› Update resource'),
+          'Shift+Tab marks the focused action with a plain chevron',
+        );
       }
       const position = clickRenderedTarget(
         dashboard,

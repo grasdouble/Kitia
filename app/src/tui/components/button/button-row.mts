@@ -65,7 +65,6 @@ export function ActionButtonRow({
           width: item.width,
           active,
           color: item.disabled ? DASHBOARD_THEME.semantic.accents.muted : actionColor(item.id),
-          activeColor: DASHBOARD_THEME.semantic.selected,
           selectedForeground: DASHBOARD_THEME.semantic.selectedForeground,
           selectedSurface,
           compact,

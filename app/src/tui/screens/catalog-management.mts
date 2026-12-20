@@ -140,7 +140,7 @@ export function CatalogManagementScreen({
       'export-catalogs',
     ]),
     compactActions,
-    hideActionHeading: compactActions,
+    hideActionHeading: true,
   };
   const cardActions = {
     ...makeActionControls('card', ['edit-catalog', 'refresh-catalog', 'remove-catalog']),
@@ -349,7 +349,7 @@ export function CatalogManagementScreen({
   });
   const heading = h(
     Box,
-    { flexDirection: 'column', width: columns - 2, marginTop: 1, flexShrink: 0 },
+    { flexDirection: 'column', width: columns - 2, flexShrink: 0 },
     ActionButtons({ controls: headingActions, width: contentWidth }),
   );
   return h(

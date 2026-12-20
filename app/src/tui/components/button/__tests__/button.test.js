@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { renderTerminal } = require('../../../__tests__/render-terminal.js');
 
-test('action button preserves clipping, border glyphs, and active/selected colors', async () => {
+test('action button preserves clipping and uses a plain marker for focus', async () => {
   const { ActionButton } = await import('../button.mjs');
   const selected = ActionButton({
     id: 'remove',
@@ -12,7 +12,6 @@ test('action button preserves clipping, border glyphs, and active/selected color
     width: 9,
     active: false,
     color: 'redBright',
-    activeColor: 'blue',
     selectedForeground: 'whiteBright',
     selectedSurface: true,
   });
@@ -32,12 +31,12 @@ test('action button preserves clipping, border glyphs, and active/selected color
     width: 12,
     active: true,
     color: 'cyan',
-    activeColor: 'blue',
     selectedForeground: 'whiteBright',
   });
   const activeText = active.props.children[1];
   assert.equal(activeText.props.color, 'cyan');
-  assert.equal(activeText.props.bold, true);
-  assert.equal(activeText.props.underline, true);
-  assert.equal(active.props.children[0].props.color, 'blue');
+  assert.equal(activeText.props.bold, false);
+  assert.equal(activeText.props.underline, false);
+  assert.match(activeText.props.children, /│› Install/);
+  assert.equal(active.props.children[0].props.color, 'cyan');
 });

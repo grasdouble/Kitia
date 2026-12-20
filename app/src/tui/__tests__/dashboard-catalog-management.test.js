@@ -722,6 +722,10 @@ test('Manage Catalog searches catalogs and cycles sort modes', async (t) => {
   );
   assert.match(frame(), /Search resources…/);
   assert.match(frame(), /Sort by[\s\S]*Default/);
+  const managementLines = frame().split('\n');
+  const filterFieldLine = managementLines.findIndex((line) => line.includes('Search resources…'));
+  const actionButtonLine = managementLines.findIndex((line) => line.includes('Back to Catalog'));
+  assert.equal(actionButtonLine - filterFieldLine, 3);
   input.write('f');
   await require('node:timers/promises').setImmediate();
   for (const character of 'alpha') {
@@ -777,7 +781,7 @@ test('Manage Catalog searches catalogs and cycles sort modes', async (t) => {
   await waitForOutput(
     output,
     frame,
-    (text) => text.includes('CONNECTED CATALOGS 0') && text.includes('ACTIONS'),
+    (text) => text.includes('CONNECTED CATALOGS 0') && text.includes('Back to Catalog'),
     'cancelled global Add',
   );
   input.write('f');
