@@ -553,7 +553,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   );
   const refreshedInManager = await driveRefresh(
     [
-      ['manage', /RESOURCES 7 · INSTALLED 0/],
+      ['manage', /RESOURCES 7/],
       ['r', /Refreshed Test · 7 resources indexed/],
       ['\r', userCatalogsReadyFrame],
       ['\x1b', /INSTALLED RESOURCES/],

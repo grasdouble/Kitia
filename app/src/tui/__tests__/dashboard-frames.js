@@ -96,9 +96,9 @@ function browseFrameReady(frame) {
 
 function detailBodyText(frame) {
   const lines = frame.split(/\r?\n/);
-  const header = lines.findIndex((line) => /[│]\s*SELECTION(?: [A-Z]+\.\.\.| DETAILS|\.\.\.)/.test(line));
+  const header = lines.findIndex((line) => /[│]\s*(?:DETAILS|DE[A-Z]*\.\.\.)/.test(line));
   if (header < 0) return '';
-  const left = lines[header].lastIndexOf('│', lines[header].indexOf('SELECTION'));
+  const left = lines[header].lastIndexOf('│', lines[header].search(/DETAILS|DE[A-Z]*\.\.\./));
   const details = [];
   for (const line of lines.slice(header + 1)) {
     if (line.includes('└')) break;

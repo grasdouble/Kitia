@@ -286,7 +286,7 @@ async function assertShortcutsFrame(session, hints) {
 const inventoryIds = ['ask-matt', 'grill-me'];
 const allInventoryIds = ['ask-matt', 'unmanaged', 'grill-me'];
 const catalogIds = ['ask-matt', 'grill-me', 'plan-review', 'release-helper', 'review-guide'];
-const sectionNavigationHints = ['I Inventory', 'B Catalog', 'M Marketplace'];
+const sectionNavigationHints = ['I Catalog', 'N Plugins', 'M Marketplace'];
 const screenShortcutHints = {
   '': [
     'R refresh inventory',
@@ -374,10 +374,8 @@ function workspaceFrame(grid, title) {
   const bottom = lines.findIndex((line, index) => index > row && line[left] === '└' && line[right] === '┘');
   if (right <= col || bottom <= row + 2 || lines[row - 1][left] !== '┌' || lines[row - 1][right] !== '┐') return;
   const listRight = lines[row].indexOf('│', col);
-  const detailsRow = lines.findIndex(
-    (line, index) => index >= row && index < bottom && line.includes('SELECTION DETAILS'),
-  );
-  const detailsCol = detailsRow < 0 ? -1 : lines[detailsRow].indexOf('SELECTION DETAILS');
+  const detailsRow = lines.findIndex((line, index) => index >= row && index < bottom && line.includes('DETAILS'));
+  const detailsCol = detailsRow < 0 ? -1 : lines[detailsRow].indexOf('DETAILS');
   const bodyRow = row + 2;
   const tableBottom = detailsRow > row ? detailsRow - 1 : bottom;
   const table = lines.slice(bodyRow + 1, tableBottom).map((line) => line.slice(col, listRight).trimEnd());
@@ -468,7 +466,7 @@ async function assertTableSurface(
   assert.match(lines[row + 1].slice(col, listRight), /^─+$/, 'the list divider separates title and headings');
   assert.match(
     lines[bodyRow].slice(col, listRight).trim(),
-    key === 'b' ? /^RESOURCE\s+KIND\s+CATALOG\s+INST(?:ALLED|\.\.\.)$/ : /^RESOURCE\s+KIND\s+SCOPE\s+STATUS$/,
+    key === 'b' ? /^RESOURCE\s+KIND\s+CATALOG\s+INST(?:ALLED|\.\.\.)$/ : /^RESOURCE\s+KIND\s+STATUS$/,
     `${title} keeps its ordered column headings`,
   );
   assert.deepEqual(
@@ -786,7 +784,7 @@ for (const [name, key, nextId] of [
 }
 
 test(
-  'Termless catalog management separates cards, details and shortcuts across resizing and navigation',
+  'Termless catalog management shares the Details hierarchy across resizing and navigation',
   { timeout: 15000 },
   async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'kitia-termless-catalog-cards-'));
@@ -805,72 +803,56 @@ test(
           await writeFile(manifestPath, JSON.stringify(manifest));
         },
       });
-      const assertCards = async (selectedIndex, details) => {
+      const assertCatalogTable = async (selectedIndex, details) => {
         const grid = await waitForGrid(
           session,
           (grid) => {
-            if (!grid.includes('CONNECTED CATALOGS 2')) return false;
+            const workspace = workspaceFrame(grid, 'CONNECTED CATALOGS 2');
+            if (!workspace) return false;
             const shortcuts = screenShortcutsFrame(grid, session.output.columns);
             if (shortcuts?.lastRow !== session.output.rows - 1 || !hasHints(shortcuts.text, screenShortcutHints.g))
               return false;
             return (
-              catalogs.every(({ name }, index) => {
-                const heading = session.terminal.findText(`│ ${name} `);
-                if (!heading) return false;
-                const selected = session.terminal.cell(heading.row, heading.col + 2).bg;
-                return (
-                  (selected?.r === 129 && selected?.g === 162 && selected?.b === 190) === (selectedIndex === index)
-                );
-              }) && grid.includes('FRESHNESS UNKNOWN') === details
+              workspace.entries.length === catalogs.length &&
+              workspace.entries.some(({ id, selected }) => id === catalogs[selectedIndex].name && selected) &&
+              (workspace.detailsRow !== -1) === details
             );
           },
-          `catalog cards have ${catalogs[selectedIndex].name} selected with details ${details ? 'shown' : 'hidden'}`,
+          `catalog table selects ${catalogs[selectedIndex].name} with Details ${details ? 'shown' : 'hidden'}`,
         );
-        const lines = grid.split('\n');
-        for (const [index, { name, repository, resources, installed }] of catalogs.entries()) {
-          const heading = session.terminal.findText(`│ ${name} `);
-          const { row, col } = heading;
-          const right = col + session.output.columns - 3;
-          assert.equal(lines[row - 1][col], '┌');
-          assert.equal(lines[row - 1][right], '┐');
-          const bottom = lines.findIndex((line, index) => index > row && line[col] === '└' && line[right] === '┘');
-          assert.ok(bottom > row + 2, 'each catalog retains a complete card');
-          const body = lines.slice(row + 1, bottom).map((line) => line.slice(col + 1, right).trim());
-          assert.deepEqual(body, [
-            `REPOSITORY ${repository}`,
-            `RESOURCES ${resources} · INSTALLED ${installed} · UNKNOWN`,
-            ...(index === selectedIndex && details
-              ? ['FRESHNESS UNKNOWN', 'Refresh updates metadata only; installed content stays unchanged.']
-              : []),
-          ]);
-          if (index === selectedIndex) {
-            assert.deepEqual(session.terminal.cell(row, col + 2).fg, { r: 255, g: 255, b: 255 });
-          }
+        const workspace = workspaceFrame(grid, 'CONNECTED CATALOGS 2');
+        assert.ok(workspace, 'the catalog list and Details pane share one workspace');
+        const detail = workspaceDetails(workspace).filter(Boolean);
+        if (details) {
+          assert.deepEqual(detail.slice(0, 2), ['catalog', catalogs[selectedIndex].name]);
+          const text = detail.join('').replace(/\s/g, '');
+          assert.ok(
+            text.includes(`REPOSITORY${catalogs[selectedIndex].repository}`) || grid.includes('PgUp/PgDn'),
+            'the full repository stays visible or reachable through Details paging',
+          );
         }
       };
-      await assertTableSurface(session, '');
-      session.input.write('b');
-      await assertTableSurface(session, 'b');
+      await assertTableSurface(session, '', { ids: ['grill-me'], selected: 'grill-me' });
       session.input.write('g');
-      await assertCards(0, true);
+      await assertCatalogTable(0, true);
       for (const size of layoutSizes) {
         resizeDashboard(session, size);
-        await assertCards(0, true);
+        await assertCatalogTable(0, true);
         session.input.write('d');
-        await assertCards(0, false);
+        await assertCatalogTable(0, false);
         session.input.write('d');
-        await assertCards(0, true);
+        await assertCatalogTable(0, true);
       }
       session.input.write('\x1b[B');
-      await assertCards(1, true);
+      await assertCatalogTable(1, true);
       session.input.write('\x1b[A');
-      await assertCards(0, true);
-      session.input.write('b');
-      await assertTableSurface(session, 'b', { dismissed: ['CONNECTED CATALOGS'] });
-      session.input.write('g');
-      await assertCards(0, true);
-      session.input.write('i');
-      await assertTableSurface(session, '', { dismissed: ['CONNECTED CATALOGS'] });
+      await assertCatalogTable(0, true);
+      session.input.write('\x1b');
+      await assertTableSurface(session, '', {
+        ids: ['grill-me'],
+        selected: 'grill-me',
+        dismissed: ['CONNECTED CATALOGS'],
+      });
       session.input.write('q');
       assert.equal(await dashboardExit(session), true);
     } finally {

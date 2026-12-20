@@ -395,7 +395,7 @@ test('inventory TUI labels a tracked user skill with its custom source folder', 
   let frame = await waitForDashboardFrame(
     output,
     () => rendered,
-    (value) => inventoryFrameReady(value) && value.includes('SELECTION DETAILS') && Boolean(selectedListRow(value)),
+    (value) => inventoryFrameReady(value) && value.includes('DETAILS') && Boolean(selectedListRow(value)),
     'initial selected inventory details',
   );
   if (selectedListRow(frame) !== tracked.id) {

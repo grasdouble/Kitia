@@ -364,7 +364,7 @@ test('Marketplace filters registered offers, separates administration, and revie
   click(inventoryFrame, 'Marketplace');
   const offers = await wait((frame) => frame.includes('MARKETPLACE OFFERS') && frame.includes('3 results'), at);
   assert.match(offers, /Catalog 0.*Plugins 0.*Marketplace/);
-  assert.match(offers, /SELECTION DETAILS/);
+  assert.match(offers, /DETAILS/);
   assert.match(offers, /SHORTCUTS/);
   assert.match(offers, /alpha-tool/);
   assert.match(offers, /extras-tool/);
@@ -430,7 +430,7 @@ test('Marketplace filters registered offers, separates administration, and revie
     at,
   );
   assert.doesNotMatch(administration, /Reviews pull requests\.|Install plugin|Preview \/ audit/);
-  const adminHeader = administration.indexOf('SELECTION DETAILS');
+  const adminHeader = administration.indexOf('DETAILS');
   assert.match(administration.slice(0, adminHeader), /Reload list/);
   assert.ok(administration.indexOf('Refresh registration') > adminHeader);
   assert.ok(administration.indexOf('Remove registration') > adminHeader);
@@ -521,11 +521,11 @@ test('Marketplace filters registered offers, separates administration, and revie
       frame.includes('Install plugin') &&
       frame.includes('Preview / audit') &&
       frame.includes('1 results') &&
-      /MARKETPLACE OFFERS[^\n]*\n[\s\S]*\n[^\n]*SELECTION DETAILS/.test(frame),
+      /MARKETPLACE OFFERS[^\n]*\n[\s\S]*\n[^\n]*DETAILS/.test(frame),
     at,
   );
-  assert.match(narrow, /SELECTION DETAILS/);
-  assert.ok(narrow.indexOf('Install plugin') > narrow.indexOf('SELECTION DETAILS'));
+  assert.match(narrow, /DETAILS/);
+  assert.ok(narrow.indexOf('Install plugin') > narrow.indexOf('DETAILS'));
   at = rendered.length;
   click(narrow, 'Install plugin');
   const scope = await wait('INSTALL OPTIONS', at);

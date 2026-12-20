@@ -1128,7 +1128,7 @@ export function PluginScreen({
                   };
                 },
               }),
-              detailsTitle: 'SELECTION DETAILS',
+              detailsTitle: 'DETAILS',
               details: detailPaging.visibleLines,
               detailsFooter: actionRows ? ActionButtons({ controls: plan.controlsState, width: detailsWidth }) : null,
               detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,

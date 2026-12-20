@@ -291,10 +291,10 @@ for (const [screen, dimensions] of [
             : (value) => value.includes('CONNECTED CATALOGS 60') && value.includes('Q quit');
       const selected = (value, index) =>
         screen === 'management'
-          ? value.includes(title(index)) && new RegExp(`org/repo-${index}(?:\\s|│)`).test(value)
+          ? value.split(/\r?\n/).some((line) => line.includes('›') && line.includes(title(index)))
           : selectedListRow(value) === title(index);
       const visibleDetails = (value) =>
-        screen === 'management' ? value.includes('FRESHNESS') : Boolean(detailBodyText(value));
+        screen === 'management' ? value.includes('DETAILS') : Boolean(detailBodyText(value));
       const ready =
         (index, details = true) =>
         (value) =>
@@ -325,14 +325,14 @@ for (const [screen, dimensions] of [
           assert.equal(visibleDetails(plain), detailsVisible);
         } else {
           assert.ok(
-            lines.some((line) => /catalog-\d\d/.test(line)) && lines.some((line) => /org\/repo-\d/.test(line)),
-            'catalog card names and repositories remain visible',
+            lines.some((line) => /catalog-\d\d/.test(line)),
+            'catalog table rows remain visible',
           );
-          assert.equal(plain.includes('FRESHNESS'), detailsVisible);
-          assert.equal(
-            plain.includes('Refresh updates metadata only; installed content stays unchanged.'),
-            detailsVisible && rows >= 30,
+          assert.ok(
+            lines.some((line) => /CATALOG/.test(line) && /RESOURCES/.test(line) && /INSTALLED/.test(line)),
+            'catalog table headings and count columns remain visible',
           );
+          assert.equal(plain.includes('DETAILS'), detailsVisible);
         }
         const shortcuts = plain.match(/^ *┌─+┐\r?\n *│ SHORTCUTS +│\r?\n(?: *│[^\r\n]*│\r?\n)+ *└─+┘/m)?.[0];
         assert.ok(shortcuts, 'the shortcut panel retains its complete frame');
@@ -379,8 +379,11 @@ for (const [screen, dimensions] of [
         assertListAndShortcuts(value);
         assert.ok(selected(value, index), `${title(index)} remains visible in the selected page`);
         if (screen === 'management') {
-          assert.match(value, /FRESHNESS UNKNOWN/);
-          assert.equal(value.includes('Refresh updates metadata only; installed content stays unchanged.'), rows >= 30);
+          const details = detailBodyText(value);
+          assert.ok(
+            details.startsWith(`catalog${title(index)}`),
+            'catalog kind and bold name follow the shared Details hierarchy',
+          );
         } else {
           const details = detailBodyText(value);
           assert.ok(details.startsWith(`skill${title(index)}`), 'the details belong to the selected resource');
@@ -395,6 +398,17 @@ for (const [screen, dimensions] of [
             ? await press('2', ready(0), 'Project inventory ready')
             : await press(screen === 'catalog' ? 'a' : 'g', ready(0), `${screen} ready`);
         assertSelection(initial, 0);
+        if (screen === 'management') {
+          const expected = ['REPOSITORYorg/repo-0', 'FRESHNESS', 'RESOURCES0', 'INSTALLED0'];
+          let detailFrame = initial;
+          let completeDetails = detailBodyText(detailFrame);
+          for (let page = 0; page < 24 && !expected.every((field) => completeDetails.includes(field)); page += 1) {
+            detailFrame = await press('\x1b[6~', ready(0), 'catalog details page advances');
+            completeDetails += detailBodyText(detailFrame);
+          }
+          for (const field of expected)
+            assert.ok(completeDetails.includes(field), `${field} remains reachable in Catalog Details`);
+        }
         assertSelection(await press('\u001b[A', ready(59), 'wrapped to the last selection'), 59);
         assertListAndShortcuts(await press('d', ready(59, false), 'details hidden'), false);
         assertSelection(await press('d', ready(59), 'details shown'), 59);

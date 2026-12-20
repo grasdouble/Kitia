@@ -1,6 +1,7 @@
 'use strict';
 
 import { Box, Text } from 'ink';
+import type { DOMElement } from 'ink';
 import React, { type ReactNode } from 'react';
 
 import { DASHBOARD_THEME } from '../colors.js';
@@ -77,6 +78,7 @@ export function JoinedWorkspace({
   details,
   detailsFooter,
   detailsHint,
+  listRef,
   scroll,
   color = DASHBOARD_THEME.semantic.accents.detailPanel,
 }: {
@@ -92,6 +94,7 @@ export function JoinedWorkspace({
   details: ReactNode[];
   detailsFooter?: ReactNode;
   detailsHint?: string;
+  listRef?: React.Ref<DOMElement>;
   scroll?: {
     mouse: DashboardMouseRegions;
     top: number;
@@ -153,6 +156,7 @@ export function JoinedWorkspace({
     Box,
     {
       key: 'workspace-list',
+      ref: listRef,
       flexDirection: 'column',
       width: layout.listWidth,
       height: listColumnHeight,

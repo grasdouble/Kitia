@@ -471,7 +471,7 @@ export function InventoryScreen({
             listMeta: `${visible.length} results`,
             listHeader: tableHeader,
             listRows: tableRows,
-            detailsTitle: 'SELECTION DETAILS',
+            detailsTitle: 'DETAILS',
             details: detailPaging.visibleLines,
             detailsFooter: actionButtons,
             detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,
