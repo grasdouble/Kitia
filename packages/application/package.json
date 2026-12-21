@@ -2,6 +2,9 @@
   "name": "@grasdouble/kitia-application",
   "private": true,
   "type": "module",
+  "exports": {
+    "./inventory": "./src/inventory/index.js"
+  },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 90 --branches 85 node --test"
