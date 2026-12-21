@@ -168,14 +168,14 @@ async function captureDashboardFrame(
         key === '\x1b'
           ? 'INSTALLED RESOURCES'
           : key === 'v'
-          ? 'RESOURCE REVISIONS'
-          : key === 'a'
-            ? 'ADD FROM CATALOG'
-            : key === 'g'
-              ? 'CONNECTED CATALOGS'
-              : key === 'm'
-                ? 'MARKETPLACE OFFERS'
-                : null;
+            ? 'RESOURCE REVISIONS'
+            : key === 'a'
+              ? 'ADD FROM CATALOG'
+              : key === 'g'
+                ? 'CONNECTED CATALOGS'
+                : key === 'm'
+                  ? 'MARKETPLACE OFFERS'
+                  : null;
       await waitForFrame(
         (frame) => frame !== previousFrame && (!expectedScreen || frame.includes(expectedScreen)),
         `the frame after ${JSON.stringify(key)}`,
