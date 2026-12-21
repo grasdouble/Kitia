@@ -29,16 +29,16 @@
   },
   "devDependencies": {
     "@resvg/resvg-js": "2.6.2",
-    "@rollup/plugin-inject": "^5.0.5",
-    "@termless/core": "0.12.0",
-    "@termless/xtermjs": "0.12.0",
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
-    "jsdom": "^31.0.1",
-    "playwright": "1.65.2",
+    "@rollup/plugin-inject": "^5.1.0",
+    "@termless/core": "0.15.1",
+    "@termless/xtermjs": "0.15.1",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "jsdom": "^31.3.0",
+    "playwright": "1.66.1",
     "sharp": "^0.35.6",
     "strip-ansi": "^7.2.0",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   },
   "engines": {
     "node": ">=26"
