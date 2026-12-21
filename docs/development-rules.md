@@ -1,0 +1,69 @@
+# Development Rules for the New Package Architecture
+
+These rules apply to code under `packages/*`. Until the final cutover, the existing implementation in `app/` and the public website in root `web/` are read-only; only `app/` is a behavior reference for the CLI, TUI, and packaged local Web interface. The public website is outside migration scope. The final cutover may change package metadata, build wiring, and dispatch entry points, but must not rewrite or delete legacy implementation files.
+
+## Package boundaries
+
+The initial package graph is:
+
+```mermaid
+flowchart TD
+  Domain["domain"]
+  Application["application"]
+  NodeAdapters["node-adapters"]
+  ReactUI["react-ui"]
+  CLI["cli"]
+  TUI["tui and Ink host"]
+  WebServer["web/server on Node"]
+  WebClient["web/client in browser"]
+  Application --> Domain
+  NodeAdapters --> Application
+  CLI --> Application
+  CLI --> NodeAdapters
+  TUI --> Application
+  TUI --> NodeAdapters
+  TUI --> ReactUI
+  WebServer --> Application
+  WebServer --> NodeAdapters
+  WebClient --> ReactUI
+```
+
+This graph shows permitted internal dependencies. `domain`, `application`, and `react-ui` have no direct Node built-in dependencies; `application` owns use cases and port contracts and depends on domain. `node-adapters` implements each shared Node I/O port once. CLI, TUI, and the Web server composition root assemble those implementations; interface-specific terminal and browser interaction remains local. The `web` package has separate Node server and browser client entry graphs. `domain`, `application`, `react-ui`, and `web/client` must not import `node-adapters` or Node built-ins. Shared React component source receives renderer primitives from the TUI and Web client. CLI, TUI, and Web must not depend on one another.
+
+All new packages are private workspace packages. Only the user-facing Kitia package is published. At cutover, its distributable must include the code from private packages; it must not rely on private runtime dependencies that are unavailable from npm.
+
+## Organizing code
+
+Organize modules by capability inside each package, for example `inventory/`, `catalogs/`, `plugins/`, `installations/`, and `inspection/`. Keep rules in the domain capability, use cases and port contracts in the matching application capability, and shared Node I/O implementations in the matching `node-adapters` capability. Keep renderer-specific interaction in the CLI, TUI, or Web capability. Thin Node composition roots assemble application ports; the Web server and browser client remain distinct subgraphs.
+
+Do not create a catch-all `utils/` directory, a package per widget, or a file split based only on line count. Keep one coherent responsibility per module. When a file starts coordinating multiple capabilities or mixes transport, presentation, and mutation policy, split it by responsibility and capability. File size is a review signal; it is not the primary architectural rule.
+
+Do not import or re-export implementation from legacy `app/` or `web/` into `packages/*`, including relative paths, aliases, type-only imports, dynamic imports, or re-exports. Legacy source may be read to understand behavior. Implement the agreed target contract in the new architecture rather than copying legacy modules. A duplication detector may report similarities for human review but is not, by itself, a correctness gate.
+
+## Functional design
+
+Keep domain rules and deterministic transformations pure where practical. Declare shared effect ports in `application`; implement each shared Node filesystem, process, and network adapter once in `node-adapters`. CLI, TUI, and the Web server composition root assemble those ports. Keep terminal and browser interaction adapters in their interface packages. Do not claim that effectful orchestration is pure; keep its decisions small and testable.
+
+Prefer named predicates and small decision functions to nested conditional trees. New production functions have a maximum cyclomatic complexity of 8 and maximum nesting depth of 2. Exceptions require a short rationale and separate review. There is no arbitrary maximum line count per file or function; decomposition is based on responsibilities and capabilities.
+
+## Cross-interface behavior
+
+The TUI is the experience reference for the local Web interface. Shared React source should keep screens, information order, filters, actions, and their functional locations aligned. Browser layout may adapt to viewport and accessibility requirements, but must not silently move a capability to a different screen or region. Use the same capability scenario for both renderers and test each renderer with its native interaction model.
+
+The CLI keeps its own interaction contract and may add, change, or remove commands when target scenarios justify it. Such changes must be intentional, tested, documented, and versioned. All three interfaces must use the same applicable domain rules and application use cases.
+
+## Automated architecture gates
+
+The first infrastructure iteration must add `packages/*` to `pnpm-workspace.yaml` and the root Oxfmt `format` glob. It must not change `app/` or `web/` implementation code.
+
+CI must enforce the package dependency graph and forbidden legacy/interface imports. Tests of the architecture checker must include negative fixtures for ordinary imports, `import type`, dynamic imports, and re-exports. They must prove that `domain`, `application`, `react-ui`, and `web/client` cannot import `node-adapters` or Node built-ins. Test the guardrail itself; a rule with no failing fixture is not considered verified. Any change to a rule, threshold, exclusion, or guardrail contract test needs an explicit rationale and independent review.
+
+Coverage instrumentation must include every production source file in a package, including files not imported by tests. The accepted line/branch thresholds are 90%/85% for `domain` and `application`, and 80%/70% for `node-adapters`, `react-ui`, `cli`, `tui`, and `web`. The infrastructure iteration must make these thresholds enforceable in CI.
+
+The first infrastructure iteration must also add CI checks for newly introduced secrets and vulnerable dependencies. New findings block the change; findings already present in untouched legacy code are tracked separately and do not silently become blockers for this migration. Complexity and nesting gates apply to new production code.
+
+## Formatting and package acceptance
+
+The root format script must include all supported source files under `packages/*`; run the formatter on only modified supported files. Keep package boundaries independent of the public website in `web/`.
+
+Before cutover, create the public Kitia package tarball with `pnpm pack`, install it outside the workspace, and exercise the CLI, TUI, and local Web packaged paths. Workspace-only success is not package acceptance.

@@ -6,6 +6,12 @@
 - Maintain [the feature matrix](docs/feature-matrix.md) in the same change whenever a user-facing capability is added, changed, or removed. Check all three interfaces, record partial or missing support, and explain intentional exceptions, including scope or artifact-kind limits.
 - For any change that can affect catalog artifact behavior, verify its applicability across all applicable combinations of skills, agents, and instructions; update all applicable code paths and regression tests, and document any intentional type-specific exception.
 
+## New package architecture
+
+For work in `packages/*`, follow [development rules](docs/development-rules.md), [change-safety rules](docs/change-safety.md), and [AI agent rules](docs/ai-agent-rules.md). Keep the [migration plan](docs/refactor-code-with-rules-plan.md) and [iteration tracker](docs/refactor-code-with-rules-tracker.md) current.
+
+During construction, treat implementation code in `app/` and `web/` as read-only. The first infrastructure iteration may update root workspace/format configuration; only an explicitly scoped final cutover may change package metadata, build wiring, or dispatch entry points. Do not delete legacy implementation files.
+
 ## Interface boundaries
 
 - `app/src/cli/`, `app/src/tui/`, and `app/src/web/` MUST NOT depend on one another, including through type-only imports, dynamic imports, or re-exports.
