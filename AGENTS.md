@@ -12,6 +12,8 @@ For work in `packages/*`, follow [development rules](docs/development-rules.md),
 
 During construction, treat implementation code in `app/` and `web/` as read-only. The first infrastructure iteration may update root workspace/format configuration; only an explicitly scoped final cutover may change package metadata, build wiring, or dispatch entry points. Do not delete legacy implementation files.
 
+Run every migration iteration in an Orca-managed child worktree based on `refactor-code-with-rules`, with only one active iteration worktree at a time. Advisor is session-scoped in `omp`: start it without the iteration brief, run `/advisor on` then `/advisor status`, and send the brief only after status confirms it is enabled. Alternatively, set `advisor.enabled: true` for new sessions in `~/.omp/agent/config.yml`, but still verify status before every brief. Record the worktree path, `omp` session, and verified status in the migration tracker. If status does not confirm Advisor is enabled, do not send the brief and report the blocker. Follow [the official Advisor instructions](https://omp.sh/docs/advisor).
+
 ## Interface boundaries
 
 - `app/src/cli/`, `app/src/tui/`, and `app/src/web/` MUST NOT depend on one another, including through type-only imports, dynamic imports, or re-exports.

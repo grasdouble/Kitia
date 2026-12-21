@@ -65,7 +65,7 @@ See [development rules](development-rules.md), [change safety rules](change-safe
 
 ## Iteration sequence
 
-Run one iteration worktree at a time. Create each iteration branch from `refactor-code-with-rules`, merge it back before starting the next worktree, and update the [tracker](refactor-code-with-rules-tracker.md) with its branch, worktree, dependencies, RED/GREEN evidence, and gates.
+Run one iteration worktree at a time. Create each iteration as an Orca-managed child worktree from `refactor-code-with-rules`, merge its branch back before starting the next worktree, and update the [tracker](refactor-code-with-rules-tracker.md) with its branch, child worktree path, `omp` session, verified Advisor status, dependencies, RED/GREEN evidence, and gates. Advisor belongs to the `omp` session, not the Orca worktree. Start `omp` without the iteration brief; run `/advisor on` followed by `/advisor status`, verify it reports enabled, then send the brief. Alternatively, set `advisor.enabled: true` in `~/.omp/agent/config.yml` for new sessions, but still verify status before each brief. If status does not confirm Advisor is enabled, do not send the brief and report the blocker. Follow the [official omp Advisor documentation](https://omp.sh/docs/advisor).
 
 | Iteration | Outcome | Main acceptance |
 | --- | --- | --- |

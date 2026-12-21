@@ -17,6 +17,12 @@ Every assigned iteration must state:
 
 Do not silently expand the task. If another package, interface, rule, threshold, exclusion, or unrelated production file must change, stop and request an explicit scope update before editing it. Directly related tests and callers are in scope when required to preserve the agreed behavior.
 
+## Orca iteration isolation
+
+Run each migration iteration in its own Orca-managed child worktree, created from the current `refactor-code-with-rules` integration branch. Keep only one iteration worktree active at a time; merge its branch into the integration branch before creating the next iteration worktree.
+
+Advisor belongs to the `omp` session, not to an Orca worktree. Create the child worktree and start `omp` without sending the iteration brief (omit `--prompt`); in that session run `/advisor on`, then `/advisor status`, and confirm it reports enabled before sending the brief. Alternatively, set `advisor.enabled: true` for new sessions in `~/.omp/agent/config.yml`, but still verify `/advisor status` before sending each brief. Record the child worktree path, `omp` session, and verified Advisor status in the iteration tracker. If status does not confirm Advisor is enabled, do not send the task brief; report the blocker. See the [official omp Advisor documentation](https://omp.sh/docs/advisor).
+
 ## Legacy is a read-only reference
 
 During package construction, do not modify implementation files in `app/` or the public website in `web/`, and do not import or re-export their source from `packages/*`. This includes relative and aliased imports, type-only imports, dynamic imports, and re-exports. Read `app/` code/tests only to discover CLI, TUI, and packaged local-Web behavior; the public website is outside migration scope and is not a behavior reference.

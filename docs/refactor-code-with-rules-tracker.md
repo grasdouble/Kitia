@@ -1,7 +1,7 @@
 # Refactor Code with Rules: Iteration Tracker
 
 **Integration branch:** `refactor-code-with-rules`  
-**Rule:** one active iteration worktree at a time; every iteration branch starts from the integration branch and is merged back before the next iteration starts.  
+**Rule:** one active iteration at a time; every iteration runs in an Orca-managed child worktree based on the integration branch. Advisor is enabled in the `omp` session, verified with `/advisor status` before the iteration brief is sent, and recorded alongside the child worktree path and session. Merge the iteration branch back before creating the next worktree. See the [AI agent rules](ai-agent-rules.md).  
 **Source of truth:** [migration plan](refactor-code-with-rules-plan.md), [development rules](development-rules.md), [change safety rules](change-safety.md), and [AI agent rules](ai-agent-rules.md).
 
 Use statuses `Not started`, `In progress`, `Blocked`, and `Done`. Fill the actual worktree path before starting an iteration. For behavior changes, record the exact RED command and failing functional assertion, then the same command/scenario as GREEN plus relevant gates. A compile or setup failure is not RED. For work without a behavioral assertion, record why RED/GREEN does not apply and the verification used.
