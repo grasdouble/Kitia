@@ -4,6 +4,8 @@ packages:
   - packages/*
 
 hoist: false
+overrides:
+  "test-exclude>glob": 14.0.6
 
 allowBuilds:
   esbuild: true
