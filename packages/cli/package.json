@@ -1,0 +1,9 @@
+{
+  "name": "@grasdouble/kitia-cli",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  }
+}

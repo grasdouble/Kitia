@@ -1,6 +1,7 @@
 packages:
   - app
   - web
+  - packages/*
 
 hoist: false
 

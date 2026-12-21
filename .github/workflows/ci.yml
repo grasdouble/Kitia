@@ -34,14 +34,42 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm test
+      - run: pnpm architecture:test
+      - run: pnpm architecture:check
+      - run: pnpm coverage:packages
       - run: pnpm --filter @grasdouble/kitia run validate
       - run: pnpm --filter @grasdouble/kitia run test:package-smoke
       - run: pnpm --filter @grasdouble/kitia-web run build
       - name: Test Termless dashboard on Node.js ${{ matrix.node }}
         if: matrix.os == 'ubuntu-latest'
         run: pnpm --filter @grasdouble/kitia-web run test:termless
-
-  # Workspace mode checks child packages and honors empty no-bump Changesets.
+  secret-scan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan changed commits for secrets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.24.2 git --log-opts="$BASE_SHA..$HEAD_SHA" --redact --exit-code 1
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: low
+          comment-summary-in-pr: never
   changeset-status:
     if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-latest
