@@ -59,7 +59,8 @@ Only the user-facing Kitia package is published. Private packages must be integr
 3. **Capability-oriented decomposition.** Keep domain rules, application orchestration, and interface adapters in their own packages, grouped by capability inside each package. File size is a warning signal, not the basis for mechanical splitting.
 4. **TDD and guardrails.** Behavioral tasks record a functional RED assertion and the same scenario passing GREEN. CI tests the architecture and complexity rules themselves, including negative import fixtures. A guardrail change needs an explicit reason and independent review.
 5. **No silent UI drift.** Same capability, screens, information order, filters, action placement, and outcomes between TUI and local Web. Test native terminal and browser interaction separately.
-6. **Package acceptance.** Source/workspace success is not enough: pack Kitia, install the tarball outside the workspace, then exercise CLI, TUI, and local Web.
+6. **Changeset decision per iteration.** Before closing each iteration, inspect `.changeset/` for an entry already associated with the work and update it rather than creating a duplicate. Add a release Changeset for user-facing changes to the published Kitia package; repository-only changes use an empty no-bump Changeset. Record the decision in the tracker and run `pnpm changeset:format` and `pnpm exec changeset status`.
+7. **Package acceptance.** Source/workspace success is not enough: pack Kitia, install the tarball outside the workspace, then exercise CLI, TUI, and local Web.
 
 See [development rules](development-rules.md), [change safety rules](change-safety.md), and [AI agent rules](ai-agent-rules.md) for executable task constraints.
 
