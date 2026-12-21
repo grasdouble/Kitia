@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-node-adapters": "workspace:*",
     "@grasdouble/kitia-react-ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
