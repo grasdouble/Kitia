@@ -1,5 +1,39 @@
 # Changelog
 
+## 5.4.0
+
+### Minor Changes
+
+- 9d1a397: Manage Catalog can search and sort configured catalogs
+  - **User-Facing**
+    - Search catalog names and repository URLs, and sort by name, freshness status, resource count, or installed count.
+- 9d1a397: Manage native plugins and marketplaces across Kitia
+  - **User-Facing**
+    - Browse and manage native plugins from Claude Code, GitHub Copilot CLI, and Oh My Pi in the CLI, dashboard, and local Web, using User or Project scope where supported.
+    - Discover marketplaces from configured catalogs, register them across selected clients with per-client results, and browse shared offers grouped by marketplace and client.
+    - Review provenance and exact targets before installing, updating, or enabling plugins; preview and audit packages, including pinned commits and repository subdirectories, without installing them.
+    - Activate Copilot plugins for one Git repository without changing user activation or other projects.
+    - Propose plugin package changes to configured GitHub marketplaces by reviewing exact file changes before creating a pull request.
+    - Change marketplace registrations without changing plugin scopes; Kitia edits only Claude user registrations and leaves project and local registrations untouched.
+    - Use an available native executable when an asdf shim cannot resolve a version, without changing project settings.
+- 9d1a397: Show unmanaged artifacts by default in Catalog and Inventory.
+  - **User-Facing**
+    - Show unmanaged artifacts by default in TUI Catalog and Web Inventory, with a Show/Hide control in Web Inventory.
+
+### Patch Changes
+
+- 9d1a397: Clarify resource updates and revision choices
+  - **User-Facing**
+    - Switch terminal Inventory between User and Project with a single control; Update all applies only to the selected scope, and individual Update actions appear only for eligible resources.
+    - Choose User or Project directly in terminal install and revision options, with the target path shown; instructions remain Project-only. Catalog shortcuts appear only when their actions are available.
+- 9d1a397: TUI actions stay visible during loading
+  - **User-Facing**
+    - Keep Marketplace and contribution actions visible while loading; keep Continue and Create PR visible but inactive during validation and submission.
+- 9d1a397: Keep dashboard screens in place behind dialogs
+  - **User-Facing**
+    - Keep lists, details, and shortcut hints in place while a dialog is open, including during loading.
+    - Scroll long dialogs in short terminals with Shift+Up/Down or the mouse wheel without moving the screen behind them.
+
 ## 5.3.3
 
 ### Patch Changes
