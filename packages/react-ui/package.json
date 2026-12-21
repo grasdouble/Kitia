@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./choices": "./src/choices/index.js"
+    "./choices": "./src/choices/index.js",
+    "./inventory": "./src/inventory/index.js"
   },
   "dependencies": {
     "react": "19.3.1"

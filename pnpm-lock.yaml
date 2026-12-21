@@ -260,7 +260,14 @@ importers:
 
   packages/application: {}
 
-  packages/cli: {}
+  packages/cli:
+    dependencies:
+      '@grasdouble/kitia-application':
+        specifier: workspace:*
+        version: link:../application
+      '@grasdouble/kitia-node-adapters':
+        specifier: workspace:*
+        version: link:../node-adapters
 
   packages/domain: {}
 
@@ -278,6 +285,12 @@ importers:
 
   packages/tui:
     dependencies:
+      '@grasdouble/kitia-application':
+        specifier: workspace:*
+        version: link:../application
+      '@grasdouble/kitia-node-adapters':
+        specifier: workspace:*
+        version: link:../node-adapters
       '@grasdouble/kitia-react-ui':
         specifier: workspace:*
         version: link:../react-ui
@@ -290,6 +303,12 @@ importers:
 
   packages/web:
     dependencies:
+      '@grasdouble/kitia-application':
+        specifier: workspace:*
+        version: link:../application
+      '@grasdouble/kitia-node-adapters':
+        specifier: workspace:*
+        version: link:../node-adapters
       '@grasdouble/kitia-react-ui':
         specifier: workspace:*
         version: link:../react-ui

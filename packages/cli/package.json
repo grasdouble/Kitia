@@ -2,6 +2,10 @@
   "name": "@grasdouble/kitia-cli",
   "private": true,
   "type": "module",
+  "dependencies": {
+    "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-node-adapters": "workspace:*"
+  },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"

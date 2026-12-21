@@ -6,6 +6,33 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { createChoiceList } from '../src/choices/index.js';
 
+test('choice list text filter limits options without changing their order', () => {
+  const ChoiceList = createChoiceList({
+    Section: 'section',
+    Heading: 'h2',
+    Filter: 'input',
+    List: 'ul',
+    Option: ({ label }) => createElement('li', null, label),
+  });
+  const output = renderToStaticMarkup(
+    createElement(ChoiceList, {
+      title: 'Inventory',
+      filter: 'alp',
+      onFilterChange() {},
+      options: [
+        { id: 'alpha', label: 'Alpha tool', selected: false },
+        { id: 'beta', label: 'Beta tool', selected: false },
+        { id: 'alpine', label: 'Alpine agent', selected: false },
+      ],
+      onSelect() {},
+    }),
+  );
+
+  assert.ok(output.includes('Alpha tool'));
+  assert.ok(output.includes('Alpine agent'));
+  assert.ok(!output.includes('Beta tool'));
+});
+
 test('choice list forwards filter and selection callbacks with ordered selected options', () => {
   let filterControl;
   const options = [];
@@ -27,7 +54,7 @@ test('choice list forwards filter and selection callbacks with ordered selected 
   const output = renderToStaticMarkup(
     createElement(ChoiceList, {
       title: 'Available actions',
-      filter: 'deploy',
+      filter: '',
       onFilterChange: (value) => changedFilters.push(value),
       options: [
         { id: 'preview', label: 'Preview changes', selected: false },
