@@ -258,20 +258,35 @@ importers:
         specifier: ^8.4.2
         version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
 
-  packages/application: {}
+  packages/application:
+    dependencies:
+      '@grasdouble/kitia-domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/cli:
     dependencies:
       '@grasdouble/kitia-application':
         specifier: workspace:*
         version: link:../application
+      '@grasdouble/kitia-domain':
+        specifier: workspace:*
+        version: link:../domain
       '@grasdouble/kitia-node-adapters':
         specifier: workspace:*
         version: link:../node-adapters
 
-  packages/domain: {}
+  packages/domain:
+    dependencies:
+      spdx-expression-parse:
+        specifier: ^5.0.0
+        version: 5.0.0
 
-  packages/node-adapters: {}
+  packages/node-adapters:
+    dependencies:
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   packages/react-ui:
     dependencies:

@@ -3,6 +3,8 @@ import { builtinModules } from 'node:module';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parse } from '@typescript-eslint/typescript-estree';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packages = new Set(['domain', 'application', 'node-adapters', 'react-ui', 'cli', 'tui', 'web']);
 const browserBoundaries = new Set(['domain', 'application', 'react-ui', 'web/client']);
@@ -16,16 +18,68 @@ const allowed = {
   domain: new Set(),
 };
 
+function isRequireProperty(callee) {
+  if (callee.computed) return sourceValue(callee.property) === 'require';
+  return callee.property?.type === 'Identifier' && callee.property.name === 'require';
+}
+
+function isModuleRequire(callee) {
+  return (
+    callee?.type === 'MemberExpression' &&
+    callee.object?.type === 'Identifier' &&
+    callee.object.name === 'module' &&
+    isRequireProperty(callee)
+  );
+}
+
+function isCommonJsRequire(callee) {
+  if (callee?.type === 'Identifier' && callee.name === 'require') return true;
+  return isModuleRequire(callee);
+}
+
+function requiredModule(node) {
+  if (node.arguments.length !== 1 || !isCommonJsRequire(node.callee)) return undefined;
+  return node.arguments[0];
+}
+
+function moduleSpecifier(node) {
+  if (
+    node.type === 'ImportDeclaration' ||
+    node.type === 'ExportNamedDeclaration' ||
+    node.type === 'ExportAllDeclaration'
+  ) {
+    return node.source;
+  }
+  if (node.type === 'ImportExpression' || node.type === 'TSImportType') return node.source;
+  if (node.type === 'TSImportEqualsDeclaration') return node.moduleReference?.expression;
+  if (node.type === 'CallExpression') return requiredModule(node);
+  return undefined;
+}
+
+function sourceValue(node) {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node?.type !== 'TemplateLiteral' || node.expressions.length !== 0) return undefined;
+  return node.quasis[0]?.value.cooked ?? node.quasis[0]?.value.raw;
+}
+
+function visitValue(value, values) {
+  if (Array.isArray(value)) {
+    for (const item of value) visitNode(item, values);
+    return;
+  }
+  visitNode(value, values);
+}
+
+function visitNode(node, values) {
+  if (!node || typeof node !== 'object') return;
+  const specifier = sourceValue(moduleSpecifier(node));
+  if (specifier !== undefined) values.push(specifier);
+  for (const value of Object.values(node)) visitValue(value, values);
+}
+
 function importSpecifiers(source) {
   const values = [];
-  const patterns = [
-    /\bimport\s+(?:type\s+)?(?:[^;]*?\s+from\s*)?["']([^"']+)["']/gs,
-    /\bexport\s+(?:type\s+)?(?:[^;]*?\s+from\s*)["']([^"']+)["']/gs,
-    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/gs,
-  ];
-  for (const pattern of patterns) {
-    for (const match of source.matchAll(pattern)) values.push(match[1]);
-  }
+  visitNode(parse(source, { jsx: true, loc: false, range: false }), values);
   return values;
 }
 
@@ -72,7 +126,8 @@ export function violationsFor(source, file) {
   const packageName = parts[0] === 'packages' ? parts[1] : undefined;
   if (!packageName || !packages.has(packageName)) return [];
   const inBrowserSafeGraph =
-    browserBoundaries.has(packageName) || (packageName === 'web' && webGraph(parts) === 'client');
+    !parts.includes('__tests__') &&
+    (browserBoundaries.has(packageName) || (packageName === 'web' && webGraph(parts) === 'client'));
   const violations = [];
   for (const specifier of importSpecifiers(source)) {
     const builtinName = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
@@ -82,6 +137,9 @@ export function violationsFor(source, file) {
     }
     const bareLegacy = ['app', 'web'].includes(specifier.split('/')[0]) ? specifier.split('/')[0] : undefined;
     const target = packageTarget(specifier, normalized) ?? bareLegacy;
+    if (specifier.startsWith('.') && packages.has(target) && target !== packageName) {
+      violations.push(`${file}: relative import across package boundaries '${specifier}' is forbidden`);
+    }
     if (packageName === 'web' && specifier.startsWith('.') && target === 'web') {
       const resolved = resolve(root, dirname(normalized), specifier).split(sep).join('/');
       const targetGraph = webGraph(resolved.split('/'));

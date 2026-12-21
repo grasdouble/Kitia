@@ -19,6 +19,7 @@ flowchart TD
   Application --> Domain
   NodeAdapters --> Application
   CLI --> Application
+  CLI --> Domain
   CLI --> NodeAdapters
   TUI --> Application
   TUI --> NodeAdapters
@@ -32,6 +33,8 @@ This graph shows permitted internal dependencies. `domain`, `application`, and `
 
 All new packages are private workspace packages. Only the user-facing Kitia package is published. At cutover, its distributable must include the code from private packages; it must not rely on private runtime dependencies that are unavailable from npm.
 
+Imports crossing package boundaries MUST use the dependency's exported package-name subpath (for example, `@grasdouble/kitia-domain/catalogs`), never a relative path into another package's `src/`. Declare every cross-package import as a workspace dependency in the importing package's manifest. Relative imports are reserved for modules within the same package.
+
 ## Organizing code
 
 Organize modules by capability inside each package, for example `inventory/`, `catalogs/`, `plugins/`, `installations/`, and `inspection/`. Keep rules in the domain capability, use cases and port contracts in the matching application capability, and shared Node I/O implementations in the matching `node-adapters` capability. Keep renderer-specific interaction in the CLI, TUI, or Web capability. Thin Node composition roots assemble application ports; the Web server and browser client remain distinct subgraphs.
@@ -39,6 +42,14 @@ Organize modules by capability inside each package, for example `inventory/`, `c
 Do not create a catch-all `utils/` directory, a package per widget, or a file split based only on line count. Keep one coherent responsibility per module. When a file starts coordinating multiple capabilities or mixes transport, presentation, and mutation policy, split it by responsibility and capability. File size is a review signal; it is not the primary architectural rule.
 
 Do not import or re-export implementation from legacy `app/` or `web/` into `packages/*`, including relative paths, aliases, type-only imports, dynamic imports, or re-exports. Legacy source may be read to understand behavior. Implement the agreed target contract in the new architecture rather than copying legacy modules. A duplication detector may report similarities for human review but is not, by itself, a correctness gate.
+
+## Unit tests
+
+Unit tests MUST live in a `__tests__/` directory adjacent to the source module under test. Package tests belong under `packages/<package>/src/<capability>/__tests__/`; split unit tests that exercise different modules or separate Web client/server modules so each test stays beside its target. Preserve cross-module behavior that must verify a real boundary as an explicitly named integration test (`*.integration.test.*`) in the `__tests__/` directory beside its primary orchestration module; do not replace the real boundary with test doubles. Repository tooling unit tests belong in `scripts/__tests__/`. Do not keep package-root `test/` mirrors.
+
+Architecture import restrictions apply to production modules. Files under `__tests__/` may import Node built-ins required by the test runner, but cross-package imports in tests must still use package names and obey the dependency graph.
+
+Documentation validation tests remain in `docs/test/` because they validate repository documentation as a whole rather than one source module. Legacy `app/test/` and public `web/test/` remain unchanged under the migration's read-only and out-of-scope boundaries; they are not covered by the new package rule.
 
 ## Functional design
 

@@ -4,7 +4,14 @@
   "type": "module",
   "dependencies": {
     "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-domain": "workspace:*",
     "@grasdouble/kitia-node-adapters": "workspace:*"
+  },
+  "exports": {
+    "./catalogs": "./src/catalogs/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./plugins": "./src/plugins/index.js",
+    "./source-inspection": "./src/source-inspection/index.js"
   },
   "scripts": {
     "test": "node --test",

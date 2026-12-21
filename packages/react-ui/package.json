@@ -4,7 +4,11 @@
   "type": "module",
   "exports": {
     "./choices": "./src/choices/index.js",
-    "./inventory": "./src/inventory/index.js"
+    "./inventory": "./src/inventory/index.js",
+    "./catalogs": "./src/catalogs/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./plugins": "./src/plugins/index.js",
+    "./source-inspection": "./src/source-inspection/index.js"
   },
   "dependencies": {
     "react": "19.3.1"

@@ -3,10 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./inventory": "./src/inventory/index.js"
+    "./inventory": "./src/inventory/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./catalogs": "./src/catalogs/index.js",
+    "./source-inspection": "./src/source-inspection/index.js",
+    "./plugins": "./src/plugins/index.js",
+    "./clipboard": "./src/clipboard/index.js"
   },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
   }
 }

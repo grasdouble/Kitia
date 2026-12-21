@@ -33,8 +33,9 @@ async function sources(directory) {
   const result = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) result.push(...(await sources(path)));
-    else if (supported.has(extname(path))) result.push(path);
+    if (entry.isDirectory()) {
+      if (entry.name !== '__tests__') result.push(...(await sources(path)));
+    } else if (supported.has(extname(path))) result.push(path);
   }
   return result;
 }
