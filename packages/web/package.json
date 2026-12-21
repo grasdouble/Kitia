@@ -2,6 +2,14 @@
   "name": "@grasdouble/kitia-local-web",
   "private": true,
   "type": "module",
+  "dependencies": {
+    "@grasdouble/kitia-react-ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"

@@ -2,6 +2,11 @@
   "name": "@grasdouble/kitia-tui",
   "private": true,
   "type": "module",
+  "dependencies": {
+    "@grasdouble/kitia-react-ui": "workspace:*",
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"

@@ -49,6 +49,7 @@ Prefer named predicates and small decision functions to nested conditional trees
 ## Cross-interface behavior
 
 The TUI is the experience reference for the local Web interface. Shared React source should keep screens, information order, filters, actions, and their functional locations aligned. Browser layout may adapt to viewport and accessibility requirements, but must not silently move a capability to a different screen or region. Use the same capability scenario for both renderers and test each renderer with its native interaction model.
+Accessibility IDs used by relationships such as `aria-labelledby` and `htmlFor` must be unique for each rendered component instance in hosts that implement those relationships. Shared React components should generate instance-scoped IDs with `useId` and pass them through injected primitives; DOM hosts must bind each reference to its intended heading or control. Hosts that do not implement ID-based relationships may ignore those props. Tests must render multiple instances together and assert that each DOM relationship resolves to its own target without duplicate IDs.
 
 The CLI keeps its own interaction contract and may add, change, or remove commands when target scenarios justify it. Such changes must be intentional, tested, documented, and versioned. All three interfaces must use the same applicable domain rules and application use cases.
 
