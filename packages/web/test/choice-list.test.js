@@ -9,7 +9,7 @@ import { renderChoiceList } from '../src/client/choices/index.js';
 
 const props = {
   title: 'Available actions',
-  filter: 'deploy',
+  filter: '',
   options: [
     { id: 'preview', label: 'Preview changes', selected: false },
     { id: 'apply', label: 'Apply changes', selected: true },
@@ -21,7 +21,7 @@ test('browser choice list keeps filter and option order with labeled accessible 
 
   const regionId = output.match(/<section aria-labelledby="([^"]+)">/)?.[1];
   const headingId = output.match(/<h2 id="([^"]+)">Available actions<\/h2>/)?.[1];
-  const filterIds = output.match(/<label for="([^"]+)">Filter<input id="([^"]+)" value="deploy"\/><\/label>/);
+  const filterIds = output.match(/<label for="([^"]+)">Filter<input id="([^"]+)" value=""\/><\/label>/);
 
   assert.ok(regionId);
   assert.equal(headingId, regionId);
@@ -93,12 +93,12 @@ test('mounted browser controls filter edits and option activation', async () => 
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
 
     await act(async () => {
-      setValue.call(input, 'deploy');
+      setValue.call(input, 'apply');
       input.dispatchEvent(new dom.window.InputEvent('input', { bubbles: true }));
       dom.window.document.querySelector('button[aria-pressed="true"]').click();
     });
 
-    assert.deepEqual(changes, ['deploy']);
+    assert.deepEqual(changes, ['apply']);
     assert.deepEqual(activations, ['apply']);
   } finally {
     if (root) await act(async () => root.unmount());

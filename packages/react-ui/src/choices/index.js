@@ -7,6 +7,7 @@ export function createChoiceList(primitives) {
     const instanceId = useId();
     const headingId = `${instanceId}-heading`;
     const filterId = `${instanceId}-filter`;
+    const filteredOptions = options.filter(({ label }) => label.toLowerCase().includes(filter.toLowerCase()));
 
     return createElement(
       Section,
@@ -16,7 +17,7 @@ export function createChoiceList(primitives) {
       createElement(
         List,
         null,
-        options.map(({ id, label, selected }) =>
+        filteredOptions.map(({ id, label, selected }) =>
           createElement(Option, {
             key: id,
             label,
