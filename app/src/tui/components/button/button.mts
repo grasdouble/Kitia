@@ -17,7 +17,6 @@ export interface ActionButtonProps {
   width: number;
   active: boolean;
   color: string;
-  activeColor: string;
   selectedForeground: string;
   selectedSurface?: boolean;
   compact?: boolean;
@@ -27,14 +26,13 @@ export interface ActionButtonProps {
 // ╭──────╮
 // │ label│
 // ╰──────╯
-// Active label: bold and underlined.
+// Focused buttons use a plain leading marker.
 export function ActionButton({
   id,
   label,
   width,
   active,
   color,
-  activeColor,
   selectedForeground,
   selectedSurface = false,
   compact = false,
@@ -45,9 +43,9 @@ export function ActionButton({
     return h(
       Text,
       {
-        color: active ? activeColor : labelColor,
-        bold: active,
-        underline: active,
+        color: labelColor,
+        bold: false,
+        underline: false,
         wrap: 'truncate-end',
       },
       clipped(`${active ? '› ' : '  '}${label}`, buttonWidth),
@@ -55,13 +53,15 @@ export function ActionButton({
 
   const innerWidth = Math.max(0, buttonWidth - 4);
   const textWidth = Math.max(0, buttonWidth - 2);
-  const borderColor = active ? activeColor : color;
+  const borderColor = color;
   const top = buttonWidth > 1 ? `╭${'─'.repeat(Math.max(0, buttonWidth - 2))}╮` : '╭';
   const bottom = buttonWidth > 1 ? `╰${'─'.repeat(Math.max(0, buttonWidth - 2))}╯` : '╰';
   const buttonLabel = clipped(label, innerWidth).padEnd(innerWidth);
   const content =
     buttonWidth >= 4
-      ? `│ ${buttonLabel} │`
+      ? active
+        ? `│› ${buttonLabel}│`
+        : `│ ${buttonLabel} │`
       : buttonWidth > 1
         ? `│${clipped(label, textWidth).padEnd(textWidth)}│`
         : '│';
@@ -74,8 +74,8 @@ export function ActionButton({
       {
         key: `${id}-content`,
         color: labelColor,
-        bold: active,
-        underline: active,
+        bold: false,
+        underline: false,
       },
       clipped(content, buttonWidth),
     ),

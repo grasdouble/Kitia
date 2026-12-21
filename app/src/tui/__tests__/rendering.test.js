@@ -13,7 +13,7 @@ test('section tabs stay clipped when there is no room for border corners', async
     columns: 3,
     part: 'tabs',
     section: 'inventory',
-    sectionCounts: { inventory: 1, browse: 2, catalogs: 3 },
+    sectionCounts: { inventory: 1, catalog: 2 },
     focus: 'tabs',
     query: '',
     searchActive: false,
@@ -23,12 +23,12 @@ test('section tabs stay clipped when there is no room for border corners', async
   });
   const frame = await renderTerminal(controls, { columns: 3 });
   const renderedRows = frame.trimEnd().split('\n');
-  assert.equal(renderedRows.length, 9, 'three tabs retain top, text, and underline rows');
+  assert.equal(renderedRows.length, 6, 'two tabs retain top, text, and underline rows');
   assert.ok(
     renderedRows.every((row) => row.length <= 1),
     'the clipped tab fallback never draws beyond the one-cell content width',
   );
-  assert.equal(regions.length, 3, 'all three sections retain their hit regions');
+  assert.equal(regions.length, 2, 'both sections retain their hit regions');
   assert.ok(
     regions.every(({ left, right }) => left === 2 && right === 2),
     'tiny-width hit regions stay within the terminal columns',

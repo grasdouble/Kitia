@@ -6,7 +6,21 @@ import { CATALOG_BODY_LIMIT, type CatalogCommand } from '../catalog-contract.js'
 import { PageLoader } from './page-loader.js';
 import { readSessionJson } from './session-api.js';
 
-export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (command: CatalogCommand) => void }) {
+const repositoryKey = (repository: string) =>
+  repository
+    .toLowerCase()
+    .replace(/\/+$/u, '')
+    .replace(/\.git$/u, '');
+
+export function CatalogImport({
+  busy,
+  existingCatalogs,
+  onSubmit,
+}: {
+  busy: boolean;
+  existingCatalogs: readonly UserCatalog[];
+  onSubmit: (command: CatalogCommand) => void;
+}) {
   const [text, setText] = useState('');
   const [review, setReview] = useState<UserCatalog[]>();
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -29,7 +43,19 @@ export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (co
         if (isReservedCatalogName(definition.name)) throw new Error('The catalogSources registry name is reserved.');
         return definition;
       });
-      setSelected(new Set(sources.map((_: UserCatalog, index: number) => index)));
+      setSelected(
+        new Set(
+          sources.flatMap((source: UserCatalog, index: number) =>
+            existingCatalogs.some(
+              (catalog) =>
+                catalog.name.toLowerCase() === source.name.toLowerCase() ||
+                repositoryKey(catalog.repository) === repositoryKey(source.repository),
+            )
+              ? []
+              : [index],
+          ),
+        ),
+      );
       setReview(sources);
       setError(undefined);
     } catch (failure) {
@@ -56,27 +82,36 @@ export function CatalogImport({ busy, onSubmit }: { busy: boolean; onSubmit: (co
       {review ? (
         <fieldset className="catalog-form" disabled={busy}>
           <legend>Catalogs to import</legend>
-          <p>Existing names and repositories are skipped. New catalogs are refreshed after import.</p>
-          {review.map(({ name, repository, mode }, index) => (
-            <label className="catalog-choice" key={index}>
-              <input
-                type="checkbox"
-                checked={selected.has(index)}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  setSelected((previous) => {
-                    const next = new Set(previous);
-                    if (checked) next.add(index);
-                    else next.delete(index);
-                    return next;
-                  });
-                }}
-              />
-              <span>
-                {name} · {mode ?? 'basic'} · <code>{repository}</code>
-              </span>
-            </label>
-          ))}
+          <p>Existing catalog names or repositories are not selected. New catalogs are refreshed after import.</p>
+          {review.map(({ name, repository, mode }, index) => {
+            const alreadyConfigured = existingCatalogs.some(
+              (catalog) =>
+                catalog.name.toLowerCase() === name.toLowerCase() ||
+                repositoryKey(catalog.repository) === repositoryKey(repository),
+            );
+            return (
+              <label className="catalog-choice" key={index}>
+                <input
+                  type="checkbox"
+                  checked={selected.has(index)}
+                  disabled={busy || alreadyConfigured}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSelected((previous) => {
+                      const next = new Set(previous);
+                      if (checked) next.add(index);
+                      else next.delete(index);
+                      return next;
+                    });
+                  }}
+                />
+                <span>
+                  {name} · {mode ?? 'basic'} · <code>{repository}</code>
+                  {alreadyConfigured ? ' · Already configured' : ''}
+                </span>
+              </label>
+            );
+          })}
           <div className="resource-actions">
             <button type="button" onClick={() => setReview(undefined)}>
               Back

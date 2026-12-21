@@ -4,7 +4,7 @@ import { wrapText } from '../../helpers.mjs';
 
 export type ShortcutCategory = 'Actions' | 'Filters' | 'Display' | 'Navigation';
 
-export const sectionNavigationHints = ['I Inventory', 'B Browse resources', 'M Manage catalogs'] as const;
+export const sectionNavigationHints = ['I Catalog', 'M Marketplace'] as const;
 
 export function categorizedShortcutLines(
   groups: Partial<Record<ShortcutCategory, string[]>>,

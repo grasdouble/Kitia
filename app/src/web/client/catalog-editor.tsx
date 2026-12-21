@@ -15,10 +15,12 @@ export function CatalogEditor({
   catalog,
   busy,
   onSubmit,
+  onCancel,
 }: {
   catalog?: UserCatalog;
   busy: boolean;
   onSubmit: SubmitCatalog;
+  onCancel: () => void;
 }) {
   const [name, setName] = useState(catalog?.name ?? '');
   const [repository, setRepository] = useState(catalog?.repository ?? '');
@@ -160,9 +162,14 @@ export function CatalogEditor({
             </button>
           </>
         )}
-        <button type="submit" disabled={mode === 'custom' && !entries.length}>
-          {catalog ? 'Save catalog' : 'Add and index catalog'}
-        </button>
+        <div className="resource-actions">
+          <button type="button" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-action" disabled={mode === 'custom' && !entries.length}>
+            {catalog ? 'Save catalog' : 'Add and index catalog'}
+          </button>
+        </div>
       </fieldset>
       {error ? <p role="alert">{error}</p> : null}
     </form>

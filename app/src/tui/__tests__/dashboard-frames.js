@@ -76,7 +76,14 @@ function waitForDashboardFrame(output, getRendered, predicate, description, star
 }
 
 function selectedListRow(frame) {
-  return frame.match(/^[ \t]*│[ \t]*›[ \t]+([^\s│]+)/m)?.[1];
+  const lines = frame.split(/\r?\n/);
+  const header = lines.findIndex((line) => line.includes('RESOURCE') && line.includes('KIND'));
+  if (header < 0) return undefined;
+  for (const line of lines.slice(header + 1)) {
+    const selected = line.match(/^[ \t]*│[ \t]*›[ \t]+([^\s│]+)/);
+    if (selected) return selected[1];
+  }
+  return undefined;
 }
 
 function inventoryFrameReady(frame) {
@@ -84,14 +91,14 @@ function inventoryFrameReady(frame) {
 }
 
 function browseFrameReady(frame) {
-  return frame.includes('CATALOG RESOURCES') && frame.includes('P preview/audit') && frame.includes('Q quit');
+  return frame.includes('ADD FROM CATALOG') && frame.includes('Back to Catalog') && frame.includes('Q quit');
 }
 
 function detailBodyText(frame) {
   const lines = frame.split(/\r?\n/);
-  const header = lines.findIndex((line) => /[│]\s*SELECTION(?: [A-Z]+\.\.\.| DETAILS|\.\.\.)/.test(line));
+  const header = lines.findIndex((line) => /[│]\s*(?:DETAILS|DE[A-Z]*\.\.\.)/.test(line));
   if (header < 0) return '';
-  const left = lines[header].lastIndexOf('│', lines[header].indexOf('SELECTION'));
+  const left = lines[header].lastIndexOf('│', lines[header].search(/DETAILS|DE[A-Z]*\.\.\./));
   const details = [];
   for (const line of lines.slice(header + 1)) {
     if (line.includes('└')) break;

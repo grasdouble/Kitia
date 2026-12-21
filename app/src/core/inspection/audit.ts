@@ -1,4 +1,4 @@
-export type AuditKind = 'skill' | 'agent' | 'instruction';
+export type AuditKind = 'skill' | 'agent' | 'instruction' | 'plugin';
 export type AuditFinding = {
   code: string;
   severity: 'warning';

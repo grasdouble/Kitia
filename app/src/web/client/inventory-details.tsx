@@ -53,6 +53,7 @@ export function InventoryDetails({
   ];
   return (
     <aside className="panel details" aria-labelledby="selection-heading">
+      <p className="details-title">Details</p>
       <p className="eyebrow">
         {resource.kind} · {resource.scope}
       </p>
@@ -76,7 +77,7 @@ export function InventoryDetails({
           </>
         ) : (
           <>
-            {resource.source_repository && !resource.issues?.some(({ code }) => code === 'REMOVED_FROM_CATALOG') ? (
+            {resource.source_repository && dashboardStatus(resource) === 'update' ? (
               <button type="button" onClick={() => onAction('update')}>
                 Update
               </button>

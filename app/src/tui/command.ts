@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
+import { readCatalogMarketplaces, readCatalogPlugins } from '../application/catalog-plugins.js';
 import {
   contributionDestinations,
   contributionOptions,
@@ -8,6 +9,8 @@ import {
   submitContribution,
 } from '../application/contribution.js';
 import { hasSeenOnboarding, markOnboardingComplete } from '../application/onboarding.js';
+import { inspectCatalogPlugin, listCatalogPluginRevisions } from '../application/plugin-preview.js';
+import { createPluginManager } from '../application/plugins.js';
 import { prepareSelfUpdate, restartKitia } from '../application/self-update.js';
 import { listResourceRevisions, readCatalogSnapshot, readInventory } from '../application/snapshot.js';
 import { runOperation } from '../application/worker-client.js';
@@ -40,6 +43,12 @@ export async function runDashboardCommand({
 
   let applySelfUpdate: (() => Promise<string>) | undefined;
   const actions: DashboardActions = {
+    targets,
+    plugins: createPluginManager(targets.project),
+    loadCatalogPlugins: () => readCatalogPlugins(),
+    loadCatalogMarketplaces: readCatalogMarketplaces,
+    previewPlugin: (selector) => inspectCatalogPlugin(selector, true),
+    listCatalogPluginRevisions,
     prepareSelfUpdate: async () => {
       const update = await prepareSelfUpdate();
       if (!update) return null;
@@ -51,8 +60,8 @@ export async function runDashboardCommand({
       };
     },
     refreshInventory: async () => (await runOperation({ task: 'inventory-read', targets, sourceResources })).inventory,
-    updateSkills: (onProgress) =>
-      runOperation({ task: 'inventory-update-skills', targets, sourceResources }, onProgress),
+    updateSkills: (scope, onProgress) =>
+      runOperation({ task: 'inventory-update-skills', targets, sourceResources, scope }, onProgress),
     addCatalog: (request) => runOperation({ task: 'catalog-add', request }),
     updateCatalog: (originalName, request) => runOperation({ task: 'catalog-update', originalName, request }),
     checkCatalogFreshness: (names) => checkCatalogFreshness(undefined, names),

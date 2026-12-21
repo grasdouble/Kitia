@@ -12,6 +12,18 @@ test('audit is opt-in and only available for preview and install', () => {
   assert.equal(parseArguments(['install', 'agent', 'demo', '--audit']).audit, true);
   assert.throws(() => parseArguments(['list', '--audit']), /only supported for source preview and install/);
 });
+test('plugin kind is accepted for discovery and native inventory checks', () => {
+  assert.equal(parseArguments(['list', '--kind', 'plugin']).pluginKind, true);
+  assert.equal(parseArguments(['search', 'editor', '--kind', 'plugin']).pluginKind, true);
+  assert.deepEqual(parseArguments(['check', '--kind', 'plugin', '--client', 'claude']), {
+    command: 'check',
+    target: '.',
+    pluginKind: true,
+    pluginClient: 'claude',
+  });
+  assert.throws(() => parseArguments(['check', '--client', 'claude']), /requires --kind plugin/);
+  assert.throws(() => parseArguments(['check', '--kind', 'unknown']), /skill, agent, instruction, or plugin/);
+});
 
 test('collection commands parse optional key files without changing catalog export parsing', () => {
   assert.deepEqual(parseArguments(['collection', 'export', 'team.json', 'Team:agent:release-helper']), {

@@ -34,7 +34,7 @@ test('action button rows and contextual buttons share layout and register hit re
     }),
     { columns: 44, rows: 5 },
   );
-  assert.ok(rowFrame.includes('Remove'));
+  assert.ok(rowFrame.includes('› Remove'));
   assert.ok(rowFrame.includes('Preview'));
 
   const calls = [];

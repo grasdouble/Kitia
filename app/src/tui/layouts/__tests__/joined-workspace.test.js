@@ -21,9 +21,9 @@ test('JoinedWorkspace renders list and details in split and stacked layouts', as
     firstResourceRowOffset: 4,
   });
   const stackedLayout = joinedWorkspaceLayout(80, 18, true, true, 2);
-  assert.equal(stackedLayout.detailsRows, 6);
-  assert.equal(stackedLayout.detailsContentRows, 4);
-  assert.equal(stackedLayout.listRows, 4);
+  assert.equal(stackedLayout.detailsRows, 7);
+  assert.equal(stackedLayout.detailsContentRows, 5);
+  assert.equal(stackedLayout.listRows, 3);
   const renderWorkspace = (stacked) =>
     React.createElement(JoinedWorkspace, {
       width: 80,
@@ -34,14 +34,14 @@ test('JoinedWorkspace renders list and details in split and stacked layouts', as
       listMeta: '1 result',
       listHeader: 'RESOURCE KIND',
       listRows: [React.createElement(Text, { key: 'resource' }, 'release-helper skill')],
-      detailsTitle: 'SELECTION DETAILS',
+      detailsTitle: 'DETAILS',
       details: [React.createElement(Text, { key: 'detail' }, 'selected helper')],
     });
   for (const stacked of [false, true]) {
     const frame = await renderTerminal(renderWorkspace(stacked), { columns: 84, rows: 20 });
     assert.ok(frame.includes('RESOURCE LIST'));
     assert.ok(frame.includes('release-helper skill'));
-    assert.ok(frame.includes('SELECTION DETAILS'));
+    assert.ok(frame.includes('DETAILS'));
     assert.ok(frame.includes('selected helper'));
   }
 });

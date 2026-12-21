@@ -56,9 +56,9 @@ for (const outcome of ['loaded', 'failed', 'cancelled']) {
           (frame) => inventoryFrameReady(frame) && frame.includes('startup-review') && !frame.includes('LOADING'),
           'the loaded inventory',
         );
-        input.write('b');
+        input.write('a');
         await wait(
-          (frame) => frame.includes('CATALOG RESOURCES') && frame.includes('startup-review'),
+          (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('startup-review'),
           'the loaded catalog',
         );
       } else if (outcome === 'failed') {
@@ -172,6 +172,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
     markUpdateStarted = resolve;
   });
   const done = runDashboard([installed], input, output, [], {
+    targets: { project: '/fixtures/project', user: '/fixtures/user' },
     catalogResources: [
       {
         catalog: 'Test',
@@ -207,14 +208,14 @@ test('dashboard replaces an installed skill with the selected full revision thro
     dashboardFinished = true;
   });
   await waitForFrame((frame) => frame.includes('INSTALLED RESOURCES'), 'initial inventory');
-  input.write('b');
-  await waitForFrame((frame) => frame.includes('CATALOG RESOURCES'), 'catalog resources');
+  input.write('a');
+  await waitForFrame((frame) => frame.includes('ADD FROM CATALOG'), 'catalog resources');
   input.write('v');
   const historyLoading = await waitForFrame(
     (frame) => frame.includes('Loading commit history for revision-skill'),
     'revision history loading popup',
   );
-  assert.match(historyLoading, /Inventory 1\s+Browse resources 1\s+Manage Catalogs 0/);
+  assert.match(historyLoading, /Catalog 1\s+Marketplace/);
   assert.match(historyLoading, /\(-\.- {2}\)___/);
   resolveHistory([
     {
@@ -231,10 +232,10 @@ test('dashboard replaces an installed skill with the selected full revision thro
     },
   ]);
   const revisionFrame = await waitForFrame((frame) => frame.includes('RESOURCE REVISIONS'), 'revision picker');
-  assert.match(revisionFrame, /Inventory 1\s+Browse resources 1\s+Manage Catalogs 0/);
+  assert.match(revisionFrame, /Catalog 1\s+Marketplace/);
   const revisionBody = assertSeparatedPanelHeader(revisionFrame, 'RESOURCE REVISIONS', '', [
     'Test / skill:revision-skill',
-    'Select a commit to update; the catalog pin remains unchanged.',
+    'Select a commit, then choose the installation scope.',
   ]).filter((line) => line.trim());
   assert.equal(revisionBody.length, 2, 'unpaginated revision rows stay below the divider without new column labels');
   assert.match(revisionBody[0], /› aaaaaaa\s+2026-11-09\s+Current pin/);
@@ -242,6 +243,19 @@ test('dashboard replaces an installed skill with the selected full revision thro
   input.write('\x1b[B');
   const selectedFrame = await waitForFrame((frame) => frame.includes('› bbbbbbb'), 'second revision selection');
   assert.ok(selectedFrame.includes('› bbbbbbb'), 'the second revision is selected before Enter');
+  input.write('\r');
+  await waitForFrame(
+    (frame) => frame.includes('[User] [Project]') && frame.includes('Target: /fixtures/user'),
+    'initial scope options',
+  );
+  input.write('\x1b[C');
+  await waitForFrame(
+    (frame) =>
+      frame.includes('› Scope') && frame.includes('Target: /fixtures/project') && frame.includes('│ REPLACE │'),
+    'Project replacement',
+  );
+  input.write('\t');
+  await waitForFrame((frame) => frame.includes('│ REPLACE │') && !frame.includes('› Scope'), 'focused Replace');
   input.write('\r');
   const confirmationFrame = (
     await waitForFrame((frame) => frame.includes('CONFIRM UPDATE'), 'update confirmation')
@@ -257,7 +271,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
     (frame) => frame.includes('Updating skill:revision-skill'),
     'update loading popup',
   );
-  assert.ok(loading.includes('CATALOG RESOURCES'));
+  assert.ok(loading.includes('ADD FROM CATALOG'));
   await updateStarted;
   assert.deepEqual(actions, [
     {
@@ -272,7 +286,7 @@ test('dashboard replaces an installed skill with the selected full revision thro
   assert.equal(dashboardFinished, false, 'input remains blocked while the loader popup is active');
   resolveUpdate();
   const updated = await waitForFrame(
-    (frame) => frame.includes('CATALOG RESOURCES') && !frame.includes('LOADING') && !frame.includes('CONFIRM UPDATE'),
+    (frame) => frame.includes('ADD FROM CATALOG') && !frame.includes('LOADING') && !frame.includes('CONFIRM UPDATE'),
     'Browse after the selected revision update',
   );
   assert.match(updated, /›\s+revision-skill/);
@@ -327,26 +341,23 @@ test('dashboard shows the loading popup for consecutive actions', async () => {
   let finished = false;
   try {
     await waitFor((frame) => frame.includes('INSTALLED RESOURCES'), 'render Inventory');
-    input.write('b');
-    await waitFor((frame) => frame.includes('CATALOG RESOURCES'), 'open catalog');
+    input.write('a');
+    await waitFor((frame) => frame.includes('ADD FROM CATALOG'), 'open catalog');
     input.write('p');
     const firstLoading = await waitFor((frame) => frame.includes('LOADING'), 'show the first loading popup');
-    assert.match(
-      require('node:util').stripVTControlCharacters(firstLoading),
-      /Inventory 0\s+Browse resources 1\s+Manage Catalogs 0/,
-    );
+    assert.match(require('node:util').stripVTControlCharacters(firstLoading), /Catalog 0\s+Marketplace/);
     assert.match(require('node:util').stripVTControlCharacters(firstLoading), /\(-\.- {2}\)___/);
     await waitFor((frame) => frame.includes('Preview ready.'), 'finish the first preview');
     assert.equal(callCount, 1);
 
     input.write('\r');
-    await waitFor((frame) => frame.includes('CATALOG RESOURCES'), 'return to catalog');
+    await waitFor((frame) => frame.includes('ADD FROM CATALOG'), 'return to catalog');
     input.write('p');
     await waitFor((frame) => frame.includes('LOADING'), 'show the second loading popup');
     await waitFor(() => callCount === 2, 'start the second preview');
     await waitFor((frame) => frame.includes('Preview ready.'), 'finish the second preview');
     input.write('\r');
-    await waitFor((frame) => frame.includes('CATALOG RESOURCES'), 'return to catalog again');
+    await waitFor((frame) => frame.includes('ADD FROM CATALOG'), 'return to catalog again');
     input.write('q');
     assert.equal(await done, true);
     finished = true;
@@ -426,6 +437,11 @@ test('dashboard revision picker applies a selected full SHA to a confirmed instr
     await waitForDashboardFrame(
       output,
       () => rendered,
+      (frame) => frame.includes('│› User │'),
+      'initial Inventory',
+    );
+    await press(
+      '2',
       (frame) => selectedListRow(frame) === 'review' && frame.includes('Revisions') && frame.includes('V revisions'),
       'selected instruction with a revision action and its shortcut',
     );

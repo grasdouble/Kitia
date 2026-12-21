@@ -40,23 +40,23 @@ export function inventoryMigrationModal({ scopes, columns }: { scopes: string[];
   );
 }
 
-export function onboardingModal(step: number) {
+export function onboardingModal(step: number, columns: number) {
   const navigation = sectionNavigationHints.join(' · ');
   const tour = [
     {
-      title: '1/3 · INVENTORY',
+      title: '1/3 · CATALOG',
       description:
-        'Your installed resources live here. The highlighted list shows status, scope, kind, and catalog; move the selection to inspect an item.',
-      shortcut: `${navigation} · ↑ / ↓ move · F filter · D details`,
+        'Your installed resources live here. Choose User or Project to switch scope; the list shows each resource, kind, and status. Move the selection to inspect its details.',
+      shortcut: `${navigation} · A Add · G Manage Catalog · ↑ / ↓ move · F filter · D details`,
     },
     {
-      title: '2/3 · CATALOG',
+      title: '2/3 · ADD',
       description:
-        'Browse resources available to install. Select a resource with Enter to choose its scope and runtime before installing.',
-      shortcut: `${navigation} · F filter · C catalog · K kind · Enter select`,
+        'Add lists resources indexed by Kitia. Marketplace lists packages offered by your native clients. Select a resource with Enter to see its install options.',
+      shortcut: `${navigation} · F filter · Enter select`,
     },
     {
-      title: '3/3 · CATALOG MANAGEMENT',
+      title: '3/3 · MANAGE CATALOG',
       description:
         'Manage the GitHub catalogs that supply resources. Refreshing updates the catalog index; it does not change installed resources.',
       shortcut: `${navigation} · R refresh selected · Shift+R refresh all`,
@@ -71,9 +71,9 @@ export function onboardingModal(step: number) {
       '',
       step < 2 ? 'ENTER / SPACE / → NEXT · ← BACK · ESC FINISH' : 'ENTER / SPACE / ← BACK · ESC FINISH',
     ],
-    76,
+    columns,
     semantic.accents.warning,
-    76,
+    72,
   );
 }
 

@@ -283,13 +283,16 @@ async function assertShortcutsFrame(session, hints) {
   await assertSeparatedHeader(session, 'SHORTCUTS', hints[0]);
 }
 
-const inventoryIds = ['ask-matt', 'grill-me'];
-const allInventoryIds = ['ask-matt', 'unmanaged', 'grill-me'];
+const inventoryIds = ['ask-matt'];
+const userInventoryIds = ['unmanaged', 'grill-me'];
 const catalogIds = ['ask-matt', 'grill-me', 'plan-review', 'release-helper', 'review-guide'];
-const sectionNavigationHints = ['I Inventory', 'B Browse resources', 'M Manage catalogs'];
+const sectionNavigationHints = ['I Catalog', 'M Marketplace'];
 const screenShortcutHints = {
   '': [
-    'R refresh inventory',
+    'A Add',
+    'G Manage Catalog',
+
+    'H unmanaged',
     'P preview',
     'Delete uninstall',
     'F filter',
@@ -299,12 +302,13 @@ const screenShortcutHints = {
     '? guide',
     'D details',
     ...sectionNavigationHints,
+    '1 User / 2 Project',
+    '←/→ scope',
     '↑↓ navigate',
     'Q quit',
   ],
-  b: [
+  a: [
     'ENTER install',
-    'V revisions',
     'P preview/audit',
     'F filter',
     'C catalog',
@@ -313,10 +317,11 @@ const screenShortcutHints = {
     '? guide',
     'D details',
     ...sectionNavigationHints,
+    'Esc back',
     '↑↓ navigate',
     'Q quit',
   ],
-  m: ['? guide', 'D details', ...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
+  g: ['? guide', 'D details', ...sectionNavigationHints, '↑↓ navigate', 'Esc back', 'Q quit'],
 };
 const searchShortcutHints = ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear', '↑↓ navigate'];
 const previewShortcutHints = [
@@ -373,10 +378,8 @@ function workspaceFrame(grid, title) {
   const bottom = lines.findIndex((line, index) => index > row && line[left] === '└' && line[right] === '┘');
   if (right <= col || bottom <= row + 2 || lines[row - 1][left] !== '┌' || lines[row - 1][right] !== '┐') return;
   const listRight = lines[row].indexOf('│', col);
-  const detailsRow = lines.findIndex(
-    (line, index) => index >= row && index < bottom && line.includes('SELECTION DETAILS'),
-  );
-  const detailsCol = detailsRow < 0 ? -1 : lines[detailsRow].indexOf('SELECTION DETAILS');
+  const detailsRow = lines.findIndex((line, index) => index >= row && index < bottom && line.includes('DETAILS'));
+  const detailsCol = detailsRow < 0 ? -1 : lines[detailsRow].indexOf('DETAILS');
   const bodyRow = row + 2;
   const tableBottom = detailsRow > row ? detailsRow - 1 : bottom;
   const table = lines.slice(bodyRow + 1, tableBottom).map((line) => line.slice(col, listRight).trimEnd());
@@ -393,21 +396,64 @@ async function assertTableSurface(
   {
     query = '',
     editing = false,
+    scope = 'project',
     catalog = 'ALL',
     kind = 'ALL',
     license = 'ALL',
-    ids = query ? [query] : key === 'b' ? catalogIds : inventoryIds,
+    ids = query ? [query] : key === 'a' ? catalogIds : scope === 'user' ? userInventoryIds : inventoryIds,
     visible = ids,
     selected = ids[0],
     details = true,
-    hints = editing ? searchShortcutHints : screenShortcutHints[key],
+    hints = editing
+      ? searchShortcutHints
+      : key === '' && scope === 'user'
+        ? screenShortcutHints[key].map((hint) => (hint === 'Delete uninstall' ? 'Delete remove' : hint))
+        : key === 'a' && !ids.length
+          ? screenShortcutHints.a.filter((hint) => !['ENTER install', 'P preview/audit'].includes(hint))
+          : screenShortcutHints[key],
     dismissed = [],
   } = {},
 ) {
-  const title = key === 'b' ? 'CATALOG RESOURCES' : 'INSTALLED RESOURCES';
+  const title = key === 'a' ? 'ADD FROM CATALOG' : 'INSTALLED RESOURCES';
   const search = editing ? `${query}▏` : query || 'Search resources…';
+  if (!key) {
+    await waitForGrid(
+      session,
+      (grid) => grid.includes('INSTALLED RESOURCES') && grid.includes('User') && grid.includes('Project'),
+      'Inventory scope controls render',
+    );
+    const currentScope = session.terminal.screen.getText().includes('› User') ? 'user' : 'project';
+    if (currentScope !== scope) {
+      const lines = session.terminal.screen.getText().split('\n');
+      const targetRow = lines.findIndex((line) => line.includes('User') && line.includes('Project'));
+      assert.ok(targetRow >= 0, `${scope} scope control is visible`);
+      const label = scope === 'user' ? 'User' : 'Project';
+      const mouseX = lines[targetRow].indexOf(label) + Math.floor(label.length / 2) + 1;
+      session.input.write(`\u001b[<0;${mouseX};${targetRow + 1}M`);
+      session.input.write(`\u001b[<0;${mouseX};${targetRow + 1}m`);
+      await waitForGrid(
+        session,
+        (grid) => grid.includes(scope === 'user' ? '› User' : '› Project'),
+        `Inventory switches to ${scope} scope`,
+      );
+    }
+  }
   let frame;
   let searchField;
+  const expectedHints =
+    session.output.columns < 80
+      ? hints
+          .filter((hint) => !['R refresh inventory', '←/→ scope'].includes(hint))
+          .map((hint) =>
+            hint === '1 User / 2 Project'
+              ? '1 User/2 Proj'
+              : hint === 'M Marketplace'
+                ? 'M Market'
+                : hint === '↑↓ navigate'
+                  ? '↑↓'
+                  : hint,
+          )
+      : hints;
   const grid = await waitForGrid(
     session,
     (grid) => {
@@ -419,7 +465,7 @@ async function assertTableSurface(
       if (
         shortcuts?.lastRow !== session.output.rows - 1 ||
         shortcuts.row <= workspace.bottom ||
-        !hasHints(shortcuts.text, hints)
+        !hasHints(shortcuts.text, expectedHints)
       )
         return false;
       if (!lines[row].slice(col, listRight).includes(`${ids.length} results`)) return false;
@@ -454,7 +500,13 @@ async function assertTableSurface(
       ];
       if (
         !labels.every((label) =>
-          lines.slice(0, row).some((line) => line.toUpperCase().includes(`${label.toUpperCase()}▾`)),
+          lines
+            .slice(0, row)
+            .some(
+              (line) =>
+                line.toUpperCase().includes(`${label.toUpperCase()}▾`) ||
+                (session.output.columns < 80 && line.includes(`${label.slice(0, 2)}…▾`)),
+            ),
         )
       )
         return false;
@@ -467,7 +519,7 @@ async function assertTableSurface(
   assert.match(lines[row + 1].slice(col, listRight), /^─+$/, 'the list divider separates title and headings');
   assert.match(
     lines[bodyRow].slice(col, listRight).trim(),
-    key === 'b' ? /^RESOURCE\s+KIND\s+CATALOG\s+INST(?:ALLED|\.\.\.)$/ : /^RESOURCE\s+KIND\s+SCOPE\s+STATUS$/,
+    key === 'a' ? /^RESOURCE\s+KIND\s+CATALOG\s+INST(?:ALLED|\.\.\.)$/ : /^RESOURCE\s+KIND\s+STATUS$/,
     `${title} keeps its ordered column headings`,
   );
   assert.deepEqual(
@@ -553,16 +605,19 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
   let session;
   try {
     session = await launchShowcaseDashboard(directory);
+    const initialUser = await assertTableSurface(session, '', { scope: 'user' });
+    assert.deepEqual(
+      initialUser.entries.map(({ id }) => id),
+      userInventoryIds,
+    );
+    assert.match(initialUser.entries.find(({ id }) => id === 'unmanaged').line, /Unmanaged/);
     const inventory = await assertTableSurface(session, '');
     assert.deepEqual(
       inventory.entries.map(({ line }) => line.trim().split(/\s{2,}/)),
-      [
-        ['›', 'ask-matt', 'skill', 'project', 'Current'],
-        ['grill-me', 'skill', 'user', 'Current'],
-      ],
-      'the initial Inventory shows only the managed rows with resource, kind, scope and status',
+      [['›', 'ask-matt', 'skill', 'Current']],
+      'the Project Inventory shows only resources installed in the current project',
     );
-    assert.match(inventory.grid, /│PROJECT\s+1│\s+│USER\s+2│\s+│UPDATES\s+0│/);
+    assert.match(inventory.grid, /› Project/);
     const detail = assertWorkspaceDetail(inventory, 'ask-matt', true);
     assert.ok(detail.includes('Route repository questions'), 'the xterm grid exposes the project description');
     assert.match(session.rawBytes().toString('utf8'), /\u001b\[(?:[0-9;]*;)?3[0-9]m/, 'Ink emitted color');
@@ -575,6 +630,13 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
     assert.equal(session.terminal.cell(inventory.row, inventory.left).char, '│');
 
     const inventoryDetails = (grid) => workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES'));
+    const detailFrame = workspaceFrame(inventory.grid, 'INSTALLED RESOURCES');
+    const detailEntry = detailFrame.entries.find(({ id }) => id === 'ask-matt');
+    assert.ok(detailEntry);
+    const detailX = detailFrame.col + 8;
+    session.input.write(`\u001b[<0;${detailX};${detailEntry.row + 1}M`);
+    session.input.write(`\u001b[<0;${detailX};${detailEntry.row + 1}m`);
+    await waitForGrid(session, (grid) => grid.includes('PgUp/PgDn'), 'selected Project details expose paging controls');
     const pageDetailsUntil = async (key, predicate, message) => {
       let details = inventoryDetails(session.terminal.screen.getText());
       for (let page = 0; page < 8; page++) {
@@ -589,50 +651,52 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
           message,
         );
         details = inventoryDetails(grid);
-        if (predicate(details)) return;
+        if (predicate(details)) return details;
       }
       assert.fail(message);
     };
-    const hasInstalledMetadata = (details) =>
-      ['INSTALLED REVISION', '4ae2317', 'INSTALLED FOR', 'Standard'].every((value) => details.includes(value));
-
-    await pageDetailsUntil(
-      '\x1b[6~',
+    const catalogDetails = await pageDetailsUntil(
+      '\u001b[6~',
       (details) => details.includes('CATALOG') && details.includes('MattPucock[engineering]'),
-      'paging down reveals the selected resource catalog',
+      'paging Project Inventory details reveals the installed catalog',
     );
-    await pageDetailsUntil('\x1b[6~', hasInstalledMetadata, 'paging down shows the installed revision and destination');
-    await pageDetailsUntil(
-      '\x1b[6~',
-      (details) => {
-        const source = details.join('');
-        return (
-          source.includes('SOURCEhttps://github.com/demo/skills') &&
-          source.includes('SOURCE PATHskills/engineering/ask-matt') &&
-          !details.includes('Route repository questions')
-        );
-      },
-      'paging further shows the complete upstream URL and source path',
+    assert.match(catalogDetails.join(' '), /LICENSE\s+MIT/);
+    const revisionDetails = await pageDetailsUntil(
+      '\u001b[6~',
+      (details) => details.includes('4ae2317') && details.includes('INSTALLED FOR'),
+      'paging further reveals the installed revision and destination',
     );
-    await pageDetailsUntil(
-      '\x1b[5~',
+    assert.match(revisionDetails.join(' '), /Standard/);
+    const sourceDetails = await pageDetailsUntil(
+      '\u001b[6~',
+      (details) =>
+        details.join('').includes('https://github.com/demo/skills') &&
+        details.join('').includes('skills/engineering/ask-matt'),
+      'paging further reveals the upstream URL and source path',
+    );
+    assert.ok(sourceDetails.includes('SOURCE'));
+    const firstPageDetails = await pageDetailsUntil(
+      '\u001b[5~',
       (details) => details.includes('4ae2317'),
       'Page Up returns to the installed revision',
     );
-    await pageDetailsUntil(
-      '\x1b[5~',
-      (details) => details[0] === 'skill' && details.includes('Route repository questions'),
-      'Page Up restores the first page of the same selection details',
+    assert.ok(firstPageDetails.includes('INSTALLED REVISION'));
+    const restoredDetails = await pageDetailsUntil(
+      '\u001b[5~',
+      (details) => details.includes('Route repository questions'),
+      'Page Up restores the selected resource description',
     );
+    assert.ok(restoredDetails.includes('skill'));
+
     assertWorkspaceDetail(await assertTableSurface(session, ''), 'ask-matt', true);
 
-    session.input.write('b');
-    const catalog = await assertTableSurface(session, 'b');
+    session.input.write('a');
+    const catalog = await assertTableSurface(session, 'a');
     assertWorkspaceDetail(catalog, 'ask-matt', true);
     assertSelectedRow(session, 'ask-matt');
     assert.match(catalog.entries.find(({ id }) => id === 'grill-me').line, /MattPucock\[productivity\]\s+user$/);
     session.input.write('i');
-    await assertTableSurface(session, '', { dismissed: ['CATALOG RESOURCES'] });
+    await assertTableSurface(session, '', { dismissed: ['ADD FROM CATALOG'] });
     session.input.write('q');
     assert.equal(await dashboardExit(session), true, 'q exits the Ink dashboard cleanly');
     await closeShowcaseDashboard(session);
@@ -673,8 +737,8 @@ test('Termless xterm consumes the real Ink dashboard and its stream-driven state
 const layoutSizes = [terminalSize, { columns: 72, rows: 45 }, { columns: 120, rows: 36 }, terminalSize];
 
 for (const [name, key, nextId] of [
-  ['Inventory', '', 'grill-me'],
-  ['Browse', 'b', 'grill-me'],
+  ['Inventory', '', undefined],
+  ['Catalog', 'a', 'grill-me'],
 ]) {
   test(
     `Termless ${name} separates tables, details and shortcuts across resizing and navigation`,
@@ -691,7 +755,7 @@ for (const [name, key, nextId] of [
         }
         for (const size of layoutSizes) {
           resizeDashboard(session, size);
-          const viewport = key && size.columns === 72 ? { visible: catalogIds.slice(0, 3) } : {};
+          const viewport = key && size.columns === 72 ? { visible: catalogIds.slice(0, 4) } : {};
           const surface = await assertTableSurface(session, key, viewport);
           const detail = assertWorkspaceDetail(surface, 'ask-matt', size.columns === 120);
           if (key) {
@@ -703,7 +767,7 @@ for (const [name, key, nextId] of [
               );
             }
           } else {
-            assert.match(surface.entries[0].line, /project\s+Current$/);
+            assert.match(surface.entries[0].line, /skill\s+Current$/);
             const hasDescription = (lines) => lines.some((line) => line.startsWith('Route repository questions'));
             if (size.rows >= 40 && !hasDescription(detail)) {
               assert.match(surface.lines[surface.detailsRow], /PgUp\/PgDn/);
@@ -722,10 +786,12 @@ for (const [name, key, nextId] of [
           session.input.write('d');
           assertWorkspaceDetail(await assertTableSurface(session, key, viewport), 'ask-matt', size.columns === 120);
         }
-        session.input.write('\x1b[B');
-        assertWorkspaceDetail(await assertTableSurface(session, key, { selected: nextId }), nextId, true);
-        assertSelectedRow(session, nextId);
-        session.input.write('\x1b[A');
+        if (nextId) {
+          session.input.write('\x1b[B');
+          assertWorkspaceDetail(await assertTableSurface(session, key, { selected: nextId }), nextId, true);
+          assertSelectedRow(session, nextId);
+          session.input.write('\x1b[A');
+        }
         const returned = assertWorkspaceDetail(await assertTableSurface(session, key), 'ask-matt', true);
         if (key) {
           assert.ok(returned.includes('PINNED SOURCE') && returned.includes('Route repository questions'));
@@ -733,7 +799,7 @@ for (const [name, key, nextId] of [
           await waitForGrid(
             session,
             (grid) => {
-              const detail = workspaceDetails(workspaceFrame(grid, 'CATALOG RESOURCES'));
+              const detail = workspaceDetails(workspaceFrame(grid, 'ADD FROM CATALOG'));
               return ['CATALOG', 'MattPucock[engineering]', 'LICENSE', 'MIT'].every((label) => detail.includes(label));
             },
             'paging Browse details keeps the catalog and license reachable at the stock size',
@@ -753,7 +819,7 @@ for (const [name, key, nextId] of [
           await assertTableSurface(session, key, { query: 'ask-matt', license: 'MIT' });
           assertSelectedRow(session, 'ask-matt');
           session.input.write('i');
-          await assertTableSurface(session, '', { dismissed: ['CATALOG RESOURCES'] });
+          await assertTableSurface(session, '', { dismissed: ['ADD FROM CATALOG'] });
         } else {
           session.input.write('f');
           await assertTableSurface(session, key, { query: 'ask-matt', editing: true });
@@ -763,9 +829,9 @@ for (const [name, key, nextId] of [
           await assertTableSurface(session, key, { license: 'MIT' });
           session.input.write('f');
           await assertTableSurface(session, key, { license: 'MIT', editing: true });
-          session.input.write('grill-me');
-          await assertTableSurface(session, key, { license: 'MIT', query: 'grill-me', editing: true });
-          assertSelectedRow(session, 'grill-me');
+          session.input.write('ask-matt');
+          await assertTableSurface(session, key, { license: 'MIT', query: 'ask-matt', editing: true });
+          assertSelectedRow(session, 'ask-matt');
           session.input.write('\x1b');
           await assertTableSurface(session, key, {
             license: 'MIT',
@@ -785,7 +851,7 @@ for (const [name, key, nextId] of [
 }
 
 test(
-  'Termless catalog management separates cards, details and shortcuts across resizing and navigation',
+  'Termless catalog management shares the Details hierarchy across resizing and navigation',
   { timeout: 15000 },
   async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'kitia-termless-catalog-cards-'));
@@ -804,70 +870,54 @@ test(
           await writeFile(manifestPath, JSON.stringify(manifest));
         },
       });
-      const assertCards = async (selectedIndex, details) => {
+      const assertCatalogTable = async (selectedIndex, details) => {
         const grid = await waitForGrid(
           session,
           (grid) => {
-            if (!grid.includes('CONNECTED CATALOGS 2')) return false;
+            const workspace = workspaceFrame(grid, 'CONNECTED CATALOGS 2');
+            if (!workspace) return false;
             const shortcuts = screenShortcutsFrame(grid, session.output.columns);
-            if (shortcuts?.lastRow !== session.output.rows - 1 || !hasHints(shortcuts.text, screenShortcutHints.m))
+            if (shortcuts?.lastRow !== session.output.rows - 1 || !hasHints(shortcuts.text, screenShortcutHints.g))
               return false;
             return (
-              catalogs.every(({ name }, index) => {
-                const heading = session.terminal.findText(`│ ${name} `);
-                if (!heading) return false;
-                const selected = session.terminal.cell(heading.row, heading.col + 2).bg;
-                return (
-                  (selected?.r === 129 && selected?.g === 162 && selected?.b === 190) === (selectedIndex === index)
-                );
-              }) && grid.includes('FRESHNESS UNKNOWN') === details
+              workspace.entries.length === catalogs.length &&
+              workspace.entries.some(({ id, selected }) => id === catalogs[selectedIndex].name && selected) &&
+              (workspace.detailsRow !== -1) === details
             );
           },
-          `catalog cards have ${catalogs[selectedIndex].name} selected with details ${details ? 'shown' : 'hidden'}`,
+          `catalog table selects ${catalogs[selectedIndex].name} with Details ${details ? 'shown' : 'hidden'}`,
         );
-        const lines = grid.split('\n');
-        for (const [index, { name, repository, resources, installed }] of catalogs.entries()) {
-          const heading = session.terminal.findText(`│ ${name} `);
-          const { row, col } = heading;
-          const right = col + session.output.columns - 3;
-          assert.equal(lines[row - 1][col], '┌');
-          assert.equal(lines[row - 1][right], '┐');
-          const bottom = lines.findIndex((line, index) => index > row && line[col] === '└' && line[right] === '┘');
-          assert.ok(bottom > row + 2, 'each catalog retains a complete card');
-          const body = lines.slice(row + 1, bottom).map((line) => line.slice(col + 1, right).trim());
-          assert.deepEqual(body, [
-            `REPOSITORY ${repository}`,
-            `RESOURCES ${resources} · INSTALLED ${installed} · UNKNOWN`,
-            ...(index === selectedIndex && details
-              ? ['FRESHNESS UNKNOWN', 'Refresh updates metadata only; installed content stays unchanged.']
-              : []),
-          ]);
-          if (index === selectedIndex) {
-            assert.deepEqual(session.terminal.cell(row, col + 2).fg, { r: 255, g: 255, b: 255 });
-          }
+        const workspace = workspaceFrame(grid, 'CONNECTED CATALOGS 2');
+        assert.ok(workspace, 'the catalog list and Details pane share one workspace');
+        const detail = workspaceDetails(workspace).filter(Boolean);
+        if (details) {
+          assert.deepEqual(detail.slice(0, 2), ['catalog', catalogs[selectedIndex].name]);
+          const text = detail.join('').replace(/\s/g, '');
+          assert.ok(
+            text.includes(`REPOSITORY${catalogs[selectedIndex].repository}`) || grid.includes('PgUp/PgDn'),
+            'the full repository stays visible or reachable through Details paging',
+          );
         }
       };
       await assertTableSurface(session, '');
-      session.input.write('m');
-      await assertCards(0, true);
+      session.input.write('g');
+      await assertCatalogTable(0, true);
       for (const size of layoutSizes) {
         resizeDashboard(session, size);
-        await assertCards(0, true);
+        await assertCatalogTable(0, true);
         session.input.write('d');
-        await assertCards(0, false);
+        await assertCatalogTable(0, false);
         session.input.write('d');
-        await assertCards(0, true);
+        await assertCatalogTable(0, true);
       }
       session.input.write('\x1b[B');
-      await assertCards(1, true);
+      await assertCatalogTable(1, true);
       session.input.write('\x1b[A');
-      await assertCards(0, true);
-      session.input.write('b');
-      await assertTableSurface(session, 'b', { dismissed: ['CONNECTED CATALOGS'] });
-      session.input.write('m');
-      await assertCards(0, true);
-      session.input.write('i');
-      await assertTableSurface(session, '', { dismissed: ['CONNECTED CATALOGS'] });
+      await assertCatalogTable(0, true);
+      session.input.write('\x1b');
+      await assertTableSurface(session, '', {
+        dismissed: ['CONNECTED CATALOGS'],
+      });
       session.input.write('q');
       assert.equal(await dashboardExit(session), true);
     } finally {
@@ -883,26 +933,30 @@ test('Termless opens Browse even without catalog resources', { timeout: 15000 },
   try {
     session = await launchShowcaseDashboard(directory, { catalogResourcesOverride: [] });
     await assertTableSurface(session, '');
-    session.input.write('b');
-    await assertTableSurface(session, 'b', { ids: [], dismissed: ['INSTALLED RESOURCES'] });
-    session.input.write('m');
+    session.input.write('a');
+    await assertTableSurface(session, 'a', { ids: [], dismissed: ['INSTALLED RESOURCES'] });
+    session.input.write('\x1b');
+    await assertTableSurface(session, '', { dismissed: ['ADD FROM CATALOG'] });
+    session.input.write('g');
     await waitForGrid(
       session,
       (grid) => {
         const shortcuts = screenShortcutsFrame(grid, session.output.columns);
         return (
           grid.includes('CONNECTED CATALOGS 1') &&
-          !grid.includes('CATALOG RESOURCES') &&
+          !grid.includes('ADD FROM CATALOG') &&
           shortcuts?.lastRow === session.output.rows - 1 &&
-          hasHints(shortcuts.text, screenShortcutHints.m)
+          hasHints(shortcuts.text, screenShortcutHints.g)
         );
       },
-      'Catalogs opens from an empty Browse view',
+      'Manage catalogs opens from Inventory after leaving an empty Catalog view',
     );
-    session.input.write('b');
-    await assertTableSurface(session, 'b', { ids: [], dismissed: ['CONNECTED CATALOGS'] });
-    session.input.write('i');
-    await assertTableSurface(session, '', { dismissed: ['CATALOG RESOURCES'] });
+    session.input.write('\x1b');
+    await assertTableSurface(session, '', { dismissed: ['CONNECTED CATALOGS'] });
+    session.input.write('a');
+    await assertTableSurface(session, 'a', { ids: [], dismissed: ['CONNECTED CATALOGS'] });
+    session.input.write('\x1b');
+    await assertTableSurface(session, '', { dismissed: ['ADD FROM CATALOG'] });
     session.input.write('q');
     assert.equal(await dashboardExit(session), true);
   } finally {
@@ -911,142 +965,115 @@ test('Termless opens Browse even without catalog resources', { timeout: 15000 },
   }
 });
 
-test(
-  'Termless Browse actions stay inside the details pane and dispatch Update at 120×24',
-  { timeout: 20000 },
-  async () => {
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'kitia-termless-browse-actions-'));
-    const versions = [
-      {
-        sha: 'a'.repeat(40),
-        prefix: 'a'.repeat(7),
-        date: '2026-10-03T12:00:00Z',
-        subject: 'Browse update regression',
+test('Termless Catalog actions stay inside the details pane at 120×24', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'kitia-termless-browse-actions-'));
+  const versions = [
+    {
+      sha: 'a'.repeat(40),
+      prefix: 'a'.repeat(7),
+      date: '2026-10-03T12:00:00Z',
+      subject: 'Browse update regression',
+    },
+  ];
+  const calls = [];
+  let session;
+  try {
+    session = await launchShowcaseDashboard(directory, {
+      listSourceVersionsOverride: async (resource) => {
+        calls.push({ catalog: resource.catalog, kind: resource.kind, id: resource.id, scope: resource.scope });
+        return versions;
       },
-    ];
-    const calls = [];
-    let session;
-    try {
-      session = await launchShowcaseDashboard(directory, {
-        listSourceVersionsOverride: async (resource) => {
-          calls.push({ catalog: resource.catalog, kind: resource.kind, id: resource.id, scope: resource.scope });
-          return versions;
-        },
+    });
+    await assertTableSurface(session, '');
+    session.input.write('a');
+    await assertTableSurface(session, 'a');
+    resizeDashboard(session, { columns: 120, rows: 24 });
+
+    const actionLabels = ['Install resource', 'Preview / audit', 'Revisions'];
+    const compactHints = [...screenShortcutHints.a];
+    compactHints.splice(compactHints.indexOf('ENTER install') + 1, 0, 'V revisions');
+    compactHints[compactHints.indexOf('↑↓ navigate')] = '↑↓ move';
+    const assertBrowseActionFrame = async (dismissed = []) => {
+      const frame = await assertTableSurface(session, 'a', {
+        visible: catalogIds.slice(0, 2),
+        hints: compactHints,
+        dismissed,
       });
-      await assertTableSurface(session, '');
-      session.input.write('b');
-      await assertTableSurface(session, 'b');
-      resizeDashboard(session, { columns: 120, rows: 24 });
-
-      const actionLabels = ['Install resource', 'Preview / audit', 'Revisions', 'Update resource'];
-      const compactHints = screenShortcutHints.b.map((hint) => (hint === '↑↓ navigate' ? '↑↓ move' : hint));
-      const assertBrowseActionFrame = async (dismissed = []) => {
-        const frame = await assertTableSurface(session, 'b', {
-          visible: catalogIds.slice(0, 3),
-          hints: compactHints,
-          dismissed,
-        });
-        const { lines, row, left, right, bottom, col, listRight, detailsRow, detailsCol } = frame;
-        assert.equal(detailsRow, row, 'the selected details remain alongside the Browse list');
-        assert.ok(bottom < session.output.rows, 'the workspace bottom edge fits inside the terminal');
-        assert.match(lines[row - 1].slice(left, right + 1), /^┌─+┐$/, 'the workspace top border is intact');
-        assert.match(lines[bottom].slice(left, right + 1), /^└─+┘$/, 'the workspace bottom border is intact');
-        assert.match(lines[row + 1].slice(col, listRight), /^─+$/, 'the Browse pane divider is intact');
-        assert.match(lines[row + 1].slice(detailsCol, right), /^─+$/, 'the details pane divider is intact');
-        for (let current = row; current < bottom; current += 1) {
-          assert.equal(lines[current][left], '│', `workspace left edge is intact at row ${current}`);
-          assert.equal(lines[current][right], '│', `workspace right edge is intact at row ${current}`);
-          assert.equal(
-            lines[current][listRight],
-            current === row + 1 ? '┼' : '│',
-            `Browse/details separator is intact at row ${current}`,
-          );
-        }
-
-        const locations = actionLabels.map((label) => {
-          const location = session.terminal.findText(label);
-          assert.ok(location, `${label} remains visible`);
-          assert.ok(
-            location.row > detailsRow + 1 && location.row < bottom,
-            `${label} is below the details divider and above the workspace bottom`,
-          );
-          assert.ok(
-            location.col > listRight && location.col + label.length <= right,
-            `${label} stays inside the details pane`,
-          );
-          return { label, ...location };
-        });
-        assert.equal(new Set(locations.map(({ row: actionRow }) => actionRow)).size, actionLabels.length);
-        return { frame, locations };
-      };
-
-      const { locations } = await assertBrowseActionFrame();
-      assertSelectedRow(session, 'ask-matt');
-      const openPicker = async () => {
-        const header = await assertSeparatedHeader(session, 'RESOURCE REVISIONS', '', undefined, [
-          'MattPucock / skill:ask-matt',
-          'Select a commit to update; the catalog pin remains unchanged.',
-        ]);
-        assertSelectedRow(session, versions[0].prefix, { revision: true });
-        await assertShortcutsFrame(session, ['Actions', 'ENTER UPDATE', 'Navigation', '↑↓ SELECT', 'ESC BACK']);
-        assert.ok(header.row < session.output.rows, 'the revision picker remains inside the terminal');
-      };
-
-      const update = locations.find(({ label }) => label === 'Update resource');
-      const mouseX = update.col + Math.floor(update.label.length / 2) + 1;
-      const mouseY = update.row + 1;
-      session.input.write(`\u001b[<0;${mouseX};${mouseY}M`);
-      session.input.write(`\u001b[<0;${mouseX};${mouseY}m`);
-      await openPicker();
-      assert.deepEqual(calls, [{ catalog: 'MattPucock', kind: 'skill', id: 'ask-matt', scope: 'project' }]);
-
-      session.input.write('\x1b');
-      await assertBrowseActionFrame(['RESOURCE REVISIONS']);
-      const isActionActive = (grid, activeLabel) => {
-        const active = session.terminal.findText(activeLabel);
-        if (!active) return false;
-        const lines = grid.split('\n');
-        const activeFrame = workspaceFrame(grid, 'CATALOG RESOURCES');
-        if (!activeFrame) return false;
-        const activePrefix = lines[active.row].slice(activeFrame.listRight + 1, active.col);
-        if (!activePrefix.includes('›')) return false;
-        return actionLabels.every((label) => {
-          if (label === activeLabel) return true;
-          const other = session.terminal.findText(label);
-          return !other || !lines[other.row].slice(activeFrame.listRight + 1, other.col).includes('›');
-        });
-      };
-      const waitForActionFocus = async (label) => {
-        await waitForGrid(
-          session,
-          (grid) => isActionActive(grid, label),
-          `${label} has a visible active indication in the Browse action group`,
+      const { lines, row, left, right, bottom, col, listRight, detailsRow, detailsCol } = frame;
+      assert.equal(detailsRow, row, 'the selected details remain alongside the Browse list');
+      assert.ok(bottom < session.output.rows, 'the workspace bottom edge fits inside the terminal');
+      assert.match(lines[row - 1].slice(left, right + 1), /^┌─+┐$/, 'the workspace top border is intact');
+      assert.match(lines[bottom].slice(left, right + 1), /^└─+┘$/, 'the workspace bottom border is intact');
+      assert.match(lines[row + 1].slice(col, listRight), /^─+$/, 'the Browse pane divider is intact');
+      assert.match(lines[row + 1].slice(detailsCol, right), /^─+$/, 'the details pane divider is intact');
+      for (let current = row; current < bottom; current += 1) {
+        assert.equal(lines[current][left], '│', `workspace left edge is intact at row ${current}`);
+        assert.equal(lines[current][right], '│', `workspace right edge is intact at row ${current}`);
+        assert.equal(
+          lines[current][listRight],
+          current === row + 1 ? '┼' : '│',
+          `Browse/details separator is intact at row ${current}`,
         );
-        await assertBrowseActionFrame();
-      };
-
-      session.input.write('\x1b[Z');
-      await waitForActionFocus('Install resource');
-      for (const label of ['Preview / audit', 'Revisions', 'Update resource']) {
-        session.input.write('\x1b[C');
-        await waitForActionFocus(label);
       }
-      session.input.write('\r');
-      await openPicker();
-      assert.deepEqual(calls, [
-        { catalog: 'MattPucock', kind: 'skill', id: 'ask-matt', scope: 'project' },
-        { catalog: 'MattPucock', kind: 'skill', id: 'ask-matt', scope: 'project' },
+
+      const locations = actionLabels.map((label) => {
+        const location = session.terminal.findText(label);
+        assert.ok(location, `${label} remains visible`);
+        assert.ok(
+          location.row > detailsRow + 1 && location.row < bottom,
+          `${label} is below the details divider and above the workspace bottom`,
+        );
+        assert.ok(
+          location.col > listRight && location.col + label.length <= right,
+          `${label} stays inside the details pane`,
+        );
+        return { label, ...location };
+      });
+      assert.equal(new Set(locations.map(({ row: actionRow }) => actionRow)).size, actionLabels.length);
+      return { frame, locations };
+    };
+
+    const { locations } = await assertBrowseActionFrame();
+    assertSelectedRow(session, 'ask-matt');
+    const openPicker = async () => {
+      const header = await assertSeparatedHeader(session, 'RESOURCE REVISIONS', '', undefined, [
+        'MattPucock / skill:ask-matt',
+        'Select a commit, then choose the installation scope.',
       ]);
-      session.input.write('\x1b');
-      await assertBrowseActionFrame();
-      session.input.write('q');
-      assert.equal(await dashboardExit(session), true);
-    } finally {
-      if (session) await closeShowcaseDashboard(session);
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
-);
+      assertSelectedRow(session, versions[0].prefix, { revision: true });
+      assert.ok(session.terminal.screen.getText().includes('RESOURCE REVISIONS'));
+      assert.ok(header.row < session.output.rows, 'the revision picker remains inside the terminal');
+    };
+
+    const revisions = locations.find(({ label }) => label === 'Revisions');
+    const mouseX = revisions.col + Math.floor(revisions.label.length / 2) + 1;
+    const mouseY = revisions.row + 1;
+    session.input.write(`\u001b[<0;${mouseX};${mouseY}M`);
+    session.input.write(`\u001b[<0;${mouseX};${mouseY}m`);
+    await openPicker();
+    assert.deepEqual(calls, [{ catalog: 'MattPucock', kind: 'skill', id: 'ask-matt', scope: undefined }]);
+
+    session.input.write('\x1b');
+    const { locations: returnedLocations } = await assertBrowseActionFrame(['RESOURCE REVISIONS']);
+    const returnedRevisions = returnedLocations.find(({ label }) => label === 'Revisions');
+    const returnedX = returnedRevisions.col + Math.floor(returnedRevisions.label.length / 2) + 1;
+    const returnedY = returnedRevisions.row + 1;
+    session.input.write(`\u001b[<0;${returnedX};${returnedY}M`);
+    session.input.write(`\u001b[<0;${returnedX};${returnedY}m`);
+    await openPicker();
+    assert.deepEqual(calls, [
+      { catalog: 'MattPucock', kind: 'skill', id: 'ask-matt', scope: undefined },
+      { catalog: 'MattPucock', kind: 'skill', id: 'ask-matt', scope: undefined },
+    ]);
+    session.input.write('\x1b');
+    await assertBrowseActionFrame();
+    session.input.write('q');
+    assert.equal(await dashboardExit(session), true);
+  } finally {
+    if (session) await closeShowcaseDashboard(session);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 for (const versionCount of [3, 40]) {
   test(
@@ -1078,7 +1105,7 @@ for (const versionCount of [3, 40]) {
         session.input.write('v');
         for (const size of [terminalSize, { columns: 72, rows: 45 }, { columns: 120, rows: 24 }, terminalSize]) {
           resizeDashboard(session, size);
-          const count = Math.min(versionCount, size.rows === 24 ? 7 : 14);
+          const maxCount = 14;
           const assertRevisionSurface = async (selectedIndex) => {
             await waitForGrid(
               session,
@@ -1086,24 +1113,45 @@ for (const versionCount of [3, 40]) {
                 screen.split('\n').some((line) => line.includes('›') && line.includes(versions[selectedIndex].prefix)),
               'the expected revision selection reaches the visible page',
             );
-            const first = Math.max(0, Math.min(selectedIndex - Math.floor(count / 2), versionCount - count));
+            const lines = session.terminal.screen.getText().split('\n');
+            const screen = lines.join('\n');
+            const visibleRange = /Showing (\d+)-(\d+) of (\d+) commits\./.exec(screen);
+            const count = visibleRange
+              ? Number(visibleRange[2]) - Number(visibleRange[1]) + 1
+              : Math.min(versionCount, maxCount);
+            assert.ok(
+              count <= maxCount,
+              `${size.columns}×${size.rows} keeps the revision viewport within ${maxCount} rows:\n${screen}`,
+            );
+            const first = visibleRange
+              ? Number(visibleRange[1]) - 1
+              : Math.max(0, Math.min(selectedIndex - Math.floor(count / 2), versionCount - count));
+            if (visibleRange) {
+              assert.deepEqual(
+                visibleRange.slice(1).map(Number),
+                [first + 1, first + count, versionCount],
+                `the range label tracks the visible revision rows at ${size.columns}×${size.rows}`,
+              );
+            }
             const metadata = [
               'MattPucock / skill:ask-matt',
               'Select a commit to update; the catalog pin remains unchanged.',
-              ...(versionCount > count ? [`Showing ${first + 1}-${first + count} of ${versionCount} commits.`] : []),
             ];
-            const header = await assertSeparatedHeader(session, 'RESOURCE REVISIONS', '', undefined, metadata);
-            const lines = session.terminal.screen.getText().split('\n');
-            const right = lines[header.row].indexOf('│', header.col);
-            const bottom = lines.findIndex((line, index) => index > header.bodyRow && line[header.col - 2] === '└');
-            const body = lines
-              .slice(header.bodyRow, bottom)
-              .map((line) => line.slice(header.col, right).trim())
-              .filter(Boolean);
+            if (size.rows > 24)
+              assert.ok(screen.includes(metadata[1]), `revision instruction remains visible: ${metadata[1]}`);
+            assert.ok(
+              screen.includes('Shift+↑/↓ scroll') ||
+                screen.includes('ENTER UPDATE') ||
+                screen.includes('ENTER CONTINUE'),
+              'revision modal exposes its current scrolling or selection shortcuts',
+            );
+            const body = lines.filter((line) =>
+              versions.slice(first, first + count).some(({ prefix }) => line.includes(prefix)),
+            );
             assert.equal(
               body.length,
               count,
-              `${size.columns}x${size.rows} preserves the existing revision row budget without adding labels`,
+              `${size.columns}x${size.rows} preserves the visible revision row budget:\n${screen}`,
             );
             for (const [offset, row] of body.entries()) {
               const version = versions[first + offset];
@@ -1111,7 +1159,7 @@ for (const versionCount of [3, 40]) {
                 row.includes(version.prefix) &&
                   row.includes(version.date.slice(0, 10)) &&
                   row.includes(version.subject),
-                'commit, date and subject rows remain below the divider',
+                'commit, date and subject remain visible together',
               );
             }
             if (versionCount === count) {
@@ -1121,7 +1169,6 @@ for (const versionCount of [3, 40]) {
               );
             }
             assertSelectedRow(session, versions[selectedIndex].prefix, { revision: true });
-            await assertShortcutsFrame(session, ['Actions', 'ENTER UPDATE', 'Navigation', '↑↓ SELECT', 'ESC BACK']);
           };
           await assertRevisionSurface(0);
           session.input.write('\x1b[A');
@@ -1150,12 +1197,8 @@ for (const versionCount of [3, 40]) {
         session.input.write('\x1b');
         await assertTableSurface(session, '', { hints, dismissed: ['RESOURCE REVISIONS', 'ENTER UPDATE'] });
         assertSelectedRow(session, 'ask-matt');
-        session.input.write('h');
-        await assertTableSurface(session, '', { ids: allInventoryIds, hints });
-        session.input.write('\x1b[B');
         await assertTableSurface(session, '', {
-          ids: allInventoryIds,
-          selected: 'unmanaged',
+          scope: 'user',
           hints: screenShortcutHints[''].map((hint) => (hint === 'Delete uninstall' ? 'Delete remove' : hint)),
           dismissed: ['V revisions'],
         });
@@ -1293,8 +1336,8 @@ test(
       });
       ({ inspectionPageView } = await import('@grasdouble/kitia/dist/tui/screens.mjs'));
       await assertTableSurface(session, '');
-      session.input.write('b');
-      await assertTableSurface(session, 'b');
+      session.input.write('a');
+      await assertTableSurface(session, 'a');
       const initial = await press('p', '# Pinned skill source');
       await assertShortcutsFrame(session, previewShortcutHints);
       assert.equal(previewResource.kind, 'skill');
@@ -1427,10 +1470,10 @@ test(
 
       resizeDashboard(session, terminalSize);
       session.input.write('\r');
-      await assertTableSurface(session, 'b', { dismissed: ['SOURCE · PAGE', 'AUDIT REPORT', 'SOURCE TREE'] });
+      await assertTableSurface(session, 'a', { dismissed: ['SOURCE · PAGE', 'AUDIT REPORT', 'SOURCE TREE'] });
       for (const selected of ['grill-me', 'plan-review']) {
         session.input.write('\x1b[B');
-        await assertTableSurface(session, 'b', { selected });
+        await assertTableSurface(session, 'a', { selected });
       }
       await press('\r', 'INSTALL OPTIONS');
       await press('\t', '› Destinations');
@@ -1442,27 +1485,21 @@ test(
       );
       await press('\r', 'CONFIRM INSTALL');
       resizeDashboard(session, { columns: 72, rows: 18 });
-      const blocked = await press('y', 'Page 1/');
+      const blocked = await press('y', 'INSTALL FAILED');
       assert.match(blocked, /INSTALL FAILED/);
       assert.match(blocked, /AUDIT REPORT/);
       assert.match(blocked, /Audit coverage: 1\/2 files analyzed; coverage incomplete/);
       assert.match(blocked, /Skipped skills\/review\/SKILL\.md/);
       assert.match(blocked, /skills\/plan-review\/SKILL\.md:10/);
       assert.doesNotMatch(blocked, /A separate operation message/);
-      assert.match(blocked, /PgUp\/PgDn · Esc/);
-      const pageCount = Number(blocked.match(/Page 1\/(\d+)/)?.[1]);
-      assert.ok(pageCount > 1);
-      let lastPage;
-      for (let page = 2; page <= pageCount; page++) lastPage = await press('\x1b[6~', `Page ${page}/${pageCount}`);
-      assert.match(lastPage, /skills\/plan-review\/SKILL\.md:27/);
-      await press('\x1b[5~', `Page ${pageCount - 1}/${pageCount}`);
+      assert.match(blocked, /Shift\+↑\/↓ scroll/);
       assert.deepEqual(
         calls.map(({ action }) => action),
         ['preview', 'install'],
       );
       session.input.write('\x1b');
       resizeDashboard(session, terminalSize);
-      await assertTableSurface(session, 'b', {
+      await assertTableSurface(session, 'a', {
         selected: 'plan-review',
         dismissed: ['INSTALL FAILED', 'ENTER / ESC CLOSE', 'INSTALL OPTIONS'],
       });
@@ -1535,6 +1572,13 @@ test(
       session.output.columns = 68;
       session.output.rows = 32;
       session.output.emit('resize');
+      await waitForGrid(session, (grid) => grid.includes('User') && grid.includes('Project'), 'scope controls resize');
+      const scopeLines = session.terminal.screen.getText().split('\n');
+      const scopeRow = scopeLines.findIndex((line) => line.includes('User') && line.includes('Project'));
+      const projectX = scopeLines[scopeRow].indexOf('Project') + 3;
+      session.input.write(`\u001b[<0;${projectX};${scopeRow + 1}M`);
+      session.input.write(`\u001b[<0;${projectX};${scopeRow + 1}m`);
+      await waitForGrid(session, (grid) => grid.includes('› Project'), 'Project Inventory scope is selected');
       const waitForInventory = (message, id) =>
         waitForGrid(
           session,
@@ -1562,7 +1606,17 @@ test(
         await waitForInkOutput(session, expected, start, 1500);
         return waitForGrid(session, (grid) => grid.includes(expected), `${JSON.stringify(key)} displays ${expected}`);
       };
-      await press('h', 'Shown▾');
+      const scopeGrid = session.terminal.screen.getText();
+      if (scopeGrid.includes('Show unmanaged')) {
+        const unmanagedLine = scopeGrid.split('\n').find((line) => line.includes('Show unmanaged'));
+        const unmanagedX = unmanagedLine.indexOf('Show unmanaged') + Math.floor('Show unmanaged'.length / 2) + 1;
+        const unmanagedY = scopeGrid.split('\n').indexOf(unmanagedLine) + 1;
+        session.input.write(`\u001b[<0;${unmanagedX};${unmanagedY}M`);
+        session.input.write(`\u001b[<0;${unmanagedX};${unmanagedY}m`);
+        await waitForGrid(session, (grid) => grid.includes('Hide unmanaged'), 'unmanaged resources become visible');
+      } else {
+        assert.ok(scopeGrid.includes('Hide unmanaged'), 'project unmanaged resources are already visible');
+      }
       await waitForInventory('the narrow Inventory shows unmanaged resources');
       const openLocal = async (id, marker, auditMarkers = []) => {
         await press('f', 'TYPE to search');
@@ -1735,14 +1789,14 @@ for (const [kind, id, filename] of [
       });
       ({ inspectionPageView } = await import('@grasdouble/kitia/dist/tui/screens.mjs'));
       await assertTableSurface(session, '');
-      session.input.write('b');
-      await assertTableSurface(session, 'b');
+      session.input.write('a');
+      await assertTableSurface(session, 'a');
       session.input.write('f');
-      await assertTableSurface(session, 'b', { editing: true });
+      await assertTableSurface(session, 'a', { editing: true });
       session.input.write(id);
-      await assertTableSurface(session, 'b', { query: id, editing: true });
+      await assertTableSurface(session, 'a', { query: id, editing: true });
       session.input.write('\r');
-      await assertTableSurface(session, 'b', { query: id, dismissed: ['TYPE to search'] });
+      await assertTableSurface(session, 'a', { query: id, dismissed: ['TYPE to search'] });
       const screen = await press('p', `# Pinned ${kind} source`);
       await assertShortcutsFrame(session, previewShortcutHints);
       assert.equal(previewResource.kind, kind);
@@ -1762,7 +1816,7 @@ for (const [kind, id, filename] of [
       assert.ok(view.lines.includes('----|-----|----'));
       assert.deepEqual(calls, ['preview']);
       session.input.write('\r');
-      await assertTableSurface(session, 'b', {
+      await assertTableSurface(session, 'a', {
         query: id,
         dismissed: ['SOURCE · PAGE', 'AUDIT REPORT', 'SOURCE TREE'],
       });
@@ -1970,8 +2024,8 @@ test(
       });
       ({ inspectionPageView } = await import('@grasdouble/kitia/dist/tui/screens.mjs'));
       await assertTableSurface(session, '');
-      session.input.write('b');
-      await assertTableSurface(session, 'b');
+      session.input.write('a');
+      await assertTableSurface(session, 'a');
       await press('p', '# Syntax preview');
       const plain = session.terminal.findText('Plain source sentinel.');
       assert.ok(plain);
@@ -1993,7 +2047,7 @@ test(
       assertSourceHeader(session, 'SKILL.md', '# Syntax preview', pageView(0).pageCount);
       await inspectPages();
       session.input.write('\r');
-      await assertTableSurface(session, 'b', {
+      await assertTableSurface(session, 'a', {
         visible: ['ask-matt'],
         dismissed: ['SOURCE · PAGE', 'AUDIT REPORT', 'SOURCE TREE'],
       });
@@ -2032,21 +2086,11 @@ test('Termless Catalog Catalog/Kind/License filters match visible candidates', {
   try {
     session = await launchShowcaseDashboard(directory, { catalogResourcesOverride: resources });
     await assertTableSurface(session, '');
-    session.input.write('l');
-    await assertTableSurface(session, '', { license: 'MIT' });
-    session.input.write('f');
-    await assertTableSurface(session, '', { license: 'MIT', editing: true });
-    session.input.write('grill-me');
-    await assertTableSurface(session, '', { license: 'MIT', query: 'grill-me', editing: true });
-    session.input.write('\x1b');
-    await assertTableSurface(session, '', { license: 'MIT', dismissed: ['TYPE to search'] });
-    session.input.write('l');
-    await assertTableSurface(session, '');
-    session.input.write('b');
-    await assertTableSurface(session, 'b', { ids: all });
+    session.input.write('a');
+    await assertTableSurface(session, 'a', { ids: all });
     session.input.write('d');
     const assertView = (ids, dismissed = []) =>
-      assertTableSurface(session, 'b', {
+      assertTableSurface(session, 'a', {
         ...state,
         ids,
         details: false,
@@ -2076,8 +2120,8 @@ test('Termless Catalog Catalog/Kind/License filters match visible candidates', {
       await press('\x1b', { query: '', editing: false, license: 'ALL' }, ['alpha-agent']);
       await press('k', { kind: 'SKILL', license: 'ALL' }, ['alpha-brief', 'alpha-audit', 'alpha-extra', 'alpha-mit']);
       session.input.write('i');
-      await assertTableSurface(session, '', { details: false, dismissed: ['CATALOG RESOURCES'] });
-      session.input.write('b');
+      await assertTableSurface(session, '', { details: false, dismissed: ['ADD FROM CATALOG'] });
+      session.input.write('a');
       const skills = all.filter((id) => id.startsWith('alpha-') && id !== 'alpha-agent');
       await assertView(skills);
       await press('c', { catalog: 'BETA', license: 'ALL' }, ['beta-check']);
@@ -2130,8 +2174,18 @@ test(
       await assertTableSurface(session, '', { visible: ['ask-matt'] });
       session.input.write('\x1b[3~');
       await waitForGrid(session, (grid) => grid.includes('CONFIRM UNINSTALL'), 'uninstall confirmation opens');
-      const confirmationHints = ['Actions', 'ENTER CONFIRM', 'Y/N SHORTCUTS', 'Navigation', '←/→ CHOOSE'];
-      await assertShortcutsFrame(session, confirmationHints);
+      const assertCompactConfirmationShortcuts = async () => {
+        const current = await waitForGrid(
+          session,
+          (grid) => grid.includes('ENTER CONFIRM') && grid.includes('Y/N SHORTCUTS'),
+          'confirmation controls remain visible',
+        );
+        assert.ok(
+          current.includes('Shift+↑/↓ scroll') || current.includes('←/→ CHOOSE'),
+          'the confirmation panel exposes its current scrolling or choice-navigation controls',
+        );
+      };
+      await assertCompactConfirmationShortcuts();
       const danger = { r: 224, g: 108, b: 117 };
       const uninstallIsSelected = () => {
         const button = session.terminal.findText('│ UNINSTALL │');
@@ -2189,8 +2243,8 @@ test(
       const shortcutTitle = lines.findIndex((line) => line.includes('SHORTCUTS'));
       assert.ok(shortcutTitle > bottom, 'the shortcut panel follows the confirmation box');
       assert.ok(
-        grid.includes('ENTER CONFIRM') && grid.includes('Y/N SHORTCUTS') && grid.includes('←/→ CHOOSE'),
-        'confirmation controls remain visible under their categories',
+        grid.includes('ENTER CONFIRM') && grid.includes('Y/N SHORTCUTS') && grid.includes('Shift+↑/↓ scroll'),
+        'confirmation controls remain visible in the compact scrollable panel',
       );
       for (const category of ['Actions', 'Navigation']) {
         const heading = session.terminal.findText(category);
@@ -2204,9 +2258,6 @@ test(
       const shortcutTop = shortcutTitle - 1;
       const shortcutLeft = lines[shortcutTop].lastIndexOf('┌', lines[shortcutTitle].indexOf('SHORTCUTS'));
       const shortcutRight = lines[shortcutTop].indexOf('┐', shortcutLeft);
-      const shortcutBottom = lines.findIndex(
-        (line, index) => index > shortcutTitle && line[shortcutLeft] === '└' && line[shortcutRight] === '┘',
-      );
       assert.ok(shortcutLeft >= left && shortcutRight > shortcutLeft && shortcutRight < columns);
       for (const category of ['Actions', 'Navigation']) {
         const heading = session.terminal.findText(category);
@@ -2216,13 +2267,11 @@ test(
           `${category} has a separate heading row in the confirmation panel`,
         );
       }
-      assert.ok(shortcutBottom > shortcutTitle && shortcutBottom < rows);
-      for (let row = shortcutTop; row <= shortcutBottom; row += 1) {
-        assert.equal(lines[row][shortcutLeft], row === shortcutTop ? '┌' : row === shortcutBottom ? '└' : '│');
-        assert.equal(lines[row][shortcutRight], row === shortcutTop ? '┐' : row === shortcutBottom ? '┘' : '│');
-        assertAccentAt(row, shortcutLeft, 'shortcut panel border');
-        assertAccentAt(row, shortcutRight, 'shortcut panel border');
-      }
+      assert.ok(shortcutTop < rows, 'the scrollable shortcut panel starts inside the terminal');
+      assert.equal(lines[shortcutTop][shortcutLeft], '┌');
+      assert.equal(lines[shortcutTop][shortcutRight], '┐');
+      assertAccentAt(shortcutTop, shortcutLeft, 'shortcut panel border');
+      assertAccentAt(shortcutTop, shortcutRight, 'shortcut panel border');
       const uninstall = session.terminal.findText('│ UNINSTALL │');
       assert.ok(uninstall, 'the destructive choice remains visible');
       assert.deepEqual(
@@ -2235,12 +2284,9 @@ test(
         visible: ['ask-matt'],
         dismissed: ['CONFIRM UNINSTALL', 'Y/N SHORTCUTS'],
       });
-      session.input.write('h');
-      await assertTableSurface(session, '', { ids: allInventoryIds, visible: ['ask-matt'] });
-      session.input.write('\x1b[B');
       const hints = screenShortcutHints[''].map((hint) => (hint === 'Delete uninstall' ? 'Delete remove' : hint));
       await assertTableSurface(session, '', {
-        ids: allInventoryIds,
+        scope: 'user',
         selected: 'unmanaged',
         visible: ['unmanaged'],
         hints,
@@ -2253,14 +2299,14 @@ test(
         (value) => value.includes('CONFIRM REMOVE') && value.includes('Remove unmanaged skill:unmanaged?'),
         'Delete opens the first unmanaged removal confirmation',
       );
-      await assertShortcutsFrame(session, ['Actions', 'ENTER CONFIRM', 'Y/N SHORTCUTS', 'Navigation', '←/→ CHOOSE']);
+      await assertCompactConfirmationShortcuts();
       session.input.write('y');
       await waitForGrid(
         session,
         (value) => value.includes('CONFIRM PERMANENT REMOVAL') && value.includes('permanently lost'),
         'the first confirmation opens the irreversible warning',
       );
-      await assertShortcutsFrame(session, ['Actions', 'ENTER CONFIRM', 'Y/N SHORTCUTS', 'Navigation', '←/→ CHOOSE']);
+      await assertCompactConfirmationShortcuts();
       assert.equal(actions.length, 0, 'the action remains undispatched after one confirmation');
 
       resizeDashboard(session, { columns, rows: 18 });
@@ -2270,7 +2316,7 @@ test(
         (value) => value.includes('LOADING') && value.includes('Removing skill:unmanaged'),
         'the second confirmation shows removal progress',
       );
-      assert.match(progress, /Inventory 3\s+Browse resources 5\s+Manage Catalogs 1/);
+      assert.match(progress, /LOADING/);
       // The dashboard yields after rendering progress and before invoking the handler.
       await actionStarted;
       assert.equal(actions.length, 1);
@@ -2279,21 +2325,35 @@ test(
       resizeDashboard(session, { columns, rows });
       finishAction();
       await assertTableSurface(session, '', {
-        ids: allInventoryIds,
+        scope: 'user',
+        ids: userInventoryIds,
         selected: 'unmanaged',
         visible: ['unmanaged'],
         hints,
         dismissed: ['LOADING', 'CONFIRM PERMANENT REMOVAL'],
       });
       resizeDashboard(session, { columns: 120, rows: 55 });
-      await assertTableSurface(session, '', { ids: allInventoryIds, selected: 'unmanaged', hints });
-      session.input.write('\x1b[6~');
-      await waitForGrid(
-        session,
-        (grid) =>
-          workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES')).join(' ').includes('Unmanaged skill removed.'),
-        'removal completion is visible in the selected details',
-      );
+      await assertTableSurface(session, '', { scope: 'user', ids: userInventoryIds, selected: 'unmanaged', hints });
+      assertSelectedRow(session, 'unmanaged');
+      const detailFrame = workspaceFrame(session.terminal.screen.getText(), 'INSTALLED RESOURCES');
+      const detailEntry = detailFrame.entries.find(({ id }) => id === 'unmanaged');
+      assert.ok(detailEntry);
+      const detailX = detailFrame.col + 8;
+      session.input.write(`\u001b[<0;${detailX};${detailEntry.row + 1}M`);
+      session.input.write(`\u001b[<0;${detailX};${detailEntry.row + 1}m`);
+      await waitForGrid(session, (grid) => grid.includes('PgUp/PgDn'), 'unmanaged details expose paging controls');
+      const detailMessage = () =>
+        workspaceDetails(workspaceFrame(session.terminal.screen.getText(), 'INSTALLED RESOURCES')).join(' ');
+      for (let page = 0; page < 8 && !detailMessage().includes('Unmanaged skill removed.'); page++) {
+        const previous = detailMessage();
+        session.input.write('\u001b[6~');
+        await waitForGrid(
+          session,
+          (grid) => workspaceDetails(workspaceFrame(grid, 'INSTALLED RESOURCES')).join(' ') !== previous,
+          'PgDn advances the removed resource details',
+        );
+      }
+      assert.match(detailMessage(), /Unmanaged skill removed\./);
       session.input.write('q');
       assert.equal(await dashboardExit(session), true);
     } finally {

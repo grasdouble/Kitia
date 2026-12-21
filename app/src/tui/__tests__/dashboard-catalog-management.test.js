@@ -36,7 +36,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   });
   const repository = 'https://github.com/example/test';
   const userCatalogsReadyFrame =
-    /^(?=[\s\S]*CONNECTED CATALOGS)(?=[\s\S]*Navigation: I Inventory)(?=[\s\S]*Q quit)(?![\s\S]*(?:ADD CATALOG|EDIT CATALOG|REMOVE CATALOG|CONFIRM CATALOG REMOVAL|IMPORT CATALOGS|EXPORT CATALOGS|REFRESH CATALOG|CATALOG REFRESH ERRORS))/;
+    /^(?=[\s\S]*CONNECTED CATALOGS)(?=[\s\S]*Navigation: I Catalog)(?=[\s\S]*Q quit)(?![\s\S]*(?:ADD CATALOG|EDIT CATALOG|REMOVE CATALOG|CONFIRM CATALOG REMOVAL|IMPORT CATALOGS|EXPORT CATALOGS|REFRESH CATALOG|CATALOG REFRESH ERRORS))/;
   const driveRefresh = async (keys, refreshCatalog, extraActions = {}, exitFrames = ['INSTALLED RESOURCES']) => {
     const input = new PassThrough();
     input.isTTY = true;
@@ -106,7 +106,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
           };
         }
         const previousEnd = latestFrameEnd();
-        input.write(key);
+        input.write(key === 'manage' ? 'g' : key);
         if (expectedOutput === null) {
           // An ignored key produces no frame. Let Ink consume its readable event
           // before sending another key, or the two can arrive as pasted text.
@@ -114,7 +114,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
           assert.ok(inventoryFrameReady(latestFrame()), 'the unsupported refresh key leaves Inventory active');
           continue;
         }
-        const expected = expectedOutput ?? (key === 'm' ? userCatalogsReadyFrame : undefined);
+        const expected = expectedOutput ?? (key === 'manage' ? userCatalogsReadyFrame : undefined);
         assert.ok(expected, `specify a destination frame for ${JSON.stringify(key)}`);
         await waitForOutput(
           output,
@@ -174,7 +174,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   };
   const removedViaEnter = await driveRefresh(
     [
-      'm',
+      'manage',
       ['\x1b[3~', 'Choose a user catalog to remove:'],
       ['\r', 'CONFIRM CATALOG REMOVAL'],
       ['y', 'ENTER / ESC CLOSE'],
@@ -187,7 +187,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.equal(removedViaEnter.result, true);
   assert.deepEqual(removed, ['Test']);
   const cancelledRemoval = await driveRefresh(
-    ['m', ['\x1b[3~', 'Choose a user catalog to remove:'], ['\x1b', userCatalogsReadyFrame], 'q'],
+    ['manage', ['\x1b[3~', 'Choose a user catalog to remove:'], ['\x1b', userCatalogsReadyFrame], 'q'],
     undefined,
     { removeCatalog },
   );
@@ -203,7 +203,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
       failures: [],
     };
   };
-  const management = await driveRefresh(['m', 'q'], refresh, {
+  const management = await driveRefresh(['manage', 'q'], refresh, {
     addCatalog: async () => ({ catalog: 'New', count: 0 }),
     updateCatalog: async () => ({ catalog: 'Test', count: 0 }),
   });
@@ -211,7 +211,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const presetRequests = [];
   const presetManager = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
+      ['manage', userCatalogsReadyFrame],
       ['p', /PRESET/],
       ['\x1b[B', /› Matt Pocock/],
       ['\r', /ADD CATALOG RESULT/],
@@ -237,7 +237,13 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   ]);
   const anthropicRequests = [];
   const anthropicManager = await driveRefresh(
-    [['m', userCatalogsReadyFrame], ['p', /PRESET/], ['\r', /ADD CATALOG RESULT/], ['\r', userCatalogsReadyFrame], 'q'],
+    [
+      ['manage', userCatalogsReadyFrame],
+      ['p', /PRESET/],
+      ['\r', /ADD CATALOG RESULT/],
+      ['\r', userCatalogsReadyFrame],
+      'q',
+    ],
     refresh,
     {
       addCatalog: async (request) => {
@@ -259,7 +265,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const githubPresetRequests = [];
   const githubPresetManager = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
+      ['manage', userCatalogsReadyFrame],
       ['p', /PRESET/],
       ['\x1b[B', /› Matt Pocock/],
       ['\x1b[B', /› GitHub Awesome Copilot/],
@@ -286,7 +292,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   ]);
   let cancelledPresetAdded = false;
   const cancelledPreset = await driveRefresh(
-    [['m', userCatalogsReadyFrame], ['p', /ADD CATALOG PRESET/], ['\x1b', userCatalogsReadyFrame], 'q'],
+    [['manage', userCatalogsReadyFrame], ['p', /ADD CATALOG PRESET/], ['\x1b', userCatalogsReadyFrame], 'q'],
     refresh,
     {
       addCatalog: async () => {
@@ -326,7 +332,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   };
   const transferManager = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
+      ['manage', userCatalogsReadyFrame],
       ['I', /Paste the JSON catalog configuration below/],
       [pastedConfiguration, /two","mode":"basic","entries":\[\]\}\]\}/],
       ['\x13', /SPACE\/ENTER TOGGLE/],
@@ -364,7 +370,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   let cancelledImport = false;
   const cancelImportManager = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
+      ['manage', userCatalogsReadyFrame],
       ['I', /CTRL\+S REVIEW/],
       [pastedConfiguration, /two","mode":"basic","entries":\[\]\}\]\}/],
       ['\x13', /SPACE\/ENTER TOGGLE/],
@@ -385,7 +391,13 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.match(cancelImportManager.renderedOutput, /Catalog Two/);
   const exportTransfers = [];
   const exportManager = await driveRefresh(
-    ['m', ['x', /EXPORT CATALOGS/], ['\r', /Configuration copied to clipboard/], ['\r', userCatalogsReadyFrame], 'q'],
+    [
+      'manage',
+      ['x', /EXPORT CATALOGS/],
+      ['\r', /Configuration copied to clipboard/],
+      ['\r', userCatalogsReadyFrame],
+      'q',
+    ],
     refresh,
     {
       transferCatalogs: async (action, content) => {
@@ -401,17 +413,17 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
     .stripVTControlCharacters(management.renderedOutput)
     .replace(/[│]/g, ' ')
     .replace(/\s+/g, ' ');
-  assert.match(managementText, /FRESHNESS\s+UNKNOWN/);
-  const currentManager = await driveRefresh([['m', /FRESHNESS UP TO DATE/], 'q'], refresh, {
+  assert.match(managementText, /UNKNOWN/);
+  const currentManager = await driveRefresh([['manage', /UP TO DATE/], 'q'], refresh, {
     checkCatalogFreshness: async () => [{ name: 'Test', status: 'current' }],
   });
   assert.match(currentManager.renderedOutput, /UP TO DATE/);
-  const outdatedManager = await driveRefresh([['m', /FRESHNESS OUTDATED/], 'q'], refresh, {
+  const outdatedManager = await driveRefresh([['manage', /OUTDATED/], 'q'], refresh, {
     checkCatalogFreshness: async () => [{ name: 'Test', status: 'outdated' }],
   });
   assert.match(outdatedManager.renderedOutput, /OUTDATED/);
   const addFromManager = await driveRefresh(
-    [['m', userCatalogsReadyFrame], ['a', /ADD CATALOG/], ['\x1b', userCatalogsReadyFrame], 'q'],
+    [['manage', userCatalogsReadyFrame], ['a', /ADD CATALOG/], ['\x1b', userCatalogsReadyFrame], 'q'],
     refresh,
     {
       addCatalog: async () => ({ catalog: 'New', count: 0 }),
@@ -422,7 +434,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const submittedDirectoryCatalogs = [];
   const directoryWizard = await driveRefresh(
     [
-      'm',
+      'manage',
       ['a', /Catalog name:/],
       ['DirectoryCatalog', /Catalog name: DirectoryCatalog/],
       ['\r', /HTTPS GitHub URL:/],
@@ -456,7 +468,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const submittedEdits = [];
   const editedCatalog = await driveRefresh(
     [
-      'm',
+      'manage',
       ['e', /Catalog name: Test/],
       ['\r', /HTTPS GitHub URL: https:\/\/github.com\/example\/test/],
       ['\r', /Choose catalog setup:/],
@@ -508,7 +520,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const managerRemoved = [];
   const removedInManager = await driveRefresh(
     [
-      'm',
+      'manage',
       ['\x1b[3~', 'Choose a user catalog to remove:'],
       ['\r', 'CONFIRM CATALOG REMOVAL'],
       ['y', 'ENTER / ESC CLOSE'],
@@ -526,16 +538,41 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.equal(removedInManager.result, true);
   assert.deepEqual(managerRemoved, ['Test']);
   const managerRefreshed = [];
+  const resources = ['skill', 'agent', 'instruction'].map((kind) => ({ id: `test-${kind}`, kind, catalog: 'Test' }));
+  const plugins = ['claude', 'copilot', 'omp'].flatMap((client) =>
+    ['shared', `for-${client}`].map((id) => ({
+      kind: 'plugin',
+      client,
+      id: `${id}@${client}-market`,
+      marketplace: `${client}-market`,
+      sourcePath: `plugins/${id}`,
+      catalog: 'Test',
+      repository: 'example/test',
+      ref: 'a'.repeat(40),
+    })),
+  );
   const refreshedInManager = await driveRefresh(
-    [['m', userCatalogsReadyFrame], ['r', /Refreshed Test · 1 resource indexed/], ['\r', userCatalogsReadyFrame], 'q'],
+    [
+      ['manage', /Test\s+7/],
+      ['r', /Refreshed Test · 7 resources indexed/],
+      ['\r', userCatalogsReadyFrame],
+      ['\x1b', /INSTALLED RESOURCES/],
+      ['a', /ADD FROM CATALOG[^\n]*\b7 results\b/],
+      'q',
+    ],
     async (name) => {
       managerRefreshed.push(name);
       return {
         catalogs: [{ name: 'Test', repository }],
-        resources: [],
-        refreshed: [{ name, count: 1 }],
+        resources,
+        refreshed: [{ name, count: 7 }],
         failures: [],
       };
+    },
+    {
+      catalogResources: resources,
+      loadCatalogPlugins: () => plugins,
+      plugins: { inventory: async () => ({ plugins: [], clients: [], marketplaces: [] }) },
     },
   );
   assert.equal(refreshedInManager.result, true);
@@ -543,8 +580,8 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   const freshnessChecks = [];
   const targetedFreshness = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
-      ['\x1b[B', /Beta[\s\S]*FRESHNESS/],
+      ['manage', userCatalogsReadyFrame],
+      ['\x1b[B', /›\s+Beta/],
       ['r', /Refreshed Beta · 1 resource indexed/],
       ['\r', userCatalogsReadyFrame],
       'q',
@@ -579,20 +616,25 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.match(initialDashboard.renderedOutput, /F filter/);
   assert.match(initialDashboard.renderedOutput, /↑↓ navigate/);
   const ignoredInventoryRefresh = await driveRefresh(
-    [['g', null], ['m', userCatalogsReadyFrame], ['i', /INSTALLED RESOURCES[\s\S]*Q quit/], 'q'],
+    [['g', null], ['manage', userCatalogsReadyFrame], ['i', /INSTALLED RESOURCES[\s\S]*Q quit/], 'q'],
     refresh,
   );
   assert.equal(ignoredInventoryRefresh.result, true);
   assert.deepEqual(refreshed, []);
   const refreshedOne = await driveRefresh(
-    [['m', userCatalogsReadyFrame], ['r', /Refreshed Test · 2 resources indexed/], ['\r', userCatalogsReadyFrame], 'q'],
+    [
+      ['manage', userCatalogsReadyFrame],
+      ['r', /Refreshed Test · 2 resources indexed/],
+      ['\r', userCatalogsReadyFrame],
+      'q',
+    ],
     refresh,
   );
   assert.equal(refreshedOne.result, true);
   assert.deepEqual(refreshed, ['Test']);
   const refreshedAll = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
+      ['manage', userCatalogsReadyFrame],
       ['R', /Refreshed 1 catalog · 2 resources indexed/],
       ['\r', userCatalogsReadyFrame],
       'q',
@@ -603,7 +645,7 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.deepEqual(refreshed, ['Test', undefined]);
   const failedRefresh = await driveRefresh(
     [
-      ['m', userCatalogsReadyFrame],
+      ['manage', userCatalogsReadyFrame],
       ['r', /Catalog Test was not refreshed/],
       ['s', /CATALOG REFRESH ERRORS/],
     ],
@@ -622,6 +664,143 @@ test('dashboard manages user catalogs and refreshes one or all catalogs', async 
   assert.ok(failedRefresh.renderedOutput.includes('CATALOG REFRESH ERRORS'));
   assert.ok(failedRefresh.renderedOutput.includes('Test: Repository not found.'));
   assert.equal(failedRefresh.renderedOutput.includes('Refreshed Test · 0 resources indexed.'), false);
+});
+
+test('Manage Catalog searches catalogs and cycles sort modes', async (t) => {
+  const { PassThrough } = require('node:stream');
+  const { runDashboard } = await import('../dashboard.mts');
+  const input = new PassThrough();
+  input.isTTY = true;
+  input.setRawMode = () => {};
+  input.ref = () => {};
+  input.unref = () => {};
+  const output = new PassThrough();
+  output.isTTY = true;
+  output.columns = 120;
+  output.rows = 40;
+  let rendered = '';
+  output.on('data', (chunk) => {
+    rendered += chunk.toString();
+  });
+  const catalogActionCalls = [];
+  const done = runDashboard([], input, output, [], {
+    userCatalogs: [
+      { name: 'Beta', repository: 'https://example.test/beta' },
+      { name: 'Alpha', repository: 'https://example.test/alpha' },
+    ],
+    addCatalog: async () => ({ catalogs: [], resources: [] }),
+    refreshCatalog: async (name) => {
+      catalogActionCalls.push(`refresh:${name || 'all'}`);
+      return { catalogs: [], resources: [] };
+    },
+    updateCatalog: async (catalog) => {
+      catalogActionCalls.push(`edit:${catalog.name}`);
+      return catalog;
+    },
+    removeCatalog: async (name) => {
+      catalogActionCalls.push(`remove:${name}`);
+      return { catalogs: [], resources: [] };
+    },
+  });
+  t.after(async () => {
+    input.destroy();
+    output.destroy();
+    await done;
+  });
+  const frame = () => {
+    const end = rendered.lastIndexOf('\x1b[?2026l');
+    const start = rendered.lastIndexOf('\x1b[?2026h', end);
+    return start >= 0 && end > start ? require('node:util').stripVTControlCharacters(rendered.slice(start, end)) : '';
+  };
+  await waitForOutput(output, frame, (text) => text.includes('INSTALLED RESOURCES'), 'initial Inventory');
+  input.write('g');
+  await waitForOutput(
+    output,
+    frame,
+    (text) => text.includes('CONNECTED CATALOGS 2') && text.includes('Sort by'),
+    'Manage Catalog filter and sort bar',
+  );
+  assert.match(frame(), /Search resources…/);
+  assert.match(frame(), /Sort by[\s\S]*Default/);
+  const managementLines = frame().split('\n');
+  const filterFieldLine = managementLines.findIndex((line) => line.includes('Search resources…'));
+  const actionButtonLine = managementLines.findIndex((line) => line.includes('Back to Catalog'));
+  assert.equal(actionButtonLine - filterFieldLine, 3);
+  input.write('f');
+  await require('node:timers/promises').setImmediate();
+  for (const character of 'alpha') {
+    input.write(character);
+    await require('node:timers/promises').setImmediate();
+  }
+  await waitForOutput(
+    output,
+    frame,
+    (text) => text.includes('CONNECTED CATALOGS 1') && text.includes('Alpha'),
+    'filtered catalog list',
+  );
+  assert.doesNotMatch(frame(), /CONNECTED CATALOGS 2/);
+  input.write('\x1b');
+  await waitForOutput(
+    output,
+    frame,
+    (text) => text.includes('CONNECTED CATALOGS 2') && text.includes('Sort by'),
+    'cleared catalog search',
+  );
+  input.write('f');
+  await require('node:timers/promises').setImmediate();
+  for (const [query, character] of ['r', 'a', 'e'].map((character, index, input) => [
+    input.slice(0, index + 1).join(''),
+    character,
+  ])) {
+    input.write(character);
+    await waitForOutput(output, frame, (text) => text.includes(`│ ${query}`), `search accepts ${character}`);
+  }
+  input.write('\x1b[3~');
+  await waitForOutput(output, frame, (text) => text.includes('│ ra'), 'Delete edits the search query');
+  assert.doesNotMatch(frame(), /(?:ADD CATALOG|REFRESH CATALOG|EDIT CATALOG|REMOVE CATALOG)/);
+  input.write('\r');
+  await require('node:timers/promises').setImmediate();
+  for (const [shortcut, forbidden] of [
+    ['r', /REFRESH CATALOG/],
+    ['e', /EDIT CATALOG/],
+    ['\x1b[3~', /REMOVE CATALOG/],
+  ]) {
+    input.write(shortcut);
+    await require('node:timers/promises').setImmediate();
+    assert.doesNotMatch(frame(), forbidden);
+    assert.deepEqual(catalogActionCalls, []);
+  }
+  input.write('a');
+  await waitForOutput(
+    output,
+    frame,
+    (text) => text.includes('ADD CATALOG'),
+    'global Add remains available without results',
+  );
+  input.write('\x1b');
+  await waitForOutput(
+    output,
+    frame,
+    (text) => text.includes('CONNECTED CATALOGS 0') && text.includes('Back to Catalog'),
+    'cancelled global Add',
+  );
+  input.write('f');
+  await require('node:timers/promises').setImmediate();
+  input.write('\x1b');
+  await waitForOutput(
+    output,
+    frame,
+    (text) => text.includes('CONNECTED CATALOGS 2') && text.includes('Sort by'),
+    'cleared individual-key search',
+  );
+  for (let index = 0; index < 3; index += 1) {
+    input.write('\t');
+    await require('node:timers/promises').setImmediate();
+  }
+  input.write('\r');
+  await waitForOutput(output, frame, (text) => /Sort by[\s\S]*Name/.test(text), 'catalog sort cycled');
+  input.write('q');
+  assert.equal(await done, true);
 });
 
 test('dashboard toggles catalog management details with D', async (t) => {
@@ -655,27 +834,24 @@ test('dashboard toggles catalog management details with D', async (t) => {
     (text) => text.includes('INSTALLED RESOURCES'),
     'initial inventory',
   );
-  input.write('m');
+  input.write('g');
   await waitForOutput(
     output,
     () => rendered,
     (text) =>
-      selectedDetailsFrame(text).includes('CONNECTED CATALOGS 1') &&
-      selectedDetailsFrame(text).includes('REPOSITORY example/sample'),
+      selectedDetailsFrame(text).includes('CONNECTED CATALOGS 1') && selectedDetailsFrame(text).includes('DETAILS'),
     'catalog management details',
   );
   const managementFrame = selectedDetailsFrame(rendered);
   assert.match(managementFrame, /Sample/);
-  assert.match(managementFrame, /REPOSITORY example\/sample/);
-  assert.match(managementFrame, /FRESHNESS UP TO DATE/);
+  assert.match(managementFrame, /DETAILS/);
   assert.match(managementFrame, /CONNECTED CATALOGS 1/);
-  assert.match(managementFrame, /FRESHNESS UP TO DATE/);
   const beforeHide = rendered.length;
   input.write('d');
   await waitForOutput(
     output,
     () => rendered.slice(beforeHide),
-    (text) => text.includes('\u001b[?2026l') && !selectedDetailsFrame(text).includes('FRESHNESS UP TO DATE'),
+    (text) => text.includes('\u001b[?2026l') && !selectedDetailsFrame(text).includes('DETAILS'),
     'hidden management details frame',
   );
   const beforeShow = rendered.length;
@@ -683,7 +859,7 @@ test('dashboard toggles catalog management details with D', async (t) => {
   await waitForOutput(
     output,
     () => rendered.slice(beforeShow),
-    (text) => text.includes('\u001b[?2026l') && selectedDetailsFrame(text).includes('FRESHNESS UP TO DATE'),
+    (text) => text.includes('\u001b[?2026l') && selectedDetailsFrame(text).includes('DETAILS'),
     'shown management details frame',
   );
   input.write('q');

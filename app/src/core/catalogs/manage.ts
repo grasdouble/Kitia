@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { CatalogResource } from '../resources/model.js';
+import { catalogPluginsFromIndex } from '../plugins/catalog.js';
+import { catalogPluginGroupKey } from '../plugins/model.js';
 import { CatalogError } from '../resources/model.js';
 import {
   userCatalogIndexDirectory,
@@ -10,6 +11,7 @@ import {
   catalogIndexFileName,
   loadUserSourceConfiguration,
 } from './config.js';
+import type { SourceCatalogIndex } from './discovery.js';
 import type { CatalogEntry, SourceConfiguration, UserCatalog } from './model.js';
 import {
   catalogNameKey,
@@ -21,13 +23,6 @@ import {
 import { fetchSourceIndex, remoteHead } from './repository.js';
 
 type CatalogConfiguration = { mode?: 'basic' | 'custom'; entries?: CatalogEntry[] };
-type SourceIndex = {
-  catalog_version: 1;
-  catalog_name: string;
-  source_repository: string;
-  source_ref: string;
-  resources: CatalogResource[];
-};
 export type CatalogImportResult = {
   added: string[];
   ignored: { name: string; reason: string }[];
@@ -86,7 +81,7 @@ function addCatalog(
   name: string,
   repository: string,
   configuration: CatalogConfiguration = { mode: 'basic', entries: [] },
-): SourceIndex {
+): SourceCatalogIndex {
   name = typeof name === 'string' ? name.trim() : name;
   if (!isValidCatalogName(name) || isReservedCatalogName(name)) {
     throw new CatalogError('Catalog name must be valid and cannot use the reserved catalogSources registry name');
@@ -156,7 +151,7 @@ function updateCatalog(
   name: string,
   repository: string,
   configuration: CatalogConfiguration = { mode: 'basic', entries: [] },
-): SourceIndex {
+): SourceCatalogIndex {
   name = typeof name === 'string' ? name.trim() : name;
   if (!isValidCatalogName(name) || isReservedCatalogName(name)) {
     throw new CatalogError('Catalog name must be valid and cannot use the reserved catalogSources registry name');
@@ -221,6 +216,14 @@ function updateCatalog(
   return index;
 }
 
+export function countCatalogResources(index: SourceCatalogIndex): number {
+  const keys = new Set<string>();
+  for (const offer of catalogPluginsFromIndex(index, index.catalog_name, index.source_repository)) {
+    keys.add(catalogPluginGroupKey(offer));
+  }
+  return index.resources.length + keys.size;
+}
+
 function refreshCatalogs(names?: string[]): CatalogRefreshResult {
   const userSources = readUserSources();
   const selected =
@@ -240,7 +243,7 @@ function refreshCatalogs(names?: string[]): CatalogRefreshResult {
       const directory = userCatalogIndexDirectory();
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeCatalogIndex(directory, source.name, index);
-      refreshed.push({ name: source.name, count: index.resources.length });
+      refreshed.push({ name: source.name, count: countCatalogResources(index) });
     } catch (error) {
       failures.push({
         name: source.name,

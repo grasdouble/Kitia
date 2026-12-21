@@ -13,6 +13,7 @@ const files = [
   'CONTRIBUTING.md',
   'docs/cli-contract.md',
   'docs/inventory-migrations.md',
+  'docs/native-plugins.md',
   'docs/resource-audit.md',
   'docs/resource-collections.md',
 ];

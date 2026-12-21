@@ -243,8 +243,8 @@ test('real GH update progress and sanitized output reach the TUI through its wor
   let finished = false;
   try {
     await waitForFrame((frame) => frame.includes('↑↓ navigate'), 'Inventory');
-    input.write('b');
-    await waitForFrame((frame) => frame.includes('CATALOG RESOURCES'), 'Catalog');
+    input.write('2');
+    await waitForFrame((frame) => frame.includes(newResource.id), 'Project inventory');
     input.write('v');
     await waitForFrame((frame) => frame.includes('RESOURCE REVISIONS'), 'version picker');
     input.write('\x1b[B');

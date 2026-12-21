@@ -1,12 +1,16 @@
 'use strict';
 
+import { Box, Text } from 'ink';
 import React from 'react';
 
+import { installationScopes } from '../../core/installations/destinations.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { DASHBOARD_THEME } from '../colors.js';
 import { Controls } from '../controls.mjs';
 import { joinedWorkspaceLayout, type JoinedWorkspaceLayout } from '../layouts/joined-workspace.mjs';
 import { DASHBOARD_HEADER_ROWS } from '../sections/header.mjs';
 import { ActionButtons } from './button/button-layout.mjs';
+import { ActionButton } from './button/button.mjs';
 import {
   dashboardActionButtonRows,
   dashboardControlsLayout,
@@ -27,6 +31,8 @@ export interface ResourceBrowserPlan {
   summaryRows: number;
   ultraCompactSummary: boolean;
   compactSummary: boolean;
+  scopeSwitchHeight: 1 | 2 | 3;
+  scopeSwitchTop: number;
   chromeRows: number;
   workspaceGap: number;
   workspaceHeight: number;
@@ -41,6 +47,37 @@ export interface ResourceBrowserPlan {
   detailsContentWidth: number;
 }
 
+export function resourceBrowserChromePlan(controls: ControlsProps, columns: number, rows: number) {
+  const tabsProps = { ...controls, part: 'tabs' as const, showSearch: false };
+  const tabsHeight = dashboardControlsLayout(tabsProps).height;
+  const ultraCompactSummary = rows < 40 || columns < 76;
+  const compactSummary = rows < 50 || columns < 76;
+  const showInventorySummary = controls.showInventorySummary ?? controls.section === 'inventory';
+  const summaryRows = showInventorySummary ? (ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4)) : 0;
+  const scopeSwitchHeight: ResourceBrowserPlan['scopeSwitchHeight'] =
+    controls.showUnmanagedToggle && columns < 45 ? 2 : rows < 34 || columns < 60 ? 1 : 3;
+  const scopeRows = controls.inventoryScope ? scopeSwitchHeight : 0;
+  const filterProps = {
+    ...controls,
+    part: 'filters' as const,
+    layout: 'toolbar' as const,
+    rowOffset: tabsHeight + summaryRows,
+  };
+  const chromeRows =
+    DASHBOARD_HEADER_ROWS + filterProps.rowOffset + scopeRows + dashboardControlsLayout(filterProps).height;
+  return {
+    tabsProps,
+    filterProps,
+    tabsHeight,
+    summaryRows,
+    ultraCompactSummary,
+    compactSummary,
+    scopeSwitchHeight,
+    scopeRows,
+    chromeRows,
+  };
+}
+
 export function resourceBrowserPlan({
   controls,
   modalActive,
@@ -49,6 +86,7 @@ export function resourceBrowserPlan({
   warningRows,
   shortcutRows,
   showDetails,
+  priorityDetailRows = 0,
 }: {
   controls: ControlsProps;
   modalActive: boolean;
@@ -58,22 +96,15 @@ export function resourceBrowserPlan({
   warningRows: number;
   shortcutRows: number;
   showDetails: boolean;
+  /** Prefer this many selection detail rows over boxed actions and shortcuts. */
+  priorityDetailRows?: number;
 }): ResourceBrowserPlan {
   let controlsState = { ...controls, modalActive, actionPairs: true, hideActionHeading: true };
-  const tabsProps = { ...controlsState, part: 'tabs' as const, showSearch: false };
-  const tabsLayout = dashboardControlsLayout(tabsProps);
-  const ultraCompactSummary = rows < 40;
-  const compactSummary = rows < 50 || columns < 76;
-  const summaryRows = ultraCompactSummary ? 1 : 1 + (compactSummary ? 3 : 4);
-  const filterProps = {
-    ...controlsState,
-    part: 'filters' as const,
-    layout: 'toolbar' as const,
-    rowOffset: tabsLayout.height + summaryRows,
-  };
-  const filterLayout = dashboardControlsLayout(filterProps);
-  const workspaceGap = rows < 30 || (columns >= 45 && columns < 76) ? 0 : 1;
-  const chromeRows = DASHBOARD_HEADER_ROWS + tabsLayout.height + summaryRows + filterLayout.height;
+  const chrome = resourceBrowserChromePlan(controlsState, columns, rows);
+  const { scopeRows } = chrome;
+  const controlsChromeRows = chrome.chromeRows - scopeRows;
+  const { chromeRows } = chrome;
+  const workspaceGap = rows < 30 || columns < 76 ? 0 : 1;
   const availableWorkspaceHeight = rows - chromeRows - warningRows - workspaceGap;
   let showShortcuts = shortcutRows > 0 && availableWorkspaceHeight - shortcutRows >= minimumWorkspaceHeight;
   let workspaceHeight = Math.max(1, availableWorkspaceHeight - (showShortcuts ? shortcutRows : 0));
@@ -88,10 +119,18 @@ export function resourceBrowserPlan({
   let toolbarActionRows = 0;
   if (actionRows) {
     workspaceLayout = layoutWorkspace(true, actionRows);
-    if (workspaceLayout.detailsContentRows < 4 || workspaceHeight < minimumWorkspaceHeight) {
+    if (
+      workspaceLayout.detailsContentRows < Math.max(4, priorityDetailRows) ||
+      workspaceHeight < minimumWorkspaceHeight
+    ) {
       controlsState = { ...controlsState, compactActions: true };
       actionRows = dashboardActionButtonRows(controlsState, detailsContentWidth);
       workspaceLayout = layoutWorkspace(true, actionRows);
+      if (showShortcuts && workspaceLayout.detailsContentRows < priorityDetailRows) {
+        workspaceHeight += shortcutRows;
+        showShortcuts = false;
+        workspaceLayout = layoutWorkspace(true, actionRows);
+      }
       if (actionRows > workspaceLayout.detailsRows || workspaceHeight < minimumWorkspaceHeight) {
         // A short stacked pane may not have any body rows. Keep its actions on
         // the full-width resource toolbar instead, with their own height budget.
@@ -112,12 +151,8 @@ export function resourceBrowserPlan({
   if (showDetails && !showWorkspaceDetails) workspaceLayout = layoutWorkspace(false);
   return {
     controlsState,
-    tabsProps,
-    filterProps,
-    tabsHeight: tabsLayout.height,
-    summaryRows,
-    ultraCompactSummary,
-    compactSummary,
+    ...chrome,
+    scopeSwitchTop: controlsChromeRows + toolbarActionRows + 1,
     chromeRows,
     workspaceGap,
     workspaceHeight,
@@ -133,7 +168,104 @@ export function resourceBrowserPlan({
   };
 }
 
-// ResourceBrowserChrome: tabs → inventory summary → filters → optional compact actions.
+const scopes = installationScopes.map((scope) => {
+  const label = scope === 'user' ? 'User' : 'Project';
+  return { scope, label, width: label.length + 3 };
+});
+const scopeRule = scopes.map(({ width }) => '─'.repeat(width));
+
+function InventoryScopeSwitch({ controls, top, height }: { controls: ControlsProps; top: number; height: 1 | 2 | 3 }) {
+  const { inventoryScope, mouse, modalActive, focus, showUnmanagedToggle, showUnmanaged } = controls;
+  const compact = height !== 3;
+  const toggleLabel = showUnmanaged ? 'Hide unmanaged' : 'Show unmanaged';
+  const toggleFocused = focus === 'unmanaged-toggle';
+  const visibleToggleLabel = `${toggleFocused ? '› ' : ''}${toggleLabel}`;
+  const toggleWidth = visibleToggleLabel.length + 4;
+  React.useLayoutEffect(() => {
+    if (!mouse || modalActive) return;
+    let left = 2;
+    const scopeRegions = scopes.map(({ scope, width }, index) => {
+      const right = left + width + Number(index === scopes.length - 1);
+      const region = {
+        left,
+        right,
+        top,
+        bottom: top + (height === 3 ? 2 : 0),
+        target: { type: 'inventory-scope' as const, scope },
+      };
+      left = right + 1;
+      return region;
+    });
+    const toggleTop = top + (height === 2 ? 1 : 0);
+    const toggleLeft = height === 2 ? 2 : left + 1;
+    const toggleRegions = showUnmanagedToggle
+      ? [
+          {
+            left: toggleLeft,
+            right: toggleLeft + toggleWidth - 1,
+            top: toggleTop,
+            bottom: toggleTop + (height === 3 ? 2 : 0),
+            target: { type: 'action' as const, action: 'toggle-unmanaged' },
+          },
+        ]
+      : [];
+    mouse.replace('inventory-scope', [...scopeRegions, ...toggleRegions]);
+    return () => mouse.replace('inventory-scope', []);
+  }, [mouse, modalActive, top, height, showUnmanagedToggle, toggleWidth]);
+  const { semantic } = DASHBOARD_THEME;
+  const borderColor = focus === 'scope' ? semantic.selected : semantic.accents.muted;
+  const scopeControl = h(
+    Box,
+    { flexDirection: 'column', flexShrink: 0 },
+    height === 3 ? h(Text, { color: borderColor }, `╭${scopeRule.join('┬')}╮`) : null,
+    h(
+      Text,
+      { color: borderColor },
+      ...scopes.flatMap(({ scope, label }) => {
+        const selected = scope === inventoryScope;
+        return [
+          '│',
+          h(
+            Text,
+            {
+              key: scope,
+              color: selected ? semantic.selectedForeground : semantic.accents.neutral,
+              backgroundColor: selected ? semantic.selected : undefined,
+              bold: selected,
+            },
+            `${selected ? '› ' : '  '}${label} `,
+          ),
+        ];
+      }),
+      '│',
+    ),
+    height === 3 ? h(Text, { color: borderColor }, `╰${scopeRule.join('┴')}╯`) : null,
+  );
+  const toggleControl = showUnmanagedToggle
+    ? h(
+        Box,
+        { flexDirection: 'column', width: toggleWidth, height: compact ? 1 : 3, flexShrink: 0 },
+        h(ActionButton, {
+          id: 'toggle-unmanaged',
+          label: visibleToggleLabel,
+          width: toggleWidth,
+          active: false,
+          color: semantic.accents.neutral,
+          selectedForeground: semantic.selectedForeground,
+          compact,
+        }),
+      )
+    : null;
+  if (height === 2) return h(Box, { flexDirection: 'column', flexShrink: 0 }, scopeControl, toggleControl);
+  return h(
+    Box,
+    { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
+    scopeControl,
+    showUnmanagedToggle ? h(Box, { marginLeft: 1, flexShrink: 0 }, toggleControl) : null,
+  );
+}
+
+// ResourceBrowserChrome: tabs, an Inventory-only summary, and contextual controls.
 export function ResourceBrowserChrome({
   plan,
   resources,
@@ -147,14 +279,23 @@ export function ResourceBrowserChrome({
     React.Fragment,
     null,
     h(Controls, plan.tabsProps),
-    h(InventorySummaryCards, {
-      resources,
-      width: columns - 2,
-      compact: plan.compactSummary,
-      ultraCompact: plan.ultraCompactSummary,
-      marginTop: plan.ultraCompactSummary ? 0 : 1,
-    }),
+    plan.summaryRows
+      ? h(InventorySummaryCards, {
+          resources,
+          width: columns - 2,
+          compact: plan.compactSummary,
+          ultraCompact: plan.ultraCompactSummary,
+          marginTop: plan.ultraCompactSummary ? 0 : 1,
+        })
+      : null,
     h(Controls, plan.filterProps),
     plan.toolbarActions ? ActionButtons({ controls: plan.toolbarActions, width: columns - 2 }) : null,
+    plan.controlsState.inventoryScope
+      ? h(InventoryScopeSwitch, {
+          controls: plan.controlsState,
+          top: plan.scopeSwitchTop,
+          height: plan.scopeSwitchHeight,
+        })
+      : null,
   );
 }

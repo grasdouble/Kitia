@@ -4,15 +4,12 @@ import { Box, Text } from 'ink';
 import React from 'react';
 
 import type { ScanError } from '../../core/inventory/checks.js';
-import {
-  canPreviewInstalledResource,
-  dashboardStatus,
-  filterInventory,
-  inventoryCatalogLabels,
-  type InventoryCatalogConfiguration,
-} from '../../core/inventory/view.js';
+import { canPreviewInstalledResource, dashboardStatus } from '../../core/inventory/view.js';
+import { pluginClients, type NativePlugin } from '../../core/plugins/model.js';
 import type { CatalogResource } from '../../core/resources/model.js';
+import { safeContributionTerminalText } from '../../presentation/contribution-format.js';
 import { installedDestinationLabels, issueLine } from '../../presentation/inventory-format.js';
+import { nativePluginActivation, nativePluginScopeLabel } from '../../presentation/native-plugin-inventory.js';
 import { adaptiveColumnWidths } from '../../presentation/table-layout.js';
 import { DASHBOARD_THEME, resolveRowColor } from '../colors.js';
 import { ActionButtons } from '../components/button/button-layout.mjs';
@@ -20,11 +17,7 @@ import type { ControlsProps } from '../components/controls/control-layout-plan.m
 import { detailField, detailLocations } from '../components/detail-fields.mjs';
 import { ResourceBrowserChrome, resourceBrowserPlan } from '../components/resource-browser.mjs';
 import { SelectionDetails, useDashboardDetailPaging } from '../components/selection-details.mjs';
-import {
-  categorizedShortcutLines,
-  sectionNavigationHints,
-  wrappedShortcutLines,
-} from '../components/shortcuts/shortcut-lines.mjs';
+import { categorizedShortcutLines, sectionNavigationHints } from '../components/shortcuts/shortcut-lines.mjs';
 import { ShortcutsPanel, shortcutsPanelRows } from '../components/shortcuts/shortcuts-panel.mjs';
 import { resourceTableRows, useResourceTableWindow } from '../components/table/resource-table.mjs';
 import { Controls } from '../controls.mjs';
@@ -36,6 +29,10 @@ const h = React.createElement;
 
 export function InventoryScreen({
   resources,
+  visible,
+  pluginInventoryIncomplete = false,
+  pluginInventoryUnavailable = false,
+  pluginInventoryOnly = false,
   errors,
   refreshError,
   actionNotice,
@@ -57,11 +54,14 @@ export function InventoryScreen({
   rows,
   controls,
   modalActive = false,
-  userCatalogs = [],
-  inventoryLabels: suppliedInventoryLabels,
+  inventoryLabels,
   tourStep,
 }: {
   resources: CatalogResource[];
+  visible: (CatalogResource | NativePlugin)[];
+  pluginInventoryIncomplete?: boolean;
+  pluginInventoryUnavailable?: boolean;
+  pluginInventoryOnly?: boolean;
   errors: ScanError[];
   refreshError?: string;
   actionNotice?: string;
@@ -83,71 +83,83 @@ export function InventoryScreen({
   rows: number;
   controls: ControlsProps;
   modalActive?: boolean;
-  userCatalogs?: InventoryCatalogConfiguration[];
-  inventoryLabels?: Map<CatalogResource, string>;
+  inventoryLabels: Map<CatalogResource, string>;
   tourStep?: number | null;
 }) {
-  const inventoryLabels = suppliedInventoryLabels || inventoryCatalogLabels(resources, userCatalogs);
-  const visible = filterInventory(
-    resources,
-    query,
-    catalogFilter,
-    kindFilter,
-    userCatalogs,
-    inventoryLabels,
-    licenseFilter,
-    showUnmanaged,
+  const hasScopeResources = resources.some(
+    ({ scope }) => !controls.inventoryScope || scope === controls.inventoryScope,
   );
   const activeIndex = Math.min(selectedIndex, Math.max(0, visible.length - 1));
-  const selected = visible[activeIndex];
+  const selection = visible[activeIndex];
+  const selected = selection && 'kind' in selection ? selection : undefined;
+  const selectedPlugin = selection && 'client' in selection ? selection : undefined;
   const inventoryActions = controls.actionsUnderFilters || [];
   const activeAction = controls.actions?.[controls.actionIndex ?? 0];
   const resourceActions = controls.actions?.filter(({ id }) => !inventoryActions.some((action) => action.id === id));
   const resourceActionIndex = resourceActions?.findIndex(({ id }) => id === activeAction?.id) ?? -1;
   const compactShortcuts = rows < 30 || columns < 76;
-  const shortcutLines =
-    modalActive && !loadingMessage
-      ? []
-      : categorizedShortcutLines(
-          filterMode
-            ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
-            : {
-                Actions: [
-                  ...(inventoryActions.some(({ id }) => id === 'refresh-inventory') ? ['R refresh inventory'] : []),
-                  ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
-                    ? ['Shift+U update all']
-                    : []),
-                  ...(canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
-                  ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
-                  ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
-                    ? ['U update']
-                    : []),
-                  ...(canExecute && selected
-                    ? [selected.managed === false ? 'Delete remove' : 'Delete uninstall']
-                    : []),
-                ],
-                Filters: ['F filter', ...(resources.length ? ['C catalog', 'K kind', 'L license'] : []), 'H unmanaged'],
-                Display: ['? guide', 'D details'],
-                Navigation: [...sectionNavigationHints, '↑↓ navigate', 'Q quit'],
-              },
-          rows <= 45 || columns < 94 ? 'packed' : 'inline',
-        );
+  const navigationHints = compactShortcuts
+    ? ['I Catalog', 'M Market', '1 User/2 Proj', '↑↓', 'Q quit']
+    : sectionNavigationHints;
+  const shortcutLines = categorizedShortcutLines(
+    filterMode
+      ? { Filters: ['TYPE to search', 'BACKSPACE edit', 'ENTER apply', 'ESC clear'], Navigation: ['↑↓ navigate'] }
+      : {
+          Actions: [
+            ...(!pluginInventoryOnly
+              ? ['A Add', 'G Manage Catalog']
+              : inventoryActions.some(({ id }) => id === 'add-resource')
+                ? ['A Add', 'G Manage Marketplace']
+                : []),
+            ...(inventoryActions.some(({ id }) => id === 'refresh-inventory') ? ['R refresh inventory'] : []),
+            ...(inventoryActions.some(({ id, disabled }) => id === 'update-all' && !disabled)
+              ? ['Shift+U update all']
+              : []),
+            ...(!pluginInventoryOnly ? ['H unmanaged'] : []),
+            ...(!pluginInventoryOnly && canExecute && canPreviewInstalledResource(selected) ? ['P preview'] : []),
+            ...(selectedPlugin ? ['Enter manage plugin'] : []),
+            ...(resourceActions?.some(({ id }) => id === 'revision') ? ['V revisions'] : []),
+            ...(canExecute && selected && selected.managed !== false && dashboardStatus(selected) === 'update'
+              ? ['U update']
+              : []),
+            ...(canExecute && selected ? [selected.managed === false ? 'Delete remove' : 'Delete uninstall'] : []),
+          ],
+          Filters: [
+            'F filter',
+            ...(!pluginInventoryOnly && hasScopeResources ? ['C catalog'] : []),
+            ...(!pluginInventoryOnly && controls.filters?.find(({ id }) => id === 'kind')?.options.length
+              ? ['K kind']
+              : []),
+            ...(!pluginInventoryOnly && hasScopeResources ? ['L license'] : []),
+            ...(compactShortcuts ? ['? guide', 'D details'] : []),
+          ],
+          ...(!compactShortcuts ? { Display: ['? guide', 'D details'] } : {}),
+          Navigation: [
+            ...navigationHints,
+            ...(controls.inventoryScope && !compactShortcuts ? ['1 User / 2 Project', '←/→ scope'] : []),
+            ...(!compactShortcuts ? ['↑↓ navigate', 'Q quit'] : []),
+          ],
+        },
+    rows <= 45 || columns < 94 ? 'packed' : 'inline',
+  );
   const warningLines = errors.flatMap((error) =>
     wrapText(`${error.scope.toUpperCase()} · ${error.code}: ${error.message}`, Math.max(1, columns - 2)),
   );
+  if (pluginInventoryUnavailable)
+    warningLines.push(...wrapText('Native plugin inventory is unavailable.', Math.max(1, columns - 2)));
+  else if (pluginInventoryIncomplete)
+    warningLines.push(
+      ...wrapText('Native plugin inventory is incomplete. Open Marketplace (M) for details.', Math.max(1, columns - 2)),
+    );
   const refreshErrorLines = refreshError ? wrapText(refreshError, Math.max(1, columns - 2)) : [];
   const actionNoticeLines = actionNotice ? wrapText(actionNotice, Math.max(1, columns - 2)) : [];
   const actionErrorLines = actionError ? wrapText(actionError, Math.max(1, columns - 2)) : [];
   const noticeRows =
     warningLines.length + refreshErrorLines.length + actionNoticeLines.length + actionErrorLines.length;
-  const inventoryControls = {
-    ...controls,
-    keepFiltersVisible: Boolean(loadingMessage),
-  };
   const shortcutRows = shortcutsPanelRows(shortcutLines, columns - 2, compactShortcuts);
   const browserPlan = resourceBrowserPlan({
     controls: {
-      ...inventoryControls,
+      ...controls,
       actions: resourceActions,
       actionIndex: resourceActionIndex,
       underFilterActionIndex: controls.actionIndex,
@@ -219,26 +231,26 @@ export function InventoryScreen({
         ),
       )
     : null;
-  const visibleIds = visible.reduce((longest, resource) => Math.max(longest, String(resource.id || '').length), 8);
+  const rowName = (resource: CatalogResource | NativePlugin) =>
+    'client' in resource ? `${safeContributionTerminalText(resource.id)} [${resource.client}]` : resource.id;
+  const visibleIds = visible.reduce((longest, resource) => Math.max(longest, rowName(resource).length), 8);
   const ultraCompactTable = listContentWidth < 28;
   const compactTable = listContentWidth < 58;
   const widths = ultraCompactTable
-    ? [0, listContentWidth, 0, 0, 0]
+    ? [0, listContentWidth, 0, 0]
     : adaptiveColumnWidths(listContentWidth, [
         { contentWidth: 2, minWidth: compactTable ? 1 : 2, maxWidth: 2, shrinkWeight: 0 },
         { contentWidth: Math.max(12, visibleIds), minWidth: compactTable ? 4 : 8, growWeight: 4 },
         { contentWidth: compactTable ? 5 : 11, minWidth: compactTable ? 3 : 5, growWeight: 1 },
-        { contentWidth: compactTable ? 5 : 7, minWidth: compactTable ? 3 : 5, growWeight: 1 },
         { contentWidth: compactTable ? 8 : 17, minWidth: compactTable ? 4 : 6, growWeight: 2 },
       ]);
-  const [markerWidth, resourceWidth, kindWidth, scopeWidth, statusWidth] = widths;
+  const [markerWidth, resourceWidth, kindWidth, statusWidth] = widths;
   const tableHeader = ultraCompactTable
     ? fitText('RESOURCE', listContentWidth)
     : tableLine([
         ['', markerWidth],
         ['RESOURCE', resourceWidth],
         ['KIND', kindWidth],
-        ['SCOPE', scopeWidth],
         ['STATUS', statusWidth],
       ]);
   const tableWindow = useResourceTableWindow(visible, activeIndex, workspaceLayout.listRows);
@@ -246,27 +258,32 @@ export function InventoryScreen({
     window: tableWindow,
     selectedIndex: activeIndex,
     emptyMessage: 'No matching resources.',
-    renderRow: (resource: CatalogResource, selectedRow: boolean) => {
-      const status = dashboardStatus(resource);
+    renderRow: (resource, selectedRow) => {
+      const kind = 'client' in resource ? 'plugin' : resource.kind;
+      const status = 'client' in resource ? undefined : dashboardStatus(resource);
+      const label =
+        'client' in resource
+          ? (nativePluginActivation(resource) ?? 'Installed')
+          : status === 'update'
+            ? 'Update available'
+            : status
+              ? `${status[0].toUpperCase()}${status.slice(1)}`
+              : 'Current';
+      const name = rowName(resource);
       const row = ultraCompactTable
-        ? fitText(`${selectedRow ? '› ' : ''}${resource.id}`, listContentWidth)
+        ? fitText(`${selectedRow ? '› ' : ''}${name}`, listContentWidth)
         : tableLine([
             [selectedRow ? '›' : '', markerWidth],
-            [resource.id, resourceWidth],
-            [resource.kind, kindWidth],
-            [resource.scope || '-', scopeWidth],
-            [
-              status
-                ? status === 'update'
-                  ? 'Update available'
-                  : `${status[0].toUpperCase()}${status.slice(1)}`
-                : 'Current',
-              statusWidth,
-            ],
+            [name, resourceWidth],
+            [kind, kindWidth],
+            [label, statusWidth],
           ]);
       return {
-        key: `${resource.managed === false ? 'unmanaged' : resource.catalog}:${resource.scope}:${resource.kind}:${resource.id}`,
-        color: resolveRowColor(resource.kind, selectedRow, colorForStatus(dashboardStatus(resource))),
+        key:
+          'client' in resource
+            ? `plugin:${resource.client}:${resource.scope}:${resource.id}`
+            : `${resource.managed === false ? 'unmanaged' : resource.catalog}:${resource.scope}:${resource.kind}:${resource.id}`,
+        color: resolveRowColor(kind, selectedRow, colorForStatus(status)),
         text: row,
       };
     },
@@ -343,34 +360,61 @@ export function InventoryScreen({
     ...(index ? [h(Text, { key: `inventory-optional-gap-${index}` }, ' ')] : []),
     ...part,
   ]);
-  const detailRows = selected
+  const detailRows = selectedPlugin
     ? SelectionDetails({
-        kind: selected.kind,
-        id: selected.id,
-        description,
-        width: detailsContentWidth,
-        kindColor: resolveRowColor(selected.kind, false, colorForStatus(selectedStatus)),
-        metadata: [
-          ...coreDetails,
-          ...(optionalDetails.length
-            ? [...(coreDetails.length ? [h(Text, { key: 'inventory-core-gap' }, ' ')] : []), ...optionalDetails]
-            : []),
-        ],
-      })
-    : [
-        h(
-          Text,
-          {
-            key: 'inventory-empty-detail',
-            color: DASHBOARD_THEME.semantic.accents.muted,
-          },
-          errors.length
-            ? 'No resource selected; see scan warnings above.'
-            : resources.length
-              ? 'No matching resource selected.'
-              : 'No resources found.',
+        kind: 'plugin',
+        id: safeContributionTerminalText(selectedPlugin.id),
+        description: safeContributionTerminalText(
+          selectedPlugin.description || 'Native plugin installed by the client.',
         ),
-      ];
+        width: detailsContentWidth,
+        kindColor: resolveRowColor('plugin', false),
+        metadata: detailFieldRows(
+          [
+            { key: 'plugin-client', label: 'CLIENT', value: pluginClients[selectedPlugin.client] },
+            { key: 'plugin-scope', label: 'SCOPE', value: nativePluginScopeLabel(selectedPlugin) ?? 'Not reported' },
+            { key: 'plugin-version', label: 'VERSION', value: selectedPlugin.version },
+            { key: 'plugin-marketplace', label: 'MARKETPLACE', value: selectedPlugin.marketplace },
+            {
+              key: 'plugin-activation',
+              label: 'ACTIVATION',
+              value: nativePluginActivation(selectedPlugin) ?? 'Not reported',
+            },
+            { key: 'plugin-status', label: 'STATUS', value: selectedPlugin.status },
+          ].map((field) => ({
+            ...field,
+            value: field.value === undefined ? undefined : safeContributionTerminalText(field.value),
+          })),
+        ),
+      })
+    : selected
+      ? SelectionDetails({
+          kind: selected.kind,
+          id: selected.id,
+          description,
+          width: detailsContentWidth,
+          kindColor: resolveRowColor(selected.kind, false, colorForStatus(selectedStatus)),
+          metadata: [
+            ...coreDetails,
+            ...(optionalDetails.length
+              ? [...(coreDetails.length ? [h(Text, { key: 'inventory-core-gap' }, ' ')] : []), ...optionalDetails]
+              : []),
+          ],
+        })
+      : [
+          h(
+            Text,
+            {
+              key: 'inventory-empty-detail',
+              color: DASHBOARD_THEME.semantic.accents.muted,
+            },
+            errors.length
+              ? 'No resource selected; see scan warnings above.'
+              : hasScopeResources
+                ? 'No matching resource selected.'
+                : 'No resources found.',
+          ),
+        ];
 
   const detailPaging = useDashboardDetailPaging({
     lines: detailRows,
@@ -380,9 +424,9 @@ export function InventoryScreen({
     focus: controls.focus,
     menuFilter: controls.menuFilter,
     resetKey: [
-      selected?.id,
-      selected?.kind,
-      selected?.scope,
+      selection?.id,
+      selected?.kind ?? selectedPlugin?.client,
+      selection?.scope,
       query,
       catalogFilter,
       kindFilter,
@@ -395,15 +439,8 @@ export function InventoryScreen({
   });
   const actionButtons = actionRows ? ActionButtons({ controls: controlsState, width: detailsContentWidth }) : null;
   const firstResourceRow = workspaceTop + workspaceLayout.firstResourceRowOffset;
-  const rowsBelowFilters = rows - chromeRows;
-  // Reserve three rows for the framed loader and three for the compact shortcut header and borders.
-  const loadingHintRows = rowsBelowFilters - 6;
-  const loadingShortcutLines =
-    loadingMessage && !showShortcuts && loadingHintRows > 0
-      ? wrappedShortcutLines(shortcutLines, columns - 2).slice(0, loadingHintRows)
-      : [];
-  const loadingShortcutRows = shortcutsPanelRows(loadingShortcutLines, columns - 2, true);
-  const loadingRows = rowsBelowFilters - (showShortcuts ? shortcutRows : loadingShortcutRows);
+  const loadingTop = Math.min(chromeRows, Math.max(0, rows - 3));
+  const loadingRows = rows - loadingTop - (showShortcuts ? shortcutRows : 0);
   React.useLayoutEffect(() => {
     const mouse = controls.mouse;
     if (!mouse || modalActive || !workspaceHeight) return;
@@ -424,57 +461,51 @@ export function InventoryScreen({
     { width: columns, height: rows, flexDirection: 'column', paddingX: 1, position: 'relative' },
     h(DashboardHeader, { versionLabel, columns }),
     h(ResourceBrowserChrome, { plan: browserPlan, resources, columns }),
-    loadingShortcutRows ? null : notices,
-    loadingShortcutRows
-      ? h(Box, { height: loadingRows, flexShrink: 0 })
-      : workspaceHeight
-        ? h(
-            Box,
-            { width: columns - 2, marginTop: workspaceGap },
-            h(JoinedWorkspace, {
-              width: outerWorkspaceWidth,
-              height: workspaceHeight,
-              layout: workspaceLayout,
-              showDetails: showWorkspaceDetails,
-              listTitle: 'INSTALLED RESOURCES',
-              listMeta: `${visible.length} results`,
-              listHeader: tableHeader,
-              listRows: tableRows,
-              detailsTitle: 'SELECTION DETAILS',
-              details: detailPaging.visibleLines,
-              detailsFooter: actionButtons,
-              detailsHint: detailPaging.canPage ? 'PgUp/PgDn' : undefined,
-              scroll:
-                controls.mouse && !modalActive && !controls.menuFilter
-                  ? {
-                      mouse: controls.mouse,
-                      top: workspaceTop,
-                      list: controls.scrollList,
-                      details: detailPaging.scroll,
-                    }
-                  : undefined,
-              color:
-                tourStep === 0
-                  ? DASHBOARD_THEME.semantic.inventoryStatus.attention
-                  : DASHBOARD_THEME.semantic.accents.detailPanel,
-            }),
-          )
-        : null,
-    showShortcuts
-      ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts })
-      : loadingShortcutRows
-        ? h(ShortcutsPanel, { lines: loadingShortcutLines, width: columns - 2, compact: true })
-        : null,
+    notices,
+    workspaceHeight
+      ? h(
+          Box,
+          { width: columns - 2, marginTop: workspaceGap },
+          h(JoinedWorkspace, {
+            width: outerWorkspaceWidth,
+            height: workspaceHeight,
+            layout: workspaceLayout,
+            showDetails: showWorkspaceDetails,
+            listTitle: pluginInventoryOnly ? 'PLUGINS' : 'INSTALLED RESOURCES',
+            listMeta: `${visible.length} results`,
+            listHeader: tableHeader,
+            listRows: tableRows,
+            detailsTitle: 'DETAILS',
+            details: detailPaging.visibleLines,
+            detailsFooter: actionButtons,
+            detailsHint: detailPaging.showPageHint ? 'PgUp/PgDn' : undefined,
+            scroll:
+              controls.mouse && !modalActive && !controls.menuFilter
+                ? {
+                    mouse: controls.mouse,
+                    top: workspaceTop,
+                    list: controls.scrollList,
+                    details: detailPaging.scroll,
+                  }
+                : undefined,
+            color:
+              tourStep === 0
+                ? DASHBOARD_THEME.semantic.inventoryStatus.attention
+                : DASHBOARD_THEME.semantic.accents.detailPanel,
+          }),
+        )
+      : null,
+    showShortcuts ? h(ShortcutsPanel, { lines: shortcutLines, width: columns - 2, compact: compactShortcuts }) : null,
     controls.menuFilter ? h(Controls, { ...browserPlan.filterProps, menuOverlayOnly: true }) : null,
     loadingMessage && loadingRows > 0
       ? h(
           Box,
-          { position: 'absolute', top: chromeRows, left: 0, width: columns, height: loadingRows },
+          { position: 'absolute', top: loadingTop, left: 0, width: columns, height: loadingRows },
           h(ModalOverlay, {
             modal: loadingModal({ message: loadingMessage, frame: loadingFrame, columns, maxRows: loadingRows }),
             columns,
             rows: loadingRows,
-            tabStripBottom: 0,
+            backgroundRows: 0,
           }),
         )
       : null,

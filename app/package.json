@@ -30,6 +30,7 @@
     "CONTRIBUTING.md",
     "docs/cli-contract.md",
     "docs/inventory-migrations.md",
+    "docs/native-plugins.md",
     "docs/resource-audit.md",
     "docs/resource-collections.md"
   ],
@@ -53,6 +54,7 @@
   },
   "dependencies": {
     "ink": "8.0.0",
+    "jsonc-parser": "3.3.1",
     "prismjs": "1.30.0",
     "react": "19.3.1",
     "spdx-expression-parse": "^5.0.0",

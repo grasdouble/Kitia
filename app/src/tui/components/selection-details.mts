@@ -76,7 +76,9 @@ export function useDashboardDetailPaging({
     setPage({ resetKey, offset: visibleOffset });
   }
   const canScroll = enabled && !menuFilter && maxOffset > 0;
-  const canPage = isRawModeSupported && canScroll && !filterMode && (focus === 'list' || focus === 'actions');
+  const showPageHint =
+    isRawModeSupported && maxOffset > 0 && !menuFilter && !filterMode && (focus === 'list' || focus === 'actions');
+  const canPage = enabled && showPageHint;
   const move = (delta: number) =>
     setPage((current) => {
       const offset = Math.max(0, Math.min(maxOffset, current.offset + delta));
@@ -99,6 +101,7 @@ export function useDashboardDetailPaging({
     visibleLines: lines.slice(visibleOffset, visibleOffset + Math.max(0, viewport)),
     isClipped: maxOffset > 0,
     canPage,
+    showPageHint,
     scroll: canScroll ? move : undefined,
   };
 }

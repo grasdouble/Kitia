@@ -62,16 +62,16 @@ function missingInventory(screen) {
     ['selected project ask-matt row', /›\s+ask-matt\s+skill\s+project\s+Current\b/],
     ['unmanaged user unmanaged row', /\bunmanaged\s+skill\s+user\s+Unmanaged\b/],
     ['current user grill-me row', /\bgrill-me\s+skill\s+user\s+Current\b/],
-    ['side-by-side inventory and detail titles', /INSTALLED RESOURCES.*3 results.*SELECTION DETAILS/],
+    ['side-by-side inventory and detail titles', /INSTALLED RESOURCES.*3 results.*DETAILS/],
     ['inventory summary cards', /│PROJECT\s+1│\s+│USER\s+2│\s+│UPDATES\s+0│/],
-    ['inventory navigation shortcuts', /I Inventory.*B Browse resources.*M Manage catalogs/],
+    ['inventory navigation shortcuts', /I Inventory.*B Catalog.*M Marketplace/],
   ];
   const missing = requirements
     .filter(([, pattern]) => !lines.some((line) => pattern.test(line)))
     .map(([label]) => label);
-  const heading = lines.findIndex((line) => /INSTALLED RESOURCES.*SELECTION DETAILS/.test(line));
+  const heading = lines.findIndex((line) => /INSTALLED RESOURCES.*DETAILS/.test(line));
   if (heading >= 0) {
-    const start = lines[heading].indexOf('SELECTION DETAILS');
+    const start = lines[heading].indexOf('DETAILS');
     const details = [];
     for (let index = heading + 2; index < lines.length && lines[index].startsWith('│'); index++) {
       const row = lines[index];
@@ -88,7 +88,7 @@ function missingCatalog(screen) {
   const missing = ['CATALOG RESOURCES', 'ask-matt', 'grill-me', 'plan-review', 'release-helper', 'review-guide']
     .filter((value) => !screen.includes(value))
     .map((value) => `catalog ${JSON.stringify(value)}`);
-  if (!/I Inventory[\s\S]*B Browse resources[\s\S]*M Manage catalogs/.test(screen)) {
+  if (!/I Inventory[\s\S]*B Catalog[\s\S]*M Marketplace/.test(screen)) {
     missing.push('Browse navigation shortcuts');
   }
   return missing;
@@ -224,7 +224,7 @@ async function main(args) {
     session = await launchShowcaseDashboard(temporaryDirectory, { versionLabel: kitiaVersion });
     const staged = captures.map(({ png }) => path.join(temporaryDirectory, png));
 
-    await waitForInkOutput(session, 'B Browse resources');
+    await waitForInkOutput(session, 'B Catalog');
     const inventoryStart = session.rawBytes().length;
     session.input.write('h');
     const inventoryAnsi = await waitForInkOutput(session, '3 results', inventoryStart);
@@ -234,7 +234,7 @@ async function main(args) {
 
     const catalogStart = session.rawBytes().length;
     session.input.write('b');
-    const catalogAnsi = await waitForInkOutput(session, 'M Manage catalogs', catalogStart);
+    const catalogAnsi = await waitForInkOutput(session, 'CATALOG RESOURCES', catalogStart);
     await session.flushTerminal();
     const catalogGrid = session.terminal.screen.getText();
     await fs.writeFile(staged[1], await screenshotTermlessTerminal(session.terminal));
