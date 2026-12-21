@@ -4,7 +4,5 @@
 
 Clarify resource updates and revision choices
   - **User-Facing**
-    - Switch the terminal Inventory list with a single User / Project control and find the scope shortcuts in the Shortcuts panel. Update all applies only to the selected scope.
-    - Show the individual Update action only for eligible Inventory resources marked Update available in the terminal and local web interfaces.
-    - Switch directly between User and Project in terminal installation and revision options, with the selected scope’s target path shown underneath. Instructions remain Project-only.
-    - Show and accept Catalog action shortcuts only when the corresponding action is available.
+    - Switch terminal Inventory between User and Project with a single control; Update all applies only to the selected scope, and individual Update actions appear only for eligible resources.
+    - Choose User or Project directly in terminal install and revision options, with the target path shown; instructions remain Project-only. Catalog shortcuts appear only when their actions are available.

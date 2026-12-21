@@ -2,37 +2,12 @@
 "@grasdouble/kitia": minor
 ---
 
-Manage native plugin packages in Kitia
+Manage native plugins and marketplaces across Kitia
   - **User-Facing**
-    - Discover native plugins alongside skills, agents, and instructions in the CLI, dashboard, and local web catalog views.
-    - Show one Browse row for a plugin shared by multiple native clients, with installation scope and activation for each client in the details.
-    - Count a shared plugin once in catalog totals and indexing summaries, matching Browse resources.
-    - List installed marketplace plugins without adding them to the Kitia lockfile. Hide built-in and non-marketplace extensions from plugin lists.
-    - Manage installed native plugins and marketplace offers from the Marketplace tab. Switch installed plugins between User and Project scope; Add opens marketplace offers, Back to Marketplace returns to installed plugins, and Manage Marketplace on the main Marketplace screen opens registration management.
-    - Group the local Web interface into Catalog and Marketplace primary sections. Catalog contains Inventory and Manage catalogs, with Add opening Browse resources; Marketplace contains Installed plugins and Manage marketplaces, with Add opening the consolidated available plugin offers screen.
-    - Remove the redundant Scope column from the Catalog and Marketplace installed-plugin tables; the User / Project switch still controls which entries appear.
-    - Use Catalog for installed resources and Marketplace for installed native plugins and marketplace offers. Navigate the two dashboard tabs with I for Catalog and M for Marketplace; use A to open marketplace offers and G to manage marketplaces.
-    - Keep the Project / User / Updates summary visible on Add, Manage Catalog, Browse resources, and Catalogs; place Add filters before its Back to Catalog action and Manage Catalog source actions before the list. Use the same bordered list-and-details workspace as Catalog and Add, label every details panel `Details`, and show the full repository there. Format Manage Catalog details with the same kind/name and labeled-metadata hierarchy as Catalog and Add. Installation scope remains selected in Install Options. In Web, open these dedicated screens from Inventory's Add action rather than a separate top-level Browse resources tab; Browse resources provides a Back to Inventory action. Marketplace's Installed plugins Add action opens the consolidated list of available offers across registered marketplaces; Back to installed plugins returns to the marketplace inventory.
-    - Group equivalent marketplace URLs and shared plugin offers in the dashboard and local Web, even when clients report the same source differently. Show each marketplace name once per plugin row when a shared offer is available for multiple clients. Sort grouped registrations by marketplace name or by registered clients, and sort offers by name, marketplace, or clients in both interactive interfaces.
-    - Keep installed marketplace clients visible beside available clients in dashboard and local Web offers, and show grouped client labels with shared marketplace, source, and version metadata once.
-    - Sort installed resources in Catalog / Inventory by name or kind, Add / Browse results by name or source catalog, and Marketplace offers by name, marketplace, or clients. Changing the sort keeps the selected item.
-    - In the dashboard's marketplace details, list registered clients together and show native registration names only when they differ from the title. Refresh or remove a registration, or contribute a plugin, from the same panel.
-    - Discover unregistered marketplaces from configured catalogs in dashboard and local Web management, or with `plugin marketplace list --include-discovered`. Register them explicitly before browsing native offers.
-    - Keep marketplace lists loaded while switching tabs in the dashboard and local Web. Reload explicitly to pick up changes made outside Kitia.
-    - Confirm marketplace registration once for all selected clients in the CLI, dashboard, or local Web and see a result for each client, including partial failures.
-    - Install the exact native offer from Details. Provide one Preview / audit action per shared marketplace offer group, previewing a shared verified package directly or offering source, path, and manifest choices when clients expose different packages; the local Web also previews and audits native marketplace offers.
-    - Align Web Catalog and Inventory selection panels with the TUI's labeled Details hierarchy and expose matching resource metadata. Show active resource filters as individually removable chips alongside a clear-all action.
-    - Match TUI catalog management with a searchable, sortable catalog list and a selected Details panel for source metadata and actions. Group Marketplace registrations into a selectable list and Details workspace; add client and marketplace filters to offers.
-    - Keep catalog add/edit/removal, import review, and operation results in clear Web dialogs. Preselect only new import sources and disable catalogs already configured by name or normalized repository; show one result per client in a Marketplace registration result dialog.
-    - Put Web search, filter, and sort controls before action rows, and keep the inventory scope selector after its actions. Order summary cards Project, User, Updates to match the TUI; collapse secondary table columns and stack selected Details on narrow screens.
-    - Preview and audit external GitHub marketplace packages declared at a full commit SHA, including packages in a repository subdirectory, without installing them.
-    - Keep the public demo aligned with the two tabs while explicitly showing native marketplace unavailability and providing no native marketplace fixtures.
-    - Label shared Copilot CLI plugins as `profile` in the dashboard and local Web inventory.
-    - Keep dashboard filters and actions visible but inactive behind dialogs.
+    - Browse and manage native plugins from Claude Code, GitHub Copilot CLI, and Oh My Pi in the CLI, dashboard, and local Web, using User or Project scope where supported.
+    - Discover marketplaces from configured catalogs, register them across selected clients with per-client results, and browse shared offers grouped by marketplace and client.
+    - Review provenance and exact targets before installing, updating, or enabling plugins; preview and audit packages, including pinned commits and repository subdirectories, without installing them.
+    - Activate Copilot plugins for one Git repository without changing user activation or other projects.
+    - Propose plugin package changes to configured GitHub marketplaces by reviewing exact file changes before creating a pull request.
+    - Change marketplace registrations without changing plugin scopes; Kitia edits only Claude user registrations and leaves project and local registrations untouched.
     - Use an available native executable when an asdf shim cannot resolve a version, without changing project settings.
-    - Preview and audit a plugin's indexed package, or browse revisions and inspect a declared version without running or installing it.
-    - Install intact plugins for Claude Code, GitHub Copilot CLI, or Oh My Pi using the dashboard's standard Install Options and confirmation dialogs, with a separate confirmation for first-time marketplace registration.
-    - Declare Copilot plugin activation for one Git repository, including from Windows paths, without changing user activation or other projects.
-    - Review a plugin's provenance and target before installing, updating, or enabling it, without bypassing the native client's approval or policy.
-    - Add or remove marketplaces without choosing a scope. Kitia changes only Claude user registrations, leaves project and local registrations untouched, and keeps plugin installation scopes unchanged.
-    - Propose new or updated plugin packages to configured GitHub marketplaces by reviewing exact file changes before creating a pull request.

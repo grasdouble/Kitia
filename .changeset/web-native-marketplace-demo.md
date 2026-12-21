@@ -2,6 +2,6 @@
 "@grasdouble/kitia-web": patch
 ---
 
-Align the public dashboard demo with native marketplace features
+Refresh the public dashboard demo
   - **User-Facing**
-    - Show the updated Catalog and Marketplace tabs in the public dashboard demo.
+    - Show Catalog and Marketplace tabs and indicate that native marketplace management is unavailable in the demo.
