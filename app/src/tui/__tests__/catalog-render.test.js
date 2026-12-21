@@ -165,7 +165,9 @@ async function captureDashboardFrame(
       const previousFrame = latestFrame();
       input.write(key);
       const expectedScreen =
-        key === 'v'
+        key === '\x1b'
+          ? 'INSTALLED RESOURCES'
+          : key === 'v'
           ? 'RESOURCE REVISIONS'
           : key === 'a'
             ? 'ADD FROM CATALOG'
