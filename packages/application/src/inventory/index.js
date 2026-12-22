@@ -1,4 +1,4 @@
-import { isInventoryScope, toInventoryItems } from '../../../domain/src/inventory/index.js';
+import { isInventoryScope, toInventoryItems } from '@grasdouble/kitia-domain/inventory';
 
 /**
  * @param {{ scope: 'project' | 'user', root: string }} request

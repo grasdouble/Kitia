@@ -3,7 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./inventory": "./src/inventory/index.js"
+    "./inventory": "./src/inventory/index.js",
+    "./catalogs": "./src/catalogs/index.js",
+    "./plugins": "./src/plugins/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./source-inspection": "./src/source-inspection/index.js"
+  },
+  "dependencies": {
+    "@grasdouble/kitia-domain": "workspace:*"
   },
   "scripts": {
     "test": "node --test",

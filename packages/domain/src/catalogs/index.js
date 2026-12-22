@@ -1,0 +1,76 @@
+import parseExpression from 'spdx-expression-parse';
+
+function parseSpdxExpression(value) {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try {
+    return parseExpression(value.trim());
+  } catch {
+    return undefined;
+  }
+}
+
+function containsLicenseIdentifier(node, identifier) {
+  return (
+    node.license === identifier ||
+    Boolean(node.left && containsLicenseIdentifier(node.left, identifier)) ||
+    Boolean(node.right && containsLicenseIdentifier(node.right, identifier))
+  );
+}
+
+function matchesLicense(resource, license) {
+  const filterExpression = parseSpdxExpression(license);
+  if (filterExpression?.license && Object.keys(filterExpression).length === 1) {
+    const resourceExpression = parseSpdxExpression(resource.licenseSpdx);
+    return Boolean(resourceExpression && containsLicenseIdentifier(resourceExpression, filterExpression.license));
+  }
+  if (filterExpression) return resource.licenseSpdx === license;
+  return resource.licenseStatus === license;
+}
+
+function matchesKindTagStatus(resource, { kind, tag, status }) {
+  return (
+    (!kind || resource.kind === kind) &&
+    (!tag || (resource.tags ?? []).includes(tag)) &&
+    (!status || resource.status === status)
+  );
+}
+
+function matchesCatalogQuery(resource, normalizedQuery) {
+  return !normalizedQuery || `${resource.name} ${resource.id}`.toLocaleLowerCase().includes(normalizedQuery);
+}
+
+export function filterCatalogResources(resources, { kind, query = '', tag, status, license = '' } = {}) {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedLicense = license.trim();
+  return resources.filter(
+    (resource) =>
+      matchesKindTagStatus(resource, { kind, tag, status }) &&
+      matchesCatalogQuery(resource, normalizedQuery) &&
+      (!normalizedLicense || matchesLicense(resource, normalizedLicense)),
+  );
+}
+
+function packageKey(offer) {
+  if (!offer.packagePath || !offer.ref) return null;
+  return JSON.stringify([offer.catalog, offer.packagePath, offer.ref, offer.name]);
+}
+
+export function groupPluginOffers(offers) {
+  const groups = [];
+  const indexed = new Map();
+
+  for (const offer of offers) {
+    const key = packageKey(offer);
+    const group = key ? indexed.get(key) : undefined;
+    if (group) {
+      group.offers.push(offer);
+      continue;
+    }
+
+    const next = { id: offer.id, name: offer.name, offers: [offer] };
+    groups.push(next);
+    if (key) indexed.set(key, next);
+  }
+
+  return groups;
+}

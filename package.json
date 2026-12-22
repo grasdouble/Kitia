@@ -6,7 +6,7 @@
     "format": "oxfmt \"{scripts,docs/test,app/{src,test,scripts},web/{src,test,scripts},packages/*/{src,test,scripts}}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\" \"{app,web,packages/*}/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\"",
     "format:check": "pnpm run format --check",
     "architecture:check": "node scripts/check-package-architecture.mjs && node scripts/check-package-complexity.mjs",
-    "architecture:test": "node --test scripts/architecture-guardrails.test.mjs scripts/package-complexity.test.mjs",
+    "architecture:test": "node --test scripts/__tests__/architecture-guardrails.test.mjs scripts/__tests__/package-complexity.test.mjs",
     "coverage:packages": "pnpm -r --if-present run coverage",
     "build": "pnpm -r run build",
     "dev": "pnpm --filter @grasdouble/kitia-web run dev",

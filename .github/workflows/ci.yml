@@ -87,7 +87,7 @@ jobs:
       - name: Check Changeset writing format
         run: pnpm changeset:format
       - name: Test Changeset format checker
-        run: node --test scripts/check-changeset-format.test.mjs
+        run: node --test scripts/__tests__/check-changeset-format.test.mjs
       - name: Validate Changeset metadata
         run: pnpm exec changeset status --since=origin/main
       - name: Check Changesets coverage

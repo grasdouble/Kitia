@@ -3,10 +3,17 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./inventory": "./src/inventory/index.js"
+    "./inventory": "./src/inventory/index.js",
+    "./catalogs": "./src/catalogs/index.js",
+    "./plugins": "./src/plugins/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./source-inspection": "./src/source-inspection/index.js"
   },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 90 --branches 85 node --test"
+  },
+  "dependencies": {
+    "spdx-expression-parse": "^5.0.0"
   }
 }
