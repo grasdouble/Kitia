@@ -64,6 +64,8 @@ The CRLF catalog refresh scenario failed locally with `Invalid YAML frontmatter 
 
 Run `51151483682` passed Changeset coverage and macOS. Ubuntu failed the catalog export test before Ink rendered `clipboard denied`; Windows failed the catalog installation test while Ink still showed `Applying reviewed changes…`. Other package tests were interrupted after the TUI failure. The affected Ink tests now wait for the expected output before advancing or asserting, while retaining the exported JSON and installed-file checks.
 
+Run `51153385832` passed the package TUI tests and the Windows and macOS jobs. The Ubuntu job timed out in the legacy dashboard startup test while waiting for the loaded catalog after pressing `a`. The test now yields after the first loaded inventory frame so Ink can attach the replacement dashboard's input handler before the key is sent; production code is unchanged.
+
 ### I5 Windows CI follow-up
 
 | Iteration | RED evidence | GREEN evidence |
