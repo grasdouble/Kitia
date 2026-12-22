@@ -70,7 +70,7 @@ function terminal() {
 test('catalog Install key opens the review flow and Enter applies the selected resource', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-catalog-install-'));
   const resource = {
-    id: 'agent:beta',
+    id: 'beta',
     name: 'Beta',
     kind: 'agent',
     catalog: 'community',
@@ -113,7 +113,7 @@ test('catalog Install key opens the review flow and Enter applies the selected r
       if (io.output().includes('[Install]')) break;
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    assert.ok(io.output().includes('Review Install agent: agent:beta'));
+    assert.ok(io.output().includes('Review Install agent: beta'));
     assert.ok(io.output().includes('example/team@pinned'));
     assert.ok(io.output().includes('[Install]'));
     io.stdin.write('\r');
@@ -124,7 +124,7 @@ test('catalog Install key opens the review flow and Enter applies the selected r
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.ok(io.output().includes('Operation completed.'), io.output());
-    assert.equal(await readFile(join(root, '.agents/agents/agent:beta/reviewer.md'), 'utf8'), 'installed from catalog');
+    assert.equal(await readFile(join(root, '.agents/agents/beta/reviewer.md'), 'utf8'), 'installed from catalog');
   } finally {
     instance.unmount();
     await rm(root, { recursive: true, force: true });
