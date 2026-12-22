@@ -134,7 +134,7 @@ function verifyOwnedFiles(expected, expectedExecutable, previous) {
   for (const [path, fingerprint] of Object.entries(expected)) {
     if (
       fingerprint !== previous.files?.[path]?.sha256 ||
-      expectedExecutable[path] !== previous.files?.[path]?.executable
+      (expectedExecutable[path] !== undefined && expectedExecutable[path] !== previous.files?.[path]?.executable)
     ) {
       throw new Error(`Installed file was modified: ${path}`);
     }

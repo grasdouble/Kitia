@@ -169,7 +169,7 @@ async function verifyExpectedTargets(root, expected, expectedExecutable) {
 }
 
 async function verifyExecutable(target, relativePath, expectedExecutable) {
-  if (!Object.hasOwn(expectedExecutable, relativePath)) return;
+  if (expectedExecutable[relativePath] === undefined) return;
   const executable = await currentExecutable(target);
   if (executable !== expectedExecutable[relativePath])
     throw new Error(`Installation permissions changed since review: ${relativePath}`);
@@ -210,6 +210,7 @@ export function createInstallationFiles() {
       );
     },
     async executable(root, paths) {
+      if (process.platform === 'win32') return {};
       return Object.fromEntries(
         await Promise.all(
           paths.map(async (relativePath) => [

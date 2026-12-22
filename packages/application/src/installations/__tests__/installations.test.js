@@ -195,6 +195,7 @@ test('standalone install pins skills, updates to upstream HEAD, reconciles files
   const state = { lock: null, files: {} };
   const inspected = [];
   let latestCalls = 0;
+  let supportsExecutableInspection = true;
   let sourceFiles = [{ path: 'skills/reviewer/SKILL.md', contents: 'first' }];
   const source = {
     async latest() {
@@ -214,6 +215,7 @@ test('standalone install pins skills, updates to upstream HEAD, reconciles files
       return Object.fromEntries(paths.map((path) => [path, state.files[path]?.sha256 ?? null]));
     },
     async executable(_root, paths) {
+      if (!supportsExecutableInspection) return {};
       return Object.fromEntries(paths.map((path) => [path, state.files[path]?.executable ?? false]));
     },
     async replace(_root, expected, replacements) {
@@ -263,8 +265,22 @@ test('standalone install pins skills, updates to upstream HEAD, reconciles files
   assert.equal(state.files[entryPath].sha256, 'sha-third');
   assert.equal(state.files[extraPath], undefined);
 
+  const scriptPath = '.agents/skills/reviewer/run.sh';
+  sourceFiles = [
+    { path: 'skills/reviewer/SKILL.md', contents: 'third' },
+    { path: 'skills/reviewer/run.sh', contents: '#!/bin/sh', executable: true },
+  ];
+  const executableUpdate = await updateCatalogResource(request, { source, files });
+  assert.deepEqual(executableUpdate, { updated: [entryPath, scriptPath] });
+  assert.equal(state.lock.sources.Team.skills.reviewer.files[scriptPath].executable, true);
+
+  supportsExecutableInspection = false;
+  const repeatedUpdate = await updateCatalogResource(request, { source, files });
+  assert.deepEqual(repeatedUpdate, { updated: [entryPath, scriptPath] });
+  assert.equal(state.lock.sources.Team.skills.reviewer.files[scriptPath].executable, true);
+
   const removed = await uninstallCatalogResource(request, { source, files });
-  assert.deepEqual(removed, { removed: [entryPath] });
+  assert.deepEqual(removed, { removed: [entryPath, scriptPath] });
   assert.equal(state.files[entryPath], undefined);
   assert.equal(state.lock.sources.Team.skills.reviewer, undefined);
 });

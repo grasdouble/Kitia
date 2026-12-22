@@ -111,45 +111,49 @@ test('reviewed catalog agent update refuses a changed file and preserves bytes b
   }
 });
 
-test('reviewed update refuses changed executable permissions without changing file bytes', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'kitia-reviewed-mode-'));
-  const target = join(root, '.agents', 'skills', 'formatter', 'SKILL.md');
-  const resource = {
-    catalog: 'Team',
-    kind: 'skill',
-    id: 'formatter',
-    sourceRepository: 'example/team',
-    sourceRef: 'ref-one',
-    path: 'skills/formatter',
-    entry: 'SKILL.md',
-  };
-  const source = {
-    async inspect(_resource, ref) {
-      return { ref, files: [{ path: 'skills/formatter/SKILL.md', contents: 'same content', executable: false }] };
-    },
-    async latest() {
-      return { ref: 'ref-two' };
-    },
-  };
-  const lifecycle = createStandaloneInstallations({ source });
+test(
+  'reviewed update refuses changed executable permissions without changing file bytes',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kitia-reviewed-mode-'));
+    const target = join(root, '.agents', 'skills', 'formatter', 'SKILL.md');
+    const resource = {
+      catalog: 'Team',
+      kind: 'skill',
+      id: 'formatter',
+      sourceRepository: 'example/team',
+      sourceRef: 'ref-one',
+      path: 'skills/formatter',
+      entry: 'SKILL.md',
+    };
+    const source = {
+      async inspect(_resource, ref) {
+        return { ref, files: [{ path: 'skills/formatter/SKILL.md', contents: 'same content', executable: false }] };
+      },
+      async latest() {
+        return { ref: 'ref-two' };
+      },
+    };
+    const lifecycle = createStandaloneInstallations({ source });
 
-  try {
-    await lifecycle.install({ root, resource, scope: 'project' });
-    const review = await lifecycle.review({
-      operation: 'update',
-      root,
-      resource: { ...resource, sourceRef: 'ref-two' },
-      scope: 'project',
-    });
-    await chmod(target, 0o755);
+    try {
+      await lifecycle.install({ root, resource, scope: 'project' });
+      const review = await lifecycle.review({
+        operation: 'update',
+        root,
+        resource: { ...resource, sourceRef: 'ref-two' },
+        scope: 'project',
+      });
+      await chmod(target, 0o755);
 
-    await assert.rejects(lifecycle.applyReview(review), /permissions changed since review/);
-    assert.equal(await readFile(target, 'utf8'), 'same content');
-    assert.ok((await stat(target)).mode & 0o111);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+      await assert.rejects(lifecycle.applyReview(review), /permissions changed since review/);
+      assert.equal(await readFile(target, 'utf8'), 'same content');
+      assert.ok((await stat(target)).mode & 0o111);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('skill update follows latest upstream and safely reconciles its owned file set', async () => {
   const repository = await mkdtemp(join(tmpdir(), 'kitia-skill-source-'));
@@ -192,11 +196,14 @@ test('skill update follows latest upstream and safely reconciles its owned file 
     const latestRef = (await exec('git', ['-C', repository, 'rev-parse', 'HEAD'])).stdout.trim();
 
     await lifecycle.update({ root, resource, scope: 'project' });
+    await lifecycle.update({ root, resource, scope: 'project' });
 
     assert.equal(await readFile(join(root, '.agents', 'skills', 'formatter', 'SKILL.md'), 'utf8'), 'skill version two');
     assert.equal(await readFile(join(root, '.agents', 'skills', 'formatter', 'added.md'), 'utf8'), 'new owned file');
     assert.deepEqual(await readFile(join(root, '.agents', 'skills', 'formatter', 'asset.bin')), binary);
-    assert.ok((await stat(join(root, '.agents', 'skills', 'formatter', 'run.sh'))).mode & 0o111);
+    if (process.platform !== 'win32') {
+      assert.ok((await stat(join(root, '.agents', 'skills', 'formatter', 'run.sh'))).mode & 0o111);
+    }
     await assert.rejects(readFile(join(root, '.agents', 'skills', 'formatter', 'obsolete.md')));
     const lock = JSON.parse(await readFile(join(root, '.agents', 'kitia-lock.json'), 'utf8'));
     assert.equal(lock.sources.Team.skills.formatter.source_ref, latestRef);
