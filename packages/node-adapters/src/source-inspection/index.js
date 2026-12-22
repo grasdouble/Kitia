@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { INSTALLED_TOTAL_BYTE_LIMIT, readInstalledFiles } from './local-files.js';
+
 const run = promisify(execFile);
 const MAX_REVISIONS = 256;
 const STANDALONE_FILE_LIMIT = 500;
@@ -234,10 +236,9 @@ function fileSkipReason(file, index, fileLimit, byteLimit, totalBytes, totalLimi
   return null;
 }
 
-function boundedFiles(files, plugin) {
+function boundedFiles(files, plugin, totalLimit = plugin ? PLUGIN_TOTAL_BYTE_LIMIT : Infinity) {
   const fileLimit = plugin ? PLUGIN_FILE_LIMIT : STANDALONE_FILE_LIMIT;
   const byteLimit = plugin ? PLUGIN_FILE_BYTE_LIMIT : STANDALONE_BYTE_LIMIT;
-  const totalLimit = plugin ? PLUGIN_TOTAL_BYTE_LIMIT : Infinity;
   const skipped = [];
   const selected = [];
   let totalBytes = 0;
@@ -348,6 +349,34 @@ async function inspectRepositoryResource(root, resource, ref) {
   const previewFiles = resource.kind === 'skill' ? files : files.filter(({ path }) => path === required);
   return { files: previewFiles, audit: inspectAudit(resource, base, previewFiles), ref: commit };
 }
+function installedEntryPath(resource) {
+  const rawEntry =
+    resource.localEntry ?? (resource.path && resource.entry ? `${resource.path}/${resource.entry}` : null);
+  return rawEntry ? packagePath({ ...resource, path: rawEntry }) : null;
+}
+
+function inspectInstalledAudit(resource, files) {
+  const { selected, skipped } = boundedFiles(files, false, INSTALLED_TOTAL_BYTE_LIMIT);
+  const required = installedEntryPath(resource);
+  const entryExists = required && files.some(({ path }) => path === required);
+  const findings = selected.flatMap(textFindings);
+  if (!entryExists) findings.push({ code: 'missing-entry', path: required ?? resource.path });
+  return {
+    complete: Boolean(entryExists) && skipped.length === 0,
+    discovered: files.length,
+    analyzed: selected.length,
+    skipped,
+    findings,
+  };
+}
+
+async function inspectInstalledCopy(resource, root) {
+  const files = await readInstalledFiles(resource, root);
+  return {
+    files: files.map(({ path, contents }) => ({ path, contents })),
+    audit: inspectInstalledAudit(resource, files),
+  };
+}
 
 async function revisionsAt(root, resource, limit) {
   const base = packagePath(resource);
@@ -378,6 +407,9 @@ export function createSourceInspection({ repositoryRoot, fetch = globalThis.fetc
     inspect(resource, ref = resource.ref) {
       if (resource.url || resource.gitSubdir) return inspectGitHubPackage(resource, ref, fetch);
       return inspectRepositoryResource(repositoryRoot, resource, ref);
+    },
+    inspectInstalled(resource, { root }) {
+      return inspectInstalledCopy(resource, root);
     },
     latest(resource) {
       return latestRepositoryRevision(repositoryRoot, resource);

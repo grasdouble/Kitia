@@ -2,6 +2,10 @@
   "name": "@grasdouble/kitia-local-web",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
   "dependencies": {
     "@grasdouble/kitia-application": "workspace:*",
     "@grasdouble/kitia-node-adapters": "workspace:*",
@@ -11,9 +15,5 @@
   },
   "devDependencies": {
     "jsdom": "^31.0.1"
-  },
-  "scripts": {
-    "test": "node --test",
-    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
   }
 }

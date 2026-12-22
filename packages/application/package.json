@@ -8,13 +8,16 @@
     "./plugins": "./src/plugins/index.js",
     "./catalog-management": "./src/catalog-management/index.js",
     "./source-inspection": "./src/source-inspection/index.js",
-    "./installations": "./src/installations/index.js"
-  },
-  "dependencies": {
-    "@grasdouble/kitia-domain": "workspace:*"
+    "./installations": "./src/installations/index.js",
+    "./diagnostics": "./src/diagnostics/index.js",
+    "./collections": "./src/collections/index.js",
+    "./contributions": "./src/contributions/index.js"
   },
   "scripts": {
     "test": "node --test",
     "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 90 --branches 85 node --test"
+  },
+  "dependencies": {
+    "@grasdouble/kitia-domain": "workspace:*"
   }
 }

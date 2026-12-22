@@ -1,4 +1,4 @@
-import { describeInspectionSource } from '@grasdouble/kitia-domain/source-inspection';
+import { describeInspectionSource, supportsInstalledInspection } from '@grasdouble/kitia-domain/source-inspection';
 
 const REVISION_LIMIT = 256;
 
@@ -13,6 +13,16 @@ function supportedPluginOffer(offer) {
 export async function inspectSource(resource, { ref = resource.ref, sourceInspection }) {
   const inspection = await sourceInspection.inspect(resource, ref);
   return { resource, ref, ...inspection };
+}
+export async function inspectInstalledResource(resource, { scope, root, sourceInspection }) {
+  if (!['skill', 'agent', 'instruction'].includes(resource.kind)) {
+    throw new Error(`Unsupported installed inspection kind: ${resource.kind}`);
+  }
+  if (!supportsInstalledInspection(resource.kind, scope)) {
+    throw new Error(`Unsupported installed inspection scope: ${scope}`);
+  }
+  const inspection = await sourceInspection.inspectInstalled(resource, { root, scope });
+  return { resource, scope, ...inspection };
 }
 
 export function listSourceRevisions(resource, { sourceInspection }) {

@@ -39,3 +39,41 @@ test('inspection route serves pinned preview, history and native offer audit wit
     ['inspect', 'plugin', 'a1'],
   ]);
 });
+test('installed inspection route resolves project or user roots and returns local audit results', async () => {
+  const calls = [];
+  const route = createSourceInspectionRoute({
+    resourceLookup: {
+      async get() {
+        return null;
+      },
+    },
+    offerLookup: {
+      async get() {
+        return null;
+      },
+    },
+    installedResourceLookup: {
+      async get(id, scope) {
+        calls.push(['lookup', id, scope]);
+        return id === 'review' ? { id, kind: 'skill', path: 'skills/review', entry: 'SKILL.md' } : null;
+      },
+    },
+    resolveRoot: (scope) => `/roots/${scope}`,
+    sourceInspection: {
+      async inspectInstalled(resource, { root, scope }) {
+        calls.push(['inspect', resource.id, root, scope]);
+        return {
+          files: [{ path: 'skills/review/SKILL.md', contents: '# Local copy' }],
+          audit: { complete: true, findings: [] },
+        };
+      },
+    },
+  });
+  const result = await route(new Request('http://localhost/api/source-inspection/installed?id=review&scope=project'));
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).files[0].contents, '# Local copy');
+  assert.deepEqual(calls, [
+    ['lookup', 'review', 'project'],
+    ['inspect', 'review', '/roots/project', 'project'],
+  ]);
+});

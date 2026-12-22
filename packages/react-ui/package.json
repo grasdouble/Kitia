@@ -9,16 +9,17 @@
     "./catalog-management": "./src/catalog-management/index.js",
     "./plugins": "./src/plugins/index.js",
     "./source-inspection": "./src/source-inspection/index.js",
-    "./installations": "./src/installations/index.js"
+    "./installations": "./src/installations/index.js",
+    "./contributions": "./src/contributions/index.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
   },
   "dependencies": {
     "react": "19.3.1"
   },
   "devDependencies": {
     "react-dom": "19.3.1"
-  },
-  "scripts": {
-    "test": "node --test",
-    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
   }
 }

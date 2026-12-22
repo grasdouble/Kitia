@@ -52,3 +52,7 @@ export function describeInspectionSource(resource) {
   if (resource.kind === 'plugin') return pluginSource(resource, ref);
   return { supported: false, source: 'unverifiable' };
 }
+export function supportsInstalledInspection(kind, scope) {
+  if (kind === 'instruction') return scope === 'project';
+  return (kind === 'skill' || kind === 'agent') && (scope === 'project' || scope === 'user');
+}

@@ -9,7 +9,10 @@
     "./source-inspection": "./src/source-inspection/index.js",
     "./plugins": "./src/plugins/index.js",
     "./clipboard": "./src/clipboard/index.js",
-    "./installations": "./src/installations/index.js"
+    "./installations": "./src/installations/index.js",
+    "./diagnostics": "./src/diagnostics/index.js",
+    "./collections": "./src/collections/index.js",
+    "./contributions": "./src/contributions/index.js"
   },
   "scripts": {
     "test": "node --test",
