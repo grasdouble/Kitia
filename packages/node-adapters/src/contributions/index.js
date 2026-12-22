@@ -244,10 +244,10 @@ async function assertMatchingRemoteBranch(checkout, pushRepository, branch) {
     });
 }
 
-async function createPullRequest(proposal, review, branch, ghCommand) {
+async function createPullRequest(proposal, review, branch, runGithubCommand) {
   const head = review.headOwner ? `${review.headOwner}:${branch}` : branch;
   try {
-    const { stdout } = await command(ghCommand, [
+    const { stdout } = await runGithubCommand([
       'pr',
       'create',
       '--repo',
@@ -263,13 +263,13 @@ async function createPullRequest(proposal, review, branch, ghCommand) {
     ]);
     return { url: stdout };
   } catch (error) {
-    return recoverPullRequest(branch, review, ghCommand, error);
+    return recoverPullRequest(branch, review, runGithubCommand, error);
   }
 }
 
-async function recoverPullRequest(branch, review, ghCommand, error) {
+async function recoverPullRequest(branch, review, runGithubCommand, error) {
   try {
-    const { stdout } = await command(ghCommand, [
+    const { stdout } = await runGithubCommand([
       'pr',
       'view',
       branch,
@@ -285,11 +285,11 @@ async function recoverPullRequest(branch, review, ghCommand, error) {
     throw error;
   }
 }
-async function publishProposal(proposal, ghCommand) {
+async function publishProposal(proposal, runGithubCommand) {
   const { review } = proposal;
   if (!review.repository || !review.baseBranch || !review.base)
     throw new Error('Review is missing repository/base provenance');
-  await command(ghCommand, ['auth', 'status']);
+  await runGithubCommand(['auth', 'status']);
   const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-'));
   const branch = `kitia/contribute-${review.reviewId}`;
   try {
@@ -299,7 +299,7 @@ async function publishProposal(proposal, ghCommand) {
     await stageReviewedFiles(checkout, review.files);
     await commitReviewedFiles(checkout, proposal.title);
     await publishBranch(checkout, review, branch);
-    return await createPullRequest(proposal, review, branch, ghCommand);
+    return await createPullRequest(proposal, review, branch, runGithubCommand);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -578,16 +578,17 @@ function serializeMarketplaceChange(descriptor, manifest) {
   };
 }
 
-export function createContributionAdapter({ resolveRequest, ghCommand = 'gh' }) {
+export function createContributionAdapter({ resolveRequest, ghCommand = 'gh', runGithubCommand }) {
   if (typeof resolveRequest !== 'function')
     throw new TypeError('resolveRequest must resolve catalog and installation provenance');
+  const runGithub = runGithubCommand ?? ((args) => command(ghCommand, args));
   const reviewed = new Map();
   return {
     async inspect(request) {
       const context = await resolveRequest(request);
       const { root, all, review } = await inspectContribution(request, context);
       reviewed.set(review.reviewId, { request, context, root, all, review });
-      await command(ghCommand, ['auth', 'status']);
+      await runGithub(['auth', 'status']);
       return review;
     },
     async isCurrent(proposal) {
@@ -602,7 +603,7 @@ export function createContributionAdapter({ resolveRequest, ghCommand = 'gh' }) 
           code: 'stale-review',
         });
       }
-      return publishProposal({ ...proposal, review: saved.review }, ghCommand);
+      return publishProposal({ ...proposal, review: saved.review }, runGithub);
     },
   };
 }

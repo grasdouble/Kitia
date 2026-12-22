@@ -13,7 +13,7 @@ test('native plugin contribution rejects a file above the contribution size limi
     await writeFile(join(root, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'review', version: '1.0.0' }));
     await writeFile(join(root, 'large.md'), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
     const adapter = createContributionAdapter({
-      ghCommand: '/usr/bin/true',
+      runGithubCommand: async () => ({ stdout: '', stderr: '' }),
       resolveRequest: async () => ({
         directory: root,
         repository: 'https://github.com/acme/tools.git',

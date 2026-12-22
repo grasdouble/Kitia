@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
@@ -16,6 +16,25 @@ const run = promisify(execFile);
 
 async function waitForOutput() {
   await new Promise((resolve) => setTimeout(resolve, 30));
+}
+
+async function withGitIdentity(callback) {
+  const keys = ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+  const previous = keys.map((key) => process.env[key]);
+  Object.assign(process.env, {
+    GIT_AUTHOR_NAME: 'Kitia Test',
+    GIT_AUTHOR_EMAIL: 'kitia-test@example.invalid',
+    GIT_COMMITTER_NAME: 'Kitia Test',
+    GIT_COMMITTER_EMAIL: 'kitia-test@example.invalid',
+  });
+  try {
+    return await callback();
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
 }
 
 test('terminal review shows the scenario and exact file before preview/submit; P is read-only and S publishes', async () => {
@@ -54,11 +73,11 @@ test('terminal review shows the scenario and exact file before preview/submit; P
     await run('git', ['-C', working, 'commit', '-m', 'base']);
     await run('git', ['clone', '--bare', working, remote]);
     const { stdout: commit } = await run('git', ['-C', working, 'rev-parse', 'HEAD']);
-    const gh = join(root, 'gh');
-    await writeFile(gh, '#!/bin/sh\nif [ "$1" = "pr" ]; then echo https://github.com/acme/repo/pull/42; fi\n');
-    await chmod(gh, 0o755);
     const actions = createTuiContributionActions({
-      ghCommand: gh,
+      runGithubCommand: async (args) => ({
+        stdout: args[0] === 'pr' ? 'https://github.com/acme/repo/pull/42' : '',
+        stderr: '',
+      }),
       resolveRequest: async () => ({
         directory: source,
         repository: remote,
@@ -67,8 +86,16 @@ test('terminal review shows the scenario and exact file before preview/submit; P
         base: commit.trim(),
       }),
     });
+    let submissionPromise;
+    const screenActions = {
+      ...actions,
+      submit: (...args) => {
+        submissionPromise = actions.submit(...args);
+        return submissionPromise;
+      },
+    };
     const proposal = await actions.review({ kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review' });
-    instance = render(renderTuiContributionReview({ proposal, actions }), {
+    instance = render(renderTuiContributionReview({ proposal, actions: screenActions }), {
       stdin,
       stdout,
       stderr,
@@ -103,8 +130,12 @@ test('terminal review shows the scenario and exact file before preview/submit; P
     await waitForOutput();
     assert.match(output, /Preview only/);
     assert.equal((await run('git', ['ls-remote', '--heads', remote])).stdout.includes('kitia/contribute-'), false);
-    stdin.write('s');
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await withGitIdentity(async () => {
+      stdin.write('s');
+      await waitForOutput();
+      await submissionPromise;
+      await waitForOutput();
+    });
     assert.match(output, /Pull request created/);
     assert.equal((await run('git', ['ls-remote', '--heads', remote])).stdout.includes('kitia/contribute-'), true);
   } finally {

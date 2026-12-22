@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -51,11 +51,8 @@ test('CLI command factory uses filesystem/GitHub adapters for a no-remote-effect
     await run('git', ['-C', working, 'commit', '-m', 'base']);
     await run('git', ['clone', '--bare', working, remote]);
     const { stdout } = await run('git', ['-C', working, 'rev-parse', 'HEAD']);
-    const gh = join(root, 'gh');
-    await writeFile(gh, '#!/bin/sh\nexit 0\n');
-    await chmod(gh, 0o755);
     const commands = createContributionCommands({
-      ghCommand: gh,
+      runGithubCommand: async () => ({ stdout: '', stderr: '' }),
       resolveRequest: async () => ({
         directory: source,
         repository: remote,

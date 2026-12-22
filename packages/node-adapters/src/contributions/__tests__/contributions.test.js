@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -25,20 +25,46 @@ async function gitFixture(prefix) {
   await run('git', ['-C', working, 'commit', '-m', 'base']);
   await run('git', ['clone', '--bare', working, remote]);
   const { stdout } = await run('git', ['-C', working, 'rev-parse', 'HEAD']);
-  const gh = join(root, 'gh');
-  await writeFile(gh, '#!/bin/sh\nif [ "$1" = "pr" ]; then echo https://github.com/acme/repo/pull/42; fi\n');
-  await chmod(gh, 0o755);
-  return { root, remote, base: stdout.trim(), gh };
+  const githubCalls = [];
+  return {
+    root,
+    remote,
+    base: stdout.trim(),
+    githubCalls,
+    runGithubCommand: async (args) => {
+      githubCalls.push(args);
+      return { stdout: args[0] === 'pr' ? 'https://github.com/acme/repo/pull/42' : '', stderr: '' };
+    },
+  };
 }
 
-test('filesystem review and GitHub CLI publisher create a branch and pull request without a live GitHub session', async () => {
+async function withGitIdentity(callback) {
+  const keys = ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+  const previous = keys.map((key) => process.env[key]);
+  Object.assign(process.env, {
+    GIT_AUTHOR_NAME: 'Kitia Test',
+    GIT_AUTHOR_EMAIL: 'kitia-test@example.invalid',
+    GIT_COMMITTER_NAME: 'Kitia Test',
+    GIT_COMMITTER_EMAIL: 'kitia-test@example.invalid',
+  });
+  try {
+    return await callback();
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
+}
+
+test('filesystem review and GitHub command port create a branch and pull request without a live GitHub session', async () => {
   const fixture = await gitFixture('kitia-proposal-');
   try {
     const source = join(fixture.root, 'artifact');
     await mkdir(source);
     await writeFile(join(source, 'SKILL.md'), '# Review\n');
     const adapter = createContributionAdapter({
-      ghCommand: fixture.gh,
+      runGithubCommand: fixture.runGithubCommand,
       resolveRequest: async () => ({
         directory: source,
         repository: fixture.remote,
@@ -50,8 +76,11 @@ test('filesystem review and GitHub CLI publisher create a branch and pull reques
     const request = { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review' };
     const review = await adapter.inspect(request);
     assert.equal(review.files[0].text, '# Review\n');
-    const result = await adapter.publish({ request, review, title: 'feat(skill): add review', body: 'Review this' });
+    const result = await withGitIdentity(() =>
+      adapter.publish({ request, review, title: 'feat(skill): add review', body: 'Review this' }),
+    );
     assert.equal(result.url, 'https://github.com/acme/repo/pull/42');
+    assert.ok(fixture.githubCalls.some(([commandName, action]) => commandName === 'pr' && action === 'create'));
     const { stdout } = await run('git', ['ls-remote', '--heads', fixture.remote]);
     assert.match(stdout, /refs\/heads\/kitia\/contribute-/);
   } finally {
@@ -66,7 +95,7 @@ test('submission refuses a changed local artifact after review without creating 
     await mkdir(source);
     await writeFile(join(source, 'SKILL.md'), '# Review\n');
     const ports = createContributionAdapter({
-      ghCommand: fixture.gh,
+      runGithubCommand: fixture.runGithubCommand,
       resolveRequest: async () => ({
         directory: source,
         repository: fixture.remote,
@@ -97,7 +126,7 @@ test('native plugin package add includes the package tree and an isolated market
     await writeFile(join(packageRoot, '.claude-plugin', 'plugin.json'), '{"name":"review","version":"1.0.0"}\n');
     await writeFile(join(packageRoot, 'README.md'), 'Reviewed package\n');
     const adapter = createContributionAdapter({
-      ghCommand: '/usr/bin/true',
+      runGithubCommand: async () => ({ stdout: '', stderr: '' }),
       resolveRequest: async () => ({
         directory: packageRoot,
         repository: 'https://github.com/acme/tools.git',
@@ -148,7 +177,7 @@ test('native plugin update preserves marketplace source and unrelated entry meta
       future: true,
     };
     const adapter = createContributionAdapter({
-      ghCommand: '/usr/bin/true',
+      runGithubCommand: async () => ({ stdout: '', stderr: '' }),
       resolveRequest: async () => ({
         directory: packageRoot,
         repository: 'https://github.com/acme/tools.git',
@@ -188,7 +217,7 @@ test('installed skill review includes locked ignored files but excludes new igno
     await writeFile(join(source, 'locked.md'), 'locally edited\n');
     await writeFile(join(source, 'scratch.txt'), 'new ignored companion\n');
     const adapter = createContributionAdapter({
-      ghCommand: '/usr/bin/true',
+      runGithubCommand: async () => ({ stdout: '', stderr: '' }),
       resolveRequest: async () => ({
         directory: source,
         repository: 'https://github.com/acme/skills.git',

@@ -1,10 +1,14 @@
+import { appendFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 
 import { createContributionHandlers } from '../index.js';
 
-const [directory, repository, base, ghCommand] = process.argv.slice(2);
+const [directory, repository, base, submissionLog] = process.argv.slice(2);
 const handlers = createContributionHandlers({
-  ghCommand,
+  runGithubCommand: async (args) => {
+    await appendFile(submissionLog, `${args.join(' ')}\n`);
+    return { stdout: args[0] === 'pr' ? 'https://github.com/acme/repo/pull/42' : '', stderr: '' };
+  },
   resolveRequest: async () => ({
     directory,
     repository,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -16,11 +16,20 @@ import { renderWebContributionReview } from '../screen.js';
 
 const run = promisify(execFile);
 
-async function startRouteFixture(source, remote, base, gh) {
+async function startRouteFixture(source, remote, base, submissionLog) {
   const fixture = fileURLToPath(
     new URL('../../../server/contributions/__tests__/contributions.fixture.js', import.meta.url),
   );
-  const child = spawn(process.execPath, [fixture, source, remote, base, gh], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [fixture, source, remote, base, submissionLog], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Kitia Test',
+      GIT_AUTHOR_EMAIL: 'kitia-test@example.invalid',
+      GIT_COMMITTER_NAME: 'Kitia Test',
+      GIT_COMMITTER_EMAIL: 'kitia-test@example.invalid',
+    },
+  });
   const baseUrl = await new Promise((resolve, reject) => {
     let output = '';
     child.stdout.on('data', (chunk) => {
@@ -65,15 +74,17 @@ test('browser review shows exact scenario/files before editable PR actions and s
     await run('git', ['-C', working, 'commit', '-m', 'base']);
     await run('git', ['clone', '--bare', working, remote]);
     const { stdout } = await run('git', ['-C', working, 'rev-parse', 'HEAD']);
-    const gh = join(rootDir, 'gh');
     const submissionLog = join(rootDir, 'gh-args.log');
-    await writeFile(
-      gh,
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${submissionLog}'\nif [ "$1" = "pr" ]; then echo https://github.com/acme/repo/pull/42; fi\n`,
-    );
-    await chmod(gh, 0o755);
-    routeFixture = await startRouteFixture(source, remote, stdout.trim(), gh);
+    routeFixture = await startRouteFixture(source, remote, stdout.trim(), submissionLog);
     const actions = createWebContributionActions((url, options) => fetch(new URL(url, routeFixture.baseUrl), options));
+    let submissionPromise;
+    const screenActions = {
+      ...actions,
+      submit: (...args) => {
+        submissionPromise = actions.submit(...args);
+        return submissionPromise;
+      },
+    };
     const proposal = await actions.review({ kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review' });
     const { createRoot } = await import('react-dom/client');
     root = createRoot(dom.window.document.querySelector('#root'));
@@ -81,7 +92,7 @@ test('browser review shows exact scenario/files before editable PR actions and s
       root.render(
         renderWebContributionReview({
           proposal,
-          actions,
+          actions: screenActions,
         }),
       ),
     );
@@ -109,7 +120,7 @@ test('browser review shows exact scenario/files before editable PR actions and s
     assert.equal((await run('git', ['ls-remote', '--heads', remote])).stdout.includes('kitia/contribute-'), false);
     await act(async () => {
       body.querySelectorAll('button')[1].click();
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await submissionPromise;
     });
     assert.match(body.textContent, /Pull request created: https:\/\/github.com\/acme\/repo\/pull\/42/);
     const logged = await (await import('node:fs/promises')).readFile(submissionLog, 'utf8');
