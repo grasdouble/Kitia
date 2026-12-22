@@ -209,6 +209,7 @@ async function filesAt(root, commit, base) {
     const bytes = unsupportedReason ? Buffer.alloc(0) : await gitBuffer(root, ['cat-file', 'blob', blob]);
     const file = { path, contents: bytes.toString('utf8') };
     Object.defineProperties(file, {
+      contentsBytes: { value: bytes },
       utf8Valid: { value: validUtf8(bytes) },
       executable: { value: mode === '100755' },
       skippedReason: { value: unsupportedReason },
@@ -366,11 +367,20 @@ async function revisionsAt(root, resource, limit) {
     : [];
 }
 
+async function latestRepositoryRevision(root, resource) {
+  if (resource.url || resource.gitSubdir || !packagePath(resource)) return null;
+  const ref = await pinnedCommit(root, 'HEAD');
+  return ref ? { ref } : null;
+}
+
 export function createSourceInspection({ repositoryRoot, fetch = globalThis.fetch }) {
   return {
     inspect(resource, ref = resource.ref) {
       if (resource.url || resource.gitSubdir) return inspectGitHubPackage(resource, ref, fetch);
       return inspectRepositoryResource(repositoryRoot, resource, ref);
+    },
+    latest(resource) {
+      return latestRepositoryRevision(repositoryRoot, resource);
     },
     list(resource, limit = MAX_REVISIONS) {
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_REVISIONS) {

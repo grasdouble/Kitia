@@ -8,7 +8,8 @@
     "./catalogs": "./src/catalogs/index.js",
     "./catalog-management": "./src/catalog-management/index.js",
     "./plugins": "./src/plugins/index.js",
-    "./source-inspection": "./src/source-inspection/index.js"
+    "./source-inspection": "./src/source-inspection/index.js",
+    "./installations": "./src/installations/index.js"
   },
   "dependencies": {
     "react": "19.3.1"

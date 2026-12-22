@@ -1,6 +1,9 @@
+import { resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 import { catalogFacetOptions, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
 import { Box, Text, useInput } from 'ink';
-import { Children, cloneElement, createElement, useRef, useState } from 'react';
+import { Children, cloneElement, createElement, useMemo, useRef, useState } from 'react';
+
+import { createCatalogInstallationAction, renderCatalogInstallationAction } from '../installations/index.js';
 
 function editCatalogFilter(input, key, filter, setFilter, onFilterChange, setEditing) {
   if (key.escape || key.return) {
@@ -13,9 +16,16 @@ function editCatalogFilter(input, key, filter, setFilter, onFilterChange, setEdi
   onFilterChange(next);
 }
 
-function selectCatalogRow(input, rows) {
+function selectCatalogRow(input, rows, selected) {
+  if (input.toLocaleLowerCase() === 'i') {
+    rows.current[selected.current]?.props.onInstall?.();
+    return;
+  }
   const index = Number(input) - 1;
-  if (Number.isInteger(index) && index >= 0) rows.current[index]?.props.onSelect();
+  if (Number.isInteger(index) && index >= 0) {
+    selected.current = index;
+    rows.current[index]?.props.onSelect();
+  }
 }
 
 function cycleFacet(input, keyName, value, options, onChange, setValue) {
@@ -27,7 +37,7 @@ function cycleFacet(input, keyName, value, options, onChange, setValue) {
   return true;
 }
 
-function handleCatalogInput(input, key, editing, state, options, props, rows, setters) {
+function handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters) {
   if (editing)
     return editCatalogFilter(input, key, state.filter, setters.setFilter, props.onFilterChange, setters.setEditing);
   if (input === 'f') return setters.setEditing(true);
@@ -36,10 +46,10 @@ function handleCatalogInput(input, key, editing, state, options, props, rows, se
   if (cycleFacet(input, 'l', state.license, options.licenses, props.onLicenseFilterChange, setters.setLicense)) return;
   if (cycleFacet(input, 't', state.tag, options.tags, props.onTagFilterChange, setters.setTag)) return;
   if (cycleFacet(input, 's', state.status, options.statuses, props.onStatusFilterChange, setters.setStatus)) return;
-  selectCatalogRow(input, rows);
+  selectCatalogRow(input, rows, selected);
 }
 
-function CatalogScreen(props) {
+function CatalogListScreen(props) {
   const [filter, setFilter] = useState(props.filter ?? '');
   const [catalogFilter, setCatalogFilter] = useState(props.catalogFilter ?? '');
   const [kindFilter, setKindFilter] = useState(props.kindFilter ?? '');
@@ -48,6 +58,7 @@ function CatalogScreen(props) {
   const [statusFilter, setStatusFilter] = useState(props.statusFilter ?? '');
   const [editing, setEditing] = useState(false);
   const rows = useRef([]);
+  const selected = useRef(-1);
   const options = catalogFacetOptions(props.resources, props.pluginGroups);
   const state = {
     filter,
@@ -67,7 +78,7 @@ function CatalogScreen(props) {
     setStatus: setStatusFilter,
   };
 
-  useInput((input, key) => handleCatalogInput(input, key, editing, state, options, props, rows, setters));
+  useInput((input, key) => handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters));
 
   const CatalogList = createCatalogList({
     Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
@@ -87,7 +98,8 @@ function CatalogScreen(props) {
         ),
       );
     },
-    Option: ({ displayLabel }) => createElement(Text, null, displayLabel),
+    Option: ({ displayLabel, onInstall }) =>
+      createElement(Text, null, `${displayLabel}${onInstall ? '  [I] Install' : ''}`),
   });
 
   return createElement(CatalogList, {
@@ -119,6 +131,43 @@ function CatalogScreen(props) {
       props.onStatusFilterChange?.(nextFilter);
       setStatusFilter(nextFilter);
     },
+    onInstall: props.onInstall,
+    canInstall: props.canInstall,
+  });
+}
+
+function CatalogScreen(props) {
+  const [installationRequest, setInstallationRequest] = useState();
+  const fallbackLifecycle = useMemo(
+    () => (props.source ? createCatalogInstallationAction({ source: props.source }) : undefined),
+    [props.source],
+  );
+  const installationLifecycle = props.installationLifecycle ?? fallbackLifecycle;
+
+  function installCatalogResource(resource) {
+    if (props.onInstall) return props.onInstall(resource);
+    if (!installationLifecycle || resource.kind === 'plugin') return;
+    const scope = resource.kind === 'instruction' ? 'project' : (props.installationScope ?? 'user');
+    setInstallationRequest({
+      operation: 'install',
+      root: props.installationRoot ?? resolveInventoryRoot(scope),
+      resource,
+      scope,
+    });
+  }
+
+  if (installationRequest) {
+    return renderCatalogInstallationAction({
+      lifecycle: installationLifecycle,
+      request: installationRequest,
+      onClose: () => setInstallationRequest(undefined),
+    });
+  }
+
+  return createElement(CatalogListScreen, {
+    ...props,
+    onInstall: installCatalogResource,
+    canInstall: (resource) => (Array.isArray(resource.offers) ? Boolean(props.onInstall) : resource.kind !== 'plugin'),
   });
 }
 

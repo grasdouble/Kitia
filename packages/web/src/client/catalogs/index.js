@@ -1,6 +1,8 @@
 import { createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
 import { createElement, useState } from 'react';
 
+import { renderCatalogInstallationAction } from '../installations/index.js';
+
 const CatalogList = createCatalogList({
   Section: 'section',
   Heading: 'h1',
@@ -39,8 +41,13 @@ const CatalogList = createCatalogList({
       ),
     ),
   List: ({ children }) => createElement('ul', null, children),
-  Option: ({ id, label, onSelect }) =>
-    createElement('li', { key: id }, createElement('button', { type: 'button', onClick: onSelect }, label)),
+  Option: ({ id, label, onSelect, onInstall }) =>
+    createElement(
+      'li',
+      { key: id },
+      createElement('button', { type: 'button', onClick: onSelect }, label),
+      onInstall ? createElement('button', { type: 'button', onClick: onInstall }, 'Install') : null,
+    ),
 });
 
 function CatalogScreen(props) {
@@ -50,6 +57,29 @@ function CatalogScreen(props) {
   const [licenseFilter, setLicenseFilter] = useState(props.licenseFilter ?? '');
   const [tagFilter, setTagFilter] = useState(props.tagFilter ?? '');
   const [statusFilter, setStatusFilter] = useState(props.statusFilter ?? '');
+  const [installationRequest, setInstallationRequest] = useState();
+
+  function installCatalogResource(resource) {
+    if (props.onInstall) return props.onInstall(resource);
+    if (resource.kind === 'plugin') return;
+    const scope = resource.kind === 'instruction' ? 'project' : (props.installationScope ?? 'user');
+    setInstallationRequest({
+      operation: 'install',
+      resourceId: resource.id,
+      resourceKind: resource.kind,
+      resource,
+      scope,
+    });
+  }
+
+  if (installationRequest) {
+    return renderCatalogInstallationAction({
+      request: installationRequest,
+      fetcher: props.fetcher,
+      onClose: () => setInstallationRequest(undefined),
+    });
+  }
+
   return createElement(CatalogList, {
     ...props,
     filter,
@@ -82,6 +112,8 @@ function CatalogScreen(props) {
       props.onStatusFilterChange?.(nextFilter);
       setStatusFilter(nextFilter);
     },
+    onInstall: installCatalogResource,
+    canInstall: (resource) => (Array.isArray(resource.offers) ? Boolean(props.onInstall) : resource.kind !== 'plugin'),
   });
 }
 

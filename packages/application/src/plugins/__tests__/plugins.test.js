@@ -7,6 +7,10 @@ import {
   registerNativeMarketplace,
   refreshNativeMarketplace,
   removeNativeMarketplace,
+  installCatalogPlugin,
+  updateCatalogPlugin,
+  removeCatalogPlugin,
+  installCatalogPlugins,
 } from '../index.js';
 
 test('native marketplace discovery reports empty and unavailable client inventories separately', async () => {
@@ -168,4 +172,201 @@ test('refresh and remove address a single exact client registration', async () =
     ['refresh', 'claude', 'reg-17'],
     ['remove', 'claude', 'reg-17'],
   ]);
+});
+test('catalog plugin lifecycle requires a current review and separate consent without gating on audit findings', async () => {
+  const resource = {
+    catalog: 'trusted',
+    kind: 'plugin',
+    id: 'review@team',
+    client: 'claude',
+    sourceRepository: 'https://github.com/acme/plugins',
+    sourceRef: 'a'.repeat(40),
+    path: 'plugins/review',
+    entry: 'plugin.json',
+  };
+  const review = { resource, ref: resource.sourceRef, audit: { complete: false, findings: ['unverified file'] } };
+  const calls = [];
+  const marketplaceClients = {
+    claude: {
+      async installPlugin(id, scope) {
+        calls.push(['install', id, scope]);
+        return 'installed';
+      },
+      async updatePlugin(id, scope) {
+        calls.push(['update', id, scope]);
+        return 'updated';
+      },
+      async removePlugin(id, scope) {
+        calls.push(['remove', id, scope]);
+        return 'removed';
+      },
+    },
+  };
+  const target = [{ client: 'claude', scope: 'user' }];
+  await assert.rejects(installCatalogPlugin(resource, review, target, { marketplaceClients }), /consent/);
+  const installed = await installCatalogPlugin(resource, review, target, { marketplaceClients, consent: true });
+  const updated = await updateCatalogPlugin(resource, review, target, { marketplaceClients, consent: true });
+  const removed = await removeCatalogPlugin(resource, review, target, { marketplaceClients, consent: true });
+  assert.deepEqual([installed[0].result, updated[0].result, removed[0].result], ['installed', 'updated', 'removed']);
+  assert.deepEqual(calls, [
+    ['install', 'review@team', 'user'],
+    ['update', 'review@team', 'user'],
+    ['remove', 'review@team', 'user'],
+  ]);
+});
+
+test('catalog plugin lifecycle rejects stale or conflicting reviews before native operations', async () => {
+  const resource = {
+    catalog: 'trusted',
+    kind: 'plugin',
+    id: 'review@team',
+    client: 'copilot',
+    sourceRepository: 'https://github.com/acme/plugins',
+    sourceRef: 'a'.repeat(40),
+    path: 'plugins/review',
+    entry: 'plugin.json',
+  };
+  const clients = {
+    copilot: {
+      async installPlugin() {
+        assert.fail('native operation must not run');
+      },
+    },
+  };
+  const target = [{ client: 'copilot', scope: 'user' }];
+  const currentReview = { resource, ref: 'b'.repeat(40), audit: { complete: true } };
+  await assert.rejects(
+    installCatalogPlugin(resource, currentReview, target, { marketplaceClients: clients, consent: true }),
+    /stale/,
+  );
+  const conflict = {
+    resource: { ...resource, path: 'plugins/other' },
+    ref: resource.sourceRef,
+    audit: { complete: true },
+  };
+  await assert.rejects(
+    installCatalogPlugin(resource, conflict, target, { marketplaceClients: clients, consent: true }),
+    /conflicts/,
+  );
+});
+
+test('catalog plugin lifecycle reports per-target failures without stopping later targets', async () => {
+  const resource = {
+    catalog: 'trusted',
+    kind: 'plugin',
+    id: 'review@team',
+    client: 'omp',
+    sourceRepository: 'https://github.com/acme/plugins',
+    sourceRef: 'a'.repeat(40),
+    path: 'plugins/review',
+    entry: 'plugin.json',
+  };
+  const review = { resource, ref: resource.sourceRef, audit: { complete: true } };
+  const calls = [];
+  const marketplaceClients = {
+    omp: {
+      async installPlugin(id, scope) {
+        calls.push([id, scope]);
+        if (scope === 'project') throw new Error('native policy denied');
+        return 'installed';
+      },
+    },
+  };
+  const result = await installCatalogPlugin(
+    resource,
+    review,
+    [
+      { client: 'omp', scope: 'project' },
+      { client: 'omp', scope: 'user' },
+      { client: 'claude', scope: 'user' },
+    ],
+    { marketplaceClients, consent: true },
+  );
+  assert.deepEqual(
+    result.map(({ ok }) => ok),
+    [false, true, false],
+  );
+  assert.match(result[0].error.message, /native policy denied/);
+  assert.match(result[2].error.message, /does not match/);
+  assert.deepEqual(calls, [
+    ['review@team', 'project'],
+    ['review@team', 'user'],
+  ]);
+});
+test('catalog plugin batch reports native failures independently across supported clients', async () => {
+  const repository = 'https://github.com/acme/plugins';
+  const baseResource = {
+    catalog: 'trusted',
+    kind: 'plugin',
+    sourceRepository: repository,
+    sourceRef: 'a'.repeat(40),
+    path: 'plugins/review',
+    entry: 'plugin.json',
+  };
+  const selections = ['claude', 'copilot'].map((client) => {
+    const resource = { ...baseResource, id: `review@${client}`, client };
+    return { resource, review: { resource, ref: resource.sourceRef }, targets: [{ client, scope: 'user' }] };
+  });
+  const calls = [];
+  const marketplaceClients = {
+    claude: {
+      async installPlugin(id, scope) {
+        calls.push(['claude', id, scope]);
+        throw new Error('approval denied');
+      },
+    },
+    copilot: {
+      async installPlugin(id, scope) {
+        calls.push(['copilot', id, scope]);
+        return 'installed';
+      },
+    },
+  };
+  const outcomes = await installCatalogPlugins(selections, { marketplaceClients, consent: true });
+
+  assert.deepEqual(
+    outcomes.map(({ client, ok }) => [client, ok]),
+    [
+      ['claude', false],
+      ['copilot', true],
+    ],
+  );
+  assert.match(outcomes[0].error.message, /approval denied/);
+  assert.deepEqual(calls, [
+    ['claude', 'review@claude', 'user'],
+    ['copilot', 'review@copilot', 'user'],
+  ]);
+});
+test('Copilot Project update calls the client-wide native operation without claiming a scoped update', async () => {
+  const resource = {
+    catalog: 'trusted',
+    kind: 'plugin',
+    id: 'review@team',
+    client: 'copilot',
+    sourceRepository: 'https://github.com/acme/plugins',
+    sourceRef: 'a'.repeat(40),
+    path: 'plugins/review',
+    entry: 'plugin.json',
+  };
+  const calls = [];
+  const marketplaceClients = {
+    copilot: {
+      async updatePlugin(...args) {
+        calls.push(args);
+        return 'updated';
+      },
+    },
+  };
+  const result = await updateCatalogPlugin(
+    resource,
+    { resource, ref: resource.sourceRef, audit: { complete: false } },
+    [{ client: 'copilot', scope: 'project' }],
+    { marketplaceClients, consent: true },
+  );
+
+  assert.deepEqual(
+    result.map(({ effectiveScope, ok }) => [effectiveScope, ok]),
+    [['client-wide', true]],
+  );
+  assert.deepEqual(calls, [['review@team', undefined, resource.sourceRepository]]);
 });

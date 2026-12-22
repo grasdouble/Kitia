@@ -77,6 +77,7 @@ test('Web catalog adapter renders ordered shared labels and supports native filt
           onTagFilterChange: (value) => calls.push(['tag', value]),
           onStatusFilterChange: (value) => calls.push(['status', value]),
           onSelect: (id) => calls.push(['select', id]),
+          onInstall: (resource) => calls.push(['install', resource.id]),
         }),
       ),
     );
@@ -87,9 +88,18 @@ test('Web catalog adapter renders ordered shared labels and supports native filt
       search.dispatchEvent(new dom.window.InputEvent('input', { bubbles: true }));
     });
     await act(async () => dom.window.document.querySelector('button').click());
+    await act(async () => {
+      [...dom.window.document.querySelectorAll('button')].find(({ textContent }) => textContent === 'Install').click();
+    });
+    assert.ok(calls.some(([type, value]) => type === 'install' && value === 'agent:beta'));
+    assert.deepEqual(
+      calls.filter(([type]) => type === 'select'),
+      [['select', 'agent:beta']],
+    );
     assert.deepEqual(calls, [
       ['filter', 'bet'],
       ['select', 'agent:beta'],
+      ['install', 'agent:beta'],
     ]);
     await act(async () => {
       setter.call(search, '');
@@ -119,6 +129,7 @@ test('Web catalog adapter renders ordered shared labels and supports native filt
     assert.deepEqual(calls, [
       ['filter', 'bet'],
       ['select', 'agent:beta'],
+      ['install', 'agent:beta'],
       ['filter', ''],
       ['catalog', 'community'],
       ['kind', 'agent'],
