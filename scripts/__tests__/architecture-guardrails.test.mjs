@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
-import { violationsFor } from '../check-package-architecture.mjs';
+import { checkPackages, violationsFor } from '../check-package-architecture.mjs';
 
 const legacyCases = [
   ['ordinary legacy import', 'import value from "../../../app/src/core/value.js";', 'packages/domain/src/index.ts'],
@@ -119,7 +122,7 @@ test('architecture graph rejects undeclared package directions and legacy aliase
   );
   assert.ok(
     violationsFor('import "@grasdouble/kitia";', 'packages/domain/src/index.ts').some((violation) =>
-      violation.includes('legacy app/web'),
+      violation.includes("dependency on 'kitia'"),
     ),
   );
   assert.ok(
@@ -127,6 +130,48 @@ test('architecture graph rejects undeclared package directions and legacy aliase
       violation.includes('legacy app/web'),
     ),
   );
+});
+
+test('renamed legacy package and its subpaths cannot enter the new package graph', () => {
+  const cases = [
+    'import "@grasdouble/kitia-legacy";',
+    'import type { Value } from "@grasdouble/kitia-legacy/src/core/value.js";',
+    'const legacy = import("@grasdouble/kitia-legacy/src/core/value.js");',
+    'export { value } from "@grasdouble/kitia-legacy/src/core/value.js";',
+  ];
+  for (const source of cases) {
+    assert.match(violationsFor(source, 'packages/domain/src/index.ts').join('\n'), /legacy app\/web/, source);
+  }
+});
+
+test('architecture scan includes shipping composition source and manifest', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'kitia-architecture-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const src = join(base, 'kitia', 'src');
+  await mkdir(src, { recursive: true });
+  await writeFile(join(src, 'package-entry.mjs'), 'import "@grasdouble/kitia-node-adapters";');
+  await writeFile(
+    join(base, 'kitia', 'package.json'),
+    JSON.stringify({ dependencies: { '@grasdouble/kitia-legacy': 'workspace:*' } }),
+  );
+  const violations = (await checkPackages(base)).join('\n');
+  assert.match(violations, /package-entry\.mjs: dependency on 'node-adapters' is forbidden/);
+  assert.match(violations, /package\.json: legacy app\/web dependency '@grasdouble\/kitia-legacy' is forbidden/);
+});
+
+test('shipping composition may dispatch only to the three interface entry points', () => {
+  const file = 'packages/kitia/src/package-entry.mjs';
+  const dispatch = `
+    import { runCli } from '@grasdouble/kitia-cli/command-line';
+    import('@grasdouble/kitia-tui/dashboard');
+    import('@grasdouble/kitia-local-web/server');
+  `;
+  assert.deepEqual(violationsFor(dispatch, file), []);
+  assert.match(
+    violationsFor('import "@grasdouble/kitia-local-web/client";', file).join('\n'),
+    /dependency on 'web' is forbidden/,
+  );
+  assert.match(violationsFor('import "../../../app/src/kitia.ts";', file).join('\n'), /legacy app\/web/);
 });
 
 test('normal, type-only, dynamic, and re-export forms reject cross-interface imports', () => {

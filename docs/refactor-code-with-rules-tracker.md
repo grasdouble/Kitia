@@ -65,6 +65,12 @@ Use statuses `Not started`, `In progress`, `Blocked`, and `Done`. Fill the actua
 
 - Refresh RED/GREEN: adding a real installed `kitia catalog refresh 'Team Tools'` after an unrelated upstream commit caused `installed CLI reviews managed skill historical ignore deletion` to fail with `Installation lock provenance does not match the configured catalog resource`. Managed reviews now inspect the original file at the installation lock's pin and compare proposed paths against the current default branch. The current catalog and lock must still agree on the repository and mapped path. The tarball previews historical skill, agent, and instruction changes after refresh and submits only the historical `.gitignore` deletion in the browser. Changed upstream content or executable mode and mismatched lock repository or path are still rejected. Five targeted installed scenarios, 30 contribution tests, and architecture checks passed.
 
+### I9 architecture guardrail follow-up
+
+- Rationale: renaming the legacy package and moving the shipped entry point left both outside the checked import boundary. Keep the existing package directions and browser restrictions; add the public composition root with only the three named interface entry points, not direct implementation or workspace manifest dependencies.
+- RED: `node --test scripts/__tests__/architecture-guardrails.test.mjs` accepted `@grasdouble/kitia-legacy`, skipped a forbidden import in a shipping entry point, and accepted a direct local Web client import in the composition source.
+- GREEN: the same command passed 12/12; `pnpm architecture:test` passed 15/15, and `pnpm architecture:check` passed on the actual workspace. Independent review of this guardrail change is required before merge.
+
 ## I9 baseline gates (not cutover acceptance)
 
 - `pnpm app:test:package-smoke` passed (6/6 Web session tests against the legacy tarball).

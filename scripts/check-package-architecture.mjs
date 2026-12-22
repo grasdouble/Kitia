@@ -6,7 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { parse } from '@typescript-eslint/typescript-estree';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const packages = new Set(['domain', 'application', 'node-adapters', 'react-ui', 'cli', 'tui', 'web']);
+const packages = new Set(['domain', 'application', 'node-adapters', 'react-ui', 'cli', 'tui', 'web', 'kitia']);
+const compositionEntrypoints = new Set([
+  '@grasdouble/kitia-cli/command-line',
+  '@grasdouble/kitia-tui/dashboard',
+  '@grasdouble/kitia-local-web/server',
+]);
 const browserBoundaries = new Set(['domain', 'application', 'react-ui', 'web/client']);
 const nodeBuiltins = new Set(builtinModules.map((name) => name.replace(/^node:/, '')));
 const allowed = {
@@ -84,10 +89,11 @@ function importSpecifiers(source) {
 }
 
 function packageTarget(specifier, file) {
-  if (specifier === '@grasdouble/kitia') return 'app';
+  if (specifier === '@grasdouble/kitia' || specifier.startsWith('@grasdouble/kitia/')) return 'kitia';
   if (specifier.startsWith('@grasdouble/kitia-')) {
     const target = specifier.slice('@grasdouble/kitia-'.length).split('/')[0];
     if (target === 'local-web') return 'web';
+    if (target === 'legacy') return 'app';
     if (target === 'web') return 'legacy-web';
     return target;
   }
@@ -110,7 +116,8 @@ function webGraph(parts) {
   return undefined;
 }
 
-function isAllowedDependency(packageName, parts, target) {
+function isAllowedDependency(packageName, parts, target, specifier) {
+  if (packageName === 'kitia') return compositionEntrypoints.has(specifier);
   if (packageName === 'web') {
     const graph = webGraph(parts);
     if (graph === 'server') return new Set(['application', 'domain', 'node-adapters']).has(target);
@@ -152,7 +159,11 @@ export function violationsFor(source, file) {
     }
     if (target === 'app' || target === 'legacy-web') {
       violations.push(`${file}: legacy app/web import '${specifier}' is forbidden`);
-    } else if (packages.has(target) && target !== packageName && !isAllowedDependency(packageName, parts, target)) {
+    } else if (
+      packages.has(target) &&
+      target !== packageName &&
+      !isAllowedDependency(packageName, parts, target, specifier)
+    ) {
       violations.push(`${file}: dependency on '${target}' is forbidden`);
     }
     if (target === 'node-adapters' && inBrowserSafeGraph) {
@@ -180,9 +191,11 @@ export async function checkPackages(base = join(root, 'packages')) {
       const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
       for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
         for (const dependency of Object.keys(manifest[section] ?? {})) {
-          if (!dependency.startsWith('@grasdouble/kitia-')) continue;
-          const name = dependency.slice('@grasdouble/kitia-'.length).split('/')[0];
-          const target = name === 'local-web' ? 'web' : name;
+          const target = packageTarget(dependency, manifestPath);
+          if (target === 'app' || target === 'legacy-web') {
+            violations.push(`${manifestPath}: legacy app/web dependency '${dependency}' is forbidden`);
+            continue;
+          }
           const manifestAllowed =
             packageName === 'web'
               ? new Set(['application', 'domain', 'node-adapters', 'react-ui'])
@@ -204,7 +217,7 @@ export async function checkPackages(base = join(root, 'packages')) {
       throw error;
     }
     for (const path of files) {
-      const file = relative(root, path).replaceAll('\\', '/');
+      const file = `packages/${relative(base, path).replaceAll('\\', '/')}`;
       if (packageName === 'web' && !webGraph(file.split('/'))) {
         violations.push(`${file}: web source must belong to the separate server or client module graph`);
       }
