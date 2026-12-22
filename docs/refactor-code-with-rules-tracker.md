@@ -25,3 +25,8 @@ No ordinary feature iteration may modify architecture rules, thresholds, exclusi
 | Iteration | Guardrail change rationale | RED evidence | GREEN evidence and independent review |
 | --- | --- | --- | --- |
 | I5 | Colocated `__tests__` files need Node built-ins for test setup and must not be measured against production complexity limits. Their cross-package imports remain subject to the package graph; relative cross-package imports are rejected in favor of package-name exports. | `node --test scripts/__tests__/package-complexity.test.mjs` — the new fixture assertion failed (`2 !== 1`) because the checker reported both the nested test and production fixture. After test relocation, `pnpm architecture:check` also rejected Node built-ins in browser-safe `__tests__` and flagged excessive test nesting. | `node --test scripts/__tests__/package-complexity.test.mjs` — 3/3; `pnpm architecture:check && pnpm architecture:test` — passed, 12/12 contract tests. Independent review: BreakableCoral confirmed the test-only built-in exception retains cross-package checks; FullHawk confirmed the complexity exclusion skips only `__tests__` and still checks production files. |
+### I5 Windows CI follow-up
+
+| Iteration | RED evidence | GREEN evidence |
+| --- | --- | --- |
+| I5 | `pnpm test` on `windows-latest`, run `50930072872`, failed three Node-adapters catalog refresh tests with `Source resource escapes repository` for paths inside the repository. | The same Windows `pnpm test` passed in run `50931893474` after path containment in `checkedPath` and `repositoryPath` was changed to use `path.relative` and `isAbsolute`. |
