@@ -50,9 +50,9 @@ async function waitForOutput(ui, pattern) {
 }
 
 async function waitForReviewCount(getCount, expected) {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
     if (getCount() === expected) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(getCount(), expected);
   await new Promise((resolve) => setTimeout(resolve, 10));

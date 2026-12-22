@@ -144,26 +144,31 @@ test('Web lifecycle forces mandatory audit and rejects an incomplete standalone 
 });
 
 test('same-origin lifecycle route rejects unsupported methods and scopes, consent, and tokens', async () => {
-  const route = standaloneRoute('/tmp');
-  assert.equal((await routeRequest(route, undefined, 'GET')).status, 405);
-  const unsupported = await routeRequest(route, {
-    operation: 'install',
-    resourceId: 'resource-1',
-    resourceKind: 'agent',
-    scope: 'local',
-  });
-  assert.equal(unsupported.status, 400);
-  assert.equal((await routeRequest(route, { phase: 'apply', token: 'unknown', consent: false })).status, 400);
-  assert.equal((await routeRequest(route, { phase: 'apply', token: 'unknown', consent: true })).status, 404);
-  const review = await routeRequest(route, {
-    operation: 'install',
-    resourceId: 'resource-1',
-    resourceKind: 'agent',
-    scope: 'project',
-  });
-  const { token } = await review.json();
-  assert.equal((await routeRequest(route, { token }, 'DELETE')).status, 200);
-  assert.equal((await routeRequest(route, { phase: 'apply', token, consent: true })).status, 404);
+  const root = await mkdtemp(join(tmpdir(), 'kitia-web-install-route-'));
+  const route = standaloneRoute(root);
+  try {
+    assert.equal((await routeRequest(route, undefined, 'GET')).status, 405);
+    const unsupported = await routeRequest(route, {
+      operation: 'install',
+      resourceId: 'resource-1',
+      resourceKind: 'agent',
+      scope: 'local',
+    });
+    assert.equal(unsupported.status, 400);
+    assert.equal((await routeRequest(route, { phase: 'apply', token: 'unknown', consent: false })).status, 400);
+    assert.equal((await routeRequest(route, { phase: 'apply', token: 'unknown', consent: true })).status, 404);
+    const review = await routeRequest(route, {
+      operation: 'install',
+      resourceId: 'resource-1',
+      resourceKind: 'agent',
+      scope: 'project',
+    });
+    const { token } = await review.json();
+    assert.equal((await routeRequest(route, { token }, 'DELETE')).status, 200);
+    assert.equal((await routeRequest(route, { phase: 'apply', token, consent: true })).status, 404);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('native route resolves the server catalog pin, preserves supported scopes, and serializes partial results', async () => {
