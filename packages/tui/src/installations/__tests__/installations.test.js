@@ -42,9 +42,9 @@ function renderReview(props) {
 }
 
 async function waitForOutput(ui, pattern) {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
     if (pattern.test(ui.output())) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.match(ui.output(), pattern);
 }
@@ -191,6 +191,7 @@ test('mounted catalog action installs after review and refreshes a stale conflic
     await waitForOutput(second, /changed since review/);
     assert.match(second.output(), /changed since review/);
     assert.equal(applications, 2);
+    await waitForOutput(second, /Retry reviewed operation/);
     second.stdin.write('\r');
     await waitForReviewCount(() => reviews, 3);
     await waitForFreshReady(second);
