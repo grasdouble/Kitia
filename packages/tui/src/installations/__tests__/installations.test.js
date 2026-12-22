@@ -194,14 +194,10 @@ test('mounted catalog action installs after review and refreshes a stale conflic
     await waitForOutput(second, /Retry reviewed operation/);
     second.stdin.write('\r');
     await waitForReviewCount(() => reviews, 3);
-    await waitForFreshReady(second);
+    await waitForOutput(second, /Installation destination already exists/);
     assert.equal(reviews, 3);
-    assert.match(second.output(), /Review Install agent: changed/);
-    second.stdin.write('\r');
-    await waitForReviewCount(() => applications, 3);
-    await waitForOutput(second, /changed since review/);
     assert.equal(await readFile(changedTarget, 'utf8'), 'user changed bytes\n');
-    assert.equal(applications, 3);
+    assert.equal(applications, 2, 'the retry must reject the occupied destination before applying');
     second.io.unmount();
   } finally {
     await rm(root, { recursive: true, force: true });

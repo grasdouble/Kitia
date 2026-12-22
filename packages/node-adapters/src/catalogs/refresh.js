@@ -31,7 +31,7 @@ function safeId(id) {
 }
 
 async function cloneRepository(repository, checkout) {
-  await run('git', ['clone', '--quiet', repository, checkout], {
+  await run('git', ['clone', '--quiet', '--', repository, checkout], {
     encoding: 'utf8',
     timeout: 120000,
     maxBuffer: 8 * 1024 * 1024,
@@ -79,10 +79,71 @@ async function synchronize(repository, checkout) {
   return (await git(checkout, ['rev-parse', 'HEAD'])).stdout.trim();
 }
 
+async function openOwnedCheckout(checkout, repository) {
+  try {
+    await verifyOwnedCheckout(checkout, repository);
+  } catch (error) {
+    await cloneAfterMissingCheckout(repository, checkout, error);
+  }
+}
+
+async function fetchIfPinMissing(checkout, ref) {
+  if (!ref) return;
+  if (!/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Invalid catalog revision pin');
+  try {
+    await git(checkout, ['cat-file', '-e', `${ref}^{commit}`]);
+  } catch {
+    await git(checkout, ['fetch', '--quiet', 'origin', ref]);
+    await git(checkout, ['cat-file', '-e', `${ref}^{commit}`]);
+  }
+}
+
+export function createCatalogRepositoryReader(repositoryDirectory) {
+  async function open({ id, url }, ref) {
+    const checkout = join(repositoryDirectory, safeId(id));
+    await openOwnedCheckout(checkout, url);
+    await fetchIfPinMissing(checkout, ref);
+    return checkout;
+  }
+  return {
+    open,
+    async latest(definition) {
+      const checkout = await open(definition);
+      const { stdout } = await git(checkout, ['ls-remote', '--exit-code', 'origin', 'HEAD']);
+      const ref = stdout.split(/\s/u, 1)[0];
+      if (!/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Configured repository has no usable HEAD');
+      await fetchIfPinMissing(checkout, ref);
+      return { ref };
+    },
+  };
+}
+
+function collectSkillTrees(trees, stdout) {
+  for (const entry of stdout.split('\0')) {
+    const match = /^040000 tree ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
+    if (match) trees.set(match[2], match[1]);
+  }
+}
+
+async function recordSkillTrees(checkout, sourceRef, resources) {
+  const skills = resources.filter(({ kind }) => kind === 'skill');
+  const trees = new Map();
+  for (let offset = 0; offset < skills.length; offset += 64) {
+    const paths = skills.slice(offset, offset + 64).map(({ source_path }) => source_path);
+    const { stdout } = await git(checkout, ['--literal-pathspecs', 'ls-tree', '-t', '-z', sourceRef, '--', ...paths]);
+    collectSkillTrees(trees, stdout);
+  }
+  for (const skill of skills) {
+    const tree = trees.get(skill.source_path);
+    if (tree) skill.source_tree = tree;
+  }
+}
+
 export function createCatalogIndexRefresher({
   indexDirectory,
   repositoryDirectory = join(indexDirectory, 'repositories'),
   indexFileFor,
+  countResources = (index) => index.resources.length + (index.plugins?.length ?? 0),
 }) {
   if (typeof indexDirectory !== 'string' || !indexDirectory) throw new Error('indexDirectory is required');
   return async function refreshCatalogIndex(definition) {
@@ -92,6 +153,7 @@ export function createCatalogIndexRefresher({
     const checkout = join(repositoryDirectory, id);
     const sourceRef = await synchronize(repository, checkout);
     const index = discoverConfiguredRepository(checkout, definition, sourceRef, repositoryIdentity(repository));
+    await recordSkillTrees(checkout, sourceRef, index.resources);
     const file = indexFileFor ? indexFileFor(definition) : join(indexDirectory, `${id}.json`);
     await mkdir(dirname(file), { recursive: true });
     const temporary = `${file}.${process.pid}.tmp`;
@@ -100,7 +162,7 @@ export function createCatalogIndexRefresher({
     return {
       catalog: definition.name,
       sourceRef,
-      resources: index.resources.length + (index.plugins?.length || 0),
+      resources: countResources(index),
       empty: index.resources.length === 0 && !index.plugins?.length,
     };
   };

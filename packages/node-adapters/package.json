@@ -11,6 +11,7 @@
     "./clipboard": "./src/clipboard/index.js",
     "./installations": "./src/installations/index.js",
     "./diagnostics": "./src/diagnostics/index.js",
+    "./maintenance": "./src/maintenance/index.js",
     "./collections": "./src/collections/index.js",
     "./contributions": "./src/contributions/index.js"
   },

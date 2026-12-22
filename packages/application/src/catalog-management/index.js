@@ -8,6 +8,11 @@ import {
 } from '@grasdouble/kitia-domain/catalog-management';
 
 export { CATALOG_PRESETS };
+export {
+  catalogRepositoryId,
+  readRegistryDocument,
+  registryCatalog,
+} from '@grasdouble/kitia-domain/catalog-management';
 
 async function definitionsFrom(catalogDefinitions) {
   const result = await catalogDefinitions.list();

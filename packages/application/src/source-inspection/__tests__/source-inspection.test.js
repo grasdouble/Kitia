@@ -32,6 +32,24 @@ test('inspection pins standalone resources and requests bounded first-parent his
   ]);
 });
 
+test('standalone CLI history requests older commits without increasing the native package history limit', async () => {
+  const history = Array.from({ length: 510 }, (_, index) => ({
+    sha: `revision-${index}`,
+    subject: `revision ${index}`,
+  }));
+  const sourceInspection = {
+    listStandalone: async (_, limit) => history.slice(0, limit),
+    listPluginRevisions: async (_, limit) => history.slice(0, limit),
+  };
+  const standalone = await sourceInspectionUseCases.listStandaloneSourceVersions(
+    { kind: 'skill' },
+    { sourceInspection },
+  );
+  const native = await sourceInspectionUseCases.listPluginSourceRevisions({ kind: 'plugin' }, { sourceInspection });
+  assert.equal(standalone.at(-1).subject, 'revision 499');
+  assert.equal(native.at(-1).subject, 'revision 255');
+});
+
 test('native marketplace offer preview rejects unpinned and unsupported declarations without client selection', async () => {
   let calls = 0;
   const sourceInspection = {

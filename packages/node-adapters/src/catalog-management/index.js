@@ -25,50 +25,56 @@ function requireCatalog(definitions, id) {
   return definition;
 }
 
-function createCatalogDefinitions(filePath) {
+function createCatalogDefinitions({ read, write }) {
   return {
-    list: () => readDefinitions(filePath),
+    list: read,
     async add(definition) {
-      const definitions = await readDefinitions(filePath);
+      const definitions = await read();
       if (definitions.some(({ id }) => id === definition.id))
         throw new Error(`Catalog already exists: ${definition.id}`);
       definitions.push({ ...definition });
-      await writeDefinitions(filePath, definitions);
+      await write(definitions);
       return definitions;
     },
     async edit(id, changes) {
-      const definitions = await readDefinitions(filePath);
+      const definitions = await read();
       const index = definitions.findIndex((definition) => definition.id === id);
       if (index < 0) throw new Error(`Unknown catalog: ${id}`);
       definitions[index] = { ...definitions[index], ...changes };
-      await writeDefinitions(filePath, definitions);
+      await write(definitions);
       return definitions;
     },
     async remove(id) {
-      const definitions = await readDefinitions(filePath);
+      const definitions = await read();
       requireCatalog(definitions, id);
       const remaining = definitions.filter((definition) => definition.id !== id);
-      await writeDefinitions(filePath, remaining);
+      await write(remaining);
       return remaining;
     },
   };
 }
 
-function createCatalogIndex(filePath, refreshIndex, readStatus) {
+function createCatalogIndex(read, refreshIndex, readStatus) {
   return {
     async refresh(id) {
-      const definition = requireCatalog(await readDefinitions(filePath), id);
+      const definition = requireCatalog(await read(), id);
       return refreshIndex(definition);
     },
     async status(id) {
-      const definition = requireCatalog(await readDefinitions(filePath), id);
+      const definition = requireCatalog(await read(), id);
       return readStatus(definition);
     },
   };
 }
 
-export function createCatalogManagementAdapter({ filePath, refreshIndex, readStatus }) {
-  const catalogDefinitions = createCatalogDefinitions(filePath);
-  const catalogIndex = createCatalogIndex(filePath, refreshIndex, readStatus);
+export function createCatalogManagementAdapter({ filePath, refreshIndex, readStatus, storage }) {
+  const store = storage ?? {
+    read: () => readDefinitions(filePath),
+    write: (definitions) => writeDefinitions(filePath, definitions),
+  };
+  const catalogDefinitions = createCatalogDefinitions(store);
+  const catalogIndex = createCatalogIndex(store.read, refreshIndex, readStatus);
   return { catalogDefinitions, catalogIndex };
 }
+
+export { createCatalogWorkspace, toRegistryDocument } from './workspace.js';

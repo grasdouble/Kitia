@@ -45,20 +45,22 @@ async function collect(
   total = { bytes: 0 },
   rejectIgnored = false,
   tracked = new Set(),
+  excluded = new Set(),
 ) {
   const entries = await readdir(join(root, relativePath), { withFileTypes: true });
   for (const entry of entries) {
-    await collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked);
+    await collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked, excluded);
   }
   return files;
 }
 
-async function collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked) {
+async function collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked, excluded) {
   const path = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+  if (excluded.has(path)) return;
   if (skipGitMetadata(entry.name, rejectIgnored) || (IGNORED.has(entry.name) && !tracked.has(path))) return;
   if (!safePath(path)) throw Object.assign(new Error(`Unsafe contribution path: ${path}`), { code: 'unsafe-path' });
   if (await skipGitIgnored(root, path, rejectIgnored, tracked)) return;
-  await collectPath(root, path, files, total, rejectIgnored, tracked);
+  await collectPath(root, path, files, total, rejectIgnored, tracked, excluded);
 }
 
 function skipGitMetadata(name, rejectIgnored) {
@@ -76,19 +78,19 @@ async function skipGitIgnored(root, path, rejectIgnored, tracked) {
   return true;
 }
 
-async function collectPath(root, path, files, total, rejectIgnored, tracked) {
+async function collectPath(root, path, files, total, rejectIgnored, tracked, excluded) {
   const absolute = join(root, path);
   const info = await lstat(absolute);
   if (info.isSymbolicLink()) throw Object.assign(new Error(`Symlink in contribution: ${path}`), { code: 'symlink' });
-  if (info.isDirectory()) return collectDirectory(root, path, files, total, rejectIgnored, tracked);
+  if (info.isDirectory()) return collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded);
   if (!info.isFile())
     throw Object.assign(new Error(`Unsupported contribution entry: ${path}`), { code: 'unsupported-entry' });
   await collectFile(absolute, path, info.size, files, total);
 }
 
-async function collectDirectory(root, path, files, total, rejectIgnored, tracked) {
+async function collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded) {
   const previousCount = files.length;
-  await collect(root, path, files, total, rejectIgnored, tracked);
+  await collect(root, path, files, total, rejectIgnored, tracked, excluded);
   if (rejectIgnored && files.length === previousCount) {
     throw Object.assign(new Error(`Empty plugin package directory: ${path}`), { code: 'empty-directory' });
   }
@@ -345,6 +347,7 @@ async function isSavedReviewCurrent(saved, resolveRequest) {
     { bytes: 0 },
     saved.request.kind === 'plugin',
     new Set(Object.keys(context.baseline ?? {})),
+    new Set(saved.request.exclude ?? []),
   );
   if (JSON.stringify(snapshotFiles(current)) !== JSON.stringify(snapshotFiles(saved.all))) return false;
   const { stdout } = await runGit(['ls-remote', saved.review.repository, `refs/heads/${saved.review.baseBranch}`]);
@@ -364,13 +367,28 @@ function sameRepository(context, previous) {
 }
 
 function sameReviewPaths(context, previous) {
-  return context.repositoryPath === previous.repositoryPath;
+  return (
+    context.repositoryPath === previous.repositoryPath &&
+    context.mappedPath === previous.mappedPath &&
+    JSON.stringify(context.existingPaths ?? []) === JSON.stringify(previous.existingPaths ?? [])
+  );
+}
+
+function sameBaseline(context, previous) {
+  return JSON.stringify(context.baseline ?? {}) === JSON.stringify(previous.baseline ?? {});
+}
+
+function sameMarketplaceManifest(context, previous) {
+  return JSON.stringify(context.marketplaceManifest ?? null) === JSON.stringify(previous.marketplaceManifest ?? null);
+}
+
+function sameProvenance(context, previous) {
+  return JSON.stringify(context.provenance ?? null) === JSON.stringify(previous.provenance ?? null);
 }
 
 function sameReviewInputs(context, previous) {
   return (
-    JSON.stringify(context.baseline ?? {}) === JSON.stringify(previous.baseline ?? {}) &&
-    JSON.stringify(context.marketplaceManifest ?? null) === JSON.stringify(previous.marketplaceManifest ?? null)
+    sameBaseline(context, previous) && sameMarketplaceManifest(context, previous) && sameProvenance(context, previous)
   );
 }
 
@@ -387,6 +405,7 @@ async function inspectContribution(request, context) {
     { bytes: 0 },
     request.kind === 'plugin',
     new Set(Object.keys(context.baseline ?? {})),
+    new Set(request.exclude ?? []),
   );
   validateCollectedEntries(request, context, all);
   const resolvedContext = resolvePluginVersion(request, context, all);

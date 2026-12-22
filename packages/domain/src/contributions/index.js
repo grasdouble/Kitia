@@ -23,14 +23,40 @@ function validatePluginRequest(request) {
   if (request.plugin.packagePath !== request.packagePath) return accepted('plugin-path-mismatch');
   return accepted();
 }
-function validateStandaloneRequest(request) {
-  if (!STANDALONE_KINDS.has(request.kind)) return accepted('unsupported-kind');
-  if (!SCOPES.has(request.scope) || (request.kind === 'instruction' && request.scope !== 'project')) {
-    return accepted('unsupported-scope');
-  }
+function validateStandaloneKind(kind) {
+  return STANDALONE_KINDS.has(kind) ? accepted() : accepted('unsupported-kind');
+}
+
+function validateStandaloneScope(request) {
+  return SCOPES.has(request.scope) && (request.kind !== 'instruction' || request.scope === 'project')
+    ? accepted()
+    : accepted('unsupported-scope');
+}
+
+function validateStandaloneExclusions(request) {
+  if (request.exclude === undefined) return accepted();
+  const valid =
+    request.kind === 'skill' &&
+    request.mode === 'unmanaged' &&
+    Array.isArray(request.exclude) &&
+    request.exclude.every((path) => safeRelativePath(path) && path !== 'SKILL.md');
+  return valid ? accepted() : accepted('invalid-exclusions');
+}
+
+function validateStandaloneMode(request) {
   if (request.mode === 'unmanaged') return accepted();
   if (request.mode !== 'installed') return accepted('unsupported-mode');
   return validateInstallation(request.installation);
+}
+
+function validateStandaloneRequest(request) {
+  const kind = validateStandaloneKind(request.kind);
+  if (!kind.valid) return kind;
+  const scope = validateStandaloneScope(request);
+  if (!scope.valid) return scope;
+  const exclusions = validateStandaloneExclusions(request);
+  if (!exclusions.valid) return exclusions;
+  return validateStandaloneMode(request);
 }
 function validateInstallation(installation) {
   if (!installation?.verified) return accepted('unverified-installation');

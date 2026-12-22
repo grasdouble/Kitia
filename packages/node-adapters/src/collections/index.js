@@ -164,6 +164,9 @@ export function createCollectionAdapter({
   catalogDefinitionsFile,
   indexDirectory,
   indexFileFor = ({ id }) => join(indexDirectory, `${id}.json`),
+  indexWriteFileFor = indexFileFor,
+  catalogDefinitions = { list: () => readJson(catalogDefinitionsFile, []) },
+  encodeDefinitions = (definitions) => definitions,
 }) {
   const signature = createSignaturePort();
   return {
@@ -182,16 +185,18 @@ export function createCollectionAdapter({
     },
     catalogIndex: {
       async read(id) {
-        return readJson(indexFileFor({ id }), null);
+        const definitions = await catalogDefinitions.list();
+        const definition = definitions.find((item) => item.id === id) ?? { id };
+        return readJson(indexFileFor(definition), null);
       },
     },
     collectionPublisher: {
       async publish({ definitions: additions, indexes }) {
-        const existing = await readJson(catalogDefinitionsFile, []);
+        const existing = await catalogDefinitions.list();
         const nextDefinitions = [...existing, ...additions];
         const files = [
-          [catalogDefinitionsFile, json(nextDefinitions)],
-          ...indexes.map(({ id, index }) => [indexFileFor({ id }), json(index)]),
+          [catalogDefinitionsFile, json(await encodeDefinitions(nextDefinitions))],
+          ...indexes.map(({ id, index }) => [indexWriteFileFor({ id, name: index.catalog_name }), json(index)]),
         ];
         await publishAtomically(files);
       },

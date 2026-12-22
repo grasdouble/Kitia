@@ -242,7 +242,7 @@ test('custom setup mappings refresh artifacts outside Basic discovery roots for 
     assert.deepEqual(
       snapshot.resources.map(({ kind, source_path }) => [kind, source_path]),
       [
-        ['skill', 'outside/skills/meteor/SKILL.md'],
+        ['skill', 'outside/skills/meteor'],
         ['agent', 'outside/agents/reviewer.agent.md'],
         ['instruction', 'outside/instructions/rules.instructions.md'],
       ],
@@ -427,6 +427,7 @@ test('reads plugin offers and keeps offers without preview paths', async () => {
         id: 'review@market',
         name: 'review',
         marketplace: 'market',
+        repository: 'org/team',
         ref: sourceRef,
         packagePath: 'plugins/review',
         version: '1.2.0',
@@ -441,6 +442,7 @@ test('reads plugin offers and keeps offers without preview paths', async () => {
         id: 'review@market',
         name: 'review',
         marketplace: 'market',
+        repository: 'org/team',
         ref: sourceRef,
       },
     ]);

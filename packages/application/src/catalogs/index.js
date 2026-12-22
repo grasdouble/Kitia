@@ -1,5 +1,7 @@
 import { filterCatalogResources } from '@grasdouble/kitia-domain/catalogs';
 
+export { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
+
 export async function discoverCatalogResources(query, { catalogIndex }) {
   const snapshot = await catalogIndex.read();
   return {

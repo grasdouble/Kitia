@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
 import { parse } from 'yaml';
+
+import { prepareInstruction } from '../installations/instructions.js';
 
 const RESOURCE_STATUSES = new Set(['experimental', 'stable', 'deprecated']);
 const RESOURCE_KINDS = new Set(['skill', 'agent', 'instruction']);
@@ -104,8 +107,26 @@ function resourceMetadata(metadata) {
   return { ...(tags === undefined ? {} : { tags }), ...(status === undefined ? {} : { status }) };
 }
 
+function contentDigest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function destinationDigests(kind, bytes, path) {
+  if (kind === 'skill') return {};
+  if (kind === 'agent') return { destination_digests: { default: contentDigest(bytes) } };
+  const { render } = prepareInstruction(bytes, path);
+  return {
+    destination_digests: {
+      applyTo: contentDigest(render('.github/instructions/entry')),
+      paths: contentDigest(render('.claude/rules/entry')),
+    },
+  };
+}
+
 function markdown(root, file, kind, id) {
-  const text = readFileSync(file, 'utf8');
+  const bytes = readFileSync(file);
+  const text = bytes.toString('utf8');
+  const path = repositoryPath(root, file);
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   const metadata = parseMetadata(match);
   resourceName(metadata, kind, id, file);
@@ -114,10 +135,11 @@ function markdown(root, file, kind, id) {
   return {
     id,
     kind,
-    source_path: repositoryPath(root, file),
+    source_path: kind === 'skill' ? posix.dirname(path) : path,
     description: resourceDescription(metadata, text, match, id),
     license_status: resourceLicense(metadata),
     ...resourceMetadata(metadata),
+    ...destinationDigests(kind, bytes, path),
     ...(applyTo === undefined ? {} : { apply_to: applyTo }),
   };
 }
@@ -332,6 +354,7 @@ function mappingPaths(kind, configuredPaths) {
 }
 
 function customMappings(definition) {
+  if (Array.isArray(definition.entries) && definition.entries.length > 0) return definition.entries;
   const mappings = definition.mappings ?? {};
   if (mappings === null || typeof mappings !== 'object' || Array.isArray(mappings))
     throw new Error('Custom catalog mappings must be an object');

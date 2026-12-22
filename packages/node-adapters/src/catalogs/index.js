@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 
-export { createCatalogIndexRefresher } from './refresh.js';
+export { createCatalogIndexRefresher, createCatalogRepositoryReader } from './refresh.js';
 import { basename, dirname, join, posix } from 'node:path';
 
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
@@ -88,10 +88,34 @@ function resourceDetails(resource) {
   };
 }
 
+const discoveryMetadata = [
+  'owner',
+  'category',
+  'use_when',
+  'example',
+  'expected_output',
+  'prerequisites',
+  'limitations',
+  'deprecation_reason',
+  'replacement',
+  'apply_to',
+  'source_tree',
+  'destination_digests',
+];
+
+function retainedDescriptionFields(resource) {
+  const fields = {};
+  for (const key of discoveryMetadata) {
+    if (Object.hasOwn(resource, key)) fields[key] = resource[key];
+  }
+  return fields;
+}
+
 function resourceRecord(resource, index, catalog) {
   const { value, id } = resourceIdentity(resource);
   const sourcePath = safeRelativePath(value.source_path, 'resource source_path');
   const isSkill = value.kind === 'skill';
+  const skillDirectory = isSkill && !sourcePath.endsWith('/SKILL.md');
   return {
     catalog,
     kind: value.kind,
@@ -102,8 +126,9 @@ function resourceRecord(resource, index, catalog) {
     sourceRepository: index.source_repository,
     sourceRef: index.source_ref,
     ref: index.source_ref,
-    path: isSkill ? sourcePath : posix.dirname(sourcePath),
+    path: skillDirectory ? sourcePath : posix.dirname(sourcePath),
     entry: isSkill ? 'SKILL.md' : posix.basename(sourcePath),
+    ...retainedDescriptionFields(value),
     ...resourceDetails(value),
   };
 }
@@ -141,6 +166,7 @@ function pluginRecord(plugin, index, catalog) {
     id,
     name,
     marketplace,
+    repository: index.source_repository,
     ref: index.source_ref,
     ...pluginDetails(value),
   };
@@ -178,8 +204,11 @@ async function collectCatalog(definition, indexDirectory, indexFileFor, state) {
 
 export function createCatalogIndexReader({ catalogDefinitions, indexDirectory, indexFileFor }) {
   return {
-    async read() {
-      const definitions = await catalogDefinitions.list();
+    async read(catalog) {
+      const configured = await catalogDefinitions.list();
+      const definitions = catalog
+        ? configured.filter(({ name }) => name.toUpperCase() === catalog.toUpperCase())
+        : configured;
       const state = { resources: [], unavailable: [], empty: [] };
       for (const definition of definitions) {
         await collectCatalog(definition, indexDirectory, indexFileFor, state);

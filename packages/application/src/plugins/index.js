@@ -53,22 +53,63 @@ function validatePluginReview(resource, review) {
   return resource;
 }
 
-async function applyPluginOperation(operation, resource, adapter, scope) {
-  if (operation === 'install') return adapter.installPlugin(resource.id, scope, resource.sourceRepository);
-  if (operation === 'update') {
-    const nativeScope = resource.client === 'copilot' ? undefined : scope;
-    return adapter.updatePlugin(resource.id, nativeScope, resource.sourceRepository);
-  }
-  return adapter.removePlugin(resource.id, scope, resource.sourceRepository);
+function approvalArguments(approval) {
+  return approval === undefined ? [] : [approval];
 }
 
-async function applyPluginTarget(operation, resource, target, marketplaceClients) {
+async function invokePluginOperation(operation, resource, adapter, scope, approval) {
+  const extra = approvalArguments(approval);
+  if (operation === 'install') return adapter.installPlugin(resource.id, scope, resource.sourceRepository, ...extra);
+  if (operation === 'update') {
+    const nativeScope = resource.client === 'copilot' ? undefined : scope;
+    return adapter.updatePlugin(resource.id, nativeScope, resource.sourceRepository, ...extra);
+  }
+  if (operation === 'enable') return adapter.enablePlugin(resource.id, scope);
+  if (operation === 'disable') return adapter.disablePlugin(resource.id, scope);
+  return adapter.removePlugin(resource.id, scope, resource.sourceRepository, ...extra);
+}
+
+function isValidNativeApproval(approval) {
+  return (
+    /^[a-f\d]{64}$/i.test(approval?.digest ?? '') && typeof approval.command === 'string' && Boolean(approval.command)
+  );
+}
+
+async function confirmNativeApproval(confirm, operation, resource, scope, approval) {
+  if (!isValidNativeApproval(approval)) throw new Error('Claude returned an invalid native command approval.');
+  if (typeof confirm !== 'function') return false;
+  return confirm({ operation, client: resource.client, id: resource.id, scope, approval });
+}
+
+async function handlePluginOperationResult(operation, resource, adapter, scope, confirm, result) {
+  if (result?.approval) {
+    if (!(await confirmNativeApproval(confirm, operation, resource, scope, result.approval)))
+      return { cancelled: true };
+    return applyPluginOperation(operation, resource, adapter, scope, confirm, result.approval.digest);
+  }
+  if (result?.ok === false) throw new Error(result.message || 'Native plugin operation failed.');
+  return result;
+}
+
+async function applyPluginOperation(operation, resource, adapter, scope, confirm, approval) {
+  const result = await invokePluginOperation(operation, resource, adapter, scope, approval);
+  return handlePluginOperationResult(operation, resource, adapter, scope, confirm, result);
+}
+
+async function applyPluginTarget(operation, resource, target, marketplaceClients, confirm) {
   const { client, scope } = target;
   try {
     if (client !== resource.client) throw new Error('Plugin target client does not match the catalog resource.');
     validateInstallationTarget({ kind: 'plugin', client, scope });
-    const result = await applyPluginOperation(operation, resource, clientFor(marketplaceClients, client), scope);
+    const result = await applyPluginOperation(
+      operation,
+      resource,
+      clientFor(marketplaceClients, client),
+      scope,
+      confirm,
+    );
     const effectiveScope = client === 'copilot' && operation === 'update' ? 'client-wide' : scope;
+    if (result?.cancelled) return { client, scope, effectiveScope, cancelled: true };
     return { client, scope, effectiveScope, ok: true, result };
   } catch (error) {
     const effectiveScope = client === 'copilot' && operation === 'update' ? 'client-wide' : scope;
@@ -76,11 +117,18 @@ async function applyPluginTarget(operation, resource, target, marketplaceClients
   }
 }
 
-async function applyCatalogPlugin(operation, resource, review, targets, { marketplaceClients, consent = false }) {
+async function applyCatalogPlugin(
+  operation,
+  resource,
+  review,
+  targets,
+  { marketplaceClients, consent = false, confirm },
+) {
   if (!consent) throw new Error('Explicit plugin lifecycle consent is required.');
   validatePluginReview(resource, review);
   const outcomes = [];
-  for (const target of targets) outcomes.push(await applyPluginTarget(operation, resource, target, marketplaceClients));
+  for (const target of targets)
+    outcomes.push(await applyPluginTarget(operation, resource, target, marketplaceClients, confirm));
   return outcomes;
 }
 
@@ -95,23 +143,23 @@ export function updateCatalogPlugin(resource, review, targets, dependencies) {
 export function removeCatalogPlugin(resource, review, targets, dependencies) {
   return applyCatalogPlugin('remove', resource, review, targets, dependencies);
 }
-async function applyCatalogSelection(operation, selection, marketplaceClients, outcomes) {
+async function applyCatalogSelection(operation, selection, marketplaceClients, outcomes, confirm) {
   const { resource, review, targets } = selection;
   try {
     validatePluginReview(resource, review);
     for (const target of targets) {
-      outcomes.push(await applyPluginTarget(operation, resource, target, marketplaceClients));
+      outcomes.push(await applyPluginTarget(operation, resource, target, marketplaceClients, confirm));
     }
   } catch (error) {
     outcomes.push({ client: resource.client, ok: false, error });
   }
 }
 
-async function applyCatalogPlugins(operation, selections, { marketplaceClients, consent = false }) {
+async function applyCatalogPlugins(operation, selections, { marketplaceClients, consent = false, confirm }) {
   if (!consent) throw new Error('Explicit plugin lifecycle consent is required.');
   const outcomes = [];
   for (const selection of selections) {
-    await applyCatalogSelection(operation, selection, marketplaceClients, outcomes);
+    await applyCatalogSelection(operation, selection, marketplaceClients, outcomes, confirm);
   }
   return outcomes;
 }
@@ -126,6 +174,119 @@ export function updateCatalogPlugins(selections, dependencies) {
 
 export function removeCatalogPlugins(selections, dependencies) {
   return applyCatalogPlugins('remove', selections, dependencies);
+}
+
+function readablePluginError(error) {
+  const message = error instanceof Error ? error.message : 'Native plugin command failed.';
+  return message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim();
+}
+
+function isMarketplacePlugin(plugin) {
+  return (
+    plugin.installed &&
+    Boolean(plugin.marketplace) &&
+    !['builtin', 'inline', 'skills-dir', 'synced'].includes(plugin.marketplace)
+  );
+}
+
+async function readPluginPort(adapter, method, label, issues) {
+  try {
+    return await adapter[method]();
+  } catch (error) {
+    issues.push(`${label}: ${readablePluginError(error)}`);
+    return [];
+  }
+}
+
+async function readCopilotProjectPlugins(adapter, issues) {
+  try {
+    return await adapter.listProjectPluginDeclarations();
+  } catch (error) {
+    issues.push(`Project plugin declarations unavailable: ${readablePluginError(error)}`);
+    return undefined;
+  }
+}
+
+async function readProjectPlugins(client, adapter, issues) {
+  if (client !== 'copilot') return undefined;
+  return readCopilotProjectPlugins(adapter, issues);
+}
+
+async function readPluginClient(client, marketplaceClients) {
+  const adapter = clientFor(marketplaceClients, client);
+  const issues = [];
+  const [allPlugins, registrations] = await Promise.all([
+    readPluginPort(adapter, 'listPlugins', 'Installed plugins unavailable', issues),
+    readPluginPort(adapter, 'listMarketplaces', 'Marketplaces unavailable', issues),
+  ]);
+  const copilotProjectPlugins = await readProjectPlugins(client, adapter, issues);
+  return {
+    client,
+    plugins: allPlugins.filter(isMarketplacePlugin),
+    registrations: registrations.map((registration) => ({ client, ...registration })),
+    issues,
+    copilotProjectPlugins,
+  };
+}
+
+export async function readNativePluginInventory(marketplaceClients, client) {
+  const selected = client
+    ? [client]
+    : marketplaceClients instanceof Map
+      ? [...marketplaceClients.keys()]
+      : Object.keys(marketplaceClients);
+  const results = await Promise.all(selected.map((name) => readPluginClient(name, marketplaceClients)));
+  const copilot = results.find((result) => result.client === 'copilot');
+  return {
+    plugins: results.flatMap(({ plugins }) => plugins),
+    marketplaces: results.flatMap(({ registrations }) => registrations),
+    clients: results.map(({ client: name, issues }) => ({ client: name, issues })),
+    ...(copilot?.copilotProjectPlugins === undefined ? {} : { copilotProjectPlugins: copilot.copilotProjectPlugins }),
+  };
+}
+
+const nativeMutationOperations = new Set(['install', 'update', 'enable', 'disable', 'uninstall']);
+
+function supportsNativePluginScope(client, operation, scope, clientWide) {
+  if (client === 'copilot') return operation === 'install' ? ['user', 'project'].includes(scope) : scope === undefined;
+  if (client === 'claude') {
+    if (operation === 'update') return ['user', 'project', 'local', 'managed'].includes(scope);
+    if (['enable', 'disable'].includes(operation)) {
+      return clientWide ? scope === undefined : ['user', 'project', 'local'].includes(scope);
+    }
+    return ['user', 'project', 'local'].includes(scope);
+  }
+  return ['user', 'project'].includes(scope);
+}
+
+function isNativePluginIdentity(id) {
+  if (typeof id !== 'string') return false;
+  if (!id || id.trim() !== id || id.startsWith('-')) return false;
+  return !/[\x00-\x1f\x7f-\x9f]/.test(id);
+}
+
+function validateNativePluginMutation({ operation, client, id, scope, clientWide }) {
+  if (!nativeMutationOperations.has(operation) || !['claude', 'copilot', 'omp'].includes(client)) {
+    throw new Error('Unsupported native plugin operation or client.');
+  }
+  if (!isNativePluginIdentity(id)) throw new Error('Plugin ID must be a non-empty native plugin identity.');
+  if (!supportsNativePluginScope(client, operation, scope, clientWide)) {
+    throw new Error(`Unsupported ${client} plugin scope for ${operation}.`);
+  }
+}
+
+export async function mutateNativePlugin(request, { marketplaceClients, confirm }) {
+  validateNativePluginMutation(request);
+  const { operation, client, id, scope, sourceRepository } = request;
+  if (typeof confirm !== 'function') throw new Error('Explicit plugin lifecycle consent is required.');
+  if (!(await confirm({ operation, client, id, scope }))) return { cancelled: true };
+  return applyPluginOperation(
+    operation,
+    { client, id, sourceRepository },
+    clientFor(marketplaceClients, client),
+    scope,
+    confirm,
+  );
 }
 
 function clientFor(marketplaceClients, client) {

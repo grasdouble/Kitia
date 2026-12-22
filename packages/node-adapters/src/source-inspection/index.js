@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { INSTALLED_TOTAL_BYTE_LIMIT, readInstalledFiles } from './local-files.js';
@@ -77,6 +77,7 @@ const RULES = [
 function packagePath(resource) {
   const raw = resource.kind === 'plugin' ? resource.packagePath : resource.path;
   const value = raw?.replace(/\\/g, '/');
+  if (value === '.' && ['agent', 'instruction'].includes(resource.kind)) return value;
   if (!value || value.startsWith('/') || value.split('/').some((part) => part === '..' || part === '.')) return null;
   return value;
 }
@@ -85,7 +86,7 @@ function entryPath(resource, base) {
   if (resource.kind === 'plugin') return base;
   const entry = resource.entry?.replace(/\\\\/g, '/');
   if (!entry || entry.startsWith('/') || entry.split('/').some((part) => part === '..' || part === '.')) return null;
-  return `${base}/${entry}`;
+  return base === '.' ? entry : `${base}/${entry}`;
 }
 
 async function git(root, args) {
@@ -94,7 +95,7 @@ async function git(root, args) {
 }
 
 async function gitBuffer(root, args) {
-  const { stdout } = await run('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await run('git', ['-C', root, ...args], { encoding: null, maxBuffer: 8 * 1024 * 1024 });
   return stdout;
 }
 function validUtf8(bytes) {
@@ -150,6 +151,7 @@ async function githubFile(entry, api, fetcher) {
   const bytes = blob ? Buffer.from(blob.content, 'base64') : Buffer.alloc(0);
   const file = { path: entry.path, contents: bytes.toString('utf8') };
   Object.defineProperties(file, {
+    contentsBytes: { value: bytes },
     utf8Valid: { value: validUtf8(bytes) },
     executable: { value: entry.mode === '100755' },
     skippedReason: { value: unsupportedReason },
@@ -189,6 +191,7 @@ async function inspectGitHubPackage(offer, ref, fetcher) {
 async function filesAt(root, commit, base) {
   const output = (
     await git(root, [
+      '--literal-pathspecs',
       'ls-tree',
       '-r',
       '-z',
@@ -341,13 +344,13 @@ async function inspectRepositoryResource(root, resource, ref) {
   if (!base) return unavailable();
   const commit = await pinnedCommit(root, ref);
   if (!commit) return unavailable();
-  const files = await filesAt(root, commit, base);
-  if (resource.kind === 'plugin') {
-    return { files, audit: inspectAudit(resource, base, files), ref: commit };
-  }
-  const required = entryPath(resource, base);
-  const previewFiles = resource.kind === 'skill' ? files : files.filter(({ path }) => path === required);
-  return { files: previewFiles, audit: inspectAudit(resource, base, previewFiles), ref: commit };
+  const target = resource.kind === 'skill' || resource.kind === 'plugin' ? base : entryPath(resource, base);
+  if (!target) return unavailable();
+  const files = await filesAt(root, commit, target);
+  const audit = inspectAudit(resource, base, files);
+  if (resource.kind !== 'skill' || !files.length) return { files, audit, ref: commit };
+  const sourceTree = (await git(root, ['rev-parse', '--verify', `${commit}:${base}`])).trim();
+  return { files, audit, ref: commit, sourceTree };
 }
 function installedEntryPath(resource) {
   const rawEntry =
@@ -395,6 +398,288 @@ async function revisionsAt(root, resource, limit) {
       })
     : [];
 }
+const PLUGIN_MANIFESTS = [
+  '.claude-plugin/plugin.json',
+  'plugin.json',
+  '.plugin/plugin.json',
+  '.github/plugin/plugin.json',
+  '.omp-plugin/plugin.json',
+  'package.json',
+];
+const MARKETPLACE_MANIFESTS = [
+  ['claude', '.claude-plugin/marketplace.json'],
+  ['copilot', 'marketplace.json'],
+  ['copilot', '.plugin/marketplace.json'],
+  ['copilot', '.github/plugin/marketplace.json'],
+  ['copilot', '.claude-plugin/marketplace.json'],
+  ['omp', '.omp-plugin/marketplace.json'],
+  ['omp', '.claude-plugin/marketplace.json'],
+];
+const PLUGIN_METADATA_BYTE_LIMIT = 2 * 1024 * 1024;
+const PLUGIN_HISTORY_BATCH_BYTE_LIMIT = 32 * 1024 * 1024;
+
+function standaloneHistoryPath(resource) {
+  if (!['skill', 'agent', 'instruction'].includes(resource.kind)) return null;
+  const base = packagePath(resource);
+  if (!base) return null;
+  if (resource.kind === 'skill') return `${base}/SKILL.md`;
+  return /\.md$/i.test(resource.entry ?? '') ? entryPath(resource, base) : null;
+}
+
+function parseHistory(output) {
+  if (!output) return [];
+  return output.split('\n').map((line) => {
+    const [sha, date, subject] = line.split('\0');
+    if (!/^[\da-f]{40,64}$/i.test(sha ?? '') || !Number.isFinite(Date.parse(date ?? '')) || subject === undefined) {
+      throw new Error('Git returned an invalid source-history record');
+    }
+    return { sha: sha.toLowerCase(), date, subject };
+  });
+}
+
+async function sourceVersionsAt(root, resource, limit) {
+  const historyPath = standaloneHistoryPath(resource);
+  if (!historyPath || !resource.ref) return [];
+  const commit = await pinnedCommit(root, resource.ref);
+  if (!commit) return [];
+  const output = (
+    await git(root, ['log', `--max-count=${limit}`, '--format=%H%x00%cI%x00%s', commit, '--', historyPath])
+  ).trimEnd();
+  return parseHistory(output);
+}
+function parseBatchObjects(output, entries) {
+  let offset = 0;
+  for (const entry of entries) {
+    const headerEnd = output.indexOf(10, offset);
+    if (headerEnd < 0) throw new Error('Git returned an incomplete plugin manifest batch');
+    const header = output.toString('utf8', offset, headerEnd).split(' ');
+    offset = headerEnd + 1;
+    if (header[1] === 'missing') continue;
+    const size = Number(header[2]);
+    if (!Number.isSafeInteger(size) || size < 0 || offset + size >= output.length) {
+      throw new Error('Git returned an invalid plugin manifest batch');
+    }
+    entry.contents = output.toString('utf8', offset, offset + size);
+    offset += size + 1;
+  }
+  return entries;
+}
+
+function marketplacePackagePath(source, client, pluginRoot) {
+  if (typeof source !== 'string') return undefined;
+  if (source.startsWith('./')) return source.slice(2);
+  return unprefixedMarketplacePackagePath(source, client, pluginRoot);
+}
+
+function unprefixedMarketplacePackagePath(source, client, pluginRoot) {
+  const hasPluginRoot = Boolean(pluginRoot && pluginRoot !== '.');
+  if (client === 'copilot' && !hasPluginRoot) return source;
+  if (hasPluginRoot && !source.includes('/')) return `${pluginRoot}/${source}`;
+  return undefined;
+}
+
+function validPluginVersion(version) {
+  return typeof version === 'string' && /^[a-z\d][a-z\d._+-]{0,127}$/i.test(version) ? version : undefined;
+}
+
+function marketplaceVersion(path, value, plugin, packagePath, client) {
+  if (!path.endsWith('marketplace.json')) return undefined;
+  const pluginName = plugin.name ?? plugin.id?.split('@')[0];
+  const matches = Array.isArray(value.plugins)
+    ? value.plugins.filter((item) => item?.name === pluginName || item?.name === plugin.id)
+    : [];
+  if (matches.length !== 1) return undefined;
+  const pluginRoot = typeof value.metadata?.pluginRoot === 'string' ? value.metadata.pluginRoot : undefined;
+  const sourcePath = marketplacePackagePath(matches[0].source, client, pluginRoot);
+  return sourcePath === packagePath ? validPluginVersion(matches[0].version) : undefined;
+}
+
+function manifestVersions(path, contents, plugin, packagePath, client) {
+  let value;
+  try {
+    value = JSON.parse(contents);
+  } catch {
+    return [];
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+  const versions = [];
+  if (!path.endsWith('marketplace.json')) {
+    const version = validPluginVersion(value.version);
+    if (version) versions.push(version);
+  }
+  const offerVersion = marketplaceVersion(path, value, plugin, packagePath, client);
+  if (offerVersion) versions.push(offerVersion);
+  return [...new Set(versions)];
+}
+
+function uniqueRevisionPrefixes(revisions) {
+  return revisions.map(({ sha }) => {
+    let length = 7;
+    while (length < 40 && revisions.some((entry) => entry.sha !== sha && entry.sha.startsWith(sha.slice(0, length)))) {
+      length += 1;
+    }
+    return sha.slice(0, length);
+  });
+}
+function parseBatchChecks(output, count) {
+  const lines = output.trimEnd().split('\n');
+  if (lines.length !== count) throw new Error('Git returned an incomplete source-history metadata batch');
+  return lines.map((line) => {
+    const [sha, type, rawSize] = line.split(' ');
+    if (type === 'missing') return null;
+    const size = Number(rawSize);
+    if (
+      !/^[\da-f]{40,64}$/i.test(sha ?? '') ||
+      !['tree', 'blob'].includes(type) ||
+      !Number.isSafeInteger(size) ||
+      size < 0
+    ) {
+      throw new Error('Git returned invalid source-history metadata');
+    }
+    return { sha: sha.toLowerCase(), type, size };
+  });
+}
+
+function addPluginHistoryFile(object, path, files, blobSizes) {
+  if (!object) return;
+  if (object.type !== 'blob') throw new Error('Git returned a non-file plugin manifest');
+  if (object.size > PLUGIN_METADATA_BYTE_LIMIT)
+    throw new Error('Plugin revision history contains oversized manifest metadata');
+  files.set(path, object.sha);
+  blobSizes.set(object.sha, object.size);
+}
+
+function pluginHistorySnapshot(checks, history, index, paths, blobSizes) {
+  const start = index * (paths.length + 1);
+  const tree = checks[start];
+  if (!tree && index === 0) throw new Error('Pinned plugin package is missing from its source history');
+  if (!tree) return null;
+  if (tree.type !== 'tree') throw new Error('Git returned a non-tree plugin package');
+  const files = new Map();
+  for (let offset = 0; offset < paths.length; offset += 1) {
+    addPluginHistoryFile(checks[start + offset + 1], paths[offset], files, blobSizes);
+  }
+  return { sha: history[index].sha, tree: tree.sha, files };
+}
+
+function validatePluginMetadataSize(blobSizes) {
+  const totalBytes = [...blobSizes.values()].reduce((total, size) => total + size + 72, 0);
+  if (totalBytes > PLUGIN_HISTORY_BATCH_BYTE_LIMIT)
+    throw new Error('Plugin revision history exceeds the manifest metadata limit');
+}
+
+function loadPluginManifestBlobs(root, blobSizes) {
+  const entries = [...blobSizes.keys()].map((object) => ({ object }));
+  if (!entries.length) return new Map();
+  const stdout = execFileSync('git', ['-C', root, 'cat-file', '--batch'], {
+    encoding: null,
+    input: `${entries.map(({ object }) => object).join('\n')}\n`,
+    maxBuffer: PLUGIN_HISTORY_BATCH_BYTE_LIMIT,
+    timeout: 15_000,
+  });
+  parseBatchObjects(stdout, entries);
+  return new Map(entries.map(({ object, contents }) => [object, contents]));
+}
+
+async function pluginHistoryChecks(root, objects) {
+  const output = execFileSync('git', ['-C', root, 'cat-file', '--batch-check'], {
+    encoding: 'utf8',
+    input: `${objects.join('\n')}\n`,
+    maxBuffer: PLUGIN_HISTORY_BATCH_BYTE_LIMIT,
+    timeout: 15_000,
+  });
+  return parseBatchChecks(output, objects.length);
+}
+
+async function pluginHistorySnapshots(root, history, base) {
+  const marketplacePaths = [...new Set(MARKETPLACE_MANIFESTS.map(([, path]) => path))];
+  const paths = [...PLUGIN_MANIFESTS.map((path) => `${base}/${path}`), ...marketplacePaths];
+  const objects = history.flatMap(({ sha }) => [`${sha}:${base}`, ...paths.map((path) => `${sha}:${path}`)]);
+  const checks = await pluginHistoryChecks(root, objects);
+  const snapshots = [];
+  const blobSizes = new Map();
+  for (let index = 0; index < history.length; index += 1) {
+    const snapshot = pluginHistorySnapshot(checks, history, index, paths, blobSizes);
+    if (!snapshot) break;
+    snapshots.push(snapshot);
+  }
+  validatePluginMetadataSize(blobSizes);
+  const decoded = loadPluginManifestBlobs(root, blobSizes);
+  return { snapshots, decoded };
+}
+
+function pluginVersions(snapshot, decoded, resource, base) {
+  const versions = [];
+  for (const manifest of PLUGIN_MANIFESTS) {
+    const path = `${base}/${manifest}`;
+    const object = snapshot.files.get(path);
+    if (object) versions.push(...manifestVersions(path, decoded.get(object), resource, base));
+  }
+  for (const [client, path] of MARKETPLACE_MANIFESTS) {
+    const object = snapshot.files.get(path);
+    if (client === resource.client && object) {
+      versions.push(...manifestVersions(path, decoded.get(object), resource, base, client));
+    }
+  }
+  return [...new Set(versions)].sort();
+}
+
+function pluginHistorySelection(resource) {
+  if (resource.kind !== 'plugin') return null;
+  const base = packagePath(resource);
+  if (!base || !resource.ref) return null;
+  return { base, ref: resource.ref };
+}
+
+function pluginRevisionChanged(index, lastIndex, previous, current) {
+  return (
+    index === lastIndex ||
+    index === 0 ||
+    !previous ||
+    previous.tree !== current.tree ||
+    previous.versions.join('\0') !== current.versions.join('\0')
+  );
+}
+
+function selectPluginRevisionChanges(records) {
+  const changes = [];
+  let previous;
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const current = records[index];
+    if (pluginRevisionChanged(index, records.length - 1, previous, current)) changes.push(current);
+    previous = current;
+  }
+  return changes.reverse();
+}
+
+function pluginRevisionRecords(history, snapshots, decoded, resource, base) {
+  const revisionsBySha = new Map(history.map((revision) => [revision.sha, revision]));
+  return snapshots.map((snapshot) => ({
+    ...revisionsBySha.get(snapshot.sha),
+    tree: snapshot.tree,
+    versions: pluginVersions(snapshot, decoded, resource, base),
+  }));
+}
+
+function pluginRevisionPrefixes(changes) {
+  const prefixes = uniqueRevisionPrefixes(changes);
+  return changes.map((revision, index) => ({ ...revision, prefix: prefixes[index] }));
+}
+
+async function pluginRevisionsAt(root, resource, limit) {
+  const selection = pluginHistorySelection(resource);
+  if (!selection) return [];
+  const commit = await pinnedCommit(root, selection.ref);
+  if (!commit) return [];
+  const history = parseHistory(
+    (await git(root, ['log', '--first-parent', `--max-count=${limit}`, '--format=%H%x00%cI%x00%s', commit])).trimEnd(),
+  );
+  if (!history.length || history[0].sha !== commit)
+    throw new Error('Pinned plugin commit is missing from its source history');
+  const { snapshots, decoded } = await pluginHistorySnapshots(root, history, selection.base);
+  const records = pluginRevisionRecords(history, snapshots, decoded, resource, selection.base);
+  return pluginRevisionPrefixes(selectPluginRevisionChanges(records));
+}
 
 async function latestRepositoryRevision(root, resource) {
   if (resource.url || resource.gitSubdir || !packagePath(resource)) return null;
@@ -419,6 +704,18 @@ export function createSourceInspection({ repositoryRoot, fetch = globalThis.fetc
         return Promise.reject(new RangeError('Revision limit must be between 1 and 256'));
       }
       return revisionsAt(repositoryRoot, resource, limit);
+    },
+    listStandalone(resource, limit = 500) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+        return Promise.reject(new RangeError('Standalone history limit must be between 1 and 500'));
+      }
+      return sourceVersionsAt(repositoryRoot, resource, limit);
+    },
+    listPluginRevisions(resource, limit = MAX_REVISIONS) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_REVISIONS) {
+        return Promise.reject(new RangeError('Plugin history limit must be between 1 and 256'));
+      }
+      return pluginRevisionsAt(repositoryRoot, resource, limit);
     },
   };
 }
