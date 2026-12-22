@@ -1,45 +1,45 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter } from 'node:path';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { runPluginArgv } from '../command.js';
+import { nativeFixtureEnvironment } from './native-fixture.js';
 
 function stream() {
   let value = '';
   return { write: (chunk) => (value += chunk), read: () => value };
 }
 
-const nativeFixture = `#!/usr/bin/env node
+const nativeFixture = `
 const { appendFileSync } = require('node:fs');
 const { basename } = require('node:path');
-const client = basename(process.argv[1]);
+const client = basename(process.argv[1], '.exe');
 const args = process.argv.slice(2);
 const command = args.join(' ');
 if (process.env.KITIA_PLUGIN_CALLS) appendFileSync(process.env.KITIA_PLUGIN_CALLS, client + ' ' + command + '\\n');
 if (client === 'copilot' && process.env.KITIA_FAIL_COPILOT && command === 'plugin list --json') {
-  process.stderr.write('Copilot unavailable');
+  writeError('Copilot unavailable');
   process.exit(1);
 }
 if (client === 'claude') {
-  if (command === 'plugin marketplace list --json') process.stdout.write(JSON.stringify([{name:'team',repo:'acme/team'}]));
-  else if (command === 'plugin list --json') process.stdout.write(JSON.stringify([{id:'review@team',scope:'user',enabled:true,version:'1.0.0',readFromFolder:'acme/team'}]));
-  else if (command === 'plugin list --available --json') process.stdout.write(JSON.stringify({available:[{pluginId:'review@team',marketplaceName:'team',version:'1.0.0'}]}));
+  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'team',repo:'acme/team'}]));
+  else if (command === 'plugin list --json') writeOutput(JSON.stringify([{id:'review@team',scope:'user',enabled:true,version:'1.0.0',readFromFolder:'acme/team'}]));
+  else if (command === 'plugin list --available --json') writeOutput(JSON.stringify({available:[{pluginId:'review@team',marketplaceName:'team',version:'1.0.0'}]}));
   else if (command.startsWith('install ') && process.env.KITIA_REQUIRE_APPROVAL && !args.includes('--accept-command')) {
-    process.stdout.write(JSON.stringify({outcome:'error',message:'Native approval required',shownCommand:{command:'claude plugin install review@team',sha256:'f'.repeat(64)}}));
+    writeOutput(JSON.stringify({outcome:'error',message:'Native approval required',shownCommand:{command:'claude plugin install review@team',sha256:'f'.repeat(64)}}));
     process.exit(1);
   }
-  else if (args.includes('--json')) process.stdout.write(JSON.stringify({outcome:'ok',message:'Native action succeeded'}));
+  else if (args.includes('--json')) writeOutput(JSON.stringify({outcome:'ok',message:'Native action succeeded'}));
 } else if (client === 'copilot') {
-  if (command === 'plugin marketplace list --json') process.stdout.write(JSON.stringify([{name:'copilot-team',source:'github/acme/team'}]));
-  else if (command === 'plugin list --json') process.stdout.write(JSON.stringify([{name:'review',marketplace:'copilot-team',enabled:true,version:'2.0.0'}]));
-  else if (command === 'plugin marketplace browse copilot-team --json') process.stdout.write(JSON.stringify([{name:'review',version:'2.0.0'}]));
+  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'copilot-team',source:'github/acme/team'}]));
+  else if (command === 'plugin list --json') writeOutput(JSON.stringify([{name:'review',marketplace:'copilot-team',enabled:true,version:'2.0.0'}]));
+  else if (command === 'plugin marketplace browse copilot-team --json') writeOutput(JSON.stringify([{name:'review',version:'2.0.0'}]));
 } else if (client === 'omp') {
-  if (command === 'plugin marketplace list') process.stdout.write('Configured Marketplaces:\\n  omp-team  https://github.com/acme/team\\n');
-  else if (command === 'plugin list --json') process.stdout.write(JSON.stringify({npm:[],marketplace:[{id:'review@omp-team',scope:'user',entries:[{version:'3.0.0',enabled:true}]}]}));
-  else if (command === 'plugin discover omp-team') process.stdout.write('Available Plugins (omp-team):\\n  Review@3.0.0\\n');
+  if (command === 'plugin marketplace list') writeOutput('Configured Marketplaces:\\n  omp-team  https://github.com/acme/team\\n');
+  else if (command === 'plugin list --json') writeOutput(JSON.stringify({npm:[],marketplace:[{id:'review@omp-team',scope:'user',entries:[{version:'3.0.0',enabled:true}]}]}));
+  else if (command === 'plugin discover omp-team') writeOutput('Available Plugins (omp-team):\\n  Review@3.0.0\\n');
 }
 `;
 
@@ -47,11 +47,7 @@ async function fixture(t, { failCopilot = false, confirm = async () => true } = 
   const root = await mkdtemp(join(tmpdir(), 'kitia-plugin-command-'));
   const bin = join(root, 'bin');
   await mkdir(bin);
-  for (const client of ['claude', 'copilot', 'omp']) {
-    const executable = join(bin, client);
-    await writeFile(executable, nativeFixture);
-    await chmod(executable, 0o755);
-  }
+  const env = await nativeFixtureEnvironment(bin, ['claude', 'copilot', 'omp'], nativeFixture);
   const calls = join(root, 'native-calls.log');
   const stdout = stream();
   const stderr = stream();
@@ -60,8 +56,7 @@ async function fixture(t, { failCopilot = false, confirm = async () => true } = 
     home: root,
     configDir: join(root, 'config'),
     env: {
-      ...process.env,
-      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      ...env,
       KITIA_PLUGIN_CALLS: calls,
       ...(failCopilot ? { KITIA_FAIL_COPILOT: '1' } : {}),
     },

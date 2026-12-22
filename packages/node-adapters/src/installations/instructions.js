@@ -23,7 +23,11 @@ function instructionParts(text, path) {
   if (lines[0].trim() !== '---') return { body: text, scope: '**' };
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
   if (end < 0) throw new Error(`Unclosed YAML frontmatter in ${path}`);
-  const values = parseValues(lines.slice(1, end).join('\n'), path);
+  const yaml = lines
+    .slice(1, end)
+    .map((line) => line.replace(/\r$/, ''))
+    .join('\n');
+  const values = parseValues(yaml, path);
   const key = scopeKeys.find((name) => values.has(name));
   return { body: lines.slice(end + 1).join('\n'), scope: key === undefined ? '**' : values.get(key) };
 }

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
 import { runCli } from '../../command-line/index.js';
+import { nativeFixtureEnvironment } from './native-fixture.js';
 
 function stream() {
   let value = '';
@@ -15,21 +16,20 @@ function stream() {
 test('real CLI reads native marketplace registrations through the executable on configured PATH', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-native-plugin-cli-'));
   const bin = join(root, 'bin');
-  const executable = join(bin, 'claude');
   const stdout = stream();
   const stderr = stream();
   await mkdir(bin);
-  await writeFile(
-    executable,
-    `#!/usr/bin/env node\nconst args = process.argv.slice(2);\nif (args.join(' ') !== 'plugin marketplace list --json') process.exit(3);\nprocess.stdout.write(JSON.stringify([{name:'team-tools',repo:'acme/team-tools',id:'registration-id'}]));\n`,
+  const env = await nativeFixtureEnvironment(
+    bin,
+    ['claude'],
+    `const args = process.argv.slice(2);\nif (args.join(' ') !== 'plugin marketplace list --json') process.exit(3);\nwriteOutput(JSON.stringify([{name:'team-tools',repo:'acme/team-tools',id:'registration-id'}]));\n`,
   );
-  await chmod(executable, 0o755);
   try {
     const code = await runCli(['plugin', 'marketplace', 'list', '--client', 'claude', '--json'], {
       cwd: root,
       home: root,
       configDir: join(root, 'config'),
-      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` },
+      env,
       stdout,
       stderr,
     });
@@ -50,7 +50,6 @@ test('real CLI reads native marketplace registrations through the executable on 
 test('real host confirmation uses terminal streams and cancellation prevents native registration', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-native-plugin-confirm-'));
   const bin = join(root, 'bin');
-  const executable = join(bin, 'claude');
   const calls = join(root, 'calls.log');
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -62,20 +61,18 @@ test('real host confirmation uses terminal streams and cancellation prevents nat
   stdout.on('data', (chunk) => (output += chunk));
   stderr.on('data', (chunk) => (errors += chunk));
   await mkdir(bin);
-  await writeFile(
-    executable,
-    `#!/usr/bin/env node
-require('node:fs').appendFileSync(process.env.KITIA_PLUGIN_CALLS, process.argv.slice(2).join(' ') + '\\n');
-`,
+  const env = await nativeFixtureEnvironment(
+    bin,
+    ['claude'],
+    `require('node:fs').appendFileSync(process.env.KITIA_PLUGIN_CALLS, process.argv.slice(2).join(' ') + '\\n');`,
   );
-  await chmod(executable, 0o755);
   stdin.end('n\n');
   try {
     const code = await runCli(['plugin', 'marketplace', 'add', 'https://github.com/acme/team', '--client', 'claude'], {
       cwd: root,
       home: root,
       configDir: join(root, 'config'),
-      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, KITIA_PLUGIN_CALLS: calls },
+      env: { ...env, KITIA_PLUGIN_CALLS: calls },
       stdin,
       stdout,
       stderr,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
@@ -313,16 +313,34 @@ test('native executable resolution uses the configured PATH and preserves client
   const root = await mkdtemp(join(tmpdir(), 'kitia-native-plugin-path-'));
   const bin = join(root, 'bin');
   await mkdir(bin);
-  const executable = join(bin, 'claude');
+  const executable = join(bin, process.platform === 'win32' ? 'claude.exe' : 'claude');
+  const node = await realpath(process.execPath);
+  try {
+    await link(node, executable);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    await copyFile(node, executable);
+  }
+  const preload = join(bin, 'fixture.cjs');
   await writeFile(
-    executable,
-    `#!/usr/bin/env node\nconst args=process.argv.slice(2);\nif(args.join(' ')==='plugin list --json') process.stdout.write('[{"id":"review@team","scope":"user"}]');\nelse { process.stderr.write('native client detail'); process.exit(1); }\n`,
+    preload,
+    `const { basename } = require('node:path');
+if ([basename(process.argv[1]), ...process.argv.slice(2)].join(' ') !== 'plugin list --json') {
+  require('node:fs').writeSync(2, 'native client detail');
+  process.exit(1);
+}
+require('node:fs').writeSync(1, '[{"id":"review@team","scope":"user"}]');
+process.exit(0);
+`,
   );
-  await chmod(executable, 0o755);
   try {
     const clients = createNativeMarketplaceClients({
       cwd: root,
-      env: { ...process.env, PATH: `${bin}${process.env.PATH ? `${delimiter}${process.env.PATH}` : ''}` },
+      env: {
+        ...process.env,
+        PATH: `${bin}${process.env.PATH ? `${delimiter}${process.env.PATH}` : ''}`,
+        NODE_OPTIONS: `--require ${JSON.stringify(preload.replaceAll('\\', '/'))}`,
+      },
     });
     assert.equal((await clients.claude.listPlugins())[0].id, 'review@team');
     await assert.rejects(clients.claude.listMarketplaces(), /native client detail/);

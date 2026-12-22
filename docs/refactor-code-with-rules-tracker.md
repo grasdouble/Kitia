@@ -56,6 +56,12 @@ No ordinary feature iteration may modify architecture rules, thresholds, exclusi
 | Iteration | Guardrail change rationale | RED evidence | GREEN evidence and independent review |
 | --- | --- | --- | --- |
 | I5 | Colocated `__tests__` files need Node built-ins for test setup and must not be measured against production complexity limits. Their cross-package imports remain subject to the package graph; relative cross-package imports are rejected in favor of package-name exports. | `node --test scripts/__tests__/package-complexity.test.mjs` — the new fixture assertion failed (`2 !== 1`) because the checker reported both the nested test and production fixture. After test relocation, `pnpm architecture:check` also rejected Node built-ins in browser-safe `__tests__` and flagged excessive test nesting. | `node --test scripts/__tests__/package-complexity.test.mjs` — 3/3; `pnpm architecture:check && pnpm architecture:test` — passed, 12/12 contract tests. Independent review: BreakableCoral confirmed the test-only built-in exception retains cross-package checks; FullHawk confirmed the complexity exclusion skips only `__tests__` and still checks production files. |
+### I8 CI follow-up
+
+Run `51144472561` failed on Windows: catalog refresh rejected CRLF YAML frontmatter, self-update tests expected POSIX package-manager arguments on Windows, and a native client test used an executable shebang fixture that Windows could not launch. The Changeset coverage job also lacked a no-bump entry for the five private workspace packages.
+
+The CRLF catalog refresh scenario failed locally with `Invalid YAML frontmatter in instructions/rules.instructions.md` before the fix. Verification covers the same catalog refresh, package-manager argument tests for both platforms, and native client tests through real subprocesses. The pinned workspace Changeset checker covers all five modified packages with the no-bump entry. Windows CI confirmation requires a new run on the pull request.
+
 ### I5 Windows CI follow-up
 
 | Iteration | RED evidence | GREEN evidence |

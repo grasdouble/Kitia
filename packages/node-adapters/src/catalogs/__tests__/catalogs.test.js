@@ -139,7 +139,7 @@ test('refreshes a pinned repository snapshot with configured resources and nativ
     );
     await put(
       join(checkout, 'instructions', 'rules.instructions.md'),
-      '---\nname: Rules\ndescription: |\n  Rules for JavaScript files.\n  Keep changes local.\napplyTo: \"**/*.js\"\n---\nUse care.\n',
+      '---\r\nname: Rules\r\ndescription: |\r\n  Rules for JavaScript files.\r\n  Keep changes local.\r\napplyTo: \"**/*.js\"\r\n---\r\nUse care.\r\n',
     );
     await put(
       join(checkout, '.claude-plugin', 'marketplace.json'),

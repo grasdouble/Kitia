@@ -36,6 +36,7 @@ test('npm self-update verifies the matching global entry and invokes only fixed 
   const global = await installedEntry(root);
   const calls = [];
   const adapter = createSelfUpdateAdapter({
+    platform: 'linux',
     home: root,
     cwd: root,
     execFile: async (file, args) => {
@@ -56,6 +57,31 @@ test('npm self-update verifies the matching global entry and invokes only fixed 
   assert.deepEqual(calls.at(-1), ['npm', ['install', '--global', `${packageName}@latest`]]);
 });
 
+test('Windows self-update invokes the package manager shim with fixed arguments', async (t) => {
+  const root = await fixture(t);
+  const global = await installedEntry(root);
+  const updates = [];
+  const adapter = createSelfUpdateAdapter({
+    platform: 'win32',
+    env: { ComSpec: 'fixture-cmd.exe' },
+    home: root,
+    execFile: async (file, args) => {
+      if (file === 'fixture-cmd.exe' && args.join(' ') === '/d /s /c npm root --global') {
+        return { stdout: `${global.modules}\r\n` };
+      }
+      throw new Error('No matching global installation');
+    },
+    spawn(file, args) {
+      updates.push([file, args]);
+      return childProcess();
+    },
+  });
+  const update = await adapter.prepare(global.entry);
+  assert.equal(update?.manager, 'npm');
+  await update.apply();
+  assert.deepEqual(updates, [['fixture-cmd.exe', ['/d', '/s', '/c', `npm install --global ${packageName}@latest`]]]);
+});
+
 test('self-update excludes local and one-off entries even when npm has a matching global package', async (t) => {
   const root = await fixture(t);
   const global = await installedEntry(root);
@@ -63,6 +89,7 @@ test('self-update excludes local and one-off entries even when npm has a matchin
   const oneOff = await installedEntry(join(root, 'dlx-cache'));
   let mutations = 0;
   const adapter = createSelfUpdateAdapter({
+    platform: 'linux',
     home: root,
     cwd: root,
     execFile: async (file, args) => {
@@ -90,10 +117,11 @@ test('npm self-update excludes a globally linked checkout', { skip: process.plat
   await symlink(checkout.packageRoot, join(global.modules, packageName), 'junction');
   let mutations = 0;
   const adapter = createSelfUpdateAdapter({
+    platform: 'linux',
     home: root,
     cwd: root,
     execFile: async (file, args) => {
-      if (file === 'npm') return { stdout: `${global.modules}\\n` };
+      if (file === 'npm') return { stdout: `${global.modules}\n` };
       if (file === 'pnpm') return { stdout: '[]' };
       throw new Error(`unexpected manager call: ${file} ${args.join(' ')}`);
     },
@@ -113,6 +141,7 @@ test('pnpm self-update requires its global listing and launcher node_modules to 
   const globalProject = dirname(global.modules);
   const argsSeen = [];
   const adapter = createSelfUpdateAdapter({
+    platform: 'linux',
     home: root,
     cwd: root,
     execFile: async (file, args) => {
@@ -154,6 +183,7 @@ test('self-update rechecks ownership immediately before invoking the manager', a
   let probes = 0;
   let mutations = 0;
   const adapter = createSelfUpdateAdapter({
+    platform: 'linux',
     home: root,
     cwd: root,
     execFile: async (file, args) => {
@@ -179,6 +209,7 @@ test('self-update rejects ambiguous ownership when npm and pnpm both claim the r
   const global = await installedEntry(root);
   let mutations = 0;
   const adapter = createSelfUpdateAdapter({
+    platform: 'linux',
     home: root,
     cwd: root,
     execFile: async (file, args) => {
