@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { createNativeMarketplaceClients } from '../../plugins/index.js';
@@ -164,4 +167,93 @@ test('native list failures and malformed output propagate; identity must resolve
   await assert.rejects(client.listMarketplaces(), SyntaxError);
   await assert.rejects(client.listMarketplaces(), /native unavailable/);
   await assert.rejects(client.refresh('same'), /Ambiguous/);
+});
+test('native plugin lifecycle uses client-native commands and exact supported scopes', async () => {
+  const runner = runnerFor(Array.from({ length: 9 }, () => ({ stdout: '' })));
+  const clients = createNativeMarketplaceClients({ cwd: '/repo', run: runner.run });
+  await clients.claude.installPlugin('review@team', 'local');
+  await clients.copilot.installPlugin('review@team', 'user');
+  await clients.omp.installPlugin('review@team', 'user');
+  await clients.claude.updatePlugin('review@team', 'project');
+  await clients.copilot.updatePlugin('review@team', 'project');
+  await clients.omp.updatePlugin('review@team', 'project');
+  await clients.claude.removePlugin('review@team', 'user');
+  await clients.copilot.removePlugin('review@team', 'user');
+  await clients.omp.removePlugin('review@team', 'user');
+  assert.deepEqual(
+    runner.calls.map(({ command, args }) => [command, args]),
+    [
+      ['claude', ['install', 'review@team', '--scope', 'local', '--json']],
+      ['copilot', ['install', 'review@team']],
+      ['omp', ['install', 'review@team', '--scope', 'user']],
+      ['claude', ['update', 'review@team', '--scope', 'project', '--json']],
+      ['copilot', ['update', 'review@team']],
+      ['omp', ['upgrade', 'review@team', '--scope', 'project']],
+      ['claude', ['uninstall', 'review@team', '--scope', 'user', '--json']],
+      ['copilot', ['uninstall', 'review@team']],
+      ['omp', ['uninstall', 'review@team', '--scope', 'user']],
+    ],
+  );
+});
+
+test('native plugin lifecycle rejects unsupported scopes before invoking a client', async () => {
+  const runner = runnerFor([]);
+  const clients = createNativeMarketplaceClients({ run: runner.run });
+  await assert.rejects(clients.copilot.installPlugin('review@team', 'local'), /Unsupported copilot plugin scope/);
+  await assert.rejects(clients.omp.removePlugin('review@team', 'local'), /Unsupported omp plugin scope/);
+  assert.deepEqual(runner.calls, []);
+});
+test('Copilot Project activation edits only the repository settings declaration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-copilot-plugin-'));
+  const runner = runnerFor([]);
+  const clients = createNativeMarketplaceClients({ cwd: root, run: runner.run });
+  try {
+    await mkdir(join(root, '.github', 'copilot'), { recursive: true });
+    const settingsPath = join(root, '.github', 'copilot', 'settings.json');
+    await writeFile(
+      settingsPath,
+      `// Keep this comment.
+{
+  "custom": {"nested": [1, 2,],},
+  "extraKnownMarketplaces": {},
+}
+`,
+    );
+    await clients.copilot.installPlugin('review@team', 'project', 'https://github.com/acme/plugins');
+    const installed = await readFile(settingsPath, 'utf8');
+    assert.match(installed, /Keep this comment/);
+    assert.match(installed, /"custom": \{"nested": \[1, 2,\],\}/);
+    assert.match(installed, /"review@team": true/);
+    assert.match(installed, /"repo":"acme\/plugins"/);
+    await clients.copilot.removePlugin('review@team', 'project', 'https://github.com/acme/plugins');
+    const removed = await readFile(settingsPath, 'utf8');
+    assert.doesNotMatch(removed, /"review@team"/);
+    assert.match(removed, /Keep this comment/);
+    assert.match(removed, /"custom": \{"nested": \[1, 2,\],\}/);
+    assert.deepEqual(runner.calls, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Copilot Project activation rejects a conflicting marketplace without changing settings', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-copilot-plugin-'));
+  const runner = runnerFor([]);
+  const clients = createNativeMarketplaceClients({ cwd: root, run: runner.run });
+  const settingsPath = join(root, '.github', 'copilot', 'settings.json');
+  try {
+    await mkdir(join(root, '.github', 'copilot'), { recursive: true });
+    const original = JSON.stringify({
+      extraKnownMarketplaces: { team: { source: { source: 'github', repo: 'elsewhere/plugins' } } },
+    });
+    await writeFile(settingsPath, original);
+    await assert.rejects(
+      clients.copilot.installPlugin('review@team', 'project', 'https://github.com/acme/plugins'),
+      /conflicts/,
+    );
+    assert.equal(await readFile(settingsPath, 'utf8'), original);
+    assert.deepEqual(runner.calls, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

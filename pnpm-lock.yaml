@@ -284,6 +284,9 @@ importers:
 
   packages/node-adapters:
     dependencies:
+      '@grasdouble/kitia-application':
+        specifier: workspace:*
+        version: link:../application
       yaml:
         specifier: 2.9.1
         version: 2.9.1

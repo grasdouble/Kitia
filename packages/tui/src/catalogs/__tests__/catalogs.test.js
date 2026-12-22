@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 
@@ -64,6 +67,70 @@ function terminal() {
   return { stdin, stdout, stderr, output: () => rendered };
 }
 
+test('catalog Install key opens the review flow and Enter applies the selected resource', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-tui-catalog-install-'));
+  const resource = {
+    id: 'agent:beta',
+    name: 'Beta',
+    kind: 'agent',
+    catalog: 'community',
+    sourceRepository: 'example/team',
+    sourceRef: 'pinned',
+    path: 'agents/reviewer',
+    entry: 'reviewer.md',
+  };
+  const io = terminal();
+  const instance = render(
+    renderCatalogList({
+      title: 'Catalogs',
+      filter: '',
+      onFilterChange() {},
+      resources: [resource],
+      pluginGroups: [],
+      onSelect() {},
+      installationScope: 'project',
+      installationRoot: root,
+      source: {
+        async inspect(selected, ref) {
+          return {
+            ref,
+            files: [{ path: `${selected.path}/${selected.entry}`, contents: 'installed from catalog' }],
+            audit: { complete: true, findings: [] },
+          };
+        },
+      },
+    }),
+    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
+  );
+
+  try {
+    await instance.waitUntilRenderFlush();
+    io.stdin.write('1');
+    await instance.waitUntilRenderFlush();
+    io.stdin.write('i');
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await instance.waitUntilRenderFlush();
+      if (io.output().includes('[Install]')) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(io.output().includes('Review Install agent: agent:beta'));
+    assert.ok(io.output().includes('example/team@pinned'));
+    assert.ok(io.output().includes('[Install]'));
+    io.stdin.write('\r');
+    await new Promise((resolve) => setImmediate(resolve));
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await instance.waitUntilRenderFlush();
+      if (io.output().includes('Operation completed.')) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(io.output().includes('Operation completed.'), io.output());
+    assert.equal(await readFile(join(root, '.agents/agents/agent:beta/reviewer.md'), 'utf8'), 'installed from catalog');
+  } finally {
+    instance.unmount();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('TUI catalog adapter renders ordered shared labels and supports filter and selection keys', async () => {
   const calls = [];
   const io = terminal();
@@ -77,6 +144,7 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
       onTagFilterChange: (value) => calls.push(['tag', value]),
       onStatusFilterChange: (value) => calls.push(['status', value]),
       onSelect: (id) => calls.push(['select', id]),
+      onInstall: (resource) => calls.push(['install', resource.id]),
     }),
     { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
   );
@@ -101,6 +169,9 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
     await instance.waitUntilRenderFlush();
     assert.ok(calls.some(([type, value]) => type === 'filter' && value === 'bet'));
     assert.ok(calls.some(([type, value]) => type === 'select' && value === 'agent:beta'));
+    io.stdin.write('i');
+    await instance.waitUntilRenderFlush();
+    assert.ok(calls.some(([type, value]) => type === 'install' && value === 'agent:beta'));
     io.stdin.write('c');
     await instance.waitUntilRenderFlush();
     assert.ok(calls.some(([type, value]) => type === 'catalog' && value === 'community'));

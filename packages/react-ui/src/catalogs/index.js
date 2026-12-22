@@ -107,6 +107,8 @@ export function createCatalogList(primitives) {
     resources,
     pluginGroups,
     onSelect,
+    onInstall,
+    canInstall,
   }) {
     const id = useId();
     const { catalogs, kinds, licenses, tags, statuses } = catalogFacetOptions(resources, pluginGroups);
@@ -120,10 +122,10 @@ export function createCatalogList(primitives) {
     const rows = [
       ...resources
         .filter((resource) => matchesResource(resource, filters))
-        .map((resource) => ({ id: resource.id, label: resourceLabel(resource) })),
+        .map((resource) => ({ id: resource.id, label: resourceLabel(resource), resource })),
       ...pluginGroups
         .filter((group) => matchesOfferGroup(group, filters))
-        .map((group) => ({ id: group.id, label: pluginLabel(group) })),
+        .map((group) => ({ id: group.id, label: pluginLabel(group), resource: group })),
     ].filter(({ label }) => matches(label, filter));
 
     return createElement(
@@ -164,8 +166,15 @@ export function createCatalogList(primitives) {
       createElement(
         List,
         null,
-        rows.map(({ id: rowId, label }) =>
-          createElement(Option, { key: rowId, id: rowId, label, onSelect: () => onSelect(rowId) }),
+        rows.map(({ id: rowId, label, resource }) =>
+          createElement(Option, {
+            key: rowId,
+            id: rowId,
+            label,
+            resource,
+            onSelect: () => onSelect(rowId),
+            onInstall: onInstall && (canInstall?.(resource) ?? true) ? () => onInstall(resource) : undefined,
+          }),
         ),
       ),
     );
