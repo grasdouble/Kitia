@@ -5,6 +5,7 @@ import {
   refreshNativeMarketplace,
   removeNativeMarketplace,
 } from '@grasdouble/kitia-application/plugins';
+export { runPluginArgv } from './command.js';
 
 function newDiscoveredGroup(source, id) {
   return {

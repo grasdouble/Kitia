@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { createInventoryDirectory, resolveInventoryRoot } from '../../inventory/index.js';
+import {
+  createInstalledInventoryReader,
+  createInventoryDirectory,
+  resolveInventoryRoot,
+} from '../../inventory/index.js';
+
+function fingerprint(contents) {
+  return createHash('sha256').update(contents).digest('hex');
+}
+
+async function put(root, path, contents) {
+  const target = join(root, path);
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, contents);
+}
 
 test('inventory directory adapter lists immediate directory and file entries without mutation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-inventory-'));
@@ -22,6 +37,96 @@ test('inventory directory adapter lists immediate directory and file entries wit
       ],
     );
     assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'unchanged');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('installed inventory verifies lock paths, deduplicates managed copies, and scopes unmanaged locations', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'kitia-installed-project-'));
+  const home = await mkdtemp(join(tmpdir(), 'kitia-installed-home-'));
+  const managedPath = '.github/skills/managed/SKILL.md';
+  const managedContents = 'managed skill';
+  const reader = createInstalledInventoryReader();
+  try {
+    await put(project, managedPath, managedContents);
+    await put(project, '.github/skills/manual/SKILL.md', 'unmanaged skill');
+    await put(project, '.claude/agents/editor.agent.md', 'project agent');
+    await put(project, '.github/instructions/check.instructions.md', 'copilot instructions');
+    await put(project, '.claude/rules/policy.md', 'claude instructions');
+    await put(home, '.copilot/skills/personal/SKILL.md', 'user skill');
+    await put(home, '.copilot/agents/helper.agent.md', 'user agent');
+    await put(home, '.github/instructions/user.instructions.md', 'unsupported user instruction');
+    await put(
+      project,
+      '.agents/kitia-lock.json',
+      JSON.stringify({
+        lock_version: 1,
+        sources: {
+          Team: {
+            skills: {
+              managed: {
+                source_repository: 'team/catalog',
+                source_path: 'skills/managed',
+                source_ref: 'a'.repeat(40),
+                files: { [managedPath]: { sha256: fingerprint(managedContents), executable: false } },
+              },
+            },
+          },
+        },
+      }),
+    );
+
+    const projectResources = await reader.inspect({ scope: 'project', root: project });
+    const userResources = await reader.inspect({ scope: 'user', root: home });
+    const managed = projectResources.find(({ id, managed: isManaged }) => id === 'managed' && isManaged);
+    const managedCopies = projectResources.filter(({ kind, id }) => kind === 'skill' && id === 'managed');
+    assert.deepEqual(managed.paths, [managedPath]);
+    assert.equal(managed.status, 'current');
+    assert.equal(managedCopies.length, 1);
+    assert.deepEqual(
+      projectResources
+        .filter(({ managed: isManaged }) => !isManaged)
+        .map(({ kind, id }) => `${kind}:${id}`)
+        .sort(),
+      ['agent:editor', 'instruction:check', 'instruction:policy', 'skill:manual'],
+    );
+    assert.deepEqual(userResources.map(({ kind, id }) => `${kind}:${id}`).sort(), ['agent:helper', 'skill:personal']);
+    assert.ok(userResources.every(({ status, issues }) => status === 'unmanaged' && issues.length === 0));
+    assert.equal(await readFile(join(project, managedPath), 'utf8'), managedContents);
+  } finally {
+    await rm(project, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('installed inventory rejects malformed lock syntax and unsupported lock versions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-invalid-lock-'));
+  try {
+    await mkdir(join(root, '.agents'));
+    const lockPath = join(root, '.agents/kitia-lock.json');
+    await writeFile(lockPath, '{invalid');
+    await assert.rejects(
+      createInstalledInventoryReader().inspect({ scope: 'project', root }),
+      /Cannot read installation lock/,
+    );
+    await writeFile(lockPath, JSON.stringify({ lock_version: 2, sources: {} }));
+    await assert.rejects(
+      createInstalledInventoryReader().inspect({ scope: 'project', root }),
+      /Invalid installation lock structure/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('installed inventory rejects symlinked Markdown copies', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-symlink-inventory-'));
+  try {
+    await put(root, 'outside.md', 'outside content');
+    await mkdir(join(root, '.github/agents'), { recursive: true });
+    await symlink(join(root, 'outside.md'), join(root, '.github/agents/linked.md'));
+    await assert.rejects(createInstalledInventoryReader().inspect({ scope: 'project', root }), /Unsafe inventory path/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

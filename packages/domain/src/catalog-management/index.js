@@ -1,4 +1,5 @@
 export { CATALOG_PRESETS } from './presets.js';
+export { catalogRepositoryId, readRegistryDocument, registryCatalog } from './registry.js';
 
 const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 

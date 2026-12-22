@@ -8,6 +8,7 @@ import test from 'node:test';
 import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { render } from 'ink';
 
+import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import {
   createNativePluginInstallationAction,
   renderCatalogInstallationAction,
@@ -39,14 +40,6 @@ function renderReview(props) {
     exitOnCtrlC: false,
   });
   return { io, stdin, output: () => rendered };
-}
-
-async function waitForOutput(ui, pattern) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (pattern.test(ui.output())) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.match(ui.output(), pattern);
 }
 
 async function waitForReviewCount(getCount, expected) {
@@ -194,14 +187,10 @@ test('mounted catalog action installs after review and refreshes a stale conflic
     await waitForOutput(second, /Retry reviewed operation/);
     second.stdin.write('\r');
     await waitForReviewCount(() => reviews, 3);
-    await waitForFreshReady(second);
+    await waitForOutput(second, /Installation destination already exists/);
     assert.equal(reviews, 3);
-    assert.match(second.output(), /Review Install agent: changed/);
-    second.stdin.write('\r');
-    await waitForReviewCount(() => applications, 3);
-    await waitForOutput(second, /changed since review/);
     assert.equal(await readFile(changedTarget, 'utf8'), 'user changed bytes\n');
-    assert.equal(applications, 3);
+    assert.equal(applications, 2, 'the retry must reject the occupied destination before applying');
     second.io.unmount();
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -180,6 +180,301 @@ test('requested standalone audit findings and incomplete coverage block reviewed
   await assert.rejects(applyReviewedCatalogResourceLifecycle(incompleteReview, { files }), /audit blocks/);
   assert.equal(replaced, false);
 });
+test('explicit standalone revision is inspected and recorded instead of the catalog pin', async () => {
+  const resource = {
+    catalog: 'Team',
+    kind: 'skill',
+    id: 'reviewer',
+    sourceRepository: 'example/team',
+    sourceRef: 'catalog-pin',
+    path: 'skills/reviewer',
+    entry: 'SKILL.md',
+  };
+  const inspected = [];
+  let lock = null;
+  const source = {
+    async latest() {
+      throw new Error('An explicit revision must not select latest.');
+    },
+    async inspect(_resource, ref) {
+      inspected.push(ref);
+      return { ref, files: [{ path: 'skills/reviewer/SKILL.md', contents: 'selected' }] };
+    },
+  };
+  const files = {
+    async readLock() {
+      return lock;
+    },
+    async fingerprint(_root, paths) {
+      return Object.fromEntries(paths.map((path) => [path, null]));
+    },
+    async executable(_root, paths) {
+      return Object.fromEntries(paths.map((path) => [path, false]));
+    },
+    async replace(_root, _expected, replacements) {
+      return Object.fromEntries(Object.keys(replacements).map((path) => [path, 'selected-fingerprint']));
+    },
+    async writeLock(_root, value) {
+      lock = structuredClone(value);
+    },
+  };
+
+  await installCatalogResource(
+    { root: '/project', scope: 'project', resource, ref: 'selected-ref' },
+    { source, files },
+  );
+  assert.deepEqual(inspected, ['selected-ref']);
+  assert.equal(lock.sources.Team.skills.reviewer.source_ref, 'selected-ref');
+});
+test('force reviews current owned bytes but still rejects post-review changes', async () => {
+  const path = '.agents/skills/reviewer/SKILL.md';
+  const resource = {
+    catalog: 'Team',
+    kind: 'skill',
+    id: 'reviewer',
+    sourceRepository: 'example/team',
+    sourceRef: 'pinned-ref',
+    path: 'skills/reviewer',
+    entry: 'SKILL.md',
+  };
+  const state = {
+    lock: {
+      lock_version: 1,
+      catalog: 'grasdouble/Kitia',
+      sources: {
+        Team: {
+          skills: {
+            reviewer: {
+              source_repository: 'example/team',
+              source_path: 'skills/reviewer',
+              source_ref: 'pinned-ref',
+              files: { [path]: { sha256: 'baseline', executable: false } },
+            },
+          },
+        },
+      },
+    },
+    fingerprint: 'locally-modified',
+  };
+  const source = {
+    async latest() {
+      return { ref: 'latest-ref' };
+    },
+    async inspect(_resource, ref) {
+      return { ref, files: [{ path: 'skills/reviewer/SKILL.md', contents: 'upstream' }] };
+    },
+  };
+  const files = {
+    async readLock() {
+      return state.lock;
+    },
+    async fingerprint(_root, paths) {
+      return Object.fromEntries(paths.map((entry) => [entry, state.fingerprint]));
+    },
+    async executable(_root, paths) {
+      return Object.fromEntries(paths.map((entry) => [entry, false]));
+    },
+    async replace(_root, expected, replacements) {
+      if (expected[path] !== state.fingerprint) throw new Error('Target did not match reviewed fingerprint.');
+      state.fingerprint = 'upstream-fingerprint';
+      return Object.fromEntries(Object.keys(replacements).map((entry) => [entry, state.fingerprint]));
+    },
+    async remove(_root, expected) {
+      if (expected[path] !== state.fingerprint) throw new Error('Target did not match reviewed fingerprint.');
+      state.fingerprint = null;
+    },
+    async writeLock(_root, lock) {
+      state.lock = structuredClone(lock);
+    },
+  };
+
+  const review = await reviewCatalogResourceLifecycle(
+    { operation: 'update', root: '/project', resource, scope: 'project', force: true },
+    { source, files },
+  );
+  assert.equal(review.expected[path], 'locally-modified');
+  await applyReviewedCatalogResourceLifecycle(review, { files });
+  assert.equal(state.fingerprint, 'upstream-fingerprint');
+
+  state.fingerprint = 'locally-modified-again';
+  const secondReview = await reviewCatalogResourceLifecycle(
+    { operation: 'update', root: '/project', resource, scope: 'project', force: true },
+    { source, files },
+  );
+  state.fingerprint = 'changed-after-review';
+  await assert.rejects(applyReviewedCatalogResourceLifecycle(secondReview, { files }), /did not match/);
+  assert.equal(state.fingerprint, 'changed-after-review');
+
+  state.fingerprint = 'locally-modified-before-uninstall';
+  const removalReview = await reviewCatalogResourceLifecycle(
+    { operation: 'uninstall', root: '/project', resource, scope: 'project', force: true },
+    { source, files },
+  );
+  assert.equal(removalReview.expected[path], 'locally-modified-before-uninstall');
+  await applyReviewedCatalogResourceLifecycle(removalReview, { files });
+  assert.equal(state.fingerprint, null);
+  assert.equal(state.lock.sources.Team.skills.reviewer, undefined);
+});
+
+test('adding an install destination preserves existing ownership and updates every copy', async () => {
+  const resource = {
+    catalog: 'Team',
+    kind: 'skill',
+    id: 'reviewer',
+    sourceRepository: 'https://github.com/Example/Team.git',
+    sourceRef: 'pinned-ref',
+    source_tree: 'pinned-tree',
+    path: 'skills/reviewer',
+    entry: 'SKILL.md',
+    destinations: ['standard'],
+  };
+  const state = { lock: null, files: {} };
+  let content = 'first';
+  const source = {
+    async latest() {
+      return { ref: 'latest-ref' };
+    },
+    async inspect(_resource, ref) {
+      return {
+        ref,
+        sourceTree: ref === 'pinned-ref' ? 'pinned-tree' : 'upstream-tree',
+        files: [{ path: 'skills/reviewer/SKILL.md', contents: content }],
+      };
+    },
+  };
+  const files = {
+    async readLock() {
+      return state.lock;
+    },
+    async fingerprint(_root, paths) {
+      return Object.fromEntries(paths.map((path) => [path, state.files[path]?.sha256 ?? null]));
+    },
+    async executable() {
+      return {};
+    },
+    async replace(_root, expected, replacements) {
+      for (const [path, fingerprint] of Object.entries(expected)) {
+        assert.equal(state.files[path]?.sha256 ?? null, fingerprint);
+      }
+      const fingerprints = {};
+      for (const [path, replacement] of Object.entries(replacements)) {
+        const sha256 = `sha-${replacement.contents.toString()}`;
+        fingerprints[path] = sha256;
+        state.files[path] = { sha256, executable: replacement.executable };
+      }
+      return fingerprints;
+    },
+    async remove() {
+      throw new Error('No files should be removed.');
+    },
+    async writeLock(_root, lock) {
+      state.lock = structuredClone(lock);
+    },
+  };
+  const request = { root: '/project', scope: 'project', resource };
+
+  await installCatalogResource(request, { source, files });
+  assert.equal(state.lock.sources.Team.skills.reviewer.source_repository, 'example/team');
+  await assert.rejects(
+    installCatalogResource(
+      {
+        ...request,
+        resource: { ...resource, sourceRef: 'different-pin', destinations: ['claude'] },
+        force: true,
+      },
+      { source, files },
+    ),
+    /different revision/,
+  );
+  assert.equal(state.files['.claude/skills/reviewer/SKILL.md'], undefined);
+  const second = await installCatalogResource(
+    { ...request, resource: { ...resource, destinations: ['claude'] } },
+    { source, files },
+  );
+  assert.deepEqual(second, { installed: ['.claude/skills/reviewer/SKILL.md'] });
+  assert.deepEqual(Object.keys(state.lock.sources.Team.skills.reviewer.files).sort(), [
+    '.agents/skills/reviewer/SKILL.md',
+    '.claude/skills/reviewer/SKILL.md',
+  ]);
+
+  content = 'updated';
+  const updated = await updateCatalogResource(
+    { ...request, resource: { ...resource, destinations: ['standard', 'claude'] } },
+    { source, files },
+  );
+  assert.deepEqual(updated, {
+    updated: ['.agents/skills/reviewer/SKILL.md', '.claude/skills/reviewer/SKILL.md'],
+  });
+  assert.equal(state.files['.agents/skills/reviewer/SKILL.md'].sha256, 'sha-updated');
+  assert.equal(state.files['.claude/skills/reviewer/SKILL.md'].sha256, 'sha-updated');
+  const updatedRecord = state.lock.sources.Team.skills.reviewer;
+  assert.deepEqual(updatedRecord.checked_catalog_trees, {
+    '.agents/skills/reviewer/SKILL.md': 'pinned-tree',
+    '.claude/skills/reviewer/SKILL.md': 'pinned-tree',
+  });
+  const third = await installCatalogResource(
+    {
+      ...request,
+      resource: { ...resource, sourceRef: 'latest-ref', destinations: ['mistral'] },
+    },
+    { source, files },
+  );
+  assert.deepEqual(third.installed, ['.vibe/skills/reviewer/SKILL.md']);
+  assert.deepEqual(state.lock.sources.Team.skills.reviewer.checked_catalog_trees, updatedRecord.checked_catalog_trees);
+  assert.deepEqual(state.lock.sources.Team.skills.reviewer.installed_skill_trees, {
+    '.agents/skills/reviewer/SKILL.md': 'upstream-tree',
+    '.claude/skills/reviewer/SKILL.md': 'upstream-tree',
+    '.vibe/skills/reviewer/SKILL.md': 'upstream-tree',
+  });
+});
+
+test('installing a root-level instruction writes its runtime scope and interoperable ownership', async () => {
+  let lock = { lock_version: 1, catalog: 'kitia', sources: {} };
+  const resource = {
+    catalog: 'Team',
+    kind: 'instruction',
+    id: 'rules',
+    sourceRepository: 'example/team',
+    sourceRef: 'pinned',
+    path: '.',
+    entry: 'rules.md',
+    destinations: ['claude'],
+  };
+  const target = '.claude/rules/rules.md';
+  const source = {
+    async inspect(_resource, ref) {
+      return { ref, files: [{ path: 'rules.md', contents: 'Scoped rule' }] };
+    },
+  };
+  const files = {
+    async readLock() {
+      return structuredClone(lock);
+    },
+    async fingerprint() {
+      return { [target]: null };
+    },
+    async replace(_root, _expected, replacements) {
+      assert.equal(replacements[target].contents.toString(), 'paths: [src/**]\nScoped rule');
+      return { [target]: 'fingerprint' };
+    },
+    async writeLock(_root, value) {
+      lock = value;
+    },
+    prepareInstruction(contents) {
+      return { applyTo: ['src/**'], render: () => Buffer.concat([Buffer.from('paths: [src/**]\n'), contents]) };
+    },
+  };
+  await installCatalogResource({ root: '/project', scope: 'project', resource }, { source, files });
+  assert.equal(lock.catalog, 'grasdouble/Kitia');
+  assert.deepEqual(lock.sources.Team.instructions.rules, {
+    source_repository: 'example/team',
+    source_path: 'rules.md',
+    source_ref: 'pinned',
+    apply_to: ['src/**'],
+    files: { [target]: { sha256: 'fingerprint', executable: false } },
+  });
+});
+
 test('standalone install pins skills, updates to upstream HEAD, reconciles files, and uninstalls safely', async () => {
   const resource = {
     catalog: 'Team',

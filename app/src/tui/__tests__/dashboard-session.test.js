@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const {
   waitForOutput,
   selectedDetailsFrame,
@@ -56,6 +57,8 @@ for (const outcome of ['loaded', 'failed', 'cancelled']) {
           (frame) => inventoryFrameReady(frame) && frame.includes('startup-review') && !frame.includes('LOADING'),
           'the loaded inventory',
         );
+        // Startup replaces the Dashboard; Ink subscribes to input after writing its first frame.
+        await nextTurn();
         input.write('a');
         await wait(
           (frame) => frame.includes('ADD FROM CATALOG') && frame.includes('startup-review'),

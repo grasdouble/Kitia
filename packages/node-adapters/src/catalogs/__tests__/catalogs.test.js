@@ -139,7 +139,7 @@ test('refreshes a pinned repository snapshot with configured resources and nativ
     );
     await put(
       join(checkout, 'instructions', 'rules.instructions.md'),
-      '---\nname: Rules\ndescription: |\n  Rules for JavaScript files.\n  Keep changes local.\napplyTo: \"**/*.js\"\n---\nUse care.\n',
+      '---\r\nname: Rules\r\ndescription: |\r\n  Rules for JavaScript files.\r\n  Keep changes local.\r\napplyTo: \"**/*.js\"\r\n---\r\nUse care.\r\n',
     );
     await put(
       join(checkout, '.claude-plugin', 'marketplace.json'),
@@ -242,7 +242,7 @@ test('custom setup mappings refresh artifacts outside Basic discovery roots for 
     assert.deepEqual(
       snapshot.resources.map(({ kind, source_path }) => [kind, source_path]),
       [
-        ['skill', 'outside/skills/meteor/SKILL.md'],
+        ['skill', 'outside/skills/meteor'],
         ['agent', 'outside/agents/reviewer.agent.md'],
         ['instruction', 'outside/instructions/rules.instructions.md'],
       ],
@@ -427,6 +427,7 @@ test('reads plugin offers and keeps offers without preview paths', async () => {
         id: 'review@market',
         name: 'review',
         marketplace: 'market',
+        repository: 'org/team',
         ref: sourceRef,
         packagePath: 'plugins/review',
         version: '1.2.0',
@@ -441,6 +442,7 @@ test('reads plugin offers and keeps offers without preview paths', async () => {
         id: 'review@market',
         name: 'review',
         marketplace: 'market',
+        repository: 'org/team',
         ref: sourceRef,
       },
     ]);

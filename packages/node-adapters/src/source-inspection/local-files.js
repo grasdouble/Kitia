@@ -85,6 +85,7 @@ function explicitLocalPaths(resource) {
 }
 
 async function skillLocalPaths(resource, root) {
+  await checkedPath(root, defaultLocalPath(resource), 'file');
   const files = [];
   await collectDirectoryFiles(root, resource.path, files);
   return files.sort();

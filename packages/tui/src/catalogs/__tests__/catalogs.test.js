@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import { render } from 'ink';
 
+import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import { renderCatalogList } from '../index.js';
 
 const props = {
@@ -108,22 +109,11 @@ test('catalog Install key opens the review flow and Enter applies the selected r
     io.stdin.write('1');
     await instance.waitUntilRenderFlush();
     io.stdin.write('i');
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await instance.waitUntilRenderFlush();
-      if (io.output().includes('[Install]')) break;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    assert.ok(io.output().includes('Review Install agent: beta'));
-    assert.ok(io.output().includes('example/team@pinned'));
-    assert.ok(io.output().includes('[Install]'));
+    const review = await waitForOutput(io, /\[Install\]/);
+    assert.match(review, /Review Install agent: beta/);
+    assert.match(review, /example\/team@pinned/);
     io.stdin.write('\r');
-    await new Promise((resolve) => setImmediate(resolve));
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await instance.waitUntilRenderFlush();
-      if (io.output().includes('Operation completed.')) break;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    assert.ok(io.output().includes('Operation completed.'), io.output());
+    await waitForOutput(io, /Operation completed\./);
     assert.equal(await readFile(join(root, '.agents/agents/beta/reviewer.md'), 'utf8'), 'installed from catalog');
   } finally {
     instance.unmount();

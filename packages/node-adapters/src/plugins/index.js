@@ -6,12 +6,67 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-async function runNative(command, args, { cwd }) {
-  return execFileAsync(command, args, { cwd, encoding: 'utf8' });
+function nativeExecutionError(error) {
+  if (typeof error.code !== 'number') return error;
+  const output = [error.stderr, error.stdout].filter(Boolean).join('\n').trim();
+  return Object.assign(new Error(output || error.message), {
+    code: error.code,
+    stdout: error.stdout ?? '',
+    stderr: error.stderr ?? '',
+  });
+}
+
+async function runNative(command, args, { cwd, env }) {
+  try {
+    return await execFileAsync(command, args, {
+      cwd,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 45_000,
+      maxBuffer: 8 * 1024 * 1024,
+      ...(env ? { env } : {}),
+    });
+  } catch (error) {
+    throw nativeExecutionError(error);
+  }
 }
 
 function outputText(result) {
   return typeof result === 'string' ? result : (result?.stdout ?? '');
+}
+function safeNativeText(value) {
+  return typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim() : '';
+}
+
+function parseClaudePayload(stdout) {
+  const lines = typeof stdout === 'string' ? stdout.trim().split(/\r?\n/) : [];
+  try {
+    const payload = JSON.parse(lines.at(-1) || '');
+    return isRegistrationObject(payload) ? { lines, payload } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function claudeApproval(operation, payload, lines) {
+  if (!['install', 'update'].includes(operation) || !isRegistrationObject(payload.shownCommand)) return undefined;
+  const digest = payload.shownCommand.sha256;
+  const command = safeNativeText(payload.shownCommand.command) || safeNativeText(lines.slice(0, -1).join('\n'));
+  return /^[a-f0-9]{64}$/i.test(digest ?? '') && command ? { digest, command } : undefined;
+}
+
+function claudeMutationResult(operation, stdout, stderr, succeeded) {
+  const output = [safeNativeText(stderr), safeNativeText(stdout)].filter(Boolean).join('\n');
+  const parsed = parseClaudePayload(stdout);
+  if (!parsed) return { ok: false, message: output || 'Claude did not report a structured result.' };
+  const { lines, payload } = parsed;
+  const message = [safeNativeText(payload.message), safeNativeText(stderr)].filter(Boolean).join('\n') || output;
+  const response = { ok: succeeded && payload.outcome === 'ok', message };
+  if (!response.ok) {
+    const approval = claudeApproval(operation, payload, lines);
+    if (approval) response.approval = approval;
+  }
+  return response;
 }
 
 function sourceText(source) {
@@ -111,6 +166,107 @@ function parseJsonOffers(text, market) {
     plugin: pluginFromOffer(item, market, market.client),
   }));
 }
+function requiredPluginScope(value, client) {
+  if (typeof value !== 'string' || !value) throw new Error(`Missing ${client} plugin scope`);
+  return value;
+}
+
+function installedOmpPlugins(value) {
+  const { npm, marketplace } = value;
+  if (!Array.isArray(npm) || !Array.isArray(marketplace)) throw new Error('Malformed Oh My Pi plugin list');
+  const npmPlugins = npm.map((item) => ({
+    client: 'omp',
+    id: item.name,
+    version: item.version,
+    enabled: item.enabled,
+    provenance: sourceText(item.source),
+    installed: true,
+    operations: ['update', 'enable', 'disable', 'uninstall'],
+  }));
+  const marketplacePlugins = marketplace.map((item) => {
+    const id = item.id;
+    if (typeof id !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(id)) {
+      throw new Error('Unrecognized Oh My Pi marketplace plugin ID');
+    }
+    const [entry] = Array.isArray(item.entries) ? item.entries : [];
+    return {
+      client: 'omp',
+      id,
+      marketplace: id.slice(id.indexOf('@') + 1),
+      scope: requiredPluginScope(item.scope, 'Oh My Pi'),
+      installed: true,
+      version: entry?.version,
+      enabled: typeof entry?.enabled === 'boolean' ? entry.enabled : entry ? true : undefined,
+      status: item.shadowedBy === 'project' ? 'Shadowed by project' : undefined,
+      operations: ['update', 'enable', 'disable', 'uninstall'],
+    };
+  });
+  return [...npmPlugins, ...marketplacePlugins];
+}
+
+function installedCopilotPlugin(item) {
+  const id = item.name;
+  if (typeof id !== 'string' || !id) throw new Error('Malformed Copilot plugin identity');
+  const marketplace = item.marketplace;
+  return {
+    client: 'copilot',
+    id: marketplace ? `${id}@${marketplace}` : id,
+    installed: true,
+    marketplace,
+    version: item.version,
+    enabled: item.enabled,
+    provenance: sourceText(item.installedFrom) ?? sourceText(item.source),
+    operations: item.source === 'builtin' ? ['enable', 'disable'] : ['update', 'enable', 'disable', 'uninstall'],
+  };
+}
+
+function claudePluginStatus(marketplace) {
+  if (marketplace === 'synced') return 'Synced';
+  if (marketplace === 'skills-dir') return 'Skills directory';
+  return undefined;
+}
+
+function claudePluginOperations(item, marketplace, scope, status) {
+  if (status === 'Synced') return item.requiredByOrganization === true ? [] : ['enable', 'disable'];
+  if (!marketplace || ['synced', 'skills-dir', 'inline', 'builtin'].includes(marketplace)) return [];
+  if (['user', 'project', 'local'].includes(scope)) return ['update', 'enable', 'disable', 'uninstall'];
+  return scope === 'managed' ? ['update'] : [];
+}
+
+function installedClaudePlugin(item) {
+  const id = item.id;
+  if (typeof id !== 'string' || !id) throw new Error('Malformed Claude plugin identity');
+  const marketplace = id.split('@')[1];
+  const scope = requiredPluginScope(item.scope, 'Claude');
+  const status = claudePluginStatus(marketplace);
+  const errors = Array.isArray(item.errors) ? item.errors.filter((error) => typeof error === 'string') : [];
+  return {
+    client: 'claude',
+    id,
+    marketplace,
+    scope,
+    installed: true,
+    enabled: item.enabled,
+    version: item.folderVersion ?? item.version,
+    provenance: item.readFromFolder,
+    status: errors.length ? errors.join(' · ') : status,
+    components:
+      item.mcpServers && typeof item.mcpServers === 'object'
+        ? ['MCP servers (reported by Claude; other components unknown)']
+        : undefined,
+    operations: claudePluginOperations(item, marketplace, scope, status),
+  };
+}
+
+function installedPluginRecords(client, value) {
+  if (client === 'omp') return installedOmpPlugins(value);
+  if (!Array.isArray(value)) throw new Error(`Malformed ${client} plugin list`);
+  return value.map((item) => (client === 'claude' ? installedClaudePlugin(item) : installedCopilotPlugin(item)));
+}
+
+function parseInstalledPlugins(text, client) {
+  return installedPluginRecords(client, JSON.parse(text));
+}
 
 function parseOmpOffers(text, market) {
   const [heading, ...lines] = text.trimEnd().split(/\r?\n/);
@@ -143,12 +299,18 @@ function isGitHubRepositoryUrl(url, parts) {
   );
 }
 
+function shorthandMarketplaceRepository(sourceRepository) {
+  const shorthand = sourceRepository?.replace(/^github\//i, '').replace(/\.git$/i, '');
+  if (/^[\w.-]+\/[\w.-]+$/.test(shorthand ?? '')) return shorthand;
+  throw new Error('Copilot Project activation requires a GitHub catalog repository.');
+}
+
 function marketplaceRepository(sourceRepository) {
   let url;
   try {
     url = new URL(sourceRepository);
   } catch {
-    throw new Error('Copilot Project activation requires a GitHub catalog repository.');
+    return shorthandMarketplaceRepository(sourceRepository);
   }
   const parts = url.pathname.split('/').filter(Boolean);
   if (!isGitHubRepositoryUrl(url, parts)) {
@@ -477,21 +639,26 @@ async function mutateCopilotProject(id, sourceRepository, install, cwd) {
   await writeCopilotSettings(cwd, current, contents);
 }
 
-function isOptionalCopilotUpdateScope(client, scope, operation) {
-  return client === 'copilot' && operation === 'update' && scope === undefined;
+function isOptionalClientWideScope(client, scope, operation) {
+  return (
+    scope === undefined &&
+    ((client === 'copilot' && operation !== 'install') ||
+      (client === 'claude' && ['enable', 'disable'].includes(operation)))
+  );
 }
 
-function supportedPluginScopes(client) {
-  return {
+function supportedPluginScopes(client, operation) {
+  const scopes = {
     claude: ['project', 'user', 'local'],
     copilot: ['project', 'user'],
     omp: ['project', 'user'],
   }[client];
+  return client === 'claude' && operation === 'update' ? [...scopes, 'managed'] : scopes;
 }
 
 function pluginScope(client, scope, operation) {
-  if (isOptionalCopilotUpdateScope(client, scope, operation)) return;
-  if (!supportedPluginScopes(client)?.includes(scope)) {
+  if (isOptionalClientWideScope(client, scope, operation)) return;
+  if (!supportedPluginScopes(client, operation)?.includes(scope)) {
     throw new Error(`Unsupported ${client} plugin scope: ${scope}`);
   }
 }
@@ -500,8 +667,10 @@ function createClient({
   client,
   command,
   cwd,
+  env,
   run,
   listArgs,
+  listPluginArgs,
   browseArgs,
   parseOffers,
   addArgs,
@@ -510,12 +679,22 @@ function createClient({
   parse,
 }) {
   async function invoke(args) {
-    return run(command, args, { cwd });
+    return run(command, args, { cwd, ...(env ? { env } : {}) });
   }
 
   async function listMarketplaces() {
     const text = outputText(await invoke(listArgs));
     return parse(text);
+  }
+  async function listPlugins() {
+    return parseInstalledPlugins(outputText(await invoke(listPluginArgs)), client);
+  }
+
+  async function listProjectPluginDeclarations() {
+    if (client !== 'copilot') return undefined;
+    const root = parseJsonc((await readCopilotSettings(cwd)).original);
+    const declarations = propertyOf(root, 'enabledPlugins')?.child;
+    return declarations?.properties?.flatMap(({ key, child }) => (child?.value === true ? [key] : [])) ?? [];
   }
 
   async function browseOffers(name) {
@@ -543,20 +722,48 @@ function createClient({
     return undefined;
   }
 
-  function nativeMutationArgs(operation, id, scope) {
+  function nativeScopeArgs(client, scope) {
+    if (client === 'claude') return scope ? ['--scope', scope, '--json'] : ['--json'];
+    return client === 'omp' && scope ? ['--scope', scope] : [];
+  }
+
+  function nativeApprovalArgs(client, operation, approval) {
+    if (approval === undefined) return [];
+    const eligible = client === 'claude' && ['install', 'update'].includes(operation);
+    if (!eligible || !/^[a-f0-9]{64}$/i.test(approval)) {
+      throw new Error('Claude command approval must be an exact native SHA-256 digest.');
+    }
+    return ['--accept-command', approval];
+  }
+  function nativeMutationArgs(operation, id, scope, approval) {
     const verb = client === 'omp' && operation === 'update' ? 'upgrade' : operation;
     const args = [verb, id];
-    if (client === 'claude') args.push('--scope', scope, '--json');
-    else if (client === 'omp') args.push('--scope', scope);
+    args.push(...nativeScopeArgs(client, scope));
+    args.push(...nativeApprovalArgs(client, operation, approval));
     return args;
   }
 
-  async function mutatePlugin(operation, id, scope, sourceRepository) {
+  function claudeFailureResult(operation, error) {
+    if (typeof error.code !== 'number') throw error;
+    return claudeMutationResult(operation, error.stdout ?? '', error.stderr ?? '', false);
+  }
+
+  async function invokeClaudeMutation(operation, args) {
+    try {
+      const result = await invoke(args);
+      return claudeMutationResult(operation, outputText(result), result?.stderr ?? '', true);
+    } catch (error) {
+      return claudeFailureResult(operation, error);
+    }
+  }
+
+  async function mutatePlugin(operation, id, scope, sourceRepository, approval) {
     validatePluginId(id);
     pluginScope(client, scope, operation);
     const projectMutation = copilotProjectMutation(operation, id, scope, sourceRepository);
     if (projectMutation) return projectMutation;
-    return invoke(nativeMutationArgs(operation, id, scope));
+    const args = nativeMutationArgs(operation, id, scope, approval);
+    return client === 'claude' ? invokeClaudeMutation(operation, args) : invoke(args);
   }
 
   async function mutateRegistration(registrationId, argsFor) {
@@ -566,6 +773,8 @@ function createClient({
 
   return {
     listMarketplaces,
+    listPlugins,
+    listProjectPluginDeclarations,
     browseOffers,
     register(source) {
       const value = sourceText(source);
@@ -580,26 +789,34 @@ function createClient({
     remove(registrationId) {
       return mutateRegistration(registrationId, removeArgs);
     },
-    installPlugin(id, scope, sourceRepository) {
-      return mutatePlugin('install', id, scope, sourceRepository);
+    installPlugin(id, scope, sourceRepository, approval) {
+      return mutatePlugin('install', id, scope, sourceRepository, approval);
     },
-    updatePlugin(id, scope) {
-      return mutatePlugin('update', id, scope);
+    updatePlugin(id, scope, sourceRepository, approval) {
+      return mutatePlugin('update', id, scope, sourceRepository, approval);
     },
-    removePlugin(id, scope, sourceRepository) {
-      return mutatePlugin('uninstall', id, scope, sourceRepository);
+    enablePlugin(id, scope) {
+      return mutatePlugin('enable', id, scope);
+    },
+    disablePlugin(id, scope) {
+      return mutatePlugin('disable', id, scope);
+    },
+    removePlugin(id, scope, sourceRepository, approval) {
+      return mutatePlugin('uninstall', id, scope, sourceRepository, approval);
     },
   };
 }
 
-export function createNativeMarketplaceClients({ cwd = process.cwd(), run = runNative } = {}) {
+export function createNativeMarketplaceClients({ cwd = process.cwd(), env, run = runNative } = {}) {
   return {
     claude: createClient({
       client: 'claude',
       command: 'claude',
       cwd,
+      env,
       run,
       listArgs: ['plugin', 'marketplace', 'list', '--json'],
+      listPluginArgs: ['plugin', 'list', '--json'],
       addArgs: (source) => ['plugin', 'marketplace', 'add', source, '--scope', 'user'],
       updateArgs: (name) => ['plugin', 'marketplace', 'update', name],
       removeArgs: (name) => ['plugin', 'marketplace', 'remove', name, '--scope', 'user'],
@@ -611,8 +828,10 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), run = runN
       client: 'copilot',
       command: 'copilot',
       cwd,
+      env,
       run,
       listArgs: ['plugin', 'marketplace', 'list', '--json'],
+      listPluginArgs: ['plugin', 'list', '--json'],
       addArgs: (source) => ['plugin', 'marketplace', 'add', source],
       updateArgs: (name) => ['plugin', 'marketplace', 'update', name],
       removeArgs: (name) => ['plugin', 'marketplace', 'remove', name],
@@ -624,8 +843,10 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), run = runN
       client: 'omp',
       command: 'omp',
       cwd,
+      env,
       run,
       listArgs: ['plugin', 'marketplace', 'list'],
+      listPluginArgs: ['plugin', 'list', '--json'],
       addArgs: (source) => ['plugin', 'marketplace', 'add', source],
       updateArgs: (name) => ['plugin', 'marketplace', 'update', name],
       removeArgs: (name) => ['plugin', 'marketplace', 'remove', name],

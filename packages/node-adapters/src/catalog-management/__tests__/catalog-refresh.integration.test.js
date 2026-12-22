@@ -69,11 +69,13 @@ test('persisted Custom setup mappings drive a real index refresh for every stand
     assert.deepEqual(
       snapshot.resources.map(({ kind, source_path }) => [kind, source_path]),
       [
-        ['skill', 'outside/skills/meteor/SKILL.md'],
+        ['skill', 'outside/skills/meteor'],
         ['agent', 'outside/agents/reviewer.agent.md'],
         ['instruction', 'outside/instructions/rules.instructions.md'],
       ],
     );
+    const tree = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD:outside/skills/meteor'], { encoding: 'utf8' });
+    assert.equal(snapshot.resources[0].source_tree, tree.trim());
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

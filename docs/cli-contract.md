@@ -5,6 +5,120 @@ catalog's resource content and the CLI's internal JavaScript organization.
 Report version 1 identifies the JSON wire format and is independent of the
 package version.
 
+## Target CLI contract (I8)
+
+This section records the target contract and the current package implementation.
+The private CLI adds `inspect` and top-level `--version` and groups the existing
+command families in top-level help. The executable shipped from `app/` remains
+unchanged until I9. The target retains the documented command families and
+version-1 report envelope, with the compatibility decisions below:
+
+- No arguments still select `dashboard`; `dashboard --non-interactive` and
+  `web --no-open` are retained. Update notices remain interactive only.
+- `migrate` remains an explicit maintenance command, including dry run and apply;
+  it is now listed in top-level help. There are no historical migrations to apply.
+- `preview` still inspects pinned catalog source; `versions` still reports catalog
+  history. Native marketplace-offer previews stay in TUI and local Web. Installed
+  plugins are inspected through native client inventory, not as arbitrary files.
+- `--json` uses the existing command-specific formats. Discovery returns an array
+  with standalone source fields in snake case and native plugin fields in their
+  existing casing; JSON warnings go to stderr. Standalone `check`, `doctor`, and
+  lifecycle dry runs use report v1. The immediate-directory inventory slice does
+  not become a second public inventory command; `check` remains the inventory
+  command.
+- Standalone `versions` prints at most 500 entries with commit identifiers,
+  committer dates, and subjects. It reads the pinned Git repository rather than
+  calling `gh api`; it may need to fetch a missing checkout or object. It does
+  not change the shared history limits or the native plugin history format.
+- Standalone skills use the shared reviewed-file lifecycle instead of delegating
+  to `gh skill`. Installs use the catalog pin. Ordinary updates use the upstream
+  HEAD, including companion-only changes, without refreshing the catalog index.
+  Dry runs now report the actual installed, overwritten or removed paths, not
+  `delegate_install`/`delegate_update` commands. The v1 schema still applies, but
+  automation that matched delegated actions or GitHub CLI errors must migrate.
+  The Changeset requests a major bump for that behavioral change at cutover;
+  `inspect` and `--version` by themselves are additive.
+- Standalone `install --non-interactive` retains scripted installation without a
+  TTY. It applies the same reviewed plan to an unoccupied destination and does
+  not bypass a requested audit or checks for changed files or ownership. Replacing
+  a tracked copy with `install --ref` still requires interactive confirmation;
+  omit `--non-interactive` and rerun in a terminal. The flag does not apply to
+  native plugins, `update`, or `uninstall`. `--dry-run --json` remains read-only
+  with or without the flag.
+- Standalone `check` reports managed installations only, as the shipped command
+  does. Use `dashboard --non-interactive` to see unmanaged copies in both scopes;
+  their presence does not affect the exit status. Catalog refresh saves skill
+  trees and destination-specific agent and instruction fingerprints; `check`
+  compares those with the installation record without fetching from a remote.
+  A different commit with no comparable fingerprint is unknown, not available.
+  There is no standalone runtime probe in `check`; native plugin checks remain
+  delegated to their client.
+
+The shipped surface and pre-I8 private capabilities are inventoried below. The
+private CLI entry now dispatches command argv to package handlers. Only the
+interactive dashboard and local Web launchers are host-provided; the
+noninteractive dashboard reads both scopes directly. Private handler records
+are not public CLI contracts. I9 owns the published entry point and
+installed-package acceptance, not CLI argument dispatch.
+
+| Shipped CLI commands retained | Private capability modules from I4–I7 |
+|---|---|
+| `dashboard` (default), `web`, `self-update`, `migrate` | Launchers and package maintenance remain host concerns; no I8 change |
+| `check` | `inventory` lists immediate directories in one root; it is not the installed-inventory report. Native inventory uses the application plugin use cases. |
+| `list`, `search`, `show` | `catalogs` filters configured catalog indexes, including per-client native offers |
+| `preview`, `versions`, including catalog `plugin` variants | `source-inspection` handles pinned preview, audit, and revisions. The combined private helper is not the shipped history limit or output contract. |
+| `install`, `update`, `uninstall`, including native variants; `enable plugin`, `disable plugin` | `installations` supplies reviewed standalone lifecycle; `plugins/lifecycle` supplies reviewed native lifecycle. Its consent and result records are not the public lifecycle dry-run report. |
+| `catalog list/add/remove/refresh/import/export`, including preset additions | `catalog-management` calls the application registry use cases; edit and freshness helpers do not add public CLI subcommands |
+| `plugin list`, `plugin marketplace list/browse/add/update/remove`, `plugin install/update/uninstall/enable/disable` | `plugins` wraps marketplace discovery, browsing and registration operations; the native application also supplies inventory and lifecycle operations |
+| `contribute`, `plugin contribute add/update` | `contributions` supplies preview, review and confirmed submission for standalone and native requests |
+| `doctor`, `validate` | `diagnostics` supplies diagnostics reports and human rendering; the host owns compatibility with the shipped report envelope and exit codes |
+| `collection import/export` | `collections` supplies pinned collection file operations; existing signing and trust options are unchanged |
+
+### Running version and help
+
+`kitia --version` prints just the running package version and a newline to
+stdout, exits 0, and does not start a dashboard, load configuration, or contact
+the registry. It must appear alone; extra arguments produce a stderr diagnostic,
+empty stdout, and exit 1. No short version flag is introduced. Top-level
+`--help` and `-h` still work without loading configuration and describe the new
+commands. The TUI and local Web still display the current version and check for
+new releases in their normal interactive flows.
+
+### Inspecting an installed copy
+
+```sh
+kitia inspect skill .agents/skills/review/SKILL.md
+kitia inspect agent .claude/agents/review.md --scope user --file .claude/agents/review.md
+kitia inspect instruction .github/instructions/review.instructions.md --target ../project
+```
+
+`inspect <skill|agent|instruction> <entry-path>` audits the current local bytes
+without configuration, catalog access, or writes. It accepts both managed and
+unmanaged copies. Unlike the dashboard and local Web file trees, CLI inspection
+requires the exact entry path to identify one copy without an interactive
+selector. Paths use forward slashes and are relative to the selected root. A
+skill entry must be `<directory>/SKILL.md`; agents and instructions are Markdown
+files. Skills audit the containing directory, including companion files; agents
+and instructions audit only the selected entry.
+
+Project scope defaults to the current directory and accepts `--target <dir>`.
+`--scope user` uses the home directory and cannot be combined with `--target`.
+Skills and agents support both scopes. Instructions are Project-only. Native
+plugins are not supported by this command. Paths may not traverse outside the
+root, and symlinked entries and directories are rejected. Local audit shares the
+interactive inspection read limits, skip reasons, and findings. An audit is not
+a safety guarantee.
+
+The human-readable report on stdout shows audit coverage, findings and skips,
+then the inspected file paths. `--file <path>` appends the preview of exactly
+one listed root-relative path; without it, no source contents are printed. Exit
+0 means complete coverage with no findings, 2 means findings or incomplete
+coverage, and 1 means invalid arguments or an inspection failure (diagnostic on
+stderr, empty stdout). No `--json`, catalog, revision, or contribution options
+are accepted. `kitia inspect --help` prints usage and exits 0 without inspecting
+anything. Use `preview` for pinned source and `contribute --installed` to propose
+local changes; neither command changes meaning.
+
 ## Public surface and defaults
 
 The public surface consists of the `kitia` command, documented options and
@@ -974,7 +1088,9 @@ Doctor reports additionally include `checks` with `id`, `status`
 (`ok`, `warning`, `error`, `skipped`) and `message`.
 Reports for an explicit `--scope` additionally include `scope` and the absolute
 `target` root. Action paths remain relative to that root on every platform.
-Delegation actions include `command.program` and `command.args`; source previews
+The following delegation details describe the shipped executable, not the I8
+reviewed-file planner documented above. Delegation actions include
+`command.program` and `command.args`; source previews
 do not claim to enumerate auxiliary files managed by `gh skill`.
 Current planned actions are `install`, `overwrite`, `unchanged`, `remove`,
 `forget`, `delegate_install` and `delegate_update`. `forget` removes tracking

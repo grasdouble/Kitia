@@ -46,6 +46,12 @@ test('standalone agent lifecycle follows pinned I5 records and lock ownership', 
     const lifecycle = createStandaloneInstallations({ source: createSourceInspection({ repositoryRoot: repository }) });
     await lifecycle.install({ root, resource, scope: 'project' });
     assert.equal(await readFile(target, 'utf8'), 'version one\n');
+    const operationLock = join(root, '.kitia-operation.lock');
+    await assert.rejects(readFile(operationLock), { code: 'ENOENT' });
+    await writeFile(operationLock, 'stale operation');
+    await assert.rejects(lifecycle.update({ root, resource, scope: 'project' }), /operation lock exists/);
+    assert.equal(await readFile(target, 'utf8'), 'version one\n');
+    await rm(operationLock);
     const lockPath = join(root, '.agents', 'kitia-lock.json');
     let lock = JSON.parse(await readFile(lockPath, 'utf8'));
     let fingerprint = lock.sources.Team.agents.reviewer.files['.agents/agents/reviewer/reviewer.md'].sha256;
@@ -71,6 +77,79 @@ test('standalone agent lifecycle follows pinned I5 records and lock ownership', 
     await Promise.all([rm(repository, { recursive: true, force: true }), rm(root, { recursive: true, force: true })]);
   }
 });
+test(
+  'standalone update restores destination bytes, modes, and inventory when lock publication fails',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kitia-transaction-rollback-'));
+    const resource = {
+      catalog: 'Team',
+      kind: 'skill',
+      id: 'review',
+      sourceRepository: 'example/team',
+      sourceRef: 'ref-one',
+      path: 'skills/review',
+      entry: 'SKILL.md',
+    };
+    const source = {
+      async latest() {
+        return { ref: 'ref-two' };
+      },
+      async inspect(_resource, ref) {
+        return {
+          ref,
+          files:
+            ref === 'ref-one'
+              ? [
+                  { path: 'skills/review/SKILL.md', contents: 'version one\n', executable: true },
+                  { path: 'skills/review/notes.md', contents: 'notes one\n' },
+                  { path: 'skills/review/obsolete.md', contents: 'obsolete bytes\n' },
+                ]
+              : [
+                  { path: 'skills/review/SKILL.md', contents: 'version two\n', executable: false },
+                  { path: 'skills/review/notes.md', contents: 'notes two\n' },
+                ],
+        };
+      },
+    };
+    const lifecycle = createStandaloneInstallations({ source });
+    const entry = join(root, '.agents', 'skills', 'review', 'SKILL.md');
+    const companion = join(root, '.agents', 'skills', 'review', 'notes.md');
+    const obsolete = join(root, '.agents', 'skills', 'review', 'obsolete.md');
+    const lockPath = join(root, '.agents', 'kitia-lock.json');
+
+    try {
+      await lifecycle.install({ root, resource, scope: 'project' });
+      const oldEntry = await readFile(entry);
+      const oldEntryMode = (await stat(entry)).mode & 0o7777;
+      const oldCompanion = await readFile(companion);
+      const oldObsolete = await readFile(obsolete);
+      const oldLock = await readFile(lockPath);
+      const failingLifecycle = createStandaloneInstallations({
+        source,
+        async publishLock(temporary, target) {
+          assert.equal(await readFile(entry, 'utf8'), 'version two\n');
+          assert.deepEqual(await readFile(target), oldLock);
+          assert.ok((await readFile(temporary, 'utf8')).includes('ref-two'));
+          throw new Error('injected inventory publication failure');
+        },
+      });
+
+      await assert.rejects(
+        failingLifecycle.update({ root, resource, scope: 'project' }),
+        /injected inventory publication failure/,
+      );
+      assert.deepEqual(await readFile(entry), oldEntry);
+      assert.equal((await stat(entry)).mode & 0o7777, oldEntryMode);
+      assert.deepEqual(await readFile(companion), oldCompanion);
+      assert.deepEqual(await readFile(obsolete), oldObsolete);
+      assert.deepEqual(await readFile(lockPath), oldLock);
+      await assert.rejects(readFile(join(root, '.kitia-operation.lock')), { code: 'ENOENT' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('reviewed catalog agent update refuses a changed file and preserves bytes before apply', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-reviewed-agent-'));

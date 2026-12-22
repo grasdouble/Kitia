@@ -28,6 +28,13 @@ export async function inspectInstalledResource(resource, { scope, root, sourceIn
 export function listSourceRevisions(resource, { sourceInspection }) {
   return sourceInspection.list(resource, REVISION_LIMIT);
 }
+export function listStandaloneSourceVersions(resource, { sourceInspection }) {
+  return sourceInspection.listStandalone(resource, 500);
+}
+
+export function listPluginSourceRevisions(resource, { sourceInspection }) {
+  return sourceInspection.listPluginRevisions(resource, REVISION_LIMIT);
+}
 
 export async function previewPluginOffer(offer, { sourceInspection }) {
   if (!supportedPluginOffer(offer))

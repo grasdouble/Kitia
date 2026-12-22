@@ -14,5 +14,5 @@ export async function runNativePluginLifecycleCommand({ operation, selections },
   const apply = operations[operation];
   if (!apply) throw new Error(`Unsupported native plugin operation: ${operation}`);
   if (!(await confirm({ operation, selections }))) return { cancelled: true };
-  return apply(selections, { marketplaceClients, consent: true });
+  return apply(selections, { marketplaceClients, consent: true, confirm });
 }

@@ -29,24 +29,39 @@ function lockResource(lock, resource) {
   return lock.sources?.[resource.catalog]?.[`${resource.kind}s`]?.[resource.id];
 }
 
+function sourcePath(resource) {
+  if (resource.kind === 'skill' || !resource.entry) return resource.path;
+  return resource.path === '.' ? resource.entry : `${resource.path}/${resource.entry}`;
+}
+
+function repositoryIdentity(value) {
+  const match = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(value ?? '');
+  return match ? match[1].toLowerCase() : value;
+}
+
 function provenanceMatches(record, resource) {
-  return record && record.source_repository === resource.sourceRepository && record.source_path === resource.path;
+  return (
+    record &&
+    repositoryIdentity(record.source_repository) === repositoryIdentity(resource.sourceRepository) &&
+    (record.source_path === resource.path || record.source_path === sourcePath(resource))
+  );
 }
 
 function ensureLockShape(lock) {
   lock.lock_version ??= 1;
-  lock.catalog ??= 'kitia';
+  if (lock.catalog == null || lock.catalog === 'kitia') lock.catalog = 'grasdouble/Kitia';
   lock.sources ??= {};
   return lock;
 }
 
-function setOwnership(lock, resource, sourceRef, fingerprints, previous = {}, replacements = {}) {
+function setOwnership(lock, resource, source, fingerprints, previous = {}, replacements = {}) {
   const catalogs = (lock.sources[resource.catalog] ??= {});
   const entries = (catalogs[`${resource.kind}s`] ??= {});
   entries[resource.id] = {
-    source_repository: resource.sourceRepository,
-    source_path: resource.path,
-    source_ref: sourceRef,
+    source_repository: repositoryIdentity(resource.sourceRepository),
+    source_path: sourcePath(resource),
+    source_ref: source.sourceRef,
+    ...ownershipMetadata(resource.kind, source, fingerprints, replacements, previous),
     files: Object.fromEntries(
       Object.entries(fingerprints).map(([path, sha256]) => [
         path,
@@ -59,16 +74,43 @@ function setOwnership(lock, resource, sourceRef, fingerprints, previous = {}, re
   };
 }
 
-async function resourcePayload(resource, scope, source, operation, auditRequested) {
+function keepTree(trees, path, tree) {
+  if (tree) trees[path] = tree;
+}
+
+function skillTreeMetadata({ sourceTree, checkedTree }, fingerprints, replacements, previous) {
+  const installed = {};
+  const checked = {};
+  for (const path of Object.keys(fingerprints)) {
+    if (!path.endsWith('/SKILL.md')) continue;
+    const replaced = Object.hasOwn(replacements, path);
+    keepTree(installed, path, replaced ? sourceTree : previous.installed_skill_trees?.[path]);
+    keepTree(checked, path, replaced ? checkedTree : previous.checked_catalog_trees?.[path]);
+  }
+  return {
+    ...(Object.keys(installed).length && { installed_skill_trees: installed }),
+    ...(Object.keys(checked).length && { checked_catalog_trees: checked }),
+  };
+}
+
+function ownershipMetadata(kind, source, fingerprints, replacements, previous) {
+  if (kind === 'skill') return skillTreeMetadata(source, fingerprints, replacements, previous);
+  if (kind !== 'instruction') return {};
+  const applyTo = Object.values(replacements).find(({ applyTo }) => applyTo)?.applyTo ?? previous.apply_to;
+  return applyTo === undefined ? {} : { apply_to: applyTo };
+}
+
+async function resourcePayload({ resource, scope, audit, ref }, operation, { source, files }) {
   validateResourceRequest(resource, scope);
-  const sourceRef = await latestSkillRef(resource, source, operation);
+  const sourceRef = ref ?? (await latestSkillRef(resource, source, operation));
   const inspection = await inspectResource(resource, source, sourceRef);
-  const replacements = buildReplacements(resource, inspection.files);
+  const replacements = buildReplacements(resource, inspection.files, scope, files.prepareInstruction);
   return {
     sourceRef,
+    sourceTree: inspection.sourceTree,
     replacements,
     audit: inspection.audit,
-    auditBlocked: auditBlocksInstallation(resource, inspection.audit, auditRequested),
+    auditBlocked: auditBlocksInstallation(resource, inspection.audit, audit),
   };
 }
 
@@ -94,11 +136,17 @@ async function inspectResource(resource, source, sourceRef) {
   return inspection;
 }
 
-function buildReplacements(resource, files) {
-  const targets = standaloneInstallPaths(resource, files);
-  return Object.fromEntries(
-    targets.map(([sourcePath, target]) => [target, replacementFor(resource, files, sourcePath)]),
-  );
+function buildReplacements(resource, files, scope, prepareInstruction) {
+  const targets = standaloneInstallPaths(resource, files, scope);
+  if (resource.kind === 'instruction' && resource.destinations && prepareInstruction) {
+    const [[path]] = targets;
+    const { contents } = replacementFor(resource, files, path);
+    const { applyTo, render } = prepareInstruction(contents, path);
+    return Object.fromEntries(
+      targets.map(([, target]) => [target, { contents: render(target), executable: false, applyTo }]),
+    );
+  }
+  return Object.fromEntries(targets.map(([path, target]) => [target, replacementFor(resource, files, path)]));
 }
 
 function replacementFor(resource, files, sourcePath) {
@@ -151,13 +199,20 @@ async function applyLifecycle(
   expected,
   expectedExecutable,
   replacements,
-  sourceRef,
+  source,
 ) {
   if (operation === 'uninstall') {
     return uninstallResource(request, files, lock, paths, expected, expectedExecutable);
   }
   validateDestinations(operation, previous, replacements, expected);
   const fingerprints = await files.replace(request.root, expected, replacements, expectedExecutable);
+  const ownedFingerprints =
+    operation === 'install' && previous
+      ? {
+          ...Object.fromEntries(Object.entries(previous.files ?? {}).map(([path, file]) => [path, file.sha256])),
+          ...fingerprints,
+        }
+      : fingerprints;
   const removed = await removeStaleFiles(
     operation,
     request.root,
@@ -167,7 +222,7 @@ async function applyLifecycle(
     expected,
     expectedExecutable,
   );
-  setOwnership(lock, request.resource, sourceRef, fingerprints, previous, replacements);
+  setOwnership(lock, request.resource, source, ownedFingerprints, previous, replacements);
   await files.writeLock(request.root, lock);
   return installationResult(operation, replacements, removed);
 }
@@ -210,18 +265,17 @@ function installationResult(operation, replacements, removed) {
 
 export async function reviewCatalogResourceLifecycle({ operation, ...request }, { source, files }) {
   validateOperation(operation);
-  const payload =
-    operation === 'uninstall'
-      ? null
-      : await resourcePayload(request.resource, request.scope, source, operation, request.audit);
+  const payload = operation === 'uninstall' ? null : await resourcePayload(request, operation, { source, files });
   const { lock, previous } = await readResourceLock(request, files);
   validateResourceOwnership(operation, previous, request.resource);
+  if (operation === 'install') validateSharedPin(previous, payload.sourceRef);
   const replacements = payload?.replacements;
   const paths = ownedPaths(operation, replacements, previous);
   const reviewPaths = lifecycleReviewPaths(operation, paths, replacements);
   const expected = await files.fingerprint(request.root, reviewPaths);
   const expectedExecutable = files.executable ? await files.executable(request.root, reviewPaths) : {};
-  verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous);
+  verifyReviewOwnership(operation, request.resource, paths, expected, expectedExecutable, previous, request.force);
+  if (operation !== 'uninstall') validateDestinations(operation, previous, replacements, expected);
   return createLifecycleReview(
     operation,
     request,
@@ -244,9 +298,26 @@ async function readResourceLock(request, files) {
   return { lock, previous: lockResource(lock, request.resource) };
 }
 
+function validateAdditionalInstall(previous, resource) {
+  if (!previous) return;
+  if (!resource.destinations) throw new Error('Resource is already installed.');
+  if (!provenanceMatches(previous, resource)) {
+    throw new Error('Resource is already installed from different source provenance.');
+  }
+}
+
+function validateSharedPin(previous, sourceRef) {
+  if (previous?.source_ref && previous.source_ref.toLowerCase() !== sourceRef.toLowerCase()) {
+    throw new Error('Cannot add a destination at a different revision; update the tracked copies first.');
+  }
+}
+
 function validateResourceOwnership(operation, previous, resource) {
-  if (operation === 'install' && previous) throw new Error('Resource is already installed.');
-  if (operation !== 'install' && !provenanceMatches(previous, resource)) {
+  if (operation === 'install') {
+    validateAdditionalInstall(previous, resource);
+    return;
+  }
+  if (!provenanceMatches(previous, resource)) {
     throw new Error('Installed resource provenance does not match the catalog resource.');
   }
 }
@@ -255,11 +326,22 @@ function lifecycleReviewPaths(operation, paths, replacements) {
   return operation === 'update' ? [...new Set([...paths, ...Object.keys(replacements)])] : paths;
 }
 
-function verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous) {
-  if (operation === 'install') return;
+function isMissingEntryPoint(resource, path, expected) {
+  if (expected[path] !== null) return false;
+  if (resource.kind === 'skill') return path.endsWith('/SKILL.md');
+  return resource.kind === 'agent' || resource.kind === 'instruction';
+}
+
+function pathsToVerify(operation, resource, paths, expected) {
+  return operation === 'uninstall' ? paths.filter((path) => !isMissingEntryPoint(resource, path, expected)) : paths;
+}
+
+function verifyReviewOwnership(operation, resource, paths, expected, expectedExecutable, previous, force) {
+  if (operation === 'install' || force) return;
+  const ownedPaths = pathsToVerify(operation, resource, paths, expected);
   verifyOwnedFiles(
-    Object.fromEntries(paths.map((path) => [path, expected[path]])),
-    Object.fromEntries(paths.map((path) => [path, expectedExecutable[path]])),
+    Object.fromEntries(ownedPaths.map((path) => [path, expected[path]])),
+    Object.fromEntries(ownedPaths.map((path) => [path, expectedExecutable[path]])),
     previous,
   );
 }
@@ -279,6 +361,8 @@ function createLifecycleReview(
     operation,
     request,
     sourceRef: payload?.sourceRef ?? request.resource.sourceRef,
+    ...(payload?.sourceTree && { sourceTree: payload.sourceTree }),
+    ...checkedTreeMetadata(operation, request, payload),
     lockSnapshot: JSON.stringify(lock),
     previous,
     paths,
@@ -290,9 +374,17 @@ function createLifecycleReview(
   };
 }
 
+function checkedTreeMetadata(operation, request, payload) {
+  const tree = request.resource.source_tree;
+  if (operation === 'update' && !request.ref && payload?.sourceTree && tree !== payload.sourceTree && tree) {
+    return { checkedTree: tree };
+  }
+  return {};
+}
+
 export async function applyReviewedCatalogResourceLifecycle(review, { files }) {
   if (review.auditBlocked) throw new Error('Standalone resource audit blocks this installation.');
-  const { operation, request, sourceRef, previous, paths, expected, expectedExecutable, replacements } = review;
+  const { operation, request, previous, paths, expected, expectedExecutable, replacements } = review;
   const lock = ensureLockShape((await files.readLock(request.root)) ?? {});
   if (JSON.stringify(lock) !== review.lockSnapshot) throw new Error('Installation lock changed since review.');
   return applyLifecycle(
@@ -305,7 +397,7 @@ export async function applyReviewedCatalogResourceLifecycle(review, { files }) {
     expected,
     expectedExecutable,
     replacements,
-    sourceRef,
+    review,
   );
 }
 

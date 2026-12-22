@@ -149,6 +149,59 @@ test('plugin package preview verifies repository-relative package paths and mark
   }
 });
 
+test('native history retains marketplace-only versions and excludes unrelated commits', async (t) => {
+  const { root, firstRef, head } = await repository();
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const source = createSourceInspection({ repositoryRoot: root });
+  const manifest = join(root, '.claude-plugin', 'marketplace.json');
+  await mkdir(join(root, '.claude-plugin'));
+  for (const version of ['1.0.0', '1.1.0']) {
+    await writeFile(manifest, JSON.stringify({ plugins: [{ name: 'review', source: './plugins/review', version }] }));
+    git(root, 'add', '.');
+    git(root, 'commit', '--no-gpg-sign', '-qm', `Marketplace ${version}`);
+  }
+  const plugin = {
+    id: 'review@team',
+    kind: 'plugin',
+    client: 'claude',
+    packagePath: 'plugins/review',
+    ref: git(root, 'rev-parse', 'HEAD'),
+  };
+  const revisions = await source.listPluginRevisions(plugin);
+  assert.deepEqual(
+    revisions.map(({ subject, versions }) => [subject, versions]),
+    [
+      ['Marketplace 1.1.0', ['1.1.0']],
+      ['Marketplace 1.0.0', ['1.0.0']],
+      ['initial', []],
+    ],
+  );
+  assert.equal(new Set(revisions.map(({ tree }) => tree)).size, 1);
+  assert.deepEqual(
+    revisions.map(({ prefix, sha }) => sha.startsWith(prefix)),
+    [true, true, true],
+  );
+  const standalone = await source.listStandalone({ kind: 'skill', path: 'skills/review', ref: plugin.ref });
+  assert.deepEqual(
+    standalone.map(({ sha, subject }) => [sha, subject]),
+    [
+      [head, 'update'],
+      [firstRef, 'initial'],
+    ],
+  );
+  assert.ok(standalone.every(({ date }) => Number.isFinite(Date.parse(date))));
+  await writeFile(join(root, 'skills', 'review', 'SKILL.md'), '# Empty subject\n');
+  git(root, 'add', '.');
+  git(root, 'commit', '--no-gpg-sign', '--allow-empty-message', '-qm', '');
+  const subjectless = await source.listStandalone(
+    { kind: 'skill', path: 'skills/review', ref: git(root, 'rev-parse', 'HEAD') },
+    1,
+  );
+  assert.equal(subjectless[0].subject, '');
+  await assert.rejects(source.listStandalone({ kind: 'skill', path: 'skills/review' }, 501), /between 1 and 500/);
+  await assert.rejects(source.listPluginRevisions(plugin, 257), /between 1 and 256/);
+});
+
 test('history refuses limits above the pinned-source maximum', async () => {
   const { root } = await repository();
   try {

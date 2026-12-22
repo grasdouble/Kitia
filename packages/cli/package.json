@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./command-line": "./src/command-line/index.js",
     "./catalogs": "./src/catalogs/index.js",
     "./catalog-management": "./src/catalog-management/index.js",
     "./plugins": "./src/plugins/index.js",

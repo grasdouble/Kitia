@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
 import { createNativeMarketplaceClients } from '../../plugins/index.js';
@@ -231,6 +231,119 @@ test('Copilot Project activation edits only the repository settings declaration'
     assert.match(removed, /Keep this comment/);
     assert.match(removed, /"custom": \{"nested": \[1, 2,\],\}/);
     assert.deepEqual(runner.calls, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('native plugin inventory parses the three client-specific installed shapes', async () => {
+  const runner = runnerFor([
+    { stdout: JSON.stringify([{ id: 'review@team', scope: 'user', enabled: true, folderVersion: '1.0.0' }]) },
+    {
+      stdout: JSON.stringify([
+        { name: 'review', marketplace: 'copilot-team' },
+        { name: 'builtin', source: 'builtin' },
+      ]),
+    },
+    {
+      stdout: JSON.stringify({
+        npm: [{ name: 'npm-tool' }],
+        marketplace: [{ id: 'review@omp-team', scope: 'project', entries: [{ version: '2.0.0' }] }],
+      }),
+    },
+  ]);
+  const env = { ...process.env, PATH: '/fixture/bin' };
+  const clients = createNativeMarketplaceClients({ cwd: '/repo', env, run: runner.run });
+  const inventories = await Promise.all(['claude', 'copilot', 'omp'].map((client) => clients[client].listPlugins()));
+
+  assert.deepEqual(
+    inventories.map((plugins) => plugins.map(({ id, marketplace, scope }) => [id, marketplace, scope])),
+    [
+      [['review@team', 'team', 'user']],
+      [
+        ['review@copilot-team', 'copilot-team', undefined],
+        ['builtin', undefined, undefined],
+      ],
+      [
+        ['npm-tool', undefined, undefined],
+        ['review@omp-team', 'omp-team', 'project'],
+      ],
+    ],
+  );
+  assert.equal(
+    runner.calls.every(({ options }) => options.env === env),
+    true,
+  );
+});
+
+test('Claude mutation approval retries only with the exact returned digest', async () => {
+  const digest = 'c'.repeat(64);
+  const runner = runnerFor([
+    Object.assign(new Error('approval required'), {
+      code: 1,
+      stdout: JSON.stringify({
+        outcome: 'error',
+        message: 'approval required',
+        shownCommand: { command: 'claude plugin install review@team', sha256: digest },
+      }),
+      stderr: '',
+    }),
+    { stdout: JSON.stringify({ outcome: 'ok', message: 'installed' }) },
+  ]);
+  const client = createNativeMarketplaceClients({ cwd: '/repo', run: runner.run }).claude;
+  const preview = await client.installPlugin('review@team', 'user');
+  const result = await client.installPlugin('review@team', 'user', undefined, preview.approval.digest);
+
+  assert.deepEqual(preview, {
+    ok: false,
+    message: 'approval required',
+    approval: { digest, command: 'claude plugin install review@team' },
+  });
+  assert.deepEqual(result, { ok: true, message: 'installed' });
+  assert.deepEqual(
+    runner.calls.map(({ args }) => args),
+    [
+      ['install', 'review@team', '--scope', 'user', '--json'],
+      ['install', 'review@team', '--scope', 'user', '--json', '--accept-command', digest],
+    ],
+  );
+});
+
+test('native executable resolution uses the configured PATH and preserves client errors', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-native-plugin-path-'));
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  const executable = join(bin, process.platform === 'win32' ? 'claude.exe' : 'claude');
+  const node = await realpath(process.execPath);
+  try {
+    await link(node, executable);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    await copyFile(node, executable);
+  }
+  const preload = join(bin, 'fixture.cjs');
+  await writeFile(
+    preload,
+    `const { basename } = require('node:path');
+if ([basename(process.argv[1]), ...process.argv.slice(2)].join(' ') !== 'plugin list --json') {
+  require('node:fs').writeSync(2, 'native client detail');
+  process.exit(1);
+}
+require('node:fs').writeSync(1, '[{"id":"review@team","scope":"user"}]');
+process.exit(0);
+`,
+  );
+  try {
+    const clients = createNativeMarketplaceClients({
+      cwd: root,
+      env: {
+        ...process.env,
+        PATH: `${bin}${process.env.PATH ? `${delimiter}${process.env.PATH}` : ''}`,
+        NODE_OPTIONS: `--require ${JSON.stringify(preload.replaceAll('\\', '/'))}`,
+      },
+    });
+    assert.equal((await clients.claude.listPlugins())[0].id, 'review@team');
+    await assert.rejects(clients.claude.listMarketplaces(), /native client detail/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

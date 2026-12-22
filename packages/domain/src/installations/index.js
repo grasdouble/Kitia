@@ -35,19 +35,75 @@ function safeResourceSegment(value) {
   );
 }
 
-export function standaloneInstallPaths(resource, files) {
+function destinationBase(resource, destination, scope) {
+  const { kind, id } = resource;
+  const copilot = scope === 'user' ? '.copilot' : '.github';
+  const roots = {
+    skill: {
+      standard: `.agents/skills/${id}`,
+      copilot: `${copilot}/skills/${id}`,
+      claude: `.claude/skills/${id}`,
+      mistral: `.vibe/skills/${id}`,
+      legacy: `.agents/skills/${id}`,
+    },
+    agent: {
+      copilot: `${copilot}/agents/${id}.agent.md`,
+      claude: `.claude/agents/${id}.md`,
+      legacy: `.agents/agents/${id}`,
+    },
+    instruction: {
+      copilot: `.github/instructions/${id}.instructions.md`,
+      claude: `.claude/rules/${id}.md`,
+      legacy: `.agents/instructions/${id}`,
+    },
+  };
+  const options = roots[kind];
+  const base = options && Object.hasOwn(options, destination) ? options[destination] : undefined;
+  if (!base) throw new Error(`Unsupported ${kind} installation destination: ${destination}`);
+  return base;
+}
+
+function assertStandaloneResource(resource) {
   if (!['skill', 'agent', 'instruction'].includes(resource.kind) || !safeResourceSegment(resource.id)) {
     throw new Error('Invalid standalone resource identity.');
   }
-  const base = `.agents/${resource.kind}s/${resource.id}`;
-  const selected =
-    resource.kind === 'skill' ? files : files.filter(({ path }) => path === `${resource.path}/${resource.entry}`);
+}
+
+function sourcePrefix(resource) {
+  return resource.path === '.' ? '' : `${resource.path}/`;
+}
+
+function selectedInstallFiles(resource, files) {
+  const entry = `${sourcePrefix(resource)}${resource.entry}`;
+  return resource.kind === 'skill' ? files : files.filter(({ path }) => path === entry);
+}
+
+function destinationBases(resource, scope) {
+  const destinations = resource.destinations ?? ['legacy'];
+  if (!Array.isArray(destinations) || destinations.length === 0 || new Set(destinations).size !== destinations.length) {
+    throw new Error('Invalid standalone installation destinations.');
+  }
+  return destinations.map((destination) => destinationBase(resource, destination, scope));
+}
+
+function destinationIsLegacy(resource, base) {
+  return base === `.agents/${resource.kind}s/${resource.id}`;
+}
+
+function installTargetPath(resource, base, path) {
+  const prefix = sourcePrefix(resource);
+  if (!path.startsWith(prefix) || !safeResourceSegment(path.slice(prefix.length))) {
+    throw new Error(`Invalid catalog source path: ${path}`);
+  }
+  const relative = path.slice(prefix.length);
+  if (resource.kind !== 'skill' && !destinationIsLegacy(resource, base)) return base;
+  return `${base}/${relative}`;
+}
+
+export function standaloneInstallPaths(resource, files, scope = 'project') {
+  assertStandaloneResource(resource);
+  const selected = selectedInstallFiles(resource, files);
   if (!selected.length) throw new Error('Catalog resource has no installable entry.');
-  return selected.map(({ path }) => {
-    const prefix = `${resource.path}/`;
-    if (!path.startsWith(prefix) || !safeResourceSegment(path.slice(prefix.length))) {
-      throw new Error(`Invalid catalog source path: ${path}`);
-    }
-    return [path, `${base}/${path.slice(prefix.length)}`];
-  });
+  const bases = destinationBases(resource, scope);
+  return selected.flatMap(({ path }) => bases.map((base) => [path, installTargetPath(resource, base, path)]));
 }

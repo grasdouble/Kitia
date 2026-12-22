@@ -7,6 +7,8 @@ import { createCatalogIndexReader } from '@grasdouble/kitia-node-adapters/catalo
 
 import { resolveInventoryRoot } from '../inventory/index.js';
 
+export { createCliEnvironmentInspector, withCliTargetChecks } from './cli-environment.js';
+
 function catalogValidationResult(definition, unavailable) {
   const error = unavailable.get(definition.name);
   return error
@@ -93,10 +95,17 @@ export function createEnvironmentInspector({ nodeVersion = process.versions.node
   };
 }
 
-function assertLockPath(root, path) {
+function assertRelativeLockPath(path) {
   if (typeof path !== 'string' || path.includes('\\') || path.includes('\0') || isAbsolute(path)) {
     throw new Error('Invalid managed installation path');
   }
+  if (path.split('/').some((part) => !part || part === '.' || part === '..')) {
+    throw new Error('Invalid managed installation path');
+  }
+}
+
+function assertLockPath(root, path) {
+  assertRelativeLockPath(path);
   const target = resolve(root, path);
   const fromRoot = relative(root, target);
   if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${sep}`))
@@ -132,8 +141,13 @@ function installationLockReadError(error) {
 }
 
 async function readInstallationLock(root) {
-  const lockPath = resolve(root, '.agents/kitia-lock.json');
+  const directory = resolve(root, '.agents');
+  const lockPath = resolve(directory, 'kitia-lock.json');
   try {
+    const directoryStat = await lstat(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
+      throw new Error('Installation lock directory is not a regular directory');
+    }
     return { value: await readInstallationLockFile(lockPath) };
   } catch (error) {
     return installationLockReadError(error);
@@ -150,24 +164,36 @@ async function readManagedFile(target) {
   return readFile(target);
 }
 
-function recordManagedFileError(error, id, path, missing) {
-  if (error.code === 'ENOENT') {
-    missing.push(`${id}: ${path}`);
-    return;
+async function verifyManagedParents(root, path) {
+  let parent = resolve(root);
+  for (const segment of path.split('/').slice(0, -1)) {
+    parent = resolve(parent, segment);
+    const stat = await lstat(parent);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`Unsafe managed installation path: ${path}`);
   }
+}
+
+function missingManagedFile(error) {
+  if (error.code === 'ENOENT') return 'missing';
   throw error;
 }
 
-async function inspectManagedFile(root, id, path, metadata, missing, modified) {
+async function managedFileState(root, path, metadata) {
   const target = assertLockPath(root, path);
   validateFileMetadata(metadata);
   try {
+    await verifyManagedParents(root, path);
     const contents = await readManagedFile(target);
-    const fingerprint = createHash('sha256').update(contents).digest('hex');
-    if (fingerprint !== metadata.sha256) modified.push(`${id}: ${path}`);
+    return createHash('sha256').update(contents).digest('hex') === metadata.sha256 ? 'current' : 'modified';
   } catch (error) {
-    recordManagedFileError(error, id, path, missing);
+    return missingManagedFile(error);
   }
+}
+
+async function inspectManagedFile(root, id, path, metadata, missing, modified) {
+  const state = await managedFileState(root, path, metadata);
+  if (state === 'missing') missing.push(`${id}: ${path}`);
+  if (state === 'modified') modified.push(`${id}: ${path}`);
 }
 
 function validatedObject(value) {
@@ -229,6 +255,78 @@ async function installationIssues(root) {
   const modified = [];
   await inspectLockResources(root, lock, missing, modified);
   return installationIssueResults(missing, modified);
+}
+
+async function managedFileIssues(root, paths, files) {
+  const missing = [];
+  const modified = [];
+  for (const path of paths) {
+    const state = await managedFileState(root, path, files[path]);
+    if (state === 'missing') missing.push(path);
+    if (state === 'modified') modified.push(path);
+  }
+  const issues = [];
+  if (missing.length) issues.push({ code: 'MISSING_FILES', paths: missing });
+  if (modified.length) issues.push({ code: 'LOCAL_MODIFICATIONS', paths: modified });
+  return issues;
+}
+
+async function managedResource(root, identity, record) {
+  const resource = validatedObject(record);
+  const files = validatedObject(resource.files);
+  const paths = Object.keys(files).sort();
+  if (!paths.length) invalidLockStructure();
+  const issues = await managedFileIssues(root, paths, files);
+  return {
+    ...identity,
+    status: issues.length ? 'attention' : 'current',
+    managed: true,
+    paths,
+    files,
+    issues,
+    ...(typeof resource.source_repository === 'string' ? { sourceRepository: resource.source_repository } : {}),
+    ...(typeof resource.source_path === 'string' ? { sourcePath: resource.source_path } : {}),
+    ...(typeof resource.source_ref === 'string' ? { sourceRef: resource.source_ref } : {}),
+    ...(resource.installed_skill_trees && { installedSkillTrees: resource.installed_skill_trees }),
+    ...(resource.checked_catalog_trees && { checkedCatalogTrees: resource.checked_catalog_trees }),
+  };
+}
+
+const installationKinds = new Map([
+  ['skills', 'skill'],
+  ['agents', 'agent'],
+  ['instructions', 'instruction'],
+]);
+
+async function collectCatalogResources(root, catalog, collections, resources) {
+  for (const [collection, value] of Object.entries(validatedObject(collections))) {
+    const kind = installationKinds.get(collection);
+    if (!kind) invalidLockStructure();
+    for (const [id, record] of Object.entries(validatedObject(value))) {
+      resources.push(await managedResource(root, { catalog, kind, id }, record));
+    }
+  }
+}
+
+async function inspectInstallationResources(root) {
+  const result = await readInstallationLock(root);
+  if (result === null) return [];
+  const lock = result.value;
+  validateLockStructure(lock);
+  const resources = [];
+  for (const [catalog, collections] of Object.entries(validatedObject(lock.sources))) {
+    await collectCatalogResources(root, catalog, collections, resources);
+  }
+  return resources;
+}
+
+export function createInstallationResourceInspector({ rootForScope = (scope) => resolveInventoryRoot(scope) } = {}) {
+  return {
+    async inspect({ scope, root } = {}) {
+      const currentScope = scope ?? 'project';
+      return inspectInstallationResources(resolve(root ?? rootForScope(currentScope)));
+    },
+  };
 }
 
 function installationScopeRoot(currentScope, target, rootForScope) {

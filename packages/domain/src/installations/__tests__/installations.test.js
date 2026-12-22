@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { validateInstallationTarget } from '../index.js';
+import { standaloneInstallPaths, validateInstallationTarget } from '../index.js';
 
 test('standalone scopes allow Project and User for skills and agents but only Project for instructions', () => {
   for (const kind of ['skill', 'agent']) {
@@ -13,6 +13,50 @@ test('standalone scopes allow Project and User for skills and agents but only Pr
     scope: 'project',
   });
   assert.throws(() => validateInstallationTarget({ kind: 'instruction', scope: 'user' }), /Project-only/);
+});
+
+test('standalone destinations add target CLI paths without changing the existing default', () => {
+  const resource = {
+    kind: 'skill',
+    id: 'review',
+    path: 'skills/review',
+    entry: 'SKILL.md',
+  };
+  const files = [
+    { path: 'skills/review/SKILL.md', contents: 'entry' },
+    { path: 'skills/review/notes.md', contents: 'notes' },
+  ];
+
+  assert.deepEqual(standaloneInstallPaths(resource, files), [
+    ['skills/review/SKILL.md', '.agents/skills/review/SKILL.md'],
+    ['skills/review/notes.md', '.agents/skills/review/notes.md'],
+  ]);
+  assert.deepEqual(standaloneInstallPaths({ ...resource, destinations: ['standard', 'claude'] }, files), [
+    ['skills/review/SKILL.md', '.agents/skills/review/SKILL.md'],
+    ['skills/review/SKILL.md', '.claude/skills/review/SKILL.md'],
+    ['skills/review/notes.md', '.agents/skills/review/notes.md'],
+    ['skills/review/notes.md', '.claude/skills/review/notes.md'],
+  ]);
+  assert.deepEqual(
+    standaloneInstallPaths(
+      {
+        kind: 'agent',
+        id: 'reviewer',
+        path: 'agents',
+        entry: 'reviewer.agent.md',
+        destinations: ['copilot', 'claude'],
+      },
+      [{ path: 'agents/reviewer.agent.md', contents: 'agent' }],
+    ),
+    [
+      ['agents/reviewer.agent.md', '.github/agents/reviewer.agent.md'],
+      ['agents/reviewer.agent.md', '.claude/agents/reviewer.md'],
+    ],
+  );
+  assert.throws(
+    () => standaloneInstallPaths({ ...resource, destinations: ['copilot', 'copilot'] }, files),
+    /destinations/,
+  );
 });
 
 test('native plugin scopes match the selected client and reject unsupported local scope', () => {
