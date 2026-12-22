@@ -28,8 +28,20 @@ try {
     'CHANGELOG.md',
     'CONTRIBUTING.md',
     'dist/kitia.js',
-    'dist/runtime/entry.mjs',
-    'dist/local-web/index.html',
+    'dist/web/server/command.js',
+    'dist/web/client/index.html',
+    'dist/migrations/run.js',
+    'dist/core/resources/model.js',
+    'dist/core/catalogs/config.js',
+    'dist/core/inventory/inventory.js',
+    'dist/core/inventory/model.js',
+    'dist/core/inventory/version.js',
+    'dist/core/inventory/discovery.js',
+    'dist/core/inventory/checks.js',
+    'dist/core/diagnostics/doctor.js',
+    'dist/core/installations/lifecycle.js',
+    'dist/core/inspection/audit.js',
+    'dist/core/collections/manifest.js',
     'docs/cli-contract.md',
     'docs/inventory-migrations.md',
     'docs/native-plugins.md',
@@ -43,7 +55,7 @@ try {
   }
   for (const extension of ['.js', '.css']) {
     assert.ok(
-      [...packed].some((file) => file.startsWith('dist/local-web/assets/') && file.endsWith(extension)),
+      [...packed].some((file) => file.startsWith('dist/web/client/assets/') && file.endsWith(extension)),
       `Missing packaged web client ${extension} assets`,
     );
   }
@@ -109,7 +121,10 @@ try {
   const migrationHelp = runKitia('migrate', '--help');
   assert.match(migrationHelp, /Usage: .* migrate \[--dry-run \| --apply\]/);
   assert.match(runKitia('web', '--help'), /Usage: kitia web \[--no-open\]/);
-  assert.match(runKitia('--version'), /^\d+\.\d+\.\d+/);
+  execFileSync(process.execPath, ['--test', path.join(packageRoot, 'test/web-session.test.js')], {
+    env: { ...consumerEnvironment, KITIA_TEST_WEB_EXECUTABLE: path.join(installedRoot, 'dist/kitia.js') },
+    stdio: 'inherit',
+  });
 } finally {
   fs.rmSync(temporary, { recursive: true, force: true });
 }

@@ -1,7 +1,6 @@
 {
   "name": "kitia-workspace",
   "private": true,
-  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "format": "oxfmt \"{scripts,docs/test,app/{src,test,scripts},web/{src,test,scripts},packages/*/{src,test,scripts}}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\" \"{app,web,packages/*}/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}\"",
     "format:check": "pnpm run format --check",
@@ -17,15 +16,15 @@
     "changeset:version": "changeset version && pnpm install --lockfile-only --ignore-scripts",
     "release": "changeset publish",
     "app:build": "pnpm --filter @grasdouble/kitia run build",
-    "app:dev": "pnpm run app:build && node app/dist/kitia.js",
+    "app:dev": "pnpm run app:build && node packages/kitia/dist/kitia.js",
     "app:prepack": "pnpm --filter @grasdouble/kitia run prepack",
     "app:postpack": "pnpm --filter @grasdouble/kitia run postpack",
-    "app:typecheck:tests": "pnpm --filter @grasdouble/kitia run typecheck:tests",
-    "app:test": "pnpm --filter @grasdouble/kitia run test",
+    "app:typecheck:tests": "pnpm --filter @grasdouble/kitia-legacy run typecheck:tests",
+    "app:test": "pnpm --filter @grasdouble/kitia-legacy run test && pnpm --filter @grasdouble/kitia run test",
     "app:test:contract": "pnpm --filter @grasdouble/kitia run test:contract",
-    "app:test:core:source": "pnpm --filter @grasdouble/kitia run test:core:source",
-    "app:test:source": "pnpm --filter @grasdouble/kitia run test:source",
-    "app:test:tui:source": "pnpm --filter @grasdouble/kitia run test:tui:source",
+    "app:test:core:source": "pnpm --filter @grasdouble/kitia-legacy run test:core:source",
+    "app:test:source": "pnpm --filter @grasdouble/kitia-legacy run test:source",
+    "app:test:tui:source": "pnpm --filter @grasdouble/kitia-legacy run test:tui:source",
     "app:test:package-smoke": "pnpm --filter @grasdouble/kitia run test:package-smoke",
     "app:validate": "pnpm --filter @grasdouble/kitia run validate",
     "web:build": "pnpm --filter @grasdouble/kitia-web run build",
@@ -47,5 +46,6 @@
   },
   "engines": {
     "node": ">=26"
-  }
+  },
+  "packageManager": "pnpm@12.23.0"
 }

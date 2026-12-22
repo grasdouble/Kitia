@@ -118,10 +118,10 @@ local changes; neither command changes meaning.
 
 The public surface consists of the `kitia` command, documented options and
 defaults, and the machine-readable output described below. In a repository
-checkout, the executable is `app/dist/kitia.js`; in the published package
+checkout, the executable is `packages/kitia/dist/kitia.js`; in the published package
 archive it is `dist/kitia.js`. From a checkout, run
 `pnpm --filter @grasdouble/kitia run build` before using
-the executable. The other JavaScript modules in `app/dist/` are implementation
+the executable. The other JavaScript modules in `packages/kitia/dist/` are implementation
 details, not a supported JavaScript SDK.
 Human-readable messages, terminal colors, spacing and interactive layouts are
 not machine interfaces.
@@ -1017,8 +1017,8 @@ a write failure.
 
 Machine-readable schemas ship with the package:
 
-- [Discovery arrays](../app/schemas/cli-discovery-v1.schema.json)
-- [Reports, version 1](../app/schemas/cli-report-v1.schema.json)
+- [Discovery arrays](../packages/kitia/schemas/cli-discovery-v1.schema.json)
+- [Reports, version 1](../packages/kitia/schemas/cli-report-v1.schema.json)
 - [Installation inventory formats and migrations](inventory-migrations.md)
 
 Discovery schema versions are identified by the schema filename; the public

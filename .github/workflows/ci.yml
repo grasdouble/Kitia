@@ -41,7 +41,7 @@ jobs:
       - run: pnpm --filter @grasdouble/kitia run test:package-smoke
       - name: Install Chromium for packed dashboard acceptance
         if: matrix.os == 'ubuntu-latest'
-        run: pnpm --filter @grasdouble/kitia-web exec playwright install --with-deps chromium
+        run: pnpm --filter @grasdouble/kitia exec playwright install --with-deps chromium
       - name: Exercise the installed package through CLI, terminal and browser
         if: matrix.os == 'ubuntu-latest'
         run: pnpm --filter @grasdouble/kitia run test:cutover

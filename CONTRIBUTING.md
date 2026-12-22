@@ -18,7 +18,7 @@ pnpm --filter @grasdouble/kitia run test:package-smoke
 
 `pnpm test` runs documentation tests, no-emit type tests, CLI tests, and website component tests. For CLI or machine-readable output changes, preserve the [CLI compatibility contract](docs/cli-contract.md) and run `pnpm --filter @grasdouble/kitia run test:contract`.
 
-Use synthetic repositories and fixtures for catalog tests; do not rely on live repositories. Integration and executable-contract tests remain under `app/test/`; focused CLI, core, and TUI source tests are colocated under `app/src/{cli,core,tui}/**/__tests__/` and run after the integration tests in `pnpm --filter @grasdouble/kitia run test`. Production TypeScript is checked with `strict: true` by the default project and build. Type-only tests under `app/src/**/__tests__/**/*.ts` and `app/src/**/__tests__/**/*.mts` are checked separately, without emitting files, by `pnpm --filter @grasdouble/kitia run typecheck:tests`. Catalog discovery and dashboard filtering has focused coverage in `app/src/tui/__tests__/dashboard-filters.test.js`. Inventory migration behavior is covered by `app/test/migrations.test.js`; when changing migrations, verify files dropped from an older inventory remain discoverable as unmanaged artifacts.
+Use synthetic repositories and fixtures for catalog tests; do not rely on live repositories. New implementation tests live next to their source under `packages/`. The public package's executable contract tests live in `packages/kitia/test/contract/`; run `pnpm --filter @grasdouble/kitia run test:cutover` to pack and install the tarball outside the workspace and exercise the CLI, terminal dashboard, and local Web interface. Legacy tests in `app/` remain unchanged and run against the private `@grasdouble/kitia-legacy` package.
 
 Dashboard interaction tests must wait for a complete synchronized frame showing the destination screen and the dismissed modal's absence before sending the next key. A background heading, output-length increase, or negative-only predicate can match an animation repaint or an incomplete frame while a standalone Escape is still being decoded. Loading frames precede operation execution; synchronize dispatch assertions with an explicit signal from the operation handler rather than assuming that visible progress means it has run.
 
@@ -39,16 +39,16 @@ The local web screenshot uses the real app in dark mode and the same synthetic s
 To regenerate it locally after installing workspace dependencies:
 
 ```sh
-pnpm --filter @grasdouble/kitia run build
+pnpm --filter @grasdouble/kitia-legacy run build
 pnpm --filter @grasdouble/kitia-web exec playwright install --only-shell chromium
 pnpm --filter @grasdouble/kitia-web run screenshots:update:local-web
 ```
 
 GitHub Pages regenerates this image too, reusing the app build from the dashboard capture. The Chromium download is only needed for screenshot generation, not for the website build or the published Kitia package.
 
-The private workspace root (`kitia-workspace`) owns orchestration scripts; the published Kitia package is `app/` (`@grasdouble/kitia`), and the private website package is `web/` (`@grasdouble/kitia-web`). Use `pnpm build` for the workspace build, or target a package directly with `pnpm --filter @grasdouble/kitia run build` or `pnpm --filter @grasdouble/kitia-web run build`. Kitia output goes to `app/dist/` and website output to `web/dist/`. The website consumes the Kitia workspace's live source and changelog, so its build and development server do not require an app build first.
+The private workspace root (`kitia-workspace`) owns orchestration scripts. The only published npm package is `packages/kitia/` (`@grasdouble/kitia`); its build output is `packages/kitia/dist/`. The private reference package is `app/` (`@grasdouble/kitia-legacy`). The private website package (`web/`, `@grasdouble/kitia-web`) builds to `web/dist/`. Its demo still uses the legacy dashboard source, while its release notes read the public package changelog. Neither requires an app build first.
 
-`app/src/web` contains the local HTTP server and React client shipped with the Kitia package. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the client into `app/dist/web/client` at build time. The public site and its demos do not use the local server.
+`packages/web/` contains the local HTTP server and React client shipped with the public Kitia package. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the client into `packages/kitia/dist/local-web/` at build time. The public site and its browser demo do not use this server.
 
 Terminal TypeScript uses static `import` and `export`. NodeNext keeps the entry point and CLI modules as CommonJS `.js` output and emits ESM `.mjs` for `.mts` sources where needed. Use `import()` at intentional lazy boundaries, such as loading the command graph only when running the regular CLI.
 
@@ -92,7 +92,7 @@ Use [Changesets](https://github.com/changesets/changesets) for user-facing packa
 pnpm exec changeset
 ```
 
-Select the Kitia package, `@grasdouble/kitia`, and the smallest appropriate `patch`, `minor`, or `major` bump. Do not edit package versions or `app/CHANGELOG.md` manually for routine releases.
+Select the Kitia package, `@grasdouble/kitia`, and the smallest appropriate `patch`, `minor`, or `major` bump. Do not edit package versions or `packages/kitia/CHANGELOG.md` manually for routine releases.
 
 Write each non-empty Changeset as one short description followed by detail bullets indented by exactly two spaces:
 
@@ -138,10 +138,10 @@ version, because a `GITHUB_TOKEN` push does not trigger the normal push run.
 
 ### First npm publication
 
-The first publication is a one-time manual bootstrap from a trusted checkout, not a local installation. Use an npm account authorized to publish for the `grasdouble` organization. Run this from the repository root; the first command changes to the published Kitia package so you do not publish the private workspace root. `app/package.json` configures public npm access:
+The first publication is a one-time manual bootstrap from a trusted checkout, not a local installation. Use an npm account authorized to publish for the `grasdouble` organization. Run this from the repository root; the first command changes to the published Kitia package so you do not publish the private workspace root. `packages/kitia/package.json` configures public npm access:
 
 ```sh
-cd app
+cd packages/kitia
 npm login --registry=https://registry.npmjs.org
 npm publish
 ```

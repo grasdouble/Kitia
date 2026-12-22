@@ -27,4 +27,3 @@ childProcess.execFile = (command, args, options, callback) => {
   }
   return originalExecFile(...redirect(command, args), options, callback);
 };
-require('node:module').syncBuiltinESMExports();

@@ -95,4 +95,4 @@ The tracker records per-iteration status and evidence. Do not mark an iteration 
 
 ## Cutover boundary
 
-The public package remains the only npm product. During construction, do not modify legacy implementation in `app/` or `web/`. After all target scenarios pass, a dedicated cutover iteration may update package metadata, build/bundle wiring, exports, and interface dispatch so the published package uses the new packages. Preserve the legacy implementation source for reference; deletion is outside this plan.
+`packages/kitia/` owns the only npm product, `@grasdouble/kitia`, including its entry points, bundle, release history, and installed-artifact tests. `app/` becomes the private `@grasdouble/kitia-legacy` reference; its existing implementation, build scripts, and tests are preserved. The public website in `web/` remains outside the migration: the demo still uses the legacy dashboard, and the release page reads the changelog of the published package.

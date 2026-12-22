@@ -7,9 +7,9 @@ import { build } from 'vite';
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const externals = new Set([...builtinModules, 'ink', 'react', 'react/jsx-runtime']);
 const aliases = {
-  '@grasdouble/kitia-cli/command-line': path('../../packages/cli/src/command-line/index.js'),
-  '@grasdouble/kitia-tui/dashboard': path('../../packages/tui/src/dashboard/launch.js'),
-  '@grasdouble/kitia-local-web/server': path('../../packages/web/src/server/dashboard/launch.js'),
+  '@grasdouble/kitia-cli/command-line': path('../../cli/src/command-line/index.js'),
+  '@grasdouble/kitia-tui/dashboard': path('../../tui/src/dashboard/launch.js'),
+  '@grasdouble/kitia-local-web/server': path('../../web/src/server/dashboard/launch.js'),
 };
 
 await build({
@@ -34,7 +34,7 @@ await build({
 await build({
   configFile: false,
   logLevel: 'warn',
-  root: path('../../packages/web/src/client/dashboard/'),
+  root: path('../../web/src/client/dashboard/'),
   base: '/',
   publicDir: false,
   build: { outDir: path('../dist/local-web/'), emptyOutDir: true },

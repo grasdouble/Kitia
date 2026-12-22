@@ -20,8 +20,8 @@ const { delimiter, dirname, join, resolve } = require('node:path');
 const { after, before, test } = require('node:test');
 const { pathToFileURL } = require('node:url');
 
-const app = resolve(__dirname, '..');
-const workspace = dirname(app);
+const packageRoot = resolve(__dirname, '..');
+const workspace = resolve(packageRoot, '../..');
 const temporary = mkdtempSync(join(tmpdir(), 'kitia-cutover-'));
 const consumer = join(temporary, 'consumer');
 const home = join(temporary, 'home');
@@ -55,7 +55,7 @@ function run(...args) {
 }
 
 before(() => {
-  execFileSync('pnpm', ['pack', '--silent', '--out', archive], { cwd: app, shell: windows });
+  execFileSync('pnpm', ['pack', '--silent', '--out', archive], { cwd: packageRoot, shell: windows });
   mkdirSync(consumer);
   mkdirSync(home);
   writeFileSync(join(consumer, 'package.json'), '{"private":true}\n');
@@ -110,7 +110,7 @@ test('installed executable rejects User instruction inspection', () => {
 });
 
 test('isolated installed executable satisfies the published CLI and JSON schemas', () => {
-  execFileSync(process.execPath, ['--test', join(app, 'test/contract/cli-contract.test.js')], {
+  execFileSync(process.execPath, ['--test', join(packageRoot, 'test/contract/cli-contract.test.js')], {
     cwd: consumer,
     env: { ...env, KITIA_CONTRACT_EXECUTABLE: join(installedRoot, 'dist/kitia.js') },
     stdio: ['ignore', 'inherit', 'inherit'],
@@ -799,7 +799,7 @@ test(
 );
 
 async function openBrowserDashboard(t, cwd, environment, sessionUrl) {
-  const { chromium } = require('../../web/node_modules/playwright');
+  const { chromium } = require('playwright');
   const browser = await chromium.launch(
     process.env.KITIA_BROWSER_CHANNEL ? { channel: process.env.KITIA_BROWSER_CHANNEL } : {},
   );
