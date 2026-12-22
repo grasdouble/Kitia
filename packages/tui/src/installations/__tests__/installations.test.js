@@ -8,6 +8,7 @@ import test from 'node:test';
 import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { render } from 'ink';
 
+import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import {
   createNativePluginInstallationAction,
   renderCatalogInstallationAction,
@@ -39,14 +40,6 @@ function renderReview(props) {
     exitOnCtrlC: false,
   });
   return { io, stdin, output: () => rendered };
-}
-
-async function waitForOutput(ui, pattern) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (pattern.test(ui.output())) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.match(ui.output(), pattern);
 }
 
 async function waitForReviewCount(getCount, expected) {

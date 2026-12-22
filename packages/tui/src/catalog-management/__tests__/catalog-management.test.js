@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { render } from 'ink';
 
+import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import { renderCatalogManager } from '../index.js';
 
 function terminal() {
@@ -265,9 +266,7 @@ test('TUI export action displays the returned configuration JSON', async () => {
   try {
     await instance.waitUntilRenderFlush();
     io.stdin.write('x');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    const frame = io.output().replace(/\u001b\[[0-9;]*m/gu, '');
+    const frame = (await waitForOutput(io, /Configuration copied to clipboard\./)).replace(/\u001b\[[0-9;]*m/gu, '');
     assert.ok(frame.includes('"version": 1'));
     assert.ok(frame.includes('"catalogs": []'));
   } finally {
@@ -292,11 +291,8 @@ test('TUI export copies configuration JSON and reports copy failure', async () =
   try {
     await instance.waitUntilRenderFlush();
     io.stdin.write('x');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    const frame = io.output().replace(/\u001b\[[0-9;]*m/gu, '');
+    const frame = (await waitForOutput(io, /clipboard denied/)).replace(/\u001b\[[0-9;]*m/gu, '');
     assert.deepEqual(copied, [`${JSON.stringify(configuration, null, 2)}\n`]);
-    assert.ok(frame.includes('clipboard denied'));
     assert.ok(frame.includes('"catalogs": []'));
   } finally {
     instance.unmount();

@@ -62,6 +62,8 @@ Run `51144472561` failed on Windows: catalog refresh rejected CRLF YAML frontmat
 
 The CRLF catalog refresh scenario failed locally with `Invalid YAML frontmatter in instructions/rules.instructions.md` before the fix. Verification covers the same catalog refresh, package-manager argument tests for both platforms, and native client tests through real subprocesses. The pinned workspace Changeset checker covers all five modified packages with the no-bump entry. Windows CI confirmation requires a new run on the pull request.
 
+Run `51151483682` passed Changeset coverage and macOS. Ubuntu failed the catalog export test before Ink rendered `clipboard denied`; Windows failed the catalog installation test while Ink still showed `Applying reviewed changes…`. Other package tests were interrupted after the TUI failure. The affected Ink tests now wait for the expected output before advancing or asserting, while retaining the exported JSON and installed-file checks.
+
 ### I5 Windows CI follow-up
 
 | Iteration | RED evidence | GREEN evidence |
