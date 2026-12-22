@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./inventory": "./src/inventory/index.js",
+    "./dashboard": "./src/dashboard/index.js",
     "./catalog-management": "./src/catalog-management/index.js",
     "./catalogs": "./src/catalogs/index.js",
     "./source-inspection": "./src/source-inspection/index.js",

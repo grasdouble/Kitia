@@ -77,7 +77,7 @@ const RULES = [
 function packagePath(resource) {
   const raw = resource.kind === 'plugin' ? resource.packagePath : resource.path;
   const value = raw?.replace(/\\/g, '/');
-  if (value === '.' && ['agent', 'instruction'].includes(resource.kind)) return value;
+  if (value === '.' && ['agent', 'instruction', 'plugin'].includes(resource.kind)) return value;
   if (!value || value.startsWith('/') || value.split('/').some((part) => part === '..' || part === '.')) return null;
   return value;
 }
@@ -90,12 +90,15 @@ function entryPath(resource, base) {
 }
 
 async function git(root, args) {
-  const { stdout } = await run('git', ['-C', root, ...args], { maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await run('git', ['--no-replace-objects', '-C', root, ...args], { maxBuffer: 8 * 1024 * 1024 });
   return stdout;
 }
 
 async function gitBuffer(root, args) {
-  const { stdout } = await run('git', ['-C', root, ...args], { encoding: null, maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await run('git', ['--no-replace-objects', '-C', root, ...args], {
+    encoding: null,
+    maxBuffer: 8 * 1024 * 1024,
+  });
   return stdout;
 }
 function validUtf8(bytes) {
@@ -224,8 +227,12 @@ async function filesAt(root, commit, base) {
   return files;
 }
 
+function pluginPath(base, path) {
+  return !base || base === '.' ? path : `${base}/${path}`;
+}
+
 function findPluginManifest(base, files) {
-  const prefix = base ? `${base}/` : '';
+  const prefix = pluginPath(base, '');
   return files.find(({ path }) => path === `${prefix}plugin.json` || path === `${prefix}.claude-plugin/plugin.json`);
 }
 
@@ -305,7 +312,7 @@ function inspectPluginAudit(base, files) {
       });
     }
   }
-  if (!manifest) findings.push({ code: 'missing-entry', path: `${base}/plugin.json` });
+  if (!manifest) findings.push({ code: 'missing-entry', path: pluginPath(base, 'plugin.json') });
   findings.push(...pluginSignals(manifest));
   return {
     complete: skipped.length === 0,
@@ -593,8 +600,9 @@ async function pluginHistoryChecks(root, objects) {
 
 async function pluginHistorySnapshots(root, history, base) {
   const marketplacePaths = [...new Set(MARKETPLACE_MANIFESTS.map(([, path]) => path))];
-  const paths = [...PLUGIN_MANIFESTS.map((path) => `${base}/${path}`), ...marketplacePaths];
-  const objects = history.flatMap(({ sha }) => [`${sha}:${base}`, ...paths.map((path) => `${sha}:${path}`)]);
+  const paths = [...PLUGIN_MANIFESTS.map((path) => pluginPath(base, path)), ...marketplacePaths];
+  const treePath = base === '.' ? '' : base;
+  const objects = history.flatMap(({ sha }) => [`${sha}:${treePath}`, ...paths.map((path) => `${sha}:${path}`)]);
   const checks = await pluginHistoryChecks(root, objects);
   const snapshots = [];
   const blobSizes = new Map();
@@ -611,7 +619,7 @@ async function pluginHistorySnapshots(root, history, base) {
 function pluginVersions(snapshot, decoded, resource, base) {
   const versions = [];
   for (const manifest of PLUGIN_MANIFESTS) {
-    const path = `${base}/${manifest}`;
+    const path = pluginPath(base, manifest);
     const object = snapshot.files.get(path);
     if (object) versions.push(...manifestVersions(path, decoded.get(object), resource, base));
   }

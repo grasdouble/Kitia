@@ -1,5 +1,199 @@
 import { createElement, useId, useState } from 'react';
 
+const pluginScopeChoices = {
+  claude: ['user', 'project', 'local'],
+  copilot: ['user', 'project'],
+  omp: ['user', 'project'],
+};
+
+const nativeClientNames = { claude: 'Claude', copilot: 'Copilot', omp: 'Oh My Pi' };
+
+function scopeGroups(plugins) {
+  const groups = new Map();
+  for (const plugin of plugins) {
+    const scope = plugin.scope ?? 'Scope not reported';
+    const key = `${plugin.client}\u0000${scope}`;
+    const group = groups.get(key) ?? { client: plugin.client, scope, plugins: [] };
+    group.plugins.push(plugin);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+export function createNativePluginInventory({ Section, Heading, Reload, List, Group, Row, Action, State }) {
+  return function NativePluginInventory({
+    title = 'Installed native plugins',
+    plugins = [],
+    clients = [],
+    onAction,
+    onInspect,
+    onReload,
+  }) {
+    const clientRecords = clients.map((client) => (typeof client === 'string' ? { client, issues: [] } : client));
+    const availableClients = new Map(clientRecords.map((record) => [record.client, record]));
+    for (const { client } of plugins) {
+      if (!availableClients.has(client)) availableClients.set(client, { client, issues: [] });
+    }
+    return createElement(
+      Section,
+      null,
+      createElement(Heading, null, title),
+      onReload && Reload ? createElement(Reload, { label: 'Reload native plugins', onActivate: onReload }) : null,
+      plugins.length
+        ? createElement(
+            List,
+            null,
+            ...scopeGroups(plugins).map(({ client, scope, plugins: scopedPlugins }) =>
+              createElement(
+                Group,
+                { key: `${client}-${scope}`, label: `${nativeClientNames[client] ?? client} · ${scope}` },
+                ...scopedPlugins.map((plugin) =>
+                  createElement(
+                    Row,
+                    {
+                      key: `${client}-${scope}-${plugin.id}`,
+                      label: `${plugin.id}${plugin.version ? ` · ${plugin.version}` : ''}`,
+                    },
+                    ...(onAction ? (plugin.operations ?? []) : []).map((operation) =>
+                      createElement(Action, {
+                        key: operation,
+                        label: operation,
+                        onActivate: () => onAction?.(operation, plugin),
+                      }),
+                    ),
+                    onInspect
+                      ? createElement(Action, {
+                          key: 'inspect',
+                          label: 'Inspect',
+                          onActivate: () => onInspect(plugin),
+                        })
+                      : null,
+                  ),
+                ),
+              ),
+            ),
+          )
+        : createElement(State, { label: 'No installed native marketplace plugins.' }),
+      ...[...availableClients.values()]
+        .filter(({ client }) => !plugins.some((plugin) => plugin.client === client))
+        .flatMap(({ client, issues = [] }) =>
+          issues.length
+            ? issues.map((issue, index) =>
+                createElement(State, {
+                  key: `${client}-issue-${index}`,
+                  label: `${nativeClientNames[client] ?? client}: ${issue}`,
+                }),
+              )
+            : [
+                createElement(State, {
+                  key: client,
+                  label: `${nativeClientNames[client] ?? client}: no installed marketplace plugins`,
+                }),
+              ],
+        ),
+    );
+  };
+}
+
+function targetKey(target) {
+  return JSON.stringify([target.client, target.id]);
+}
+
+function renderCatalogTargetOffer(offer, group, selected, scopes, primitives, update, onInspect) {
+  const { Row, Choice, Select, Action } = primitives;
+  return createElement(
+    Row,
+    {
+      key: targetKey(offer),
+      label: `${offer.name ?? group.name} · ${nativeClientNames[offer.client] ?? offer.client}`,
+    },
+    createElement(Choice, {
+      checked: Boolean(selected),
+      label: `Select ${offer.client}`,
+      onChange: () => update(offer, selected ? null : scopes[0]),
+    }),
+    selected && Select
+      ? createElement(Select, {
+          label: `${offer.client} scope`,
+          value: selected.scope,
+          options: scopes,
+          onChange: (scope) => update(offer, scope),
+        })
+      : null,
+    onInspect ? createElement(Action, { label: `Inspect ${offer.client}`, onActivate: () => onInspect(offer) }) : null,
+  );
+}
+
+export function createCatalogPluginTargets({ Section, Heading, List, Row, Choice, Select, Action, State }) {
+  return function CatalogPluginTargets({ group, targets = [], onTargetsChange, onInspect, onInstall }) {
+    const chosen = new Map(targets.map((target) => [targetKey(target), target]));
+    const offers = group?.offers ?? [];
+    function update(offer, scope) {
+      const next = new Map(chosen);
+      const key = targetKey(offer);
+      if (scope === null) next.delete(key);
+      else next.set(key, { client: offer.client, id: offer.id, scope });
+      onTargetsChange?.([...next.values()]);
+    }
+    return createElement(
+      Section,
+      null,
+      createElement(Heading, null, `${group?.name ?? 'Catalog plugin'} · package targets`),
+      offers.length
+        ? createElement(
+            List,
+            null,
+            ...offers.map((offer) =>
+              renderCatalogTargetOffer(
+                offer,
+                group,
+                chosen.get(targetKey(offer)),
+                pluginScopeChoices[offer.client] ?? [],
+                { Row, Choice, Select, Action },
+                update,
+                onInspect,
+              ),
+            ),
+          )
+        : createElement(State, { label: 'No package offers are available.' }),
+      createElement(Action, {
+        label: 'Install selected targets',
+        disabled: chosen.size === 0 || !onInstall,
+        onActivate: () => onInstall?.(group, [...chosen.values()]),
+      }),
+    );
+  };
+}
+
+function inspectionTitle({ offer, resource }) {
+  return `Plugin inspection · ${offer?.name ?? offer?.plugin?.id ?? resource?.name ?? resource?.id ?? ''}`;
+}
+
+export function createNativePluginInspection({ Section, Heading, Detail, List, Finding, State }) {
+  return function NativePluginInspection({ result }) {
+    if (!result) return null;
+    const findings = result.audit?.findings ?? [];
+    return createElement(
+      Section,
+      null,
+      createElement(Heading, null, inspectionTitle(result)),
+      result.ref ? createElement(Detail, { label: 'Pinned ref', value: result.ref }) : null,
+      createElement(State, {
+        label: result.audit?.complete ? 'Source inspection complete' : 'Source inspection incomplete',
+      }),
+      findings.length
+        ? createElement(
+            List,
+            { label: 'Inspection findings' },
+            ...findings.map((finding, index) =>
+              createElement(Finding, { key: `${finding.code ?? finding.path ?? 'finding'}-${index}`, finding }),
+            ),
+          )
+        : createElement(State, { label: 'No inspection findings.' }),
+    );
+  };
+}
+
 const clientNames = { claude: 'Claude', copilot: 'Copilot', omp: 'Oh My Pi' };
 
 function addGroup(groups, known, source, registration) {
@@ -136,7 +330,7 @@ function offerStatuses(result) {
 function offerRows(offers, Row) {
   return offers.map((offer) =>
     createElement(Row, {
-      key: offer.id,
+      key: `${offer.client ?? ''}:${offer.id}`,
       label: `${offer.name ?? offer.id}${offer.description ? ` · ${offer.description}` : ''}`,
     }),
   );
@@ -153,9 +347,13 @@ function createOffersList(List, Row, offers, available) {
 export function createNativeMarketplaceOfferResult({ Section, Heading, List, Row, State }) {
   return function NativeMarketplaceOfferResult({ result, loading = false, error, filter = '' }) {
     const normalizedFilter = filter.trim().toLocaleLowerCase();
-    const offers = (result?.offers ?? []).filter((offer) =>
-      `${offer.name ?? ''} ${offer.id ?? ''} ${offer.description ?? ''}`.toLocaleLowerCase().includes(normalizedFilter),
-    );
+    const offers = (result?.offers ?? [])
+      .map((offer) => offer.plugin ?? offer)
+      .filter((offer) =>
+        `${offer.name ?? ''} ${offer.id ?? ''} ${offer.description ?? ''}`
+          .toLocaleLowerCase()
+          .includes(normalizedFilter),
+      );
     const available = !loading && !error;
     const emptyLabel = filter ? 'No offers match the filter' : 'No native marketplace offers found';
     return createElement(

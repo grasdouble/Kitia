@@ -1,3 +1,4 @@
+import { selectedRequest, selectionDefaults } from '@grasdouble/kitia-react-ui/contributions';
 import { Box, Text, useInput } from 'ink';
 import { createElement, useState } from 'react';
 
@@ -118,4 +119,151 @@ function TuiContributionReview({ proposal: initialProposal, actions, onBack }) {
     createElement(Text, null, state),
     createElement(Text, null, 'T Replace title · B Replace body · P Preview only · S Submit pull request · Esc Back'),
   );
+}
+
+const CONTRIBUTION_KINDS = ['skill', 'agent', 'instruction', 'plugin'];
+const CLIENTS = ['claude', 'copilot', 'omp'];
+
+function standaloneFields({ kind, mode, scope }) {
+  const fields = [
+    { name: 'scope', label: 'Scope', choices: kind === 'instruction' ? ['project'] : ['project', 'user'] },
+    { name: 'id', label: 'Identifier' },
+    { name: 'catalog', label: 'Catalog' },
+    {
+      name: 'copy',
+      label: mode === 'installed' ? 'Changed managed copy (root-relative)' : 'Local source copy (root-relative)',
+    },
+  ];
+  if (scope === 'project') fields.push({ name: 'target', label: 'Project target' });
+  if (mode === 'unmanaged') fields.push({ name: 'destination', label: 'Repository destination' });
+  return fields;
+}
+
+function pluginFields(mode) {
+  return [
+    { name: 'client', label: 'Client', choices: CLIENTS },
+    { name: 'marketplace', label: 'Marketplace' },
+    { name: 'sourceDirectory', label: 'Local package directory' },
+    mode === 'add'
+      ? { name: 'destination', label: 'Package destination' }
+      : { name: 'pluginName', label: 'Plugin name' },
+  ];
+}
+
+function selectionFields(values) {
+  const plugin = values.kind === 'plugin';
+  return [
+    { name: 'kind', label: 'Kind', choices: CONTRIBUTION_KINDS },
+    { name: 'mode', label: 'Mode', choices: plugin ? ['add', 'update'] : ['unmanaged', 'installed'] },
+    ...(plugin ? pluginFields(values.mode) : standaloneFields(values)),
+  ];
+}
+
+function cycleChoice(choices, current, direction) {
+  const index = choices.indexOf(current);
+  return choices[(index + direction + choices.length) % choices.length];
+}
+
+function updateSelectionValue(values, field, value) {
+  const next = { ...values, [field.name]: value };
+  if (field.name === 'kind') {
+    next.mode = value === 'plugin' ? 'add' : 'unmanaged';
+    if (value === 'instruction') next.scope = 'project';
+  }
+  return next;
+}
+
+function updateTextValue(setValues, field, value) {
+  setValues((current) => ({ ...current, [field.name]: value(current[field.name] ?? '') }));
+}
+
+function handleChoiceInput(key, field, setValues) {
+  const direction = key.upArrow || key.leftArrow ? -1 : 1;
+  setValues((current) =>
+    updateSelectionValue(current, field, cycleChoice(field.choices, current[field.name], direction)),
+  );
+}
+
+function handleTextInput(input, key, field, setValues) {
+  if (key.backspace || key.delete) {
+    updateTextValue(setValues, field, (current) => current.slice(0, -1));
+    return;
+  }
+  if (input === '\u0015') {
+    updateTextValue(setValues, field, () => '');
+    return;
+  }
+  if (input && !key.ctrl && !key.meta && !key.return) {
+    updateTextValue(setValues, field, (current) => `${current}${input}`);
+  }
+}
+
+function handleReviewSelection(input, key, create, previous) {
+  if (key.return || input === '\r' || input === '\n') return create();
+  if (key.upArrow || key.leftArrow) return previous();
+}
+
+function handleSelectionField(input, key, field, setValues) {
+  const arrow = key.upArrow || key.downArrow || key.leftArrow || key.rightArrow;
+  if (field.choices && arrow) return handleChoiceInput(key, field, setValues);
+  handleTextInput(input, key, field, setValues);
+}
+
+function handleSelectionInput(input, key, fields, active, setValues, setActive, create, onBack) {
+  if (key.escape) return onBack();
+  if (key.tab) return setActive((current) => (current + 1) % (fields.length + 1));
+  const field = fields[active];
+  if (!field) return handleReviewSelection(input, key, create, () => setActive(fields.length - 1));
+  handleSelectionField(input, key, field, setValues);
+}
+
+function renderSelectionForm(values, fields, active, error) {
+  const rows = fields.map((field, index) => {
+    const value = values[field.name] ?? '';
+    const marker = active === index ? '>' : ' ';
+    return createElement(
+      Text,
+      { key: field.name },
+      `${marker} ${field.label}: ${field.choices ? `< ${value} >` : value}`,
+    );
+  });
+  return createElement(
+    Box,
+    { flexDirection: 'column' },
+    createElement(Text, { bold: true }, 'Select contribution · Tab next · arrows choose · Enter review'),
+    ...rows,
+    createElement(Text, { key: 'create' }, `${active === fields.length ? '>' : ' '} Review contribution`),
+    error ? createElement(Text, { color: 'red' }, `Contribution review failed: ${error}`) : null,
+    createElement(Text, null, 'Escape to return'),
+  );
+}
+
+async function createSelectionProposal(actions, values, setProposal, setError) {
+  setError(null);
+  try {
+    setProposal(await actions.review(selectedRequest(values, values.sourceDirectory)));
+  } catch (reason) {
+    setError(reason.message ?? String(reason));
+  }
+}
+
+function TuiContributionSelection({ actions, source = '', request = {}, onBack = () => {} }) {
+  const [values, setValues] = useState(() => ({
+    ...selectionDefaults(request),
+    sourceDirectory: request.sourceDirectory ?? source,
+  }));
+  const [active, setActive] = useState(0);
+  const [proposal, setProposal] = useState(null);
+  const [error, setError] = useState(null);
+  const fields = selectionFields(values);
+  const create = () => createSelectionProposal(actions, values, setProposal, setError);
+  useInput((input, key) => {
+    if (!proposal) handleSelectionInput(input, key, fields, active, setValues, setActive, create, onBack);
+  });
+  if (proposal) return renderTuiContributionReview({ proposal, actions, onBack: () => setProposal(null) });
+  return renderSelectionForm(values, fields, active, error);
+}
+
+export function renderTuiContributionSelection({ actions, source = '', request = {}, onBack = () => {} }) {
+  return createElement(TuiContributionSelection, { actions, source, request, onBack });
 }

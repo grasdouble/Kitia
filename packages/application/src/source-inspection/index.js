@@ -37,6 +37,13 @@ export function listPluginSourceRevisions(resource, { sourceInspection }) {
 }
 
 export async function previewPluginOffer(offer, { sourceInspection }) {
+  if (offer?.market && offer?.plugin) {
+    if (!sourceInspection.inspectMarketplaceOffer) {
+      return { offer: offer.plugin, market: offer.market, ...unverifiable('Verified native marketplace preview is unavailable') };
+    }
+    const { offer: verified, ...inspection } = await sourceInspection.inspectMarketplaceOffer(offer);
+    return { offer: verified.plugin, market: verified.market, ...inspection };
+  }
   if (!supportedPluginOffer(offer))
     return {
       offer,

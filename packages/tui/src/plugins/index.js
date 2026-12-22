@@ -7,7 +7,7 @@ import {
 } from '@grasdouble/kitia-application/plugins';
 import { createNativeMarketplaceList, createNativeMarketplaceOfferResult } from '@grasdouble/kitia-react-ui/plugins';
 import { Box, Text, useInput } from 'ink';
-import { createElement, useRef, useState } from 'react';
+import { createElement, useMemo, useRef, useState } from 'react';
 
 export async function listNativeMarketplaces(clients, ports) {
   const inventory = await discoverNativeMarketplaces(clients, ports);
@@ -50,6 +50,13 @@ function handleMarketplaceInput(input, actions, setEditing, setSort, reload, act
   activateNumberedAction(input, actions, activate);
 }
 
+function confirmMarketplaceInput(input, key, pending, clear) {
+  const accept = key.return || input === 'y';
+  if (!accept && !key.escape && input !== 'n') return;
+  pending.resolve(accept);
+  clear(null);
+}
+
 function MarketplaceScreen(props) {
   const [data, setData] = useState(props.data);
   const [filter, setFilter] = useState('');
@@ -58,12 +65,26 @@ function MarketplaceScreen(props) {
   const [offerResult, setOfferResult] = useState(null);
   const [offerLoading, setOfferLoading] = useState(false);
   const [offerError, setOfferError] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const [pending, setPending] = useState(null);
   const actions = useRef([]);
   const reload = async () => setData(await props.load());
   const activate = async (action) => {
-    await action();
-    await reload();
+    setActionError(null);
+    try {
+      return await action();
+    } catch (error) {
+      setActionError(error);
+      return [];
+    }
   };
+  const mutate = (label, action) =>
+    activate(async () => {
+      if (props.confirmMutations && !(await new Promise((resolve) => setPending({ label, resolve })))) return [];
+      const result = await action();
+      await reload();
+      return result;
+    });
   const browse = async (sourceId, registrations) => {
     setOfferLoading(true);
     setOfferError(null);
@@ -75,10 +96,14 @@ function MarketplaceScreen(props) {
       setOfferLoading(false);
     }
   };
-  useInput((input, key) => {
-    if (editing) return handleFilterInput(input, key, setFilter, setEditing);
-    return handleMarketplaceInput(input, actions, setEditing, setSort, reload, activate);
-  });
+  useInput(
+    (input, key) => {
+      if (pending) return confirmMarketplaceInput(input, key, pending, setPending);
+      if (editing) return handleFilterInput(input, key, setFilter, setEditing);
+      return handleMarketplaceInput(input, actions, setEditing, setSort, reload, activate);
+    },
+    { isActive: props.active ?? true },
+  );
   const OfferResult = createNativeMarketplaceOfferResult({
     Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
     Heading: ({ children }) => createElement(Text, { bold: true }, children),
@@ -86,25 +111,29 @@ function MarketplaceScreen(props) {
     Row: ({ label }) => createElement(Text, null, label),
     State: ({ label }) => createElement(Text, null, label),
   });
-  const List = createNativeMarketplaceList({
-    Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-    Heading: ({ children }) => createElement(Text, { bold: true }, children),
-    Filter: ({ value }) => createElement(Text, null, `Search: ${value} (F)`),
-    Sort: ({ value }) => createElement(Text, null, `Sort by: ${value} (S)`),
-    Reload: () => createElement(Text, null, 'Reload marketplaces: L'),
-    List: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-    Row: ({ label, actions: children }) =>
-      createElement(Box, { flexDirection: 'column' }, createElement(Text, null, label), ...children),
-    Action: ({ label, onActivate }) => {
-      actions.current.push(() => onActivate());
-      return createElement(Text, null, `${actions.current.length}. ${label}`);
-    },
-    Choice: ({ client, checked, onToggle }) => {
-      actions.current.push(onToggle);
-      return createElement(Text, null, `${actions.current.length}. ${checked ? '[x]' : '[ ]'} ${client}`);
-    },
-    State: ({ label }) => createElement(Text, null, label),
-  });
+  const List = useMemo(
+    () =>
+      createNativeMarketplaceList({
+        Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
+        Heading: ({ children }) => createElement(Text, { bold: true }, children),
+        Filter: ({ value }) => createElement(Text, null, `Search: ${value} (F)`),
+        Sort: ({ value }) => createElement(Text, null, `Sort by: ${value} (S)`),
+        Reload: () => createElement(Text, null, 'Reload marketplaces: L'),
+        List: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
+        Row: ({ label, actions: children }) =>
+          createElement(Box, { flexDirection: 'column' }, createElement(Text, null, label), ...children),
+        Action: ({ label, onActivate }) => {
+          actions.current.push(() => onActivate());
+          return createElement(Text, null, `${actions.current.length}. ${label}`);
+        },
+        Choice: ({ client, checked, onToggle }) => {
+          actions.current.push(onToggle);
+          return createElement(Text, null, `${actions.current.length}. ${checked ? '[x]' : '[ ]'} ${client}`);
+        },
+        State: ({ label }) => createElement(Text, null, label),
+      }),
+    [actions],
+  );
   actions.current = [];
   return createElement(
     Box,
@@ -119,10 +148,15 @@ function MarketplaceScreen(props) {
       clients: props.clients,
       onReload: reload,
       onBrowse: browse,
-      onRegister: (source, clients) => activate(() => props.register(source, clients)),
-      onRefresh: (client, id) => activate(() => props.refresh(client, id)),
-      onRemove: (client, id) => activate(() => props.remove(client, id)),
+      onRegister: (source, clients) =>
+        mutate(`Register ${source.name ?? source.source} for ${clients.join(', ')}`, () =>
+          props.register(source, clients),
+        ),
+      onRefresh: (client, id) => mutate(`Refresh ${id} (${client})`, () => props.refresh(client, id)),
+      onRemove: (client, id) => mutate(`Remove ${id} (${client})`, () => props.remove(client, id)),
     }),
+    actionError ? createElement(Text, null, actionError.message) : null,
+    pending ? createElement(Text, null, `${pending.label}? Press Y to confirm or N to cancel.`) : null,
     offerResult || offerLoading || offerError
       ? createElement(OfferResult, { result: offerResult, loading: offerLoading, error: offerError, filter })
       : null,
@@ -132,3 +166,10 @@ function MarketplaceScreen(props) {
 export function renderNativeMarketplaces(props) {
   return createElement(MarketplaceScreen, props);
 }
+
+export {
+  createNativePluginActions,
+  renderCatalogPluginTargets,
+  renderNativePluginInventory,
+  renderNativePluginPage,
+} from './native.js';

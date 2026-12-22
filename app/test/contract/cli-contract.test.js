@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -9,8 +9,7 @@ const Ajv = require('ajv');
 const { test } = require('node:test');
 
 const root = path.resolve(__dirname, '../..');
-const executable = path.join(root, 'dist/kitia.js');
-const { catalogIndexFileName } = require(path.join(root, 'dist/core/catalogs/config.js'));
+const executable = process.env.KITIA_CONTRACT_EXECUTABLE ?? path.join(root, 'dist/kitia.js');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kitia-contract-'));
 const config = path.join(temporary, 'config');
 const indexDirectory = path.join(config, 'source-catalogs');
@@ -27,7 +26,7 @@ const validateReport = new Ajv({ allErrors: true }).compile(
   JSON.parse(fs.readFileSync(path.join(schemaDirectory, 'cli-report-v1.schema.json'), 'utf8')),
 );
 const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/cli-contract-v1.json'), 'utf8'));
-function writeCatalog(name, repository, resources, sourceRef = 'b'.repeat(40)) {
+function writeCatalog(name, repository, resources, sourceRef = 'b'.repeat(40), localRepository) {
   const registry = {
     catalog_version: 1,
     sources: [{ name, repository: `https://github.com/${repository}` }],
@@ -41,9 +40,12 @@ function writeCatalog(name, repository, resources, sourceRef = 'b'.repeat(40)) {
   };
   fs.rmSync(indexDirectory, { recursive: true, force: true });
   fs.mkdirSync(indexDirectory, { recursive: true });
-  fs.writeFileSync(path.join(config, 'catalogSources.json'), `${JSON.stringify(registry)}\n`);
+  const definitions = localRepository
+    ? [{ id: path.basename(localRepository), name, url: localRepository, setup: 'basic' }]
+    : registry;
+  fs.writeFileSync(path.join(config, 'catalogSources.json'), `${JSON.stringify(definitions)}\n`);
   fs.writeFileSync(path.join(indexDirectory, 'catalogSources.json'), `${JSON.stringify(registry)}\n`);
-  const indexPath = path.join(indexDirectory, catalogIndexFileName(name));
+  const indexPath = path.join(indexDirectory, `${name}.json`);
   fs.mkdirSync(path.dirname(indexPath), { recursive: true });
   fs.writeFileSync(indexPath, `${JSON.stringify(index)}\n`);
 }
@@ -54,6 +56,29 @@ const fixtureResource = {
   description: 'Fixture skill.',
   license_status: 'not-declared',
 };
+
+function writeInstallationCatalog() {
+  const repository = fs.mkdtempSync(path.join(temporary, 'upstream-'));
+  const git = (...args) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-b', 'main');
+  for (const { kind, source_path: sourcePath } of installationResources) {
+    const file = path.join(repository, sourcePath, ...(kind === 'skill' ? ['SKILL.md'] : []));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '# Contract fixture\n');
+  }
+  git('add', '.');
+  git(
+    '-c',
+    'user.name=Contract',
+    '-c',
+    'user.email=contract@example.invalid',
+    'commit',
+    '--no-gpg-sign',
+    '-m',
+    'Fixture',
+  );
+  writeCatalog('Fixture', 'example/catalog', installationResources, git('rev-parse', 'HEAD'), repository);
+}
 
 function invoke(args, { cwd = temporary, env = {}, preload = false, parseJson = true } = {}) {
   const preloadArgs = preload ? ['--require', path.join(root, 'test/gh-process-preload.cjs')] : [];
@@ -134,37 +159,29 @@ const installationResources = [
 ];
 
 test('packaged CLI dry runs select the registered default for each resource kind', () => {
-  writeCatalog('Fixture', 'example/catalog', installationResources);
+  writeInstallationCatalog();
   const project = path.join(temporary, 'default-destinations');
   fs.mkdirSync(project);
   const defaults = [
-    ['demo', 'delegate_install', '.agents/skills/demo/SKILL.md'],
+    ['demo', 'install', '.agents/skills/demo/SKILL.md'],
     ['demo-agent', 'install', '.github/agents/demo-agent.agent.md'],
     ['demo-rule', 'install', '.github/instructions/demo-rule.instructions.md'],
   ];
   for (const [id, action, entrypoint] of defaults) {
-    const result = invoke(['install', id, '--dry-run', '--json'], {
-      cwd: project,
-      preload: true,
-      env: { KITIA_TEST_GH_SCRIPT: '' },
-    });
+    const result = invoke(['install', id, '--dry-run', '--json'], { cwd: project });
     assert.equal(result.status, 0, result.stdout || result.stderr);
     assertSchema(validateReport, result.json);
     assert.deepEqual(
       result.json.actions.map((entry) => [entry.action, entry.path]),
       [[action, entrypoint]],
     );
-    if (id === 'demo') {
-      const { program, args } = result.json.actions[0].command;
-      assert.equal(program, 'gh');
-      assert.equal(args[args.indexOf('--dir') + 1], path.join(fs.realpathSync(project), '.agents', 'skills'));
-    }
+    assert.equal(result.json.actions[0].command, undefined);
   }
   assert.deepEqual(fs.readdirSync(project), []);
 });
 
 test('packaged CLI dry runs plan distinct skill destinations in both scopes', () => {
-  writeCatalog('Fixture', 'example/catalog', [fixtureResource]);
+  writeInstallationCatalog();
   const project = path.join(temporary, 'explicit-destinations');
   const home = path.join(temporary, 'destination-home');
   fs.mkdirSync(project);
@@ -192,7 +209,7 @@ test('packaged CLI dry runs plan distinct skill destinations in both scopes', ()
         '--dry-run',
         '--json',
       ],
-      { preload: true, env: { HOME: home, USERPROFILE: home, KITIA_TEST_GH_SCRIPT: '' } },
+      { env: { HOME: home, USERPROFILE: home } },
     );
     assert.equal(result.status, 0, result.stdout || result.stderr);
     assertSchema(validateReport, result.json);
@@ -201,13 +218,9 @@ test('packaged CLI dry runs plan distinct skill destinations in both scopes', ()
       result.json.actions.map((action) => action.path),
       directories.map((dir) => `${dir}/demo/SKILL.md`),
     );
-    const targetRoot = fs.realpathSync(target);
-    for (const [index, { action, command }] of result.json.actions.entries()) {
-      assert.equal(action, 'delegate_install');
-      assert.equal(command.program, 'gh');
-      assert.ok(!command.args.includes('--agent'));
-      assert.equal(command.args[command.args.indexOf('--scope') + 1], scope);
-      assert.equal(command.args[command.args.indexOf('--dir') + 1], path.join(targetRoot, directories[index]));
+    for (const { action, command } of result.json.actions) {
+      assert.equal(action, 'install');
+      assert.equal(command, undefined);
     }
     assert.deepEqual(fs.readdirSync(target), []);
   }
@@ -325,7 +338,7 @@ test('top-level help and doctor network probes use the executable argument contr
   const help = invoke(['--help'], { parseJson: false });
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /Usage:/);
-  assert.match(help.stdout, /Kitia web \[--no-open\]/);
+  assert.match(help.stdout, /web \[--no-open\]/);
   assert.match(help.stdout, /--destination <[^>]+\bmistral\b>.*repeat/);
   assert.doesNotMatch(help.stdout, /--tool\b/);
   assert.doesNotMatch(help.stdout, /\bonboarding\b/i);

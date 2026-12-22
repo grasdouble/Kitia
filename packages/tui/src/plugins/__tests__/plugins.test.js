@@ -10,6 +10,7 @@ import {
   refreshNativeMarketplaceCommand,
   removeNativeMarketplaceCommand,
   renderNativeMarketplaces,
+  renderNativePluginPage,
 } from '../index.js';
 
 test('TUI marketplace operations use loaded registrations, report partial outcomes, and mutate one exact client', async () => {
@@ -144,6 +145,122 @@ test('TUI marketplace screen shows the same grouped source states and action pla
     assert.ok(frame.indexOf('Sort by:') < frame.indexOf('Reload marketplaces: L'));
     assert.match(frame, /Copilot unavailable/);
     assert.match(frame, /Oh My Pi has no registered marketplaces/);
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('native plugin action requires consent and exact digest entry before retrying Claude', async () => {
+  const stdin = new PassThrough();
+  stdin.isTTY = true;
+  stdin.setRawMode = () => {};
+  let output = '';
+  const stdout = new Writable({
+    write(chunk, _encoding, callback) {
+      output += chunk.toString();
+      callback();
+    },
+  });
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.isTTY = true;
+  const stderr = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback();
+    },
+  });
+  const digest = 'f'.repeat(64);
+  const calls = [];
+  const instance = render(
+    renderNativePluginPage({
+      clients: ['claude'],
+      plugins: [{ client: 'claude', id: 'review@team', scope: 'user', operations: ['update'] }],
+      marketplaceClients: {
+        claude: {
+          async updatePlugin(...args) {
+            calls.push(args);
+            return args.at(-1) === digest
+              ? { ok: true, message: 'updated' }
+              : { ok: false, approval: { digest, command: 'claude plugin update review@team' } };
+          },
+        },
+      },
+    }),
+    { stdin, stdout, stderr, interactive: true, patchConsole: false, exitOnCtrlC: false },
+  );
+  try {
+    await instance.waitUntilRenderFlush();
+    stdin.write('2');
+    await instance.waitUntilRenderFlush();
+    stdin.write('y');
+    await instance.waitUntilRenderFlush();
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.match(output.replace(/\u001b\[[0-9;]*m/g, ''), /Type this exact SHA-256 digest/);
+    stdin.write(digest);
+    await instance.waitUntilRenderFlush();
+    stdin.write('\r');
+    await instance.waitUntilRenderFlush();
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(calls, [
+      ['review@team', 'user', undefined],
+      ['review@team', 'user', undefined, digest],
+    ]);
+    assert.match(output.replace(/\u001b\[[0-9;]*m/g, ''), /updated/);
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('TUI catalog package target selection persists checked client and default scope', async () => {
+  const stdin = new PassThrough();
+  stdin.isTTY = true;
+  stdin.setRawMode = () => {};
+  let output = '';
+  const stdout = new Writable({
+    write(chunk, _encoding, callback) {
+      output += chunk.toString();
+      callback();
+    },
+  });
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.isTTY = true;
+  const stderr = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback();
+    },
+  });
+  let applied;
+  const group = {
+    id: 'review@claude',
+    name: 'Review',
+    offers: [{ id: 'review@claude', name: 'Review', client: 'claude' }],
+  };
+  const instance = render(
+    renderNativePluginPage({
+      group,
+      onInstall(_group, targets) {
+        applied = targets;
+      },
+    }),
+    { stdin, stdout, stderr, interactive: true, patchConsole: false, exitOnCtrlC: false },
+  );
+  try {
+    await instance.waitUntilRenderFlush();
+    stdin.write('1');
+    await instance.waitUntilRenderFlush();
+    stdin.write('3');
+    await instance.waitUntilRenderFlush();
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(
+      applied,
+      [{ client: 'claude', id: 'review@claude', scope: 'user' }],
+      output.replace(/\u001b\[[0-9;]*m/g, ''),
+    );
+    assert.match(output.replace(/\u001b\[[0-9;]*m/g, ''), /Install selected targets/);
   } finally {
     instance.unmount();
   }

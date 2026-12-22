@@ -2,15 +2,26 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, posix, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { restoreInstructionSource } from '../installations/instructions.js';
+import { normalizeNativeSkillEntry } from './skill-entry.js';
+import { scanManagedSkill, SKILL_LIMITS } from './skill-paths.js';
+
+export { createContributionResolver } from './resolver.js';
+
 const exec = promisify(execFile);
-const FILE_LIMIT = 2 * 1024 * 1024;
+const { fileLimit: FILE_LIMIT, entryLimit: ENTRY_LIMIT } = SKILL_LIMITS;
 const TOTAL_LIMIT = 8 * 1024 * 1024;
-const ENTRY_LIMIT = 512;
+const PLUGIN_FILE_LIMIT = 8 * 1024 * 1024;
+const PLUGIN_TOTAL_LIMIT = 64 * 1024 * 1024;
+const PLUGIN_ENTRY_LIMIT = 2048;
 const SECRET =
-  /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b|\b(?:api[_-]?key|secret|token)\s*[:=]\s*["'][^"']{12,}["'])/i;
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\b(?:github_pat_[\w]{20,}|gh[pousr]_[\w]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{10,}|sk-(?:proj-)?[\w-]{20,}|AIza[\w]{35})\b|(?:api[_-]?key|token|secret|password|credential)["']?\s*[:=]\s*["']?[^\s"'${}<>]{12,}/i;
+const SECRET_FILENAME =
+  /^(?:\.env(?:\.(?!(?:example|sample|template)$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials\.json|\.netrc|\.npmrc)$/i;
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const LINK = /https?:\/\//i;
 const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.DS_Store']);
 const PLUGIN_MANIFESTS = {
@@ -85,7 +96,7 @@ async function collectPath(root, path, files, total, rejectIgnored, tracked, exc
   if (info.isDirectory()) return collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded);
   if (!info.isFile())
     throw Object.assign(new Error(`Unsupported contribution entry: ${path}`), { code: 'unsupported-entry' });
-  await collectFile(absolute, path, info.size, files, total);
+  await collectFile(absolute, path, info.size, files, total, rejectIgnored);
 }
 
 async function collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded) {
@@ -96,25 +107,91 @@ async function collectDirectory(root, path, files, total, rejectIgnored, tracked
   }
 }
 
-async function collectFile(absolute, path, size, files, total) {
-  if (size > FILE_LIMIT || total.bytes + size > TOTAL_LIMIT || files.length + 1 > ENTRY_LIMIT) {
+async function collectFile(absolute, path, size, files, total, rejectIgnored, restore) {
+  const fileLimit = rejectIgnored ? PLUGIN_FILE_LIMIT : FILE_LIMIT;
+  const totalLimit = rejectIgnored ? PLUGIN_TOTAL_LIMIT : TOTAL_LIMIT;
+  const entryLimit = rejectIgnored ? PLUGIN_ENTRY_LIMIT : ENTRY_LIMIT;
+  if (size > fileLimit || total.bytes + size > totalLimit || files.length + 1 > entryLimit) {
     throw Object.assign(new Error(`Contribution exceeds file limits at ${path}`), { code: 'size-limit' });
   }
-  const bytes = await readFile(absolute);
+  const contents = await readFile(absolute);
+  const bytes = restore ? restore(contents) : contents;
+  appendFile(path, bytes, files, total, fileLimit);
+}
+
+function appendFile(path, bytes, files, total, fileLimit) {
+  if (bytes.length > fileLimit) {
+    throw Object.assign(new Error(`Contribution exceeds file limits at ${path}`), { code: 'size-limit' });
+  }
   const digest = createHash('sha256').update(bytes).digest('hex');
-  const text = bytes.includes(0) ? null : bytes.toString('utf8');
-  files.push({ path, bytes: bytes.toString('base64'), text, size: bytes.length, digest });
+  const text = contributionText(bytes);
+  const secret = containsSecret(path, bytes, text);
+  files.push({ path, bytes: secret ? undefined : bytes.toString('base64'), text, secret, size: bytes.length, digest });
   total.bytes += bytes.length;
 }
 
-function findings(files) {
-  const result = [];
-  for (const file of files) {
-    if (file.text === null) continue;
-    if (SECRET.test(file.text)) result.push({ code: 'secret', path: file.path, blocking: true });
-    if (LINK.test(file.text)) result.push({ code: 'link', path: file.path, blocking: true });
+async function collectMappedEntry(root, request, context) {
+  const { localEntry, mappedPath, instruction, provenance } = context;
+  const info = await lstat(localEntry);
+  if (!info.isFile() || !safePath(mappedPath)) {
+    throw Object.assign(new Error(`Unsafe mapped contribution entry: ${mappedPath}`), { code: 'unsafe-path' });
   }
-  return result;
+  if (request.mode === 'unmanaged' && (await ignoredByGit(root, localEntry))) return [];
+  const files = [];
+  const restore = instruction ? (bytes) => restoreInstructionSource(bytes, instruction, provenance.copy) : undefined;
+  await collectFile(localEntry, mappedPath, info.size, files, { bytes: 0 }, false, restore);
+  return files;
+}
+
+async function collectManagedSkill(root, { baseline, historical, nativeEntry }) {
+  const paths = await scanManagedSkill(root, baseline ?? {}, historical);
+  const files = [];
+  const total = { bytes: 0 };
+  for (const [path, size] of paths) {
+    // A missing historical file that cannot be proposed is not a deletion.
+    if (size === null) files.push({ path, digest: baseline[path].digest });
+    else {
+      const restore =
+        path === 'SKILL.md' && nativeEntry ? (bytes) => normalizeNativeSkillEntry(bytes, nativeEntry) : undefined;
+      await collectFile(join(root, path), path, size, files, total, false, restore);
+    }
+  }
+  return files;
+}
+
+function collectContribution(root, request, context) {
+  if (request.kind === 'skill' && request.mode === 'installed') return collectManagedSkill(root, context);
+  if (context.localEntry) return collectMappedEntry(root, request, context);
+  return collect(
+    root,
+    '',
+    [],
+    { bytes: 0 },
+    request.kind === 'plugin',
+    new Set(Object.keys(context.baseline ?? {})),
+    new Set(request.exclude ?? []),
+  );
+}
+
+function contributionText(bytes) {
+  if (bytes.includes(0)) return null;
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function containsSecret(path, bytes, text) {
+  if (SECRET_FILENAME.test(posix.basename(path))) return true;
+  if (text !== null) return SECRET.test(text);
+  return SECRET.test(bytes.toString('latin1')) || SECRET.test(bytes.toString('utf16le'));
+}
+
+function reviewedFile({ change, bytes, text, size, digest, secret }, path, findings, checkLinks) {
+  if (secret) findings.push({ code: 'secret', path, blocking: true });
+  if (checkLinks && text != null && LINK.test(text)) findings.push({ code: 'link', path, blocking: true });
+  return { path, change, bytes: secret ? undefined : bytes, text: secret ? null : text, size, digest };
 }
 
 async function command(commandName, args, options = {}) {
@@ -203,8 +280,13 @@ async function prepareCheckout(checkout, review, branch) {
   return base;
 }
 
-async function stageReviewedFiles(checkout, files) {
-  for (const file of files) await stageReviewedFile(checkout, file);
+async function stageReviewedFiles(checkout, files, forceAdditions) {
+  for (const file of files) {
+    await stageReviewedFile(checkout, file);
+    if (forceAdditions && file.change === 'add') {
+      await runGit(['-C', checkout, '--literal-pathspecs', 'add', '--force', '--', file.path]);
+    }
+  }
 }
 
 async function stageReviewedFile(checkout, file) {
@@ -287,7 +369,7 @@ async function recoverPullRequest(branch, review, runGithubCommand, error) {
     throw error;
   }
 }
-async function publishProposal(proposal, runGithubCommand) {
+async function publishProposal(proposal, runGithubCommand, forceAdditions) {
   const { review } = proposal;
   if (!review.repository || !review.baseBranch || !review.base)
     throw new Error('Review is missing repository/base provenance');
@@ -298,7 +380,7 @@ async function publishProposal(proposal, runGithubCommand) {
     const checkout = join(root, 'repo');
     const base = await prepareCheckout(checkout, review, branch);
     if (base !== review.base) return { submitted: false, reason: 'stale-review' };
-    await stageReviewedFiles(checkout, review.files);
+    await stageReviewedFiles(checkout, review.files, forceAdditions);
     await commitReviewedFiles(checkout, proposal.title);
     await publishBranch(checkout, review, branch);
     return await createPullRequest(proposal, review, branch, runGithubCommand);
@@ -340,15 +422,7 @@ async function isSavedReviewCurrent(saved, resolveRequest) {
   if (!sameReviewContext(context, saved.context)) return false;
   const root = selectedRoot(saved.request, context);
   if (root !== saved.root) return false;
-  const current = await collect(
-    root,
-    '',
-    [],
-    { bytes: 0 },
-    saved.request.kind === 'plugin',
-    new Set(Object.keys(context.baseline ?? {})),
-    new Set(saved.request.exclude ?? []),
-  );
+  const current = await collectContribution(root, saved.request, context);
   if (JSON.stringify(snapshotFiles(current)) !== JSON.stringify(snapshotFiles(saved.all))) return false;
   const { stdout } = await runGit(['ls-remote', saved.review.repository, `refs/heads/${saved.review.baseBranch}`]);
   return stdout.trim().split(/\s+/)[0] === saved.review.base;
@@ -370,12 +444,13 @@ function sameReviewPaths(context, previous) {
   return (
     context.repositoryPath === previous.repositoryPath &&
     context.mappedPath === previous.mappedPath &&
+    context.localEntry === previous.localEntry &&
     JSON.stringify(context.existingPaths ?? []) === JSON.stringify(previous.existingPaths ?? [])
   );
 }
 
-function sameBaseline(context, previous) {
-  return JSON.stringify(context.baseline ?? {}) === JSON.stringify(previous.baseline ?? {});
+function baselineIdentity({ baseline, historical, upstream }) {
+  return JSON.stringify([baseline, historical && [...historical], upstream]);
 }
 
 function sameMarketplaceManifest(context, previous) {
@@ -388,7 +463,9 @@ function sameProvenance(context, previous) {
 
 function sameReviewInputs(context, previous) {
   return (
-    sameBaseline(context, previous) && sameMarketplaceManifest(context, previous) && sameProvenance(context, previous)
+    baselineIdentity(context) === baselineIdentity(previous) &&
+    sameMarketplaceManifest(context, previous) &&
+    sameProvenance(context, previous)
   );
 }
 
@@ -398,24 +475,28 @@ function snapshotFiles(entries) {
 async function inspectContribution(request, context) {
   const root = selectedRoot(request, context);
   validatePluginPackagePath(request, context);
-  const all = await collect(
-    root,
-    '',
-    [],
-    { bytes: 0 },
-    request.kind === 'plugin',
-    new Set(Object.keys(context.baseline ?? {})),
-    new Set(request.exclude ?? []),
-  );
+  const all = await collectContribution(root, request, context);
   validateCollectedEntries(request, context, all);
   const resolvedContext = resolvePluginVersion(request, context, all);
   const files = compareFiles(all, resolvedContext.baseline);
+  assertUnchangedUpstream(files, resolvedContext);
   const marketplaceFile = request.kind === 'plugin' ? pluginManifestChange(request, resolvedContext) : null;
   validateNonEmptyReview(request, files, marketplaceFile);
   const prefix = validateRepositoryPrefix(resolvedContext.repositoryPath);
   validateUnmanagedDestinations(request, resolvedContext, files, prefix);
   const review = createReview(resolvedContext, files, marketplaceFile, prefix);
   return { root, all, review };
+}
+
+function assertUnchangedUpstream(files, { baseline, upstream }) {
+  if (!upstream) return;
+  for (const { path } of files) {
+    const pinned = baseline[path];
+    const current = upstream[path];
+    if (pinned?.digest !== current?.digest || pinned?.executable !== current?.executable) {
+      throw new Error(`Installed baseline does not match the upstream file at ${path}`);
+    }
+  }
 }
 
 function validatePluginPackagePath(request, context) {
@@ -497,16 +578,11 @@ function validateUnmanagedDestinations(request, context, files, prefix) {
 }
 
 function createReview(context, files, marketplaceFile, prefix) {
-  const reviewFiles = files.map(({ path, change, bytes, text, size, digest }) => ({
-    path: prefix ? `${prefix}/${path}` : path,
-    change,
-    bytes,
-    text,
-    size,
-    digest,
-  }));
-  const reviewFindings = findings(reviewFiles);
-  if (marketplaceFile) reviewFiles.push(marketplaceFile);
+  const reviewFindings = [];
+  const reviewFiles = files.map((file) =>
+    reviewedFile(file, prefix ? `${prefix}/${file.path}` : file.path, reviewFindings, true),
+  );
+  if (marketplaceFile) reviewFiles.push(reviewedFile(marketplaceFile, marketplaceFile.path, reviewFindings, false));
   return {
     reviewId: randomUUID(),
     repository: context.repository,
@@ -587,13 +663,16 @@ function serializeMarketplaceChange(descriptor, manifest) {
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   const previous = `${JSON.stringify(descriptor.value, null, 2)}\n`;
   if (text === previous) return null;
+  const bytes = Buffer.from(text);
+  const secret = containsSecret(descriptor.path, bytes, text);
   return {
     path: descriptor.path,
     change: 'modify',
     text,
-    bytes: Buffer.from(text).toString('base64'),
-    size: Buffer.byteLength(text),
-    digest: createHash('sha256').update(text).digest('hex'),
+    secret,
+    bytes: secret ? undefined : bytes.toString('base64'),
+    size: bytes.length,
+    digest: createHash('sha256').update(bytes).digest('hex'),
   };
 }
 
@@ -606,6 +685,7 @@ export function createContributionAdapter({ resolveRequest, ghCommand = 'gh', ru
     async inspect(request) {
       const context = await resolveRequest(request);
       const { root, all, review } = await inspectContribution(request, context);
+      if (review.findings.length) return review;
       reviewed.set(review.reviewId, { request, context, root, all, review });
       await runGithub(['auth', 'status']);
       return review;
@@ -622,7 +702,8 @@ export function createContributionAdapter({ resolveRequest, ghCommand = 'gh', ru
           code: 'stale-review',
         });
       }
-      return publishProposal({ ...proposal, review: saved.review }, runGithub);
+      const forceAdditions = saved.request.kind === 'skill' && saved.request.mode === 'installed';
+      return publishProposal({ ...proposal, review: saved.review }, runGithub, forceAdditions);
     },
   };
 }

@@ -2,7 +2,7 @@
 "@grasdouble/kitia": major
 ---
 
-Report reviewed skill file changes and add installed-copy inspection
+Ship the new Kitia CLI, terminal dashboard, and local Web interface in one package
   - **User-Facing**
     - Use `kitia inspect` to audit a specific local skill, agent, or instruction and optionally preview one file without changing the installation.
     - Run `kitia --version` to print the running version without opening a dashboard or checking for updates.
@@ -10,3 +10,10 @@ Report reviewed skill file changes and add installed-copy inspection
     - Skill lifecycle dry runs now report concrete file actions instead of delegated GitHub CLI commands. Scripts matching `delegate_install`, `delegate_update`, or GitHub CLI errors must use the reviewed-file results instead. The version-1 JSON envelope is unchanged.
     - Standalone checks use saved catalog content, so unrelated repository commits do not appear as available updates.
     - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and native plugin consent is unchanged.
+    - Review local catalog and marketplace changes from the terminal dashboard or the loopback-only browser interface. Unmanaged file removal requires two confirmations.
+    - Keep the current terminal workspace visible behind review dialogs; scroll a long preview with Shift+arrow or the mouse wheel.
+    - Inspect verified native marketplace packages without executing them, and choose the client and scope before installing a grouped offer.
+    - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review.
+    - Managed skill proposals honor the skill's own ignore rules, keep new hidden files local, and can remove a shipped ignore file from an older installation when its source is verified.
+  - **Technical**
+    - The npm tarball includes the executable and local browser assets; it does not require the Kitia workspace or its private packages.

@@ -1,6 +1,12 @@
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
+import { catalogUpdateStatus } from '@grasdouble/kitia-application/catalogs';
+import {
+  inferDestinations,
+  installedLockResource,
+  standaloneDestinations,
+} from '@grasdouble/kitia-application/installations';
 import { scanInstalledInventory } from '@grasdouble/kitia-application/inventory';
 import { validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
 import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
@@ -9,7 +15,6 @@ import { createInstalledInventoryReader, resolveInventoryRoot } from '@grasdoubl
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { createReport, writeJson } from '../command-line/output.js';
 import { findCatalogResource, standaloneKinds } from '../command-line/resources.js';
-import { catalogUpdateStatus } from '../inventory/freshness.js';
 import { terminalLine } from '../source-inspection/installed.js';
 
 const optionSpec = {
@@ -26,12 +31,6 @@ const optionSpec = {
   destination: 'repeat',
 };
 
-const defaultDestinations = { skill: ['standard'], agent: ['copilot'], instruction: ['copilot'] };
-const supportedDestinations = {
-  skill: new Set(['standard', 'copilot', 'claude', 'mistral']),
-  agent: new Set(['copilot', 'claude']),
-  instruction: new Set(['copilot', 'claude']),
-};
 const usage = `Usage:
   kitia install <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--audit] [--destination <name> ...] [--non-interactive]
   --non-interactive applies a reviewed install without prompting; replacing a tracked copy still requires confirmation.
@@ -51,7 +50,7 @@ function validateOutputOptions(options) {
     throw invalidArgument(`Unsupported scope: ${options.scope}`);
   }
   if (options.target && options.scope === 'user')
-    throw invalidArgument('--target cannot be combined with --scope user');
+    throw invalidArgument('--scope user cannot be combined with --target');
   if (Boolean(options.json) !== Boolean(options['dry-run'])) {
     throw invalidArgument('--dry-run and --json must be used together for lifecycle previews');
   }
@@ -83,31 +82,22 @@ function validateBulkOptions(positionals, options) {
   }
 }
 
-function validateDestinationOptions(command, options) {
-  if (options.destination?.length && command !== 'install') {
-    throw invalidArgument('--destination is supported only for install');
-  }
-  if (options.destination && new Set(options.destination).size !== options.destination.length) {
-    throw invalidArgument('--destination values must be unique');
-  }
-}
-
 function requiresTargetSelector(command, options) {
   return command !== 'update' || Boolean(options.catalog || options.ref);
 }
 
 function validSelectorCount(count, required) {
-  return required ? count === 2 : count === 0 || count === 2;
+  return count <= 2 && (!required || count > 0);
 }
 
 function validatePositionals(command, positionals, options) {
   const required = requiresTargetSelector(command, options);
   if (!validSelectorCount(positionals.length, required)) {
     throw invalidArgument(
-      required ? 'Expected a standalone resource kind and id' : 'Expected either no resource selector or a kind and id',
+      required ? 'Expected a standalone resource id' : 'Expected at most one standalone resource selector',
     );
   }
-  if (positionals.length && !standaloneKinds.has(positionals[0])) {
+  if (positionals.length === 2 && !standaloneKinds.has(positionals[0])) {
     throw invalidArgument(`Unsupported standalone resource kind: ${positionals[0]}`);
   }
 }
@@ -118,7 +108,6 @@ function validateArguments(command, positionals, options) {
   validateOutputOptions(options);
   validateOperationOptions(command, options);
   validateBulkOptions(positionals, options);
-  validateDestinationOptions(command, options);
   validatePositionals(command, positionals, options);
 }
 
@@ -232,7 +221,7 @@ function findInstalled(resources, { kind, id, catalog }) {
   const matches = resources.filter(
     (resource) =>
       resource.managed &&
-      resource.kind === kind &&
+      (!kind || resource.kind === kind) &&
       (resource.id === id || resource.name === id) &&
       (!catalog || catalogMatches(resource.catalog, catalog)),
   );
@@ -243,49 +232,6 @@ function findInstalled(resources, { kind, id, catalog }) {
       code: 'AMBIGUOUS_RESOURCE',
     });
   return matches[0];
-}
-
-function inferDestinations(installed) {
-  const { kind, id } = installed;
-  const roots = {
-    skill: [
-      { path: `.agents/skills/${id}/`, destination: 'standard' },
-      { path: `.github/skills/${id}/`, destination: 'copilot' },
-      { path: `.copilot/skills/${id}/`, destination: 'copilot' },
-      { path: `.claude/skills/${id}/`, destination: 'claude' },
-      { path: `.vibe/skills/${id}/`, destination: 'mistral' },
-    ],
-    agent: [
-      { path: `.github/agents/${id}.agent.md`, destination: 'copilot', exact: true },
-      { path: `.copilot/agents/${id}.agent.md`, destination: 'copilot', exact: true },
-      { path: `.claude/agents/${id}.md`, destination: 'claude', exact: true },
-      { path: `.agents/agents/${id}/`, destination: 'legacy' },
-    ],
-    instruction: [
-      { path: `.github/instructions/${id}.instructions.md`, destination: 'copilot', exact: true },
-      { path: `.claude/rules/${id}.md`, destination: 'claude', exact: true },
-      { path: `.agents/instructions/${id}/`, destination: 'legacy' },
-    ],
-  }[kind];
-  const destinations = new Set();
-  for (const path of installed.paths ?? []) {
-    const match = roots.find((root) => (root.exact ? path === root.path : path.startsWith(root.path)));
-    if (!match) throw new Error(`Unsupported managed destination: ${path}`);
-    destinations.add(match.destination);
-  }
-  if (!destinations.size) throw new Error(`Installed resource has no destination paths: ${id}`);
-  return [...destinations];
-}
-
-function lockResource(installed) {
-  return {
-    catalog: installed.catalog,
-    kind: installed.kind,
-    id: installed.id,
-    sourceRepository: installed.sourceRepository,
-    sourceRef: installed.sourceRef,
-    path: installed.sourcePath,
-  };
 }
 
 async function selectedRef(resource, source, requestedRef) {
@@ -456,25 +402,31 @@ function validateReplacementDestinations(installed, options) {
   }
 }
 
-function installationDestinations(resource, installed, options) {
-  if (options.destination?.some((destination) => !supportedDestinations[resource.kind].has(destination))) {
-    throw invalidArgument(`Unsupported ${resource.kind} installation destination.`);
+function installationDestinations(resource, installed, options, scope) {
+  const supported = standaloneDestinations[resource.kind];
+  const requested = options.destination ? [...new Set(options.destination)] : supported.slice(0, 1);
+  const unsupported = requested.find((destination) => !supported.includes(destination));
+  if (unsupported !== undefined) {
+    throw invalidArgument(`Destination '${unsupported}' does not support ${resource.kind}s in ${scope} scope`);
   }
-  return installed ? inferDestinations(installed) : (options.destination ?? defaultDestinations[resource.kind]);
+  return installed ? inferDestinations(installed) : requested;
+}
+
+function resourceSelector([kind, id], catalog) {
+  return id === undefined ? { id: kind, catalog } : { kind, id, catalog };
 }
 
 async function selectInstallResource(positionals, options, ctx, inventory, scope, root) {
-  const resource = await findCatalogResource(ctx.catalogIndex, {
-    kind: positionals[0],
-    id: positionals[1],
-    catalog: options.catalog,
-  });
+  const resource = await findCatalogResource(ctx.catalogIndex, resourceSelector(positionals, options.catalog));
+  if (scope === 'user' && resource.kind === 'instruction') {
+    throw invalidArgument('--scope user only supports skills and agents; instructions are Project-only');
+  }
   const installed = trackedResourceForRef(resource, options, inventory);
   await validateUnambiguousTrackedScope(installed, scope, root, ctx);
   validateReplacementDestinations(installed, options);
   return [
     {
-      resource: { ...resource, destinations: installationDestinations(resource, installed, options) },
+      resource: { ...resource, destinations: installationDestinations(resource, installed, options, scope) },
       installed,
       operation: installed && options.ref ? 'update' : 'install',
     },
@@ -552,12 +504,8 @@ async function selectBulkResources(command, options, ctx, inventory, snapshot, r
 }
 
 async function selectInstalledResource(command, positionals, options, ctx, inventory) {
-  const installed = findInstalled(inventory.resources, {
-    kind: positionals[0],
-    id: positionals[1],
-    catalog: options.catalog,
-  });
-  if (command === 'uninstall') return [{ resource: lockResource(installed), installed, operation: command }];
+  const installed = findInstalled(inventory.resources, resourceSelector(positionals, options.catalog));
+  if (command === 'uninstall') return [{ resource: installedLockResource(installed), installed, operation: command }];
   const resource = await findCatalogResource(ctx.catalogIndex, {
     kind: installed.kind,
     id: installed.id,

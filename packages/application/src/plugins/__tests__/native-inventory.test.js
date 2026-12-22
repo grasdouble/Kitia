@@ -43,6 +43,7 @@ test('native inventory keeps healthy client records while reporting failed clien
     report.plugins.map(({ client, id }) => [client, id]),
     [
       ['claude', 'review@team'],
+      ['copilot', 'review@team'],
       ['omp', 'review@team'],
     ],
   );
@@ -52,6 +53,30 @@ test('native inventory keeps healthy client records while reporting failed clien
     { client: 'omp', issues: ['Marketplaces unavailable: marketplace command unavailable'] },
   ]);
   assert.deepEqual(report.copilotProjectPlugins, ['review@team']);
+});
+
+test('native inventory exposes Copilot marketplace plugins at their declared scope', async () => {
+  const report = await readNativePluginInventory({
+    copilot: {
+      async listPlugins() {
+        return [{ client: 'copilot', id: 'formatter@team', marketplace: 'team', installed: true }];
+      },
+      async listMarketplaces() {
+        return [];
+      },
+      async listProjectPluginDeclarations() {
+        return ['review@team'];
+      },
+    },
+  });
+
+  assert.deepEqual(
+    report.plugins.map(({ id, scope }) => [id, scope]),
+    [
+      ['formatter@team', 'user'],
+      ['review@team', 'project'],
+    ],
+  );
 });
 
 test('native mutation rejects unsupported clients and scopes before consent or native calls', async () => {

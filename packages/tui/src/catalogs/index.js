@@ -1,8 +1,9 @@
 import { resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
-import { catalogFacetOptions, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
+import { catalogFacetOptions, catalogSortChoices, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useMemo, useRef, useState } from 'react';
 
+import { usePointer } from '../dashboard/pointer.js';
 import { createCatalogInstallationAction, renderCatalogInstallationAction } from '../installations/index.js';
 
 function editCatalogFilter(input, key, filter, setFilter, onFilterChange, setEditing) {
@@ -13,7 +14,7 @@ function editCatalogFilter(input, key, filter, setFilter, onFilterChange, setEdi
   if (!key.backspace && !input) return;
   const next = key.backspace ? filter.slice(0, -1) : filter + input;
   setFilter(next);
-  onFilterChange(next);
+  onFilterChange?.(next);
 }
 
 function selectCatalogRow(input, rows, selected) {
@@ -37,16 +38,48 @@ function cycleFacet(input, keyName, value, options, onChange, setValue) {
   return true;
 }
 
+function applyCatalogFacet(input, state, options, props, setters) {
+  return (
+    cycleFacet(input, 'c', state.catalog, options.catalogs, props.onCatalogFilterChange, setters.setCatalog) ||
+    cycleFacet(input, 'k', state.kind, options.kinds, props.onKindFilterChange, setters.setKind) ||
+    cycleFacet(input, 'l', state.license, options.licenses, props.onLicenseFilterChange, setters.setLicense) ||
+    cycleFacet(input, 't', state.tag, options.tags, props.onTagFilterChange, setters.setTag) ||
+    cycleFacet(input, 's', state.status, options.statuses, props.onStatusFilterChange, setters.setStatus)
+  );
+}
+
 function handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters) {
   if (editing)
     return editCatalogFilter(input, key, state.filter, setters.setFilter, props.onFilterChange, setters.setEditing);
   if (input === 'f') return setters.setEditing(true);
-  if (cycleFacet(input, 'c', state.catalog, options.catalogs, props.onCatalogFilterChange, setters.setCatalog)) return;
-  if (cycleFacet(input, 'k', state.kind, options.kinds, props.onKindFilterChange, setters.setKind)) return;
-  if (cycleFacet(input, 'l', state.license, options.licenses, props.onLicenseFilterChange, setters.setLicense)) return;
-  if (cycleFacet(input, 't', state.tag, options.tags, props.onTagFilterChange, setters.setTag)) return;
-  if (cycleFacet(input, 's', state.status, options.statuses, props.onStatusFilterChange, setters.setStatus)) return;
+  if (input === 'o') return setters.cycleSort();
+  if (applyCatalogFacet(input, state, options, props, setters)) return;
   selectCatalogRow(input, rows, selected);
+}
+
+function useCatalogSort({ sort = '' }) {
+  const [value, setSort] = useState(sort);
+  return [
+    value,
+    () =>
+      setSort(
+        (current) =>
+          catalogSortChoices[
+            (catalogSortChoices.findIndex((choice) => choice.value === current) + 1) % catalogSortChoices.length
+          ].value,
+      ),
+  ];
+}
+
+function CatalogOption({ displayLabel, onSelect, onInstall, selected }) {
+  const row = usePointer(true, onSelect);
+  const install = usePointer(true, onInstall);
+  return createElement(
+    Box,
+    { gap: 2, flexWrap: 'wrap' },
+    createElement(Box, { ref: row }, createElement(Text, { bold: selected }, displayLabel)),
+    onInstall ? createElement(Box, { ref: install }, createElement(Text, null, '[I] Install')) : null,
+  );
 }
 
 function CatalogListScreen(props) {
@@ -57,6 +90,7 @@ function CatalogListScreen(props) {
   const [tagFilter, setTagFilter] = useState(props.tagFilter ?? '');
   const [statusFilter, setStatusFilter] = useState(props.statusFilter ?? '');
   const [editing, setEditing] = useState(false);
+  const [sort, cycleSort] = useCatalogSort(props);
   const rows = useRef([]);
   const selected = useRef(-1);
   const options = catalogFacetOptions(props.resources, props.pluginGroups);
@@ -76,9 +110,12 @@ function CatalogListScreen(props) {
     setLicense: setLicenseFilter,
     setTag: setTagFilter,
     setStatus: setStatusFilter,
+    cycleSort,
   };
 
-  useInput((input, key) => handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters));
+  useInput((input, key) => handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters), {
+    isActive: props.active ?? true,
+  });
 
   const CatalogList = createCatalogList({
     Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
@@ -88,18 +125,25 @@ function CatalogListScreen(props) {
       const shortcut = { Catalog: 'C', Kind: 'K', License: 'L', Tag: 'T', Status: 'S' }[label] ?? '?';
       return createElement(Text, null, `${label}: ${value || 'All'} (${shortcut} to cycle)`);
     },
+    Sort: ({ value, options }) =>
+      createElement(Text, null, `Sort by: ${options.find((choice) => choice.value === value)?.label} (O)`),
     List: ({ children }) => {
       rows.current = Children.toArray(children);
       return createElement(
         Box,
         { flexDirection: 'column' },
         ...rows.current.map((child, index) =>
-          cloneElement(child, { displayLabel: `${index + 1}. ${child.props.label}` }),
+          cloneElement(child, {
+            displayLabel: `${index + 1}. ${child.props.label}`,
+            onSelect: () => {
+              selected.current = index;
+              child.props.onSelect();
+            },
+          }),
         ),
       );
     },
-    Option: ({ displayLabel, onInstall }) =>
-      createElement(Text, null, `${displayLabel}${onInstall ? '  [I] Install' : ''}`),
+    Option: CatalogOption,
   });
 
   return createElement(CatalogList, {
@@ -111,6 +155,7 @@ function CatalogListScreen(props) {
     licenseFilter,
     tagFilter,
     statusFilter,
+    sort,
     onCatalogFilterChange: (nextFilter) => {
       props.onCatalogFilterChange?.(nextFilter);
       setCatalogFilter(nextFilter);

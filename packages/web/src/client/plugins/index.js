@@ -25,15 +25,15 @@ export function browseNativeMarketplaceOffers(sourceId, registrations, fetcher =
 }
 
 export function registerNativeMarketplaceCommand(source, clients, fetcher = globalThis.fetch) {
-  return request(fetcher, route, 'POST', { source, clients });
+  return request(fetcher, route, 'POST', { source, clients, consent: true });
 }
 
 export function refreshNativeMarketplaceCommand(client, registrationId, fetcher = globalThis.fetch) {
-  return request(fetcher, route, 'PATCH', { client, registrationId });
+  return request(fetcher, route, 'PATCH', { client, registrationId, consent: true });
 }
 
 export function removeNativeMarketplaceCommand(client, registrationId, fetcher = globalThis.fetch) {
-  return request(fetcher, route, 'DELETE', { client, registrationId });
+  return request(fetcher, route, 'DELETE', { client, registrationId, consent: true });
 }
 
 const MarketplaceOfferResult = createNativeMarketplaceOfferResult({
@@ -87,6 +87,7 @@ function MarketplaceScreen(props) {
   const [filter, setFilter] = useState('');
   const [offerLoading, setOfferLoading] = useState(false);
   const [offerError, setOfferError] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const reload = async () => setData(await props.load());
   const browse = async (sourceId, registrations) => {
     setOfferLoading(true);
@@ -94,17 +95,24 @@ function MarketplaceScreen(props) {
     try {
       const result = await props.browse(sourceId, registrations);
       setOfferResult(result);
-      props.onOffers(result);
+      props.onOffers?.(result);
     } catch (error) {
       setOfferError(error);
     } finally {
       setOfferLoading(false);
     }
   };
-  const runAndReload = async (operation) => {
-    const result = await operation();
-    await reload();
-    return result;
+  const runAndReload = async (label, operation) => {
+    setActionError(null);
+    if (props.confirm && !(await props.confirm(label))) return [];
+    try {
+      const result = await operation();
+      await reload();
+      return result;
+    } catch (error) {
+      setActionError(error);
+      return [];
+    }
   };
   return createElement(
     'div',
@@ -116,11 +124,15 @@ function MarketplaceScreen(props) {
       onFilterChange: setFilter,
       clients: props.clients,
       onReload: reload,
-      onRegister: (source, clients) => runAndReload(() => props.register(source, clients)),
-      onRefresh: (client, id) => runAndReload(() => props.refresh(client, id)),
-      onRemove: (client, id) => runAndReload(() => props.remove(client, id)),
+      onRegister: (source, clients) =>
+        runAndReload(`Register ${source.name ?? source.source} for ${clients.join(', ')}`, () =>
+          props.register(source, clients),
+        ),
+      onRefresh: (client, id) => runAndReload(`Refresh ${id} (${client})`, () => props.refresh(client, id)),
+      onRemove: (client, id) => runAndReload(`Remove ${id} (${client})`, () => props.remove(client, id)),
       onBrowse: browse,
     }),
+    actionError ? createElement('p', { role: 'alert' }, actionError.message) : null,
     offerResult || offerLoading || offerError
       ? createElement(MarketplaceOfferResult, { result: offerResult, loading: offerLoading, error: offerError, filter })
       : null,
@@ -130,3 +142,16 @@ function MarketplaceScreen(props) {
 export function renderNativeMarketplaces(props) {
   return createElement(MarketplaceScreen, props);
 }
+
+export {
+  applyCatalogPluginTargets,
+  browseNativePluginOffers,
+  createNativePluginActions,
+  inspectNativePluginOffer,
+  loadCatalogPluginGroups,
+  loadNativePluginInventory,
+  mutateNativePluginCommand,
+  renderCatalogPluginTargets,
+  renderNativePluginInventory,
+  renderNativePluginPage,
+} from './native.js';

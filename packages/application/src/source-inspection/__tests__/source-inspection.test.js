@@ -79,6 +79,48 @@ test('native marketplace offer preview rejects unpinned and unsupported declarat
   assert.equal((await previewPluginOffer(rootOffer, { sourceInspection })).audit.complete, true);
   assert.equal(calls, 2);
 });
+
+test('native marketplace preview keeps the exact client and offer identity while delegating verification', async () => {
+  const market = { client: 'claude', registrationId: 'claude-team', name: 'team', source: 'acme/market' };
+  const plugin = { client: 'claude', id: 'review@team', marketplace: 'team', installed: false };
+  const offer = { market, plugin };
+  const ref = 'a'.repeat(40);
+  const sourceInspection = {
+    async inspectMarketplaceOffer(selected) {
+      assert.equal(selected, offer);
+      return {
+        offer: { market, plugin },
+        ref,
+        files: [{ path: 'plugins/review/plugin.json', contents: '{"name":"review"}' }],
+        audit: { complete: true, findings: [] },
+        issues: [],
+      };
+    },
+  };
+
+  const preview = await previewPluginOffer(offer, { sourceInspection });
+
+  assert.equal(preview.offer.client, 'claude');
+  assert.equal(preview.offer.id, 'review@team');
+  assert.equal(preview.market.registrationId, 'claude-team');
+  assert.equal(preview.ref, ref);
+  assert.equal(preview.audit.complete, true);
+  assert.equal(preview.files[0].path, 'plugins/review/plugin.json');
+});
+
+test('native marketplace preview without a provenance port is explicitly unverifiable', async () => {
+  const offer = {
+    market: { client: 'copilot', registrationId: 'copilot-team', name: 'team', source: 'acme/market' },
+    plugin: { client: 'copilot', id: 'review@team', marketplace: 'team', installed: false },
+  };
+
+  const preview = await previewPluginOffer(offer, { sourceInspection: { inspect() {} } });
+
+  assert.equal(preview.audit.complete, false);
+  assert.equal(preview.audit.findings[0].code, 'unverifiable-source');
+  assert.equal(preview.offer.id, offer.plugin.id);
+});
+
 test('installed inspection applies artifact and scope rules before reading the local copy', async () => {
   const calls = [];
   const resource = { id: 'review', kind: 'skill', path: 'skills/review', entry: 'SKILL.md' };

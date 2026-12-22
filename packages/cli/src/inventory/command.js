@@ -1,12 +1,12 @@
-import { posix, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
+import { assessCatalogSnapshot } from '@grasdouble/kitia-application/catalogs';
 import { scanInstalledInventory } from '@grasdouble/kitia-application/inventory';
 import { createInstalledInventoryReader } from '@grasdouble/kitia-node-adapters/inventory';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { createReport, writeJson } from '../command-line/output.js';
 import { standaloneKinds } from '../command-line/resources.js';
-import { catalogUpdateStatus } from './freshness.js';
 
 const checkOptions = { scope: 'value', target: 'value', kind: 'value', catalog: 'value', json: 'flag' };
 const supportedScopes = new Set(['project', 'user']);
@@ -26,109 +26,6 @@ function reportStatus(resources, warnings) {
 
 function catalogMatches(left, right) {
   return left?.toLocaleUpperCase() === right?.toLocaleUpperCase();
-}
-
-function appendIssue(resource, code, paths = resource.paths) {
-  if (!resource.issues.some((issue) => issue.code === code)) resource.issues.push({ code, paths });
-  resource.status = 'attention';
-}
-
-function normalizedRepositorySlug(value) {
-  const match = /^([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(value);
-  return match ? `${match[1].toLowerCase()}/${match[2].toLowerCase()}` : null;
-}
-
-function safeGitHubUrl(url) {
-  return (
-    url.protocol === 'https:' &&
-    url.hostname === 'github.com' &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    !url.search &&
-    !url.hash
-  );
-}
-
-function normalizedGitHubUrl(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (!safeGitHubUrl(url)) return null;
-  return normalizedRepositorySlug(url.pathname.slice(1));
-}
-
-function normalizedGitHubRepository(value) {
-  if (typeof value !== 'string') return null;
-  const candidate = value.trim();
-  return normalizedRepositorySlug(candidate) ?? normalizedGitHubUrl(candidate);
-}
-
-function sameRepository(left, right) {
-  const normalizedLeft = normalizedGitHubRepository(left);
-  const normalizedRight = normalizedGitHubRepository(right);
-  return normalizedLeft && normalizedRight ? normalizedLeft === normalizedRight : left === right;
-}
-
-function sameSourcePath(resource, match) {
-  if (resource.kind === 'skill') return resource.sourcePath === match.path;
-  const fullPath = match.entry ? posix.join(match.path, match.entry) : match.path;
-  return resource.sourcePath === fullPath || resource.sourcePath === match.path;
-}
-
-function findCatalogResource(resource, snapshot) {
-  return snapshot.resources.find(
-    (entry) =>
-      catalogMatches(entry.catalog, resource.catalog) && entry.kind === resource.kind && entry.id === resource.id,
-  );
-}
-
-function catalogResourceUnavailable(resource, snapshot) {
-  return snapshot.unavailable.some((entry) => catalogMatches(entry.catalog, resource.catalog));
-}
-
-function assessMissingCatalogResource(resource, snapshot) {
-  appendIssue(
-    resource,
-    catalogResourceUnavailable(resource, snapshot) ? 'UPDATE_STATUS_UNKNOWN' : 'REMOVED_FROM_CATALOG',
-  );
-}
-
-function assessCatalogProvenance(resource, match) {
-  if (!sameRepository(resource.sourceRepository, match.sourceRepository) || !sameSourcePath(resource, match)) {
-    appendIssue(resource, 'REMOVED_FROM_CATALOG');
-    return;
-  }
-  const status = catalogUpdateStatus(resource, match);
-  if (status === 'unknown') appendIssue(resource, 'UPDATE_STATUS_UNKNOWN');
-  if (status === 'available') appendIssue(resource, 'UPDATE_AVAILABLE');
-}
-
-function checkCatalogResource(resource, snapshot) {
-  if (!resource.managed) return;
-  const match = findCatalogResource(resource, snapshot);
-  if (!match) return assessMissingCatalogResource(resource, snapshot);
-  if (match.status === 'deprecated') appendIssue(resource, 'DEPRECATED');
-  // Standalone catalog entries carry no runtime requirement metadata, so this check cannot emit UNSUPPORTED_RUNTIME.
-  assessCatalogProvenance(resource, match);
-}
-
-function catalogWarnings(unavailable, catalog) {
-  return unavailable
-    .filter((entry) => !catalog || catalogMatches(entry.catalog, catalog))
-    .map(({ catalog: name, error }) => ({
-      code: 'CATALOG_UNAVAILABLE',
-      message: `Catalog ${name} is unavailable: ${error.message}`,
-      catalog: name,
-    }));
-}
-
-function assessCatalogSnapshot(resources, snapshot, catalog) {
-  for (const resource of resources) checkCatalogResource(resource, snapshot);
-  return { resources, warnings: catalogWarnings(snapshot.unavailable, catalog) };
 }
 
 async function checkCatalogs(resources, catalogIndex, catalog) {

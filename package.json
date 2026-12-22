@@ -7,7 +7,7 @@
     "format:check": "pnpm run format --check",
     "architecture:check": "node scripts/check-package-architecture.mjs && node scripts/check-package-complexity.mjs",
     "architecture:test": "node --test scripts/__tests__/architecture-guardrails.test.mjs scripts/__tests__/package-complexity.test.mjs",
-    "coverage:packages": "pnpm -r --if-present run coverage",
+    "coverage:packages": "pnpm -r --workspace-concurrency=1 --no-bail --if-present run coverage",
     "build": "pnpm -r run build",
     "dev": "pnpm --filter @grasdouble/kitia-web run dev",
     "prepare": "husky",

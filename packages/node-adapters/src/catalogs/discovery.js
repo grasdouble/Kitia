@@ -146,7 +146,7 @@ function markdown(root, file, kind, id) {
 
 function markdownFile(root, file, item, kind, suffix, found) {
   if (!item.isFile() || !item.name.toLowerCase().endsWith('.md') || item.name.toLowerCase() === 'readme.md') return;
-  const localId = item.name.replace(suffix, '').replace(/\.md$/i, '');
+  const localId = item.name.replace(/\.md$/i, '').replace(suffix, '');
   found.push(markdown(root, file, kind, localId));
 }
 
@@ -213,6 +213,7 @@ function validPluginDeclaration(declaration) {
 
 function pluginSourcePath(root, declaration) {
   const source = typeof declaration.source === 'string' ? declaration.source : undefined;
+  if (source === '.' || source === './') return '.';
   const packageSource = source?.replace(/^\.\//, '');
   return packageSource &&
     packageSource !== source &&

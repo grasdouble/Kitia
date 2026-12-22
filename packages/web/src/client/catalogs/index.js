@@ -40,15 +40,34 @@ const CatalogList = createCatalogList({
         ...options.map((option) => createElement('option', { key: option, value: option }, option)),
       ),
     ),
-  List: ({ children }) => createElement('ul', null, children),
-  Option: ({ id, label, onSelect, onInstall }) =>
+  Sort: ({ value, options, onChange }) =>
+    createElement(
+      'label',
+      null,
+      'Sort by',
+      createElement(
+        'select',
+        { value, onChange: (event) => onChange(event.target.value) },
+        options.map(({ value, label }) => createElement('option', { key: value, value }, label)),
+      ),
+    ),
+  List: ({ children }) => createElement('ul', { className: 'catalog-resource-list' }, children),
+  Option: ({ id, label, selected, onSelect, onInstall }) =>
     createElement(
       'li',
-      { key: id },
-      createElement('button', { type: 'button', onClick: onSelect }, label),
+      { key: id, className: 'catalog-resource-option' },
+      createElement(
+        'button',
+        { type: 'button', className: 'catalog-resource-select', onClick: onSelect, 'aria-pressed': selected },
+        label,
+      ),
       onInstall ? createElement('button', { type: 'button', onClick: onInstall }, 'Install') : null,
     ),
 });
+
+function useCatalogSort({ sort = '' }) {
+  return useState(sort);
+}
 
 function CatalogScreen(props) {
   const [filter, setFilter] = useState(props.filter ?? '');
@@ -57,6 +76,7 @@ function CatalogScreen(props) {
   const [licenseFilter, setLicenseFilter] = useState(props.licenseFilter ?? '');
   const [tagFilter, setTagFilter] = useState(props.tagFilter ?? '');
   const [statusFilter, setStatusFilter] = useState(props.statusFilter ?? '');
+  const [sort, setSort] = useCatalogSort(props);
   const [installationRequest, setInstallationRequest] = useState();
 
   function installCatalogResource(resource) {
@@ -82,9 +102,10 @@ function CatalogScreen(props) {
 
   return createElement(CatalogList, {
     ...props,
+    className: 'catalog-browser-list',
     filter,
     onFilterChange: (nextFilter) => {
-      props.onFilterChange(nextFilter);
+      props.onFilterChange?.(nextFilter);
       setFilter(nextFilter);
     },
     catalogFilter,
@@ -92,6 +113,8 @@ function CatalogScreen(props) {
     licenseFilter,
     tagFilter,
     statusFilter,
+    sort,
+    onSortChange: setSort,
     onCatalogFilterChange: (nextFilter) => {
       props.onCatalogFilterChange?.(nextFilter);
       setCatalogFilter(nextFilter);

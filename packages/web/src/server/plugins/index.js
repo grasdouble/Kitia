@@ -51,6 +51,7 @@ async function handleList(ports) {
 async function handleMutation(request, marketplaceClients) {
   try {
     const body = await request.json();
+    if (body.consent !== true) return jsonError(new Error('Explicit marketplace consent is required.'), 400);
     const mutate = {
       POST: async () => {
         const outcomes = await registerNativeMarketplace(body.source, body.clients, { marketplaceClients });
@@ -64,6 +65,8 @@ async function handleMutation(request, marketplaceClients) {
     return jsonError(error);
   }
 }
+
+export { createNativePluginRoute } from './native.js';
 
 export function createNativeMarketplaceRoute(ports) {
   return async function handleNativeMarketplaceRequest(request) {

@@ -87,11 +87,28 @@ function matchesOfferGroup(group, filters) {
   );
 }
 
+export const catalogSortChoices = [
+  { value: '', label: 'Default' },
+  { value: 'name', label: 'Name' },
+  { value: 'catalog', label: 'Catalog' },
+];
+
+function rowCatalog({ resource }) {
+  return resource.catalog ?? resource.offers[0]?.catalog ?? '';
+}
+
+function orderCatalogRows(rows, sort) {
+  if (sort === 'name') rows.sort((a, b) => a.resource.name.localeCompare(b.resource.name));
+  if (sort === 'catalog') rows.sort((a, b) => rowCatalog(a).localeCompare(rowCatalog(b)));
+  return rows;
+}
+
 export function createCatalogList(primitives) {
-  const { Section, Heading, Filter, Facet, List, Option } = primitives;
+  const { Section, Heading, Filter, Facet, Sort, List, Option } = primitives;
 
   return function CatalogList({
     title,
+    className,
     filter,
     onFilterChange,
     catalogFilter = '',
@@ -104,11 +121,14 @@ export function createCatalogList(primitives) {
     onLicenseFilterChange,
     onTagFilterChange,
     onStatusFilterChange,
+    sort = '',
+    onSortChange,
     resources,
     pluginGroups,
     onSelect,
     onInstall,
     canInstall,
+    selected,
   }) {
     const id = useId();
     const { catalogs, kinds, licenses, tags, statuses } = catalogFacetOptions(resources, pluginGroups);
@@ -130,7 +150,7 @@ export function createCatalogList(primitives) {
 
     return createElement(
       Section,
-      { 'aria-labelledby': `${id}-heading` },
+      { 'aria-labelledby': `${id}-heading`, className },
       createElement(Heading, { id: `${id}-heading`, children: title }),
       createElement(Filter, { id: `${id}-filter`, value: filter, onChange: onFilterChange }),
       createElement(Facet, {
@@ -163,16 +183,18 @@ export function createCatalogList(primitives) {
         options: statuses,
         onChange: onStatusFilterChange,
       }),
+      Sort ? createElement(Sort, { value: sort, options: catalogSortChoices, onChange: onSortChange }) : null,
       createElement(
         List,
         null,
-        rows.map(({ id: rowId, label, resource }) =>
+        orderCatalogRows(rows, sort).map(({ id: rowId, label, resource }) =>
           createElement(Option, {
-            key: rowId,
+            key: JSON.stringify([resource.kind, resource.catalog, rowId]),
             id: rowId,
             label,
             resource,
-            onSelect: () => onSelect(rowId),
+            selected: resource === selected,
+            onSelect: () => onSelect(rowId, resource),
             onInstall: onInstall && (canInstall?.(resource) ?? true) ? () => onInstall(resource) : undefined,
           }),
         ),

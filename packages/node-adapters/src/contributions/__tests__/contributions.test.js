@@ -118,6 +118,83 @@ test('submission refuses a changed local artifact after review without creating 
   }
 });
 
+for (const kind of ['skill', 'plugin']) {
+  test(`${kind} contributions block secret filenames and binary content before publication`, async (t) => {
+    const fixture = await gitFixture('kitia-secret-proposal-');
+    t.after(() => rm(fixture.root, { recursive: true, force: true }));
+    const directory = join(fixture.root, 'artifact');
+    await mkdir(join(directory, 'config'), { recursive: true });
+    const marker = 'fixture-value-not-a-credential';
+    await writeFile(join(directory, 'credentials.json'), '{}\n');
+    await writeFile(join(directory, 'config', '.npmrc'), 'registry=fixture.invalid\n');
+    await writeFile(join(directory, 'config', '.env.example'), 'EXAMPLE=placeholder\n');
+    await writeFile(join(directory, 'binary.dat'), Buffer.from(`\xfftoken: "${marker}"`, 'latin1'));
+    await writeFile(join(directory, 'wide.dat'), Buffer.from(`token: "${marker}"`, 'utf16le'));
+    await writeFile(join(directory, 'innocent.dat'), Buffer.from([0, 0xff, 0x7f]));
+    const plugin = kind === 'plugin';
+    const request = plugin
+      ? {
+          kind,
+          mode: 'add',
+          client: 'claude',
+          marketplace: 'team',
+          packagePath: 'plugins/review',
+          pluginName: 'review',
+        }
+      : { kind, mode: 'installed', scope: 'project', id: 'review', installation: { verified: true, changed: true } };
+    if (plugin) {
+      await mkdir(join(directory, '.claude-plugin'));
+      await writeFile(join(directory, '.claude-plugin', 'plugin.json'), '{"name":"review","version":"1.0.0"}');
+    } else await writeFile(join(directory, 'SKILL.md'), '# Review\n');
+    const context = {
+      directory,
+      repository: fixture.remote,
+      repositoryName: 'acme/repo',
+      baseBranch: 'main',
+      base: fixture.base,
+      repositoryPath: plugin ? 'plugins/review' : 'skills/review',
+      baseline: plugin
+        ? {}
+        : {
+            'credentials.json': { digest: 'previous-reviewed-content' },
+            'config/.npmrc': { digest: 'previous-reviewed-content' },
+            '.netrc': { digest: 'removed-reviewed-content' },
+          },
+      ...(plugin && {
+        client: 'claude',
+        marketplaceManifest: { path: '.claude-plugin/marketplace.json', value: { plugins: [] } },
+      }),
+    };
+    const ports = createContributionAdapter({
+      resolveRequest: async () => context,
+      runGithubCommand: fixture.runGithubCommand,
+    });
+    const review = await ports.inspect(request);
+    const flagged = ['binary.dat', 'config/.npmrc', 'credentials.json', 'wide.dat'].map(
+      (path) => `${context.repositoryPath}/${path}`,
+    );
+    assert.deepEqual(
+      review.findings.map(({ path, code, blocking }) => [path, code, blocking]).sort(),
+      flagged.map((path) => [path, 'secret', true]),
+    );
+    for (const file of review.files.filter(({ path }) => flagged.includes(path))) {
+      assert.equal(file.text, null);
+      assert.equal(file.bytes, undefined);
+    }
+    assert.ok(review.files.find(({ path }) => path.endsWith('/innocent.dat')).bytes);
+    if (!plugin) assert.equal(review.files.find(({ path }) => path.endsWith('/.netrc')).change, 'delete');
+    await assert.rejects(prepareContributionProposal(request, ports), { code: 'blocked-review' });
+    const proposal = { request, review, title: 'feat: add review' };
+    assert.deepEqual(await submitContributionProposal(proposal, ports, { confirmed: true }), {
+      submitted: false,
+      reason: 'blocked-review',
+    });
+    assert.throws(() => ports.publish(proposal));
+    assert.deepEqual(fixture.githubCalls, []);
+    assert.equal((await run('git', ['ls-remote', '--heads', fixture.remote, 'kitia/contribute-*'])).stdout, '');
+  });
+}
+
 test('native plugin package add includes the package tree and an isolated marketplace manifest entry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-plugin-proposal-'));
   try {

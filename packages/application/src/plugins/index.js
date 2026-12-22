@@ -1,5 +1,7 @@
 import { validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
 
+import { inspectSource, previewPluginOffer } from '../source-inspection/index.js';
+
 function validatePluginResource(resource) {
   if (
     !resource ||
@@ -176,6 +178,76 @@ export function removeCatalogPlugins(selections, dependencies) {
   return applyCatalogPlugins('remove', selections, dependencies);
 }
 
+export function createNativePluginActions({ marketplaceClients, sourceInspection, confirm }) {
+  return {
+    inventory(client) {
+      return readNativePluginInventory(marketplaceClients, client);
+    },
+    mutate(request) {
+      return mutateNativePlugin(request, { marketplaceClients, confirm });
+    },
+    inspect(offer) {
+      return previewPluginOffer(offer, { sourceInspection });
+    },
+    prepareCatalogTargets(group, targets) {
+      return prepareCatalogPluginSelections(group, targets, { sourceInspection });
+    },
+    async applyCatalogTargets(operation, group, targets) {
+      const selections = await prepareCatalogPluginSelections(group, targets, { sourceInspection });
+      const apply = {
+        install: installCatalogPlugins,
+        update: updateCatalogPlugins,
+        remove: removeCatalogPlugins,
+      }[operation];
+      if (!apply) throw new Error(`Unsupported catalog plugin operation: ${operation}`);
+      return apply(selections, { marketplaceClients, consent: true, confirm });
+    },
+  };
+}
+
+function normalizeCatalogPluginOffer(offer) {
+  const sourceRepository = offer.sourceRepository ?? offer.repository;
+  const sourceRef = offer.sourceRef ?? offer.ref;
+  return { ...offer, sourceRepository, sourceRef, ref: offer.ref ?? sourceRef };
+}
+
+function groupCatalogTargets(group, targets) {
+  const offers = new Map(
+    group.offers.map((entry) => {
+      const offer = normalizeCatalogPluginOffer(entry);
+      return [JSON.stringify([offer.client, offer.id]), offer];
+    }),
+  );
+  const selected = new Map();
+  for (const target of targets) {
+    const offer = offers.get(JSON.stringify([target.client, target.id]));
+    if (!offer) throw new Error('Catalog plugin target does not belong to the selected package.');
+    validatePluginResource(offer);
+    validateInstallationTarget({ kind: 'plugin', client: target.client, scope: target.scope });
+    const key = JSON.stringify([target.client, target.id]);
+    const scopes = selected.get(key) ?? { offer, scopes: new Set() };
+    scopes.scopes.add(target.scope);
+    selected.set(key, scopes);
+  }
+  return selected.values();
+}
+
+export async function prepareCatalogPluginSelections(group, targets, { sourceInspection }) {
+  if (!Array.isArray(group?.offers) || !Array.isArray(targets) || !targets.length) {
+    throw new Error('Choose a catalog plugin package and one or more installation targets.');
+  }
+  const selections = [];
+  for (const { offer, scopes } of groupCatalogTargets(group, targets)) {
+    const inspected = await inspectSource(offer, { ref: offer.sourceRef, sourceInspection });
+    selections.push({
+      resource: offer,
+      review: { resource: offer, ref: inspected.ref, audit: inspected.audit },
+      targets: [...scopes].map((scope) => ({ client: offer.client, scope })),
+    });
+  }
+  return selections;
+}
+
 function readablePluginError(error) {
   const message = error instanceof Error ? error.message : 'Native plugin command failed.';
   return message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim();
@@ -212,6 +284,28 @@ async function readProjectPlugins(client, adapter, issues) {
   return readCopilotProjectPlugins(adapter, issues);
 }
 
+function scopeCopilotPlugins(plugins, projectDeclarations = []) {
+  const projectIds = new Set(projectDeclarations);
+  const scoped = plugins.map((plugin) => ({
+    ...plugin,
+    scope: projectIds.has(plugin.id) ? 'project' : 'user',
+  }));
+  for (const id of projectIds) {
+    if (scoped.some((plugin) => plugin.id === id)) continue;
+    if (typeof id !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(id)) continue;
+    scoped.push({
+      client: 'copilot',
+      id,
+      marketplace: id.slice(id.indexOf('@') + 1),
+      scope: 'project',
+      installed: true,
+      status: 'Project declaration',
+      operations: [],
+    });
+  }
+  return scoped;
+}
+
 async function readPluginClient(client, marketplaceClients) {
   const adapter = clientFor(marketplaceClients, client);
   const issues = [];
@@ -220,9 +314,10 @@ async function readPluginClient(client, marketplaceClients) {
     readPluginPort(adapter, 'listMarketplaces', 'Marketplaces unavailable', issues),
   ]);
   const copilotProjectPlugins = await readProjectPlugins(client, adapter, issues);
+  const plugins = allPlugins.filter(isMarketplacePlugin);
   return {
     client,
-    plugins: allPlugins.filter(isMarketplacePlugin),
+    plugins: client === 'copilot' ? scopeCopilotPlugins(plugins, copilotProjectPlugins) : plugins,
     registrations: registrations.map((registration) => ({ client, ...registration })),
     issues,
     copilotProjectPlugins,

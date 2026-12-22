@@ -99,9 +99,21 @@ function defaultLocalPath(resource) {
   return `${resource.path}/${resource.entry}`;
 }
 
+async function inventoryPaths(resource, root) {
+  if (resource.kind !== 'skill' || resource.managed)
+    return explicitLocalPaths({ ...resource, localPaths: resource.paths });
+  const files = [];
+  for (const localEntry of resource.paths) {
+    const path = localEntry.slice(0, -'/SKILL.md'.length);
+    files.push(...(await skillLocalPaths({ ...resource, path, localEntry }, root)));
+  }
+  return [...new Set(files)].sort();
+}
+
 async function installedPaths(resource, root) {
   const explicitPaths = explicitLocalPaths(resource);
   if (explicitPaths) return explicitPaths;
+  if (Array.isArray(resource.paths) && resource.paths.length) return inventoryPaths(resource, root);
   if (resource.kind === 'skill' && safeRelativePath(resource.path)) {
     return skillLocalPaths(resource, root);
   }

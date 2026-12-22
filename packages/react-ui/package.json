@@ -5,12 +5,14 @@
   "exports": {
     "./choices": "./src/choices/index.js",
     "./inventory": "./src/inventory/index.js",
+    "./dashboard": "./src/dashboard/index.js",
     "./catalogs": "./src/catalogs/index.js",
     "./catalog-management": "./src/catalog-management/index.js",
     "./plugins": "./src/plugins/index.js",
     "./source-inspection": "./src/source-inspection/index.js",
     "./installations": "./src/installations/index.js",
-    "./contributions": "./src/contributions/index.js"
+    "./contributions": "./src/contributions/index.js",
+    "./onboarding": "./src/onboarding/index.js"
   },
   "scripts": {
     "test": "node --test",
@@ -20,6 +22,7 @@
     "react": "19.3.1"
   },
   "devDependencies": {
+    "jsdom": "^31.0.1",
     "react-dom": "19.3.1"
   }
 }

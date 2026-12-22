@@ -2,6 +2,8 @@ import { createSourceInspectionPanel } from '@grasdouble/kitia-react-ui/source-i
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
+import { usePointer } from '../dashboard/pointer.js';
+
 function selectRow(input, rows, role) {
   const index = Number(input) - 1;
   if (Number.isInteger(index) && index >= 0) rows.current[role]?.[index]?.props.onSelect();
@@ -28,6 +30,15 @@ function inspectionInput(input, key, props, rows, editing, setFileSearch, setEdi
   selectRow(input, rows, filesFocused ? 'source-files' : 'revisions');
 }
 
+function InspectionOption({ label, onSelect, selected, kind, expanded }) {
+  const hit = usePointer(true, onSelect);
+  return createElement(
+    Box,
+    { ref: hit, alignSelf: 'flex-start' },
+    createElement(Text, null, `${selected ? '› ' : '  '}${actionPrefix(kind, expanded)}${label}`),
+  );
+}
+
 function InspectionScreen(props) {
   const rows = useRef({});
   const [fileSearch, setFileSearch] = useState(props.fileSearch ?? '');
@@ -43,8 +54,7 @@ function InspectionScreen(props) {
     Text: ({ children }) => createElement(Text, null, children),
     Search: ({ label, value }) =>
       createElement(Text, null, `${label}: ${value || '(empty)'}${editing ? ' (Enter to finish)' : ' (F to edit)'}`),
-    Action: ({ label, onSelect, selected, kind, expanded }) =>
-      createElement(Text, { onSelect }, `${selected ? '› ' : '  '}${actionPrefix(kind, expanded)}${label}`),
+    Action: InspectionOption,
     File: ({ path, contents }) => createElement(Text, null, `${path}\n${contents}`),
     Finding: ({ code }) => createElement(Text, null, code),
     List: ({ children, role }) => {

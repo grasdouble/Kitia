@@ -4,7 +4,33 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { createNativeMarketplaceList, createNativeMarketplaceOfferResult } from '../index.js';
+import {
+  createCatalogPluginTargets,
+  createNativeMarketplaceList,
+  createNativeMarketplaceOfferResult,
+  createNativePluginInventory,
+} from '../index.js';
+
+const NativePluginInventory = createNativePluginInventory({
+  Section: ({ children }) => createElement('section', null, children),
+  Heading: ({ children }) => createElement('h2', null, children),
+  List: ({ children }) => createElement('ul', null, children),
+  Group: ({ label, children }) => createElement('li', null, label, createElement('ul', null, children)),
+  Row: ({ label, children }) => createElement('li', null, label, children),
+  Action: ({ label }) => createElement('button', { type: 'button' }, label),
+  State: ({ label }) => createElement('p', null, label),
+});
+
+const CatalogPluginTargets = createCatalogPluginTargets({
+  Section: ({ children }) => createElement('section', null, children),
+  Heading: ({ children }) => createElement('h2', null, children),
+  List: ({ children }) => createElement('ul', null, children),
+  Row: ({ label, children }) => createElement('li', null, label, children),
+  Choice: ({ checked, label }) => createElement('label', null, label, checked ? ' selected' : ''),
+  Select: ({ label, value, options }) => createElement('label', null, `${label} ${value} ${options.join(' ')}`),
+  Action: ({ label, disabled }) => createElement('button', { type: 'button', disabled }, label),
+  State: ({ label }) => createElement('p', null, label),
+});
 
 const NativeMarketplaceList = createNativeMarketplaceList({
   Section: ({ children }) => createElement('section', null, children),
@@ -84,4 +110,50 @@ test('shared marketplace UI groups source rows and orders search/sort ahead of a
   assert.doesNotMatch(html, /Register New Source with Claude/);
   assert.match(html, /Copilot unavailable/);
   assert.match(html, /Oh My Pi has no registered marketplaces/);
+});
+
+test('native plugin inventory separates installations by client and scope with independent actions', () => {
+  const html = renderToStaticMarkup(
+    createElement(NativePluginInventory, {
+      clients: ['claude', 'copilot'],
+      plugins: [
+        { client: 'claude', id: 'review@team', scope: 'user', operations: ['update', 'disable'] },
+        { client: 'claude', id: 'review@team', scope: 'project', operations: ['update', 'disable'] },
+      ],
+      onAction() {},
+      onInspect() {},
+    }),
+  );
+  assert.match(html, /Claude · user/);
+  assert.match(html, /Claude · project/);
+  assert.match(html, /update/);
+  assert.match(html, /disable/);
+  assert.match(html, /Inspect/);
+  assert.match(html, /Copilot: no installed marketplace plugins/);
+});
+
+test('catalog plugin targets expose per-offer scope choices within a grouped package', () => {
+  const html = renderToStaticMarkup(
+    createElement(CatalogPluginTargets, {
+      group: {
+        name: 'Review',
+        offers: [
+          { id: 'review@claude', name: 'Review', client: 'claude' },
+          { id: 'review@copilot', name: 'Review', client: 'copilot' },
+        ],
+      },
+      targets: [
+        { id: 'review@claude', client: 'claude', scope: 'user' },
+        { id: 'review@copilot', client: 'copilot', scope: 'project' },
+      ],
+      onTargetsChange() {},
+      onInspect() {},
+      onInstall() {},
+    }),
+  );
+  assert.match(html, /Review · package targets/);
+  assert.match(html, /claude scope user user project local/);
+  assert.match(html, /Review · Copilot/);
+  assert.match(html, /copilot scope project user project/);
+  assert.match(html, /Install selected targets/);
 });

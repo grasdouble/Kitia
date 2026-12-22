@@ -52,8 +52,8 @@ test('Web client loads marketplace state, fetches offers on Browse, and sends ex
       ['/api/plugins/marketplaces', 'DELETE'],
     ],
   );
-  assert.deepEqual(JSON.parse(requests[3][1].body), { client: 'omp', registrationId: 'omp-1' });
-  assert.deepEqual(JSON.parse(requests[4][1].body), { client: 'claude', registrationId: 'claude-1' });
+  assert.deepEqual(JSON.parse(requests[3][1].body), { client: 'omp', registrationId: 'omp-1', consent: true });
+  assert.deepEqual(JSON.parse(requests[4][1].body), { client: 'claude', registrationId: 'claude-1', consent: true });
 });
 
 test('Web marketplace screen uses shared grouped rows and keeps reload and registration actions visible', () => {

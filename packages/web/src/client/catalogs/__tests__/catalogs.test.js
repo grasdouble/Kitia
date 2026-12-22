@@ -43,6 +43,14 @@ const props = {
   onSelect() {},
 };
 
+test('sort by catalog reorders visible results without resetting other facets', () => {
+  const html = renderToStaticMarkup(renderCatalogList({ ...props, sort: 'catalog', tagFilter: 'release' }));
+  assert.match(html, /Sort by<select[^>]*>.*<option value="catalog" selected="">Catalog<\/option>/);
+  assert.doesNotMatch(html, /Beta · agent · community/);
+  const sorted = renderToStaticMarkup(renderCatalogList({ ...props, sort: 'catalog' }));
+  assert.ok(sorted.indexOf('Beta · agent · community') < sorted.indexOf('Alpha · skill · core'));
+});
+
 test('Web catalog adapter renders ordered shared labels and supports native filter and selection', async () => {
   const calls = [];
   const staticHtml = renderToStaticMarkup(renderCatalogList(props));

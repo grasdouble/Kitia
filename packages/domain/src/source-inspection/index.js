@@ -31,7 +31,7 @@ function githubSource(resource, ref) {
 }
 
 function localPluginSource(resource, ref) {
-  return safeRelativePath(resource.packagePath) && ref
+  return (resource.packagePath === '.' || safeRelativePath(resource.packagePath)) && ref
     ? { supported: true, source: 'indexed-plugin', path: resource.packagePath, ref }
     : { supported: false, source: 'unverifiable' };
 }
