@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
 import { parse } from 'yaml';
 
@@ -24,11 +24,18 @@ function validateRelativePath(relative) {
   );
 }
 
+function isRepositoryChild(root, target) {
+  const relativePath = relative(root, target);
+  return (
+    relativePath !== '' && relativePath !== '..' && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath)
+  );
+}
+
 function checkedPath(root, relative) {
   if (!validateRelativePath(relative)) throw new Error(`Unsafe source resource path: ${relative}`);
   const base = realpathSync(root);
   const target = resolve(base, ...relative.split('/'));
-  if (!target.startsWith(`${base}/`)) throw new Error(`Source resource escapes repository: ${relative}`);
+  if (!isRepositoryChild(base, target)) throw new Error(`Source resource escapes repository: ${relative}`);
   let current = base;
   for (const part of relative.split('/')) {
     current = join(current, part);
@@ -41,7 +48,7 @@ function checkedPath(root, relative) {
 function repositoryPath(root, file) {
   const base = realpathSync(root);
   const target = realpathSync(file);
-  if (!target.startsWith(`${base}/`)) throw new Error(`Source resource escapes repository: ${file}`);
+  if (!isRepositoryChild(base, target)) throw new Error(`Source resource escapes repository: ${file}`);
   return target
     .slice(base.length + 1)
     .split('\\')
