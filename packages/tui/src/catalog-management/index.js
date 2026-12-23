@@ -1,6 +1,10 @@
 import { CATALOG_PRESETS } from '@grasdouble/kitia-application/catalog-management';
 import { copyTextToClipboard } from '@grasdouble/kitia-node-adapters/clipboard';
-import { CATALOG_SORT_OPTIONS, createCatalogManager } from '@grasdouble/kitia-react-ui/catalog-management';
+import {
+  CATALOG_SORT_OPTIONS,
+  catalogInstalledCountStatus,
+  createCatalogManager,
+} from '@grasdouble/kitia-react-ui/catalog-management';
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
@@ -572,7 +576,11 @@ function catalogResourceCount(catalog) {
 }
 
 function catalogInstalledCount(catalog) {
-  return catalog?.installedCount ?? catalog?.installed ?? 0;
+  if (!catalog) return '0';
+  const status = catalogInstalledCountStatus(catalog);
+  if (status === 'unavailable') return '—';
+  const total = String(catalog.installedCount ?? catalog.installed ?? 0);
+  return status === 'partial' ? `${total} partial` : total;
 }
 
 function catalogStatus(catalog) {
@@ -585,7 +593,7 @@ function catalogDisplayLabel(row) {
     .slice(0, 20)
     .padEnd(20);
   const resources = String(catalogResourceCount(catalog)).slice(0, 8).padStart(8);
-  const installed = String(catalogInstalledCount(catalog)).slice(0, 8).padStart(8);
+  const installed = catalogInstalledCount(catalog).padStart(9);
   const status = String(catalogStatus(catalog)).toLocaleUpperCase().slice(0, 11);
   return `${row.props.selected ? '›' : ' '} ${name}  ${resources}  ${installed}  ${status}`;
 }

@@ -14,6 +14,19 @@ export const CATALOG_SORT_OPTIONS = Object.freeze(['name', 'url', 'freshness', '
 
 const resourceCount = (catalog) => count(catalog, ['resourceCount', 'resources']);
 const installedCount = (catalog) => count(catalog, ['installedCount', 'installed']);
+
+export function catalogInstalledCountStatus(catalog) {
+  if (catalog.installedCount === null) return 'unavailable';
+  return catalog.installedCountPartial ? 'partial' : 'complete';
+}
+
+function installedLabel(catalog, row = false) {
+  const status = catalogInstalledCountStatus(catalog);
+  if (status === 'unavailable') return row ? 'installed count unavailable' : 'Unavailable';
+  const value = `${installedCount(catalog)}${row ? ' installed' : ''}`;
+  return status === 'partial' ? `${value} (partial)` : value;
+}
+
 const catalogComparators = {
   name: (a, b) => a.name.localeCompare(b.name),
   url: (a, b) => a.url.localeCompare(b.url),
@@ -29,10 +42,10 @@ function compareCatalogs(sort, a, b) {
 
 function label(catalog) {
   const resources = resourceCount(catalog);
-  const installed = installedCount(catalog);
+  const installed = installedLabel(catalog, true);
   const mappings = catalog.customMappings ?? catalog.mappings ?? {};
   const mappingCount = Array.isArray(mappings) ? mappings.length : Object.keys(mappings).length;
-  return `${catalog.name} · ${catalog.url} · ${freshness(catalog)} · ${resources} resources · ${installed} installed · ${mappingCount} custom mappings`;
+  return `${catalog.name} · ${catalog.url} · ${freshness(catalog)} · ${resources} resources · ${installed} · ${mappingCount} custom mappings`;
 }
 
 function renderCatalogOptions(Option, catalogs, selectedId, props, setActiveId) {
@@ -66,7 +79,7 @@ function renderSelectedDetails(Details, Detail, selected) {
     createElement(Detail, { label: 'Repository', value: selected.url }),
     createElement(Detail, { label: 'Freshness', value: freshness(selected) }),
     createElement(Detail, { label: 'Resources', value: resourceCount(selected) }),
-    createElement(Detail, { label: 'Installed', value: installedCount(selected) }),
+    createElement(Detail, { label: 'Installed', value: installedLabel(selected) }),
     createElement(Detail, { label: 'Custom mappings', value: JSON.stringify(mappings ?? {}, null, 2) }),
   );
 }

@@ -57,16 +57,25 @@ function makeCatalogActions(actions, refresh) {
   };
 }
 
+function catalogCountNotice(scopes = []) {
+  if (!scopes.length) return null;
+  const labels = scopes.map((scope) => (scope === 'project' ? 'Project' : 'User')).join(' and ');
+  const status = scopes.length === 1 ? 'partial' : 'unavailable';
+  return `Installation counts are ${status}: could not read the ${labels} installation inventory.`;
+}
+
 function createCatalogsPage({ Box, Text, Busy = Text, CatalogManager, Enabled, terminalLayout }) {
   return function CatalogsPage({ actions, revision, refresh, active, go }) {
     const result = useDashboardResource(actions.catalogs, revision, { keepValue: true });
     const callbacks = useMemo(() => makeCatalogActions(actions, refresh), [actions, refresh]);
     const interactive = active && !result.loading;
     if (result.error) return h(Text, { role: 'alert' }, result.error.message);
+    const notice = catalogCountNotice(result.value?.installedCountUnavailableScopes);
     return h(
       Box,
       { inventory: terminalLayout },
       result.loading ? h(Busy, { role: 'status' }, 'Loading catalogs…') : null,
+      notice ? h(Text, { role: 'alert' }, notice) : null,
       result.value
         ? h(
             Enabled,

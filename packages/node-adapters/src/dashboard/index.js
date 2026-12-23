@@ -25,19 +25,23 @@ import { createDashboardReviews } from './reviews.js';
 export { restartDashboardCommand } from './maintenance.js';
 export { createDashboardMarketplace, dashboardNativeClients } from './marketplaces.js';
 
-async function catalogInstalledCounts(installations) {
-  const scopes = await Promise.all([
-    installations.inspect({ scope: 'project' }),
-    installations.inspect({ scope: 'user' }),
-  ]);
-  const counts = new Map();
-  for (const resources of scopes) {
-    for (const { catalog } of resources) {
-      const key = catalog.toUpperCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
+function addInstalledCounts(counts, resources) {
+  for (const { catalog } of resources) {
+    const key = catalog.toUpperCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return counts;
+}
+
+async function catalogInstalledCounts(installations) {
+  const scopes = ['project', 'user'];
+  const results = await Promise.allSettled(scopes.map((scope) => installations.inspect({ scope })));
+  const counts = new Map();
+  const unavailableScopes = [];
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'rejected') unavailableScopes.push(scopes[index]);
+    else addInstalledCounts(counts, result.value);
+  }
+  return { counts, unavailableScopes };
 }
 
 function catalogOperations(workspace, resolveRoot) {
@@ -45,16 +49,18 @@ function catalogOperations(workspace, resolveRoot) {
   const deps = { catalogDefinitions: workspace.catalogDefinitions, catalogIndex: workspace.catalogRegistryIndex };
   return {
     async catalogs() {
-      const [{ catalogs, unavailable }, counts] = await Promise.all([
+      const [{ catalogs, unavailable }, { counts, unavailableScopes }] = await Promise.all([
         getCatalogStatuses({}, deps),
         catalogInstalledCounts(installations),
       ]);
       return {
         catalogs: catalogs.map((catalog) => ({
           ...catalog,
-          installedCount: counts.get(catalog.name.toUpperCase()) ?? 0,
+          installedCount: unavailableScopes.length === 2 ? null : (counts.get(catalog.name.toUpperCase()) ?? 0),
+          installedCountPartial: unavailableScopes.length === 1,
         })),
         unavailable,
+        installedCountUnavailableScopes: unavailableScopes,
         presets: CATALOG_PRESETS,
       };
     },

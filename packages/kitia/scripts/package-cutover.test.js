@@ -1309,6 +1309,94 @@ test('installed Ink dashboard counts and sorts tracked catalog copies', { skip: 
   );
 });
 
+const malformedCatalogLock = '{invalid';
+const catalogLockPath = '.agents/kitia-lock.json';
+
+function catalogCountFailureFixture(name) {
+  const { cwd, environment } = catalogCountsFixture(name);
+  const userLock = put(environment.HOME, catalogLockPath, malformedCatalogLock);
+  const upstream = join(cwd, '..', 'upstream');
+  put(upstream, 'README.md', 'Upstream moved after the index was saved.\n');
+  commitCatalog(upstream);
+  return { cwd, environment, userLock };
+}
+
+test(
+  'installed browser catalog manager stays usable with malformed installation locks',
+  { timeout: 20_000 },
+  async (t) => {
+    const { cwd, environment, userLock } = catalogCountFailureFixture('browser-catalog-count-error');
+    const { page, button } = await openBrowserDashboard(t, cwd, environment);
+    await button('Close guide').click();
+    await button('Manage Catalog').click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /Installation counts are partial:.*User/ })
+      .waitFor();
+    const team = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^Team Tools ·/ }) });
+    await team.getByRole('button', { name: /outdated · 4 resources · 1 installed \(partial\)/ }).waitFor();
+    await button('Add catalog').click();
+    await page.getByRole('form', { name: 'Catalog setup' }).waitFor();
+    await button('Cancel').click();
+    await team.getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.equal(await page.getByLabel('Catalog name').inputValue(), 'Team Tools');
+    await button('Cancel').click();
+    const projectLock = put(cwd, catalogLockPath, malformedCatalogLock);
+    await team.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /Installation counts are unavailable:.*Project.*User/ })
+      .waitFor();
+    await team.getByRole('button', { name: /current · 4 resources · installed count unavailable/ }).waitFor();
+    assert.equal(readFileSync(userLock, 'utf8'), malformedCatalogLock);
+    assert.equal(readFileSync(projectLock, 'utf8'), malformedCatalogLock);
+  },
+);
+
+test(
+  'installed Ink catalog manager stays usable with a malformed installation lock',
+  { skip: windows, timeout: 20_000 },
+  () => {
+    const { cwd, environment, userLock } = catalogCountFailureFixture('pty-catalog-count-error');
+    const actions = [
+      { wait: 'Close guide (q)', then: 'q' },
+      { wait: ['Manage Catalog (g)', 'Installed resources', 'review'], then: 'g' },
+      {
+        wait: ['Installation counts are partial', 'User', 'OUTDATED'],
+        layout: ['Team Tools +4 +1 partial +OUTDATED'],
+        then: 'a',
+      },
+      { wait: ['ADD CATALOG', '[Continue]'], then: '\x1b' },
+      {
+        wait: ['Installation counts are partial', 'Add catalog (A)'],
+        without: '[Continue]',
+        then: '2',
+      },
+      { wait: ['› Team Tools', 'Name: Team Tools'], then: 'e' },
+      { wait: ['EDIT CATALOG', 'NAME: Team Tools'], then: '\x1b' },
+      { wait: ['Installation counts are partial', 'OUTDATED'], without: 'EDIT CATALOG', then: 'R' },
+      {
+        wait: ['Installation counts are partial', 'CURRENT'],
+        without: 'OUTDATED',
+        layout: ['Team Tools +4 +1 partial +CURRENT'],
+        click: '[Back to Catalog]',
+      },
+      { wait: 'Manage Catalog (g)', then: 'q' },
+    ];
+    execFileSync(
+      'python3',
+      [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40', '144'],
+      {
+        cwd,
+        env: environment,
+        encoding: 'utf8',
+        timeout: 14_000,
+      },
+    );
+    assert.equal(readFileSync(userLock, 'utf8'), malformedCatalogLock);
+  },
+);
+
 function contributionFixture(
   cwd,
   environment,

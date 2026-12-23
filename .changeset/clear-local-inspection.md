@@ -12,7 +12,7 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and native plugin consent is unchanged.
     - Review local catalog and marketplace changes from the terminal dashboard or the loopback-only browser interface. Unmanaged file removal requires two confirmations.
     - See whether a configured catalog is current or behind upstream in both dashboards without changing the saved index.
-    - Sort catalogs by indexed resources or tracked installations across Project and User in both dashboards.
+    - Sort catalogs by indexed resources or tracked installations across Project and User in both dashboards. Unreadable installation inventories make counts partial or unavailable without blocking catalog management.
     - Inspect source and audit results in a full-screen terminal view, then return to the same selection. Use the source, audit, and file-tree shortcuts to switch panes; page long source files with the arrow or page keys. Review and confirmation dialogs keep the workspace visible behind them.
     - See local descriptions, installation clients, and paths for unmanaged copies. The terminal mascot winks, grooms, and scratches while the dashboard is idle.
     - Switch between the Catalog and Marketplace tabs by keyboard or mouse; use the shortcut panel to reopen the guide or quit. Larger terminals show inventory summary breakdowns, framed controls, and a color-coded resource table. Compact terminals keep a condensed workspace.
