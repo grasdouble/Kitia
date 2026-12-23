@@ -12,6 +12,7 @@ const component = createCatalogManager({
   Search: ({ value }) => createElement('label', null, `Search ${value}`),
   Sort: ({ value }) => createElement('p', null, `Sort ${value}`),
   Actions: ({ children }) => createElement('nav', null, children),
+  CatalogLayout: ({ children }) => createElement('main', { className: 'catalog-columns' }, children),
   List: ({ children }) => createElement('ul', null, children),
   Option: ({ label }) => createElement('li', null, label),
   Details: ({ title, children }) => createElement('aside', null, title, children),
@@ -46,6 +47,10 @@ test('shared catalog manager orders information, keeps unavailable distinct, and
   assert.ok(html.indexOf('Add catalog') < html.indexOf('Zulu · https://z'));
   assert.ok(html.includes('4 resources · 2 installed · 1 custom mappings'));
   assert.ok(html.includes('Details') && html.includes('my-skill'));
+});
+test('shared catalog manager groups the connected list and selected details into a layout', () => {
+  const html = renderToStaticMarkup(createElement(component, { catalogs, selectedId: 'z' }));
+  assert.match(html, /<main class="catalog-columns">.*<ul>.*<aside>Details/s);
 });
 
 test('shared catalog manager filters by query without converting unavailable catalogs into empty status', () => {

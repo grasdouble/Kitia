@@ -14,9 +14,14 @@ import {
   renderNativeMarketplaces,
   renderNativePluginInventory,
 } from '../plugins/index.js';
-import { ScreenPanel } from './chrome.js';
+import { MarketplaceBack, MarketplaceIssues, MarketplacePanel, OfferTable } from '../plugins/workspace.js';
 import { launchDashboard } from './index.js';
 import * as primitives from './primitives.js';
+import { DetailsPane, Workspace } from './workspace.js';
+
+function OfferInstallFrame({ children, onClose }) {
+  return h(primitives.DashboardOverlay, null, h(primitives.Dialog, { title: 'INSTALL OPTIONS', onClose }, children));
+}
 
 function createViews(context) {
   const ports = createDashboardMarketplace(context);
@@ -37,6 +42,16 @@ function createViews(context) {
       request: contributionRequest(resource, scope),
       onBack,
     });
+  const OfferInstall = ({ offer, plugins, clients, load, active }) =>
+    renderNativePluginInventory({
+      ...ports,
+      plugins,
+      clients,
+      load,
+      title: 'Selected plugin',
+      active,
+      inspect: () => previewPluginOffer(offer, ports),
+    });
   const NativeInstall = ({ resource, onBack }) =>
     h(
       primitives.Box,
@@ -49,25 +64,25 @@ function createViews(context) {
       ...primitives,
       Manager: renderNativeMarketplaces,
       NativeInventory: renderNativePluginInventory,
-      MarketplacePanel: ScreenPanel,
+      MarketplacePanel,
+      MarketplaceIssues,
+      MarketplaceBack,
+      OfferTable,
+      TerminalManager: true,
+      OfferInstallFrame,
+      terminalLayout: true,
+      Workspace,
+      DetailsPane,
       Contribution,
     },
     {
       marketplaces,
       manager,
-      installed: ports,
+      installed: { ...ports, fill: true },
       inventory: () => readNativePluginInventory(ports.marketplaceClients),
       offers: manager.browse.bind(null, ''),
-      OfferInstall: ({ offer, plugins, clients, load, active }) =>
-        renderNativePluginInventory({
-          ...ports,
-          plugins,
-          clients,
-          load,
-          title: 'Selected plugin',
-          active,
-          inspect: () => previewPluginOffer(offer, ports),
-        }),
+      previewOffer: (offer) => previewPluginOffer(offer, ports),
+      OfferInstall,
     },
   );
   return { Marketplace, NativeInstall, Contribution };

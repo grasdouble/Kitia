@@ -4,8 +4,9 @@ import { createCatalogManager } from '@grasdouble/kitia-react-ui/catalog-managem
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
-import { ScreenPanel, SectionTitle } from '../dashboard/chrome.js';
+import { ScreenPanel, SectionTitle, useSpaciousDashboard } from '../dashboard/chrome.js';
 import { usePointer } from '../dashboard/pointer.js';
+import { Action, DashboardOverlay, useBlockNavigation } from '../dashboard/primitives.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
 
 function PointerAction({ label, onAction, dimColor }) {
@@ -68,15 +69,17 @@ function toggleSort(value) {
 
 const screenActions = new Map([
   ['f', (_props, setEditing) => setEditing(true)],
+
   ['s', (_props, _setEditing, setSort) => setSort(toggleSort)],
   ['a', (_props, _setEditing, _setSort, setDialog) => setDialog(catalogDraft())],
   ['p', (_props, _setEditing, _setSort, setDialog) => setDialog({ kind: 'preset', index: 0, message: '' })],
-  ['i', (_props, _setEditing, _setSort, setDialog) => setDialog({ kind: 'import', content: '', message: '' })],
-  ['x', (props, _setEditing, _setSort, setDialog) => exportConfiguration(props, setDialog)],
+  ['I', (_props, _setEditing, _setSort, setDialog) => setDialog({ kind: 'import', content: '', message: '' })],
+  ['x', (_props, _setEditing, _setSort, setDialog) => setDialog({ kind: 'export' })],
   ['R', (props) => props.onRefreshAll?.()],
 ]);
 
 function activate(input, rows, props, setEditing, setSort, setDialog) {
+  if (input === 'Delete') return setDialog({ kind: 'remove', index: 0 });
   const action = screenActions.get(input);
   if (action) return action(props, setEditing, setSort, setDialog);
   if (input === 'r' && !rows.current[Number(input) - 1] && !selectedRow(rows)) return props.onRefreshAll?.();
@@ -87,7 +90,7 @@ function actionShortcut(label) {
   return {
     'Add catalog': 'A',
     'Add from preset': 'P',
-    'Import configuration': 'I',
+    'Import configuration': 'Shift-I',
     'Export configuration': 'X',
     'Refresh all catalogs': 'Shift-R',
   }[label];
@@ -177,8 +180,57 @@ const dialogHandlers = new Map([
   ['result', closeResult],
 ]);
 
+function handleDialogEscape(key, dialog, setDialog) {
+  if (!key.escape) return false;
+  setDialog(dialog.kind === 'remove-confirm' ? { kind: 'remove', index: dialog.index } : null);
+  return true;
+}
+
+function nextCatalogIndex(dialog, key, count) {
+  return (dialog.index + (key.downArrow ? 1 : count - 1)) % count;
+}
+
+function handleRemoveDialog(key, dialog, props, setDialog) {
+  if (dialog.kind !== 'remove') return false;
+  if (key.upArrow || key.downArrow) {
+    const count = props.catalogs?.length ?? 0;
+    if (count) setDialog({ ...dialog, index: nextCatalogIndex(dialog, key, count) });
+    return true;
+  }
+  if (key.return) {
+    const catalog = props.catalogs?.[dialog.index];
+    if (catalog) setDialog({ kind: 'remove-confirm', catalog, index: dialog.index });
+    return true;
+  }
+  return false;
+}
+
+function handleRemoveConfirmation(input, key, dialog, props, setDialog) {
+  if (dialog.kind !== 'remove-confirm') return false;
+  if (key.return || input.toLocaleLowerCase() === 'y') {
+    if (!props.onRemove) {
+      setDialog({ ...dialog, message: 'Catalog removal is unavailable.' });
+      return true;
+    }
+    Promise.resolve(props.onRemove(dialog.catalog.id)).then(
+      () => setDialog({ kind: 'result', message: `Catalog ${dialog.catalog.name} removed.` }),
+      (error) =>
+        setDialog({ ...dialog, message: error instanceof Error ? error.message : 'Catalog could not be removed.' }),
+    );
+    return true;
+  }
+  if (input.toLocaleLowerCase() === 'n') {
+    setDialog({ kind: 'remove', index: dialog.index });
+    return true;
+  }
+  return false;
+}
+
 function runDialog(input, key, dialog, props, setDialog) {
-  if (key.escape) return setDialog(null);
+  if (handleDialogEscape(key, dialog, setDialog)) return;
+  if (handleRemoveDialog(key, dialog, props, setDialog)) return;
+  if (handleRemoveConfirmation(input, key, dialog, props, setDialog)) return;
+  if (dialog.kind === 'export' && key.return) return exportConfiguration(props, setDialog);
   const handler = dialogHandlers.get(dialog.kind) ?? runSetupDialog;
   return handler(input, key, dialog, props, setDialog);
 }
@@ -327,10 +379,11 @@ function renderImportDialog(dialog, _presets, _catalogs, controls) {
   return createElement(
     Box,
     { flexDirection: 'column' },
-    createElement(Text, { bold: true }, 'Import configuration (paste JSON, Ctrl-S to review)'),
+    createElement(Text, { bold: true }, 'IMPORT CATALOGS'),
+    createElement(Text, null, 'Paste the JSON catalog configuration below:'),
     createElement(Text, null, dialog.content),
     createElement(PointerAction, { label: '[Review]', onAction: () => controls.key('s', { ctrl: true }) }),
-    dialog.message ? createElement(Text, { color: 'red' }, dialog.message) : null,
+    dialog.message ? createElement(Text, { color: DASHBOARD_THEME.semantic.danger }, dialog.message) : null,
   );
 }
 
@@ -351,10 +404,65 @@ function renderImportReview(dialog, _presets, catalogs, controls) {
   return createElement(
     Box,
     { flexDirection: 'column' },
-    createElement(Text, { bold: true }, 'Review catalogs (Space toggles, Ctrl-S imports)'),
-    dialog.message ? createElement(Text, { color: 'red' }, dialog.message) : null,
+    createElement(Text, { bold: true }, 'REVIEW CATALOGS'),
+    createElement(Text, null, 'Space toggles selection · Ctrl-S imports'),
+    dialog.message ? createElement(Text, { color: DASHBOARD_THEME.semantic.danger }, dialog.message) : null,
     choices,
     createElement(PointerAction, { label: '[Import selected]', onAction: () => controls.key('s', { ctrl: true }) }),
+  );
+}
+
+function renderExportDialog(_dialog, _presets, _catalogs, controls) {
+  return createElement(
+    Box,
+    { flexDirection: 'column', gap: 1 },
+    createElement(Text, { bold: true }, 'EXPORT CATALOGS'),
+    createElement(Text, null, 'Copy the current catalog configuration to the clipboard?'),
+    createElement(
+      Box,
+      { gap: 1 },
+      createElement(PointerAction, { label: '[COPY]', onAction: () => controls.key('', { return: true }) }),
+      createElement(PointerAction, { label: '[CANCEL]', onAction: () => controls.pick(null) }),
+    ),
+  );
+}
+
+function renderRemoveDialog(dialog, _presets, catalogs, controls) {
+  const choices = catalogs.map((catalog, index) =>
+    createElement(PointerAction, {
+      key: catalog.id,
+      label: `${index === dialog.index ? '›' : ' '} ${catalog.name} (${catalog.url})`,
+      onAction: () => controls.use({ ...dialog, index }, '', { return: true }),
+    }),
+  );
+  return createElement(
+    Box,
+    { flexDirection: 'column', gap: 1 },
+    createElement(Text, { bold: true }, 'REMOVE CATALOG'),
+    createElement(Text, null, 'Choose a catalog to remove:'),
+    catalogs.length ? choices : createElement(Text, null, 'No catalogs are connected.'),
+    createElement(PointerAction, { label: '[CONTINUE]', onAction: () => controls.key('', { return: true }) }),
+  );
+}
+
+function renderRemoveConfirmation(dialog, _presets, _catalogs, controls) {
+  return createElement(
+    Box,
+    { flexDirection: 'column', gap: 1 },
+    createElement(Text, { bold: true }, 'CONFIRM CATALOG REMOVAL'),
+    createElement(Text, null, `Remove catalog ${dialog.catalog.name}?`),
+    createElement(Text, null, 'This removes its local definition and index.'),
+    createElement(Text, null, 'Already-installed artifacts are not removed.'),
+    dialog.message ? createElement(Text, { color: DASHBOARD_THEME.semantic.danger }, dialog.message) : null,
+    createElement(
+      Box,
+      { gap: 1 },
+      createElement(PointerAction, {
+        label: '[BACK]',
+        onAction: () => controls.pick({ kind: 'remove', index: dialog.index }),
+      }),
+      createElement(PointerAction, { label: '[REMOVE]', onAction: () => controls.key('y', {}) }),
+    ),
   );
 }
 
@@ -369,7 +477,8 @@ function renderPresetDialog(dialog, presets, _catalogs, controls) {
   return createElement(
     Box,
     { flexDirection: 'column' },
-    createElement(Text, { bold: true }, 'Add from preset'),
+    createElement(Text, { bold: true }, 'ADD CATALOG PRESET'),
+    createElement(Text, null, 'Choose a catalog preset:'),
     choices,
     createElement(PointerAction, {
       label: '[Add selected preset]',
@@ -379,8 +488,8 @@ function renderPresetDialog(dialog, presets, _catalogs, controls) {
 }
 
 function setupTitle(dialog) {
-  if (dialog.kind === 'result') return 'Catalog result';
-  return dialog.originalId ? 'Edit catalog' : 'Add catalog (Enter continues, C Custom, B Basic)';
+  if (dialog.kind === 'result') return 'CATALOG RESULT';
+  return dialog.originalId ? 'EDIT CATALOG' : 'ADD CATALOG';
 }
 
 function setupLabel(dialog) {
@@ -412,7 +521,13 @@ function renderSetupDialog(dialog, _presets, _catalogs, { key }) {
     Box,
     { flexDirection: 'column' },
     createElement(Text, { bold: true }, setupTitle(dialog)),
-    createElement(Text, null, setupLabel(dialog)),
+    createElement(
+      Text,
+      null,
+      dialog.kind === 'result'
+        ? dialog.message
+        : `${dialog.step.toLocaleUpperCase()}: ${dialog[dialog.step] ?? dialog.setup}`,
+    ),
     renderSetupHint(dialog),
     renderSetupError(dialog),
     setupModeControls(dialog, key),
@@ -424,6 +539,9 @@ function renderSetupDialog(dialog, _presets, _catalogs, { key }) {
 }
 
 const dialogRenderers = new Map([
+  ['export', renderExportDialog],
+  ['remove', renderRemoveDialog],
+  ['remove-confirm', renderRemoveConfirmation],
   ['import', renderImportDialog],
   ['import-review', renderImportReview],
   ['preset', renderPresetDialog],
@@ -432,17 +550,44 @@ const dialogRenderers = new Map([
 ]);
 
 function renderDialog(dialog, props, setDialog) {
-  if (!dialog) return null;
   const use = (view, input, key) => runDialog(input, key, view, props, setDialog);
   const controls = { use, key: (input, key) => use(dialog, input, key), pick: setDialog };
   return createElement(
     Box,
-    { flexDirection: 'column', borderStyle: 'round', paddingX: 1 },
+    {
+      flexDirection: 'column',
+      borderStyle: 'round',
+      paddingX: 1,
+      backgroundColor: 'default',
+    },
     dialogRenderers.get(dialog.kind)(dialog, presetsFor(props), props.catalogs ?? [], controls),
-    dialog.kind === 'result'
+    dialog.kind === 'result' || dialog.kind === 'remove-confirm' || dialog.kind === 'export'
       ? null
-      : createElement(PointerAction, { label: '[Cancel]', onAction: () => setDialog(null) }),
+      : createElement(PointerAction, { label: '[CANCEL]', onAction: () => setDialog(null) }),
   );
+}
+
+function catalogResourceCount(catalog) {
+  return catalog?.resourceCount ?? catalog?.resources ?? 0;
+}
+
+function catalogInstalledCount(catalog) {
+  return catalog?.installedCount ?? catalog?.installed ?? 0;
+}
+
+function catalogStatus(catalog) {
+  return catalog?.unavailable ? 'UNAVAILABLE' : (catalog?.freshness ?? catalog?.status ?? 'UNKNOWN');
+}
+
+function catalogDisplayLabel(row) {
+  const catalog = row.props.catalog;
+  const name = String(catalog?.name ?? row.props.label)
+    .slice(0, 20)
+    .padEnd(20);
+  const resources = String(catalogResourceCount(catalog)).slice(0, 8).padStart(8);
+  const installed = String(catalogInstalledCount(catalog)).slice(0, 8).padStart(8);
+  const status = String(catalogStatus(catalog)).toLocaleUpperCase().slice(0, 11);
+  return `${row.props.selected ? '›' : ' '} ${name}  ${resources}  ${installed}  ${status}`;
 }
 
 function pointerCatalogOption({ displayLabel, onSelect, actions }, active) {
@@ -453,7 +598,7 @@ function pointerCatalogOption({ displayLabel, onSelect, actions }, active) {
     actions.map(({ label, onAction }, index) =>
       createElement(PointerAction, {
         key: label,
-        label: `[${['E', 'D', 'R'][index]} ${label.toLowerCase()}]`,
+        label: `[${['E', 'D', 'R'][index]} ${label.toLocaleLowerCase()}]`,
         dimColor: true,
         onAction: active ? onAction : undefined,
       }),
@@ -461,11 +606,28 @@ function pointerCatalogOption({ displayLabel, onSelect, actions }, active) {
   );
 }
 
+function navigateCatalog(input, key, rows, props, setEditing, setSort, setDialog) {
+  if (key.escape) return props.onBack?.();
+  if (key.upArrow || key.downArrow) {
+    const current = rows.current.findIndex(({ props: row }) => row.selected);
+    const next = Math.max(0, Math.min(rows.current.length - 1, current + (key.downArrow ? 1 : -1)));
+    return rows.current[next]?.props.onSelect();
+  }
+  return activate(key.delete ? 'Delete' : input, rows, props, setEditing, setSort, setDialog);
+}
+
+function useCatalogViewport(onBack) {
+  const spacious = useSpaciousDashboard();
+  return spacious && onBack ? { flexGrow: 1, flexShrink: 1 } : null;
+}
+
 function CatalogScreen(props) {
+  const viewport = useCatalogViewport(props.onBack);
   const [query, setQuery] = useState(props.query ?? '');
   const [sort, setSort] = useState(props.sort ?? 'name');
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState(null);
+  useBlockNavigation(editing || Boolean(dialog));
   const rows = useRef([]);
   useInput(
     (input, key) =>
@@ -473,26 +635,33 @@ function CatalogScreen(props) {
         ? changeFilter(input, key, query, props, setQuery, setEditing)
         : dialog
           ? runDialog(input, key, dialog, props, setDialog)
-          : activate(input, rows, props, setEditing, setSort, setDialog),
+          : navigateCatalog(input, key, rows, props, setEditing, setSort, setDialog),
     { isActive: props.active ?? true },
   );
   const CatalogManager = createCatalogManager({
-    Section: ScreenPanel,
-    Heading: SectionTitle,
+    Section: ({ children }) => createElement(ScreenPanel, viewport, children),
+    Heading: ({ children }) => createElement(SectionTitle, null, viewport ? 'CONNECTED CATALOGS' : children),
     Search: ({ value }) => createElement(Text, null, `Search: ${value} (F to edit)`),
     Sort: ({ value }) => createElement(Text, null, `Sort: ${value} (S to change)`),
     Actions: ({ children }) => createElement(Box, { flexWrap: 'wrap', gap: 1 }, children),
+    CatalogLayout: ({ children }) => createElement(Box, { flexDirection: 'row', gap: 1 }, children),
     List: ({ children }) => {
       rows.current = Children.toArray(children);
       return createElement(
         Box,
-        { flexDirection: 'column' },
-        ...rows.current.map((row, index) => cloneElement(row, { displayLabel: `${index + 1}. ${row.props.label}` })),
+        { flexDirection: 'column', flexGrow: 1, flexShrink: 1 },
+        createElement(Text, { dimColor: true }, 'CATALOG                 RESOURCES  INSTALLED   STATUS'),
+        ...rows.current.map((row) => cloneElement(row, { displayLabel: catalogDisplayLabel(row) })),
       );
     },
     Option: (option) => pointerCatalogOption(option, !dialog),
     Details: ({ title, children }) =>
-      createElement(Box, { flexDirection: 'column' }, createElement(Text, { bold: true }, title), children),
+      createElement(
+        Box,
+        { flexDirection: 'column', width: 31, flexShrink: 0, overflow: 'hidden' },
+        createElement(Text, { bold: true }, title.toLocaleUpperCase()),
+        children,
+      ),
     Detail: ({ label, value }) => createElement(Text, null, `${label}: ${value}`),
     Action: ({ label }) =>
       createElement(PointerAction, {
@@ -501,7 +670,9 @@ function CatalogScreen(props) {
           ? undefined
           : () =>
               activate(
-                actionShortcut(label) === 'Shift-R' ? 'R' : actionShortcut(label).toLowerCase(),
+                actionShortcut(label).startsWith('Shift-')
+                  ? actionShortcut(label).at(-1)
+                  : actionShortcut(label).toLowerCase(),
                 rows,
                 props,
                 setEditing,
@@ -512,16 +683,22 @@ function CatalogScreen(props) {
   });
   return createElement(
     Box,
-    { flexDirection: 'column' },
+    { flexDirection: 'column', ...viewport },
+    props.onBack ? createElement(Action, { label: 'Back to Catalog', onActivate: props.onBack }) : null,
     createElement(CatalogManager, {
       ...props,
       query,
       sort,
+      selectFirst: true,
       onEdit: (catalog) => editCatalog(catalog, props, setDialog),
+      onRemove: (id) => {
+        const catalog = props.catalogs?.find((item) => item.id === id);
+        if (catalog) setDialog({ kind: 'remove', index: props.catalogs.indexOf(catalog) });
+      },
       onQueryChange: setQuery,
       onSortChange: setSort,
     }),
-    renderDialog(dialog, props, setDialog),
+    dialog ? createElement(DashboardOverlay, null, renderDialog(dialog, props, setDialog)) : null,
   );
 }
 

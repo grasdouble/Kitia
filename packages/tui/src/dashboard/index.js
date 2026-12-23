@@ -6,7 +6,10 @@ import { createElement as h } from 'react';
 import { renderCatalogManager } from '../catalog-management/index.js';
 import { renderCatalogList } from '../catalogs/index.js';
 import { renderSourceInspection } from '../source-inspection/index.js';
-import { DetailMetadata, InventorySummary, NavigationBar, ShortcutPanel } from './chrome.js';
+import { RevisionChooser } from '../source-inspection/revisions.js';
+import { DetailHeading, DetailMetadata, InventoryHeading, InventorySummary, ShortcutPanel } from './chrome.js';
+import { DashboardGuide } from './guide.js';
+import { DashboardTabs } from './navigation.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import * as primitives from './primitives.js';
 import { Brand, DetailsPane, ResourceList, ResourceRow, Workspace } from './workspace.js';
@@ -18,15 +21,20 @@ export async function launchDashboard(options, createViews) {
   const Dashboard = createDashboard({
     ...primitives,
     Brand,
-    NavigationBar,
+    Guide: DashboardGuide,
+    terminalLayout: true,
+    DashboardTabs,
+    InventoryHeading,
     ShortcutPanel,
     DetailMetadata,
+    DetailHeading,
     Workspace,
     DetailsPane,
     InventoryLayout: { DetailsPane, ResourceList, ResourceRow, Workspace, Summary: InventorySummary },
     CatalogList: renderCatalogList,
     CatalogManager: renderCatalogManager,
     Inspection: renderSourceInspection,
+    RevisionChooser,
     ...extensions,
   });
   const terminal = stdin.isTTY === true && stdout.isTTY === true;

@@ -1,22 +1,55 @@
 import { selectedRequest, selectionDefaults } from '@grasdouble/kitia-react-ui/contributions';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useWindowSize } from 'ink';
 import { createElement, useState } from 'react';
 
+import { ScrollContent, useBlockNavigation } from '../dashboard/primitives.js';
+import { DASHBOARD_THEME } from '../dashboard/theme.js';
 import { createTuiContributionReview } from './panel.js';
 
+const { semantic } = DASHBOARD_THEME;
+
 const Review = createTuiContributionReview({
-  Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-  Heading: ({ children }) => createElement(Text, { bold: true }, children),
+  Section: ({ children }) =>
+    createElement(
+      Box,
+      { flexDirection: 'column', borderStyle: 'round', borderColor: semantic.primary, paddingX: 1 },
+      children,
+    ),
+  Heading: ({ children }) => createElement(Text, { bold: true, color: semantic.primary }, children),
   Text: ({ children }) => createElement(Text, null, children),
   File: ({ path, change, text, size, digest }) =>
     createElement(
-      Text,
-      null,
-      `${change}: ${path}${text === null ? ` · ${size} bytes · sha256 ${digest}` : `\n${text ?? ''}`}`,
+      Box,
+      { borderStyle: 'round', borderColor: semantic.muted, paddingX: 1, marginTop: 1 },
+      createElement(
+        Text,
+        null,
+        `${change}: ${path}${text === null ? ` · ${size} bytes · sha256 ${digest}` : `\n${text ?? ''}`}`,
+      ),
     ),
-  List: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-  Action: ({ label }) => createElement(Text, null, label),
+  List: ({ children }) => createElement(Box, { flexDirection: 'column', marginTop: 1 }, children),
+  Action: ({ label }) =>
+    createElement(
+      Box,
+      { borderStyle: 'round', borderColor: semantic.muted, paddingX: 1, marginRight: 1 },
+      createElement(Text, null, label.toUpperCase()),
+    ),
+  Input: ({ label, value }) => renderReviewField(label, value),
+  TextArea: ({ label, value }) => renderReviewField(label, value),
 });
+
+function renderReviewField(label, value) {
+  return createElement(
+    Box,
+    { flexDirection: 'column', marginTop: 1 },
+    createElement(Text, { bold: true }, label),
+    createElement(
+      Box,
+      { borderStyle: 'round', borderColor: semantic.muted, paddingX: 1 },
+      createElement(Text, null, value ?? ''),
+    ),
+  );
+}
 
 export function renderTuiContributionReview({ proposal, actions, onBack = () => {} }) {
   return createElement(TuiContributionReview, { proposal, actions, onBack });
@@ -102,20 +135,34 @@ function handleReviewInput(input, key, state, actions, proposal, setProposal, on
 }
 
 function TuiContributionReview({ proposal: initialProposal, actions, onBack }) {
+  const { rows } = useWindowSize();
   const [proposal, setProposal] = useState(initialProposal);
   const [editField, setEditField] = useState(null);
   const [state, setState] = useState('Awaiting review');
   const handlers = { editField, setEditField, setState };
+  const publishing =
+    state === 'Submitting pull request…' ||
+    state.startsWith('Pull request created:') ||
+    state.startsWith('Not submitted:');
   useInput((input, key) => handleReviewInput(input, key, handlers, actions, proposal, setProposal, onBack));
   return createElement(
     Box,
     { flexDirection: 'column' },
-    createElement(Review, {
-      proposal,
-      onPreview: () => actions.preview(proposal),
-      onSubmit: () => submitProposal(actions, proposal, setState),
-      submitting: state === 'Submitting pull request…',
-    }),
+    createElement(
+      Text,
+      { bold: true, color: semantic.primary },
+      publishing ? '3 / 3 Publish contribution' : '2 / 3 Review files',
+    ),
+    createElement(
+      ScrollContent,
+      { maxHeight: Math.max(1, rows - 11), pageKeys: true },
+      createElement(Review, {
+        proposal,
+        onPreview: () => actions.preview(proposal),
+        onSubmit: () => submitProposal(actions, proposal, setState),
+        submitting: state === 'Submitting pull request…',
+      }),
+    ),
     createElement(Text, null, state),
     createElement(Text, null, 'T Replace title · B Replace body · P Preview only · S Submit pull request · Esc Back'),
   );
@@ -211,30 +258,61 @@ function handleSelectionField(input, key, field, setValues) {
 
 function handleSelectionInput(input, key, fields, active, setValues, setActive, create, onBack) {
   if (key.escape) return onBack();
-  if (key.tab) return setActive((current) => (current + 1) % (fields.length + 1));
+  if (key.tab) return setActive((current) => (current + 1) % (fields.length + 2));
   const field = fields[active];
-  if (!field) return handleReviewSelection(input, key, create, () => setActive(fields.length - 1));
-  handleSelectionField(input, key, field, setValues);
+  if (field) return handleSelectionField(input, key, field, setValues);
+  if (active === fields.length) {
+    return handleReviewSelection(input, key, onBack, () => setActive(fields.length - 1));
+  }
+  return handleReviewSelection(input, key, create, () => setActive(fields.length));
+}
+
+function renderSelectionAction(label, active) {
+  return createElement(
+    Box,
+    { borderStyle: 'round', borderColor: active ? semantic.primary : semantic.muted, paddingX: 1, marginRight: 1 },
+    createElement(Text, { bold: active }, `${active ? '› ' : ''}${label}`),
+  );
+}
+
+function renderSelectionField(field, value, active) {
+  return createElement(
+    Box,
+    {
+      key: field.name,
+      flexDirection: 'row',
+      borderStyle: 'round',
+      borderColor: active ? semantic.primary : semantic.muted,
+      paddingX: 1,
+    },
+    createElement(
+      Text,
+      { bold: true, color: active ? semantic.primary : undefined },
+      `${active ? '› ' : ''}${field.label}: `,
+    ),
+    createElement(Text, null, `${value}${field.choices ? ' ▾' : ''}`),
+  );
 }
 
 function renderSelectionForm(values, fields, active, error) {
-  const rows = fields.map((field, index) => {
-    const value = values[field.name] ?? '';
-    const marker = active === index ? '>' : ' ';
-    return createElement(
-      Text,
-      { key: field.name },
-      `${marker} ${field.label}: ${field.choices ? `< ${value} >` : value}`,
-    );
-  });
+  const context = [values.scope?.toUpperCase(), values.kind, values.id].filter(Boolean).join(' · ');
+  const actions = [
+    renderSelectionAction('CANCEL', active === fields.length),
+    renderSelectionAction('REVIEW FILES', active === fields.length + 1),
+  ];
   return createElement(
     Box,
     { flexDirection: 'column' },
-    createElement(Text, { bold: true }, 'Select contribution · Tab next · arrows choose · Enter review'),
-    ...rows,
-    createElement(Text, { key: 'create' }, `${active === fields.length ? '>' : ' '} Review contribution`),
-    error ? createElement(Text, { color: 'red' }, `Contribution review failed: ${error}`) : null,
-    createElement(Text, null, 'Escape to return'),
+    createElement(Text, { bold: true, color: semantic.primary }, 'Contribute to a catalog'),
+    createElement(Text, null, `1 / 3 Choose what to publish · ${context}`),
+    createElement(
+      Box,
+      { flexDirection: 'column' },
+      ...fields.map((field, index) => renderSelectionField(field, values[field.name] ?? '', active === index)),
+    ),
+    createElement(Box, { flexDirection: 'row' }, ...actions),
+    error ? createElement(Text, { color: semantic.danger }, `Contribution review failed: ${error}`) : null,
+    createElement(Text, null, 'Tab: field · Enter: open or activate · arrows: choose · Esc: close'),
   );
 }
 
@@ -248,6 +326,7 @@ async function createSelectionProposal(actions, values, setProposal, setError) {
 }
 
 function TuiContributionSelection({ actions, source = '', request = {}, onBack = () => {} }) {
+  useBlockNavigation(true);
   const [values, setValues] = useState(() => ({
     ...selectionDefaults(request),
     sourceDirectory: request.sourceDirectory ?? source,

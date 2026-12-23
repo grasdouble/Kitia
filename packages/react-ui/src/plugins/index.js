@@ -297,14 +297,49 @@ function outcomeRows(group, State, outcomes) {
   });
 }
 
+function groupSource(group) {
+  const source = group.source;
+  return (
+    source.source ??
+    source.repository ??
+    source.repo ??
+    source.url ??
+    group.registrations.find((registration) => registration.source)?.source ??
+    source.recognizedId ??
+    source.id ??
+    'Not reported'
+  );
+}
+
+function contributionActions(Action, registrations, contribute) {
+  if (!contribute) return [];
+  return registrations.map((registration) =>
+    createElement(Action, {
+      key: `contribute:${registration.client}:${registration.name}`,
+      label: `Contribute plugin to ${registration.name} (${registration.client})`,
+      onActivate: () => contribute(registration),
+      unnumbered: true,
+    }),
+  );
+}
+
 function groupRow(group, Row, Action, Choice, State, props, selected, toggle, register, outcomes) {
   const actions = [
     ...browseAction(group, Action, props),
     ...registrationActions(group, Action, props),
     ...sourceActions(group, Action, Choice, props, selected, toggle, register),
     ...outcomeRows(group, State, outcomes),
+    ...contributionActions(Action, group.registrations, props.onContribute),
   ];
-  return createElement(Row, { key: group.key, label: groupLabel(group), actions });
+  return createElement(Row, {
+    key: group.key,
+    label: groupLabel(group),
+    name: group.name,
+    source: groupSource(group),
+    registered: group.registrations.length > 0,
+    clients: group.registrations.map(({ client }) => clientNames[client] ?? client),
+    actions,
+  });
 }
 
 function toggleSelection(setSelected, groupKey, client) {
@@ -370,7 +405,7 @@ export function createNativeMarketplaceOfferResult({ Section, Heading, List, Row
 }
 
 export function createNativeMarketplaceList(primitives) {
-  const { Section, Heading, Filter, Sort, Reload, List, Row, Action, Choice, State } = primitives;
+  const { Section, Heading, Filter, Sort, Reload, List, Row, Action, Choice, State, renderLayout } = primitives;
   return function NativeMarketplaceList(props) {
     const headingId = `${useId()}-marketplaces-heading`;
     const [localFilter, setLocalFilter] = useState('');
@@ -409,14 +444,19 @@ export function createNativeMarketplaceList(primitives) {
       ...props.unavailable.map(({ client }) => `${clientNames[client] ?? client} unavailable`),
       ...props.empty.map((client) => `${clientNames[client] ?? client} has no registered marketplaces`),
     ];
+    const fields = [
+      createElement(Filter, { key: 'search', value: filter, onChange: changeFilter }),
+      createElement(Sort, { key: 'sort', value: sort, onChange: changeSort }),
+    ];
+    const list = createElement(List, null, rows);
+    if (renderLayout && props.onBack) return renderLayout({ list, statuses, props });
     return createElement(
       Section,
       { 'aria-labelledby': headingId },
       createElement(Heading, { id: headingId }, props.title),
-      createElement(Filter, { value: filter, onChange: changeFilter }),
-      createElement(Sort, { value: sort, onChange: changeSort }),
+      fields,
       Reload ? createElement(Reload, { onActivate: props.onReload }) : null,
-      createElement(List, null, rows),
+      list,
       ...statuses.map((label) => createElement(State, { key: label, label })),
     );
   };

@@ -1,4 +1,4 @@
-import { createElement, useId } from 'react';
+import { createElement, Fragment, useId } from 'react';
 
 function resourceLabel(resource) {
   return `${resource.name} · ${resource.kind} · ${resource.catalog}`;
@@ -103,8 +103,14 @@ function orderCatalogRows(rows, sort) {
   return rows;
 }
 
+function defaultLayout(Section, props, heading, controls, list) {
+  return createElement(Section, props, heading, controls, list);
+}
+
 export function createCatalogList(primitives) {
-  const { Section, Heading, Filter, Facet, Sort, List, Option } = primitives;
+  const { Section = Fragment, Heading = Fragment, Filter, Facet, Sort, List = Fragment, Option } = primitives;
+  const Controls = primitives.Controls ?? Fragment;
+  const renderLayout = primitives.renderLayout ?? defaultLayout;
 
   return function CatalogList({
     title,
@@ -128,6 +134,7 @@ export function createCatalogList(primitives) {
     onSelect,
     onInstall,
     canInstall,
+    getInstalledStatus,
     selected,
   }) {
     const id = useId();
@@ -148,42 +155,46 @@ export function createCatalogList(primitives) {
         .map((group) => ({ id: group.id, label: pluginLabel(group), resource: group })),
     ].filter(({ label }) => matches(label, filter));
 
-    return createElement(
+    return renderLayout(
       Section,
       { 'aria-labelledby': `${id}-heading`, className },
       createElement(Heading, { id: `${id}-heading`, children: title }),
-      createElement(Filter, { id: `${id}-filter`, value: filter, onChange: onFilterChange }),
-      createElement(Facet, {
-        label: 'Catalog',
-        value: catalogFilter,
-        options: catalogs,
-        onChange: onCatalogFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'Kind',
-        value: kindFilter,
-        options: kinds,
-        onChange: onKindFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'License',
-        value: licenseFilter,
-        options: licenses,
-        onChange: onLicenseFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'Tag',
-        value: tagFilter,
-        options: tags,
-        onChange: onTagFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'Status',
-        value: statusFilter,
-        options: statuses,
-        onChange: onStatusFilterChange,
-      }),
-      Sort ? createElement(Sort, { value: sort, options: catalogSortChoices, onChange: onSortChange }) : null,
+      createElement(
+        Controls,
+        null,
+        createElement(Filter, { id: `${id}-filter`, value: filter, onChange: onFilterChange }),
+        createElement(Facet, {
+          label: 'Catalog',
+          value: catalogFilter,
+          options: catalogs,
+          onChange: onCatalogFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'Kind',
+          value: kindFilter,
+          options: kinds,
+          onChange: onKindFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'License',
+          value: licenseFilter,
+          options: licenses,
+          onChange: onLicenseFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'Tag',
+          value: tagFilter,
+          options: tags,
+          onChange: onTagFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'Status',
+          value: statusFilter,
+          options: statuses,
+          onChange: onStatusFilterChange,
+        }),
+        Sort ? createElement(Sort, { value: sort, options: catalogSortChoices, onChange: onSortChange }) : null,
+      ),
       createElement(
         List,
         null,
@@ -193,6 +204,7 @@ export function createCatalogList(primitives) {
             id: rowId,
             label,
             resource,
+            installed: getInstalledStatus?.(resource) ?? resource.installed ?? false,
             selected: resource === selected,
             onSelect: () => onSelect(rowId, resource),
             onInstall: onInstall && (canInstall?.(resource) ?? true) ? () => onInstall(resource) : undefined,

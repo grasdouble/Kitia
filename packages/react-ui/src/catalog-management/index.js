@@ -1,4 +1,4 @@
-import { createElement, useId, useState } from 'react';
+import { createElement, Fragment, useId, useState } from 'react';
 
 function freshness(catalog) {
   if (catalog.unavailable) return `Unavailable${catalog.error ? `: ${catalog.error}` : ''}`;
@@ -23,6 +23,7 @@ function renderCatalogOptions(Option, catalogs, selectedId, props, setActiveId) 
     createElement(Option, {
       key: catalog.id,
       id: catalog.id,
+      catalog,
       label: label(catalog),
       selected: catalog.id === selectedId,
       onSelect: () => {
@@ -73,12 +74,28 @@ function renderOutcomeDetails(Details, Detail, outcome) {
   return createElement(Details, { title: 'Last action' }, createElement(Detail, { label: 'Status', value: outcome }));
 }
 
+function chooseCatalog(source, visible, requested, active, selectFirst) {
+  const id = requested ?? active;
+  return source.find((catalog) => catalog.id === id) ?? (selectFirst ? visible[0] : null);
+}
+
 export function createCatalogManager(primitives) {
-  const { Section, Heading, Search, Sort, Actions, List, Option, Details, Detail, Action } = primitives;
+  const {
+    Section,
+    Heading,
+    Search,
+    Sort,
+    Actions,
+    CatalogLayout = Fragment,
+    List,
+    Option,
+    Details,
+    Detail,
+    Action,
+  } = primitives;
   return function CatalogManager(props) {
     const id = useId();
     const [activeId, setActiveId] = useState(props.selectedId ?? null);
-    const selectedId = props.selectedId ?? activeId;
     const query = props.query ?? '';
     const sort = props.sort ?? 'name';
     const sourceCatalogs = props.catalogs ?? [];
@@ -87,7 +104,7 @@ export function createCatalogManager(primitives) {
         `${catalog.id} ${catalog.name} ${catalog.url}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
       )
       .sort((a, b) => String(a[sort] ?? a.name).localeCompare(String(b[sort] ?? b.name)) || a.id.localeCompare(b.id));
-    const selected = sourceCatalogs.find(({ id: catalogId }) => catalogId === selectedId) ?? null;
+    const selected = chooseCatalog(sourceCatalogs, catalogs, props.selectedId, activeId, props.selectFirst);
     return createElement(
       Section,
       { 'aria-labelledby': `${id}-heading` },
@@ -103,10 +120,14 @@ export function createCatalogManager(primitives) {
         createElement(Action, { label: 'Export configuration', onAction: props.onExportConfiguration }),
         createElement(Action, { label: 'Refresh all catalogs', onAction: props.onRefreshAll }),
       ),
-      createElement(List, null, ...renderCatalogOptions(Option, catalogs, selectedId, props, setActiveId)),
-      renderSelectedDetails(Details, Detail, selected),
-      renderUnavailableDetails(Details, Detail, props.unavailable),
-      renderOutcomeDetails(Details, Detail, props.outcome),
+      createElement(
+        CatalogLayout,
+        null,
+        createElement(List, null, ...renderCatalogOptions(Option, catalogs, selected?.id, props, setActiveId)),
+        renderSelectedDetails(Details, Detail, selected),
+        renderUnavailableDetails(Details, Detail, props.unavailable),
+        renderOutcomeDetails(Details, Detail, props.outcome),
+      ),
     );
   };
 }

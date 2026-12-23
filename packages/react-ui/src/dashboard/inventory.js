@@ -69,12 +69,16 @@ function installedFor({ paths }) {
   return [...new Set(clients)].sort().join(', ');
 }
 
-function details({ Box, Heading, Text, Action, DetailMetadata = Fragment }, resource, actions) {
+function details(
+  { Box, Heading, Text, Action, DetailMetadata = Fragment, DetailHeading = Heading, terminalLayout },
+  resource,
+  actions,
+) {
   if (!resource) return null;
   return h(
     Box,
     { label: 'Details' },
-    h(Heading, null, 'Details'),
+    h(DetailHeading, null, 'Details'),
     h(Text, null, `${resource.name} · ${resource.kind} · ${resourceStatus(resource)}`),
     h(Text, null, resource.description ?? ''),
     h(Text, null, `Catalog: ${resource.catalog}`),
@@ -90,9 +94,9 @@ function details({ Box, Heading, Text, Action, DetailMetadata = Fragment }, reso
     resource.issues.map(({ code }) => h(Text, { key: code }, code)),
     h(
       Box,
-      { row: true },
+      { row: !terminalLayout, controls: terminalLayout ? 'details' : undefined },
       selectedActions(resource, actions).map(([label, onActivate, shortcut]) =>
-        h(Action, { key: label, label, onActivate, shortcut }),
+        h(Action, { key: label, label, onActivate, shortcut, deleteKey: terminalLayout && shortcut === 'd' }),
       ),
     ),
   );
@@ -138,7 +142,7 @@ const emptyFilter = { query: '', kind: '', catalog: '', license: '', sort: '' };
 function inventorySummary(Summary, Text, scope, current, other, updates) {
   const [project, user] = scope === 'project' ? [current, other] : [other, current];
   const text = `Project: ${project?.length ?? '…'} · User: ${user?.length ?? '…'} · Updates: ${updates}`;
-  return h(Summary, Summary === Fragment ? null : { project, user, updates }, h(Text, null, text));
+  return h(Summary, Summary === Fragment ? null : { project, user, updates, active: current }, h(Text, null, text));
 }
 
 function inventoryResult(Text, Busy, current, loading, visible) {
@@ -147,8 +151,12 @@ function inventoryResult(Text, Busy, current, loading, visible) {
   return [current?.errors.map((error) => h(Text, { key: error, role: 'alert' }, error)), state, empty];
 }
 
+function terminalLayout(primitives) {
+  return primitives.terminalLayout === true;
+}
+
 export function createInstalledDashboardView(primitives) {
-  const { Box, Heading, Text, Busy = Text, Select, Action } = primitives;
+  const { Box, Heading, InventoryHeading = Heading, Text, Busy = Text, Select, Action } = primitives;
   const {
     Workspace = Fragment,
     ResourceList = Box,
@@ -156,7 +164,7 @@ export function createInstalledDashboardView(primitives) {
     DetailsPane,
     Summary = Fragment,
   } = primitives.InventoryLayout ?? primitives;
-  const workspaceProps = Workspace === Fragment ? null : { inventory: true };
+  const workspaceProps = Workspace === Fragment ? null : { inventory: true, joined: terminalLayout(primitives) };
   return function InstalledDashboard({ current, other, scope, switchScope, refresh, go, operations, loading }) {
     const [filter, setFilter] = useState(emptyFilter);
     const [showUnmanaged, setShowUnmanaged] = useState(true);
@@ -168,7 +176,7 @@ export function createInstalledDashboardView(primitives) {
     return h(
       Box,
       { inventory: true },
-      h(Heading, null, 'Inventory'),
+      h(InventoryHeading, null, 'Inventory'),
       inventorySummary(Summary, Text, scope, resources, other?.resources, updates.length),
       h(Box, { row: true, controls: 'filters' }, inventoryFilters(primitives, resources, filter, setFilter)),
       h(

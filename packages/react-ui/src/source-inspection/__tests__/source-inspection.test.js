@@ -81,3 +81,46 @@ test('shared installed inspection searches the local file tree and shows numbere
   assert.match(output, /1 \| Companion text/);
   assert.match(output, /2 \| Second line/);
 });
+test('inspection layout keeps tree and audit together beside the exact source and readable revisions', () => {
+  const LayoutPanel = createSourceInspectionPanel({
+    Section: ({ children }) => createElement('section', null, children),
+    Heading: ({ children }) => createElement('h2', null, children),
+    Text: ({ children }) => createElement('p', null, children),
+    Action: ({ label, onSelect }) => createElement('button', { onClick: onSelect }, label),
+    File: ({ path, contents, page, pageCount }) =>
+      createElement('pre', null, `PAGE ${page}/${pageCount}\n${path}\n${contents}`),
+    Finding: ({ code }) => createElement('li', null, code),
+    List: ({ children }) => createElement('ul', null, children),
+    Search: ({ label, value }) => createElement('label', null, label, value),
+    InspectionLayout: ({ tree, audit, source, history }) =>
+      createElement(
+        'div',
+        null,
+        createElement('aside', { 'data-region': 'left' }, tree, audit),
+        createElement('main', { 'data-region': 'right' }, source),
+        history,
+      ),
+  });
+  const output = renderToStaticMarkup(
+    createElement(LayoutPanel, {
+      title: 'Review skill',
+      ref: 'a1',
+      files: [{ path: 'skills/review/SKILL.md', contents: '# Review' }],
+      audit: { complete: true, analyzed: 1, discovered: 1, skipped: [], findings: [] },
+      revisions: [{ ref: 'a'.repeat(40), message: 'initial' }],
+      onRevisionSelect() {},
+      onBack() {},
+    }),
+  );
+  const left = output.indexOf('data-region="left"');
+  const right = output.indexOf('data-region="right"');
+  assert.ok(left >= 0 && right > left);
+  assert.ok(
+    output.indexOf('Source files', left) <
+      output.indexOf('Audit coverage: 1/1 files analyzed; no files skipped.', left),
+  );
+  assert.ok(output.indexOf('Audit coverage: 1/1 files analyzed; no files skipped.', left) < right);
+  assert.ok(output.indexOf('No configured audit rules matched. This is not a safety guarantee.', left) < right);
+  assert.ok(output.includes('1 | # Review'));
+  assert.ok(output.includes(`${'a'.repeat(12)}… · initial`));
+});

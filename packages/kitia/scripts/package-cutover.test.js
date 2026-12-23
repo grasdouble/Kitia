@@ -401,19 +401,25 @@ else if (args[0] === 'install' || args[0] === 'uninstall') {
 
 test('installed Ink dashboard restores the legacy screen structure', { skip: windows, timeout: 25_000 }, () => {
   const { cwd, environment, configDir } = interactiveFixture('pty-screen-structure');
-  nativeClientFixture(cwd, environment);
+  const { installed } = nativeClientFixture(cwd, environment);
+  writeFileSync(installed, 'user');
   scriptCatalog(configDir, 'acme/tools', [{ client: 'claude', id: 'review@team', marketplace: 'team' }]);
   const capture = Boolean(process.env.KITIA_CAPTURE_PTY);
   const actions = [
     {
       wait: ['Close guide (q)'],
-      layout: ['╭─+╮[^\\r\\n]*\\r?\\n[^\\r\\n]*│ Inventory[^\\r\\n]*\\r?\\n[^\\r\\n]*│ Getting started'],
+      layout: ['┌─ 1/3 · CATALOG'],
       capture,
     },
     {
       send: 'q',
-      wait: ['Inventory', 'Remove unmanaged (d)'],
-      layout: ['│ PROJECT[^\\r\\n]+│ USER[^\\r\\n]+│ UPDATES', 'Installed resources[^\\r\\n]+Details', '│ SHORTCUTS'],
+      wait: ['0 managed · 1 unmanaged', 'Remove unmanaged (d)'],
+      layout: [
+        '(?m)^ *│ +Catalog 2 +Marketplace +│\\r?$',
+        '│ PROJECT[^\\r\\n]+│ USER[^\\r\\n]+│ UPDATES',
+        'INSTALLED RESOURCES[^\\r\\n]+DETAILS',
+        '│ SHORTCUTS',
+      ],
       capture,
     },
     { layout: ['│ User +Project'], click: 'Project' },
@@ -421,8 +427,11 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
     { send: '1', wait: ['user-review · agent'] },
     {
       send: 'a',
-      wait: 'Browse resources',
-      layout: ['│ Browse resources', '│ SHORTCUTS'],
+      wait: ['ADD FROM CATALOG', 'DETAILS'],
+      layout: [
+        'Search +Kind +Catalog +License[^\\r\\n]*Sort by[\\s\\S]*Back to Catalog[\\s\\S]*ADD FROM CATALOG[^\\r\\n]+DETAILS',
+        '│ SHORTCUTS',
+      ],
       capture,
       click: '[Back to Catalog]',
     },
@@ -435,12 +444,59 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
       click: '[Back to Catalog]',
     },
     { wait: 'Remove unmanaged (d)' },
-    { send: 'm', wait: 'Installed native plugins', layout: ['│ Installed native plugins', '│ SHORTCUTS'], capture },
-    { send: 'b', wait: 'Remove unmanaged (d)' },
+    {
+      send: 'm',
+      wait: ['Installed native plugins', 'Inspect plugin', 'Claude Code'],
+      layout: [
+        '(?m)^ *│ +Catalog 2 +Marketplace +│\\r?$',
+        'Search +Sort by[\\s\\S]*Refresh inventory[^\\r\\n]+Add[^\\r\\n]+Manage Marketplace[\\s\\S]*PLUGINS[^\\r\\n]+DETAILS',
+        '│ SHORTCUTS',
+      ],
+      capture,
+    },
+    { send: 'f', wait: ['› Search'] },
+    {
+      send: 'no-match',
+      wait: ['0 results', 'No plugins match the current filters.'],
+      without: 'Claude Code: no installed marketplace plugins',
+    },
+    { send: '\x1b', wait: ['review@team'], without: 'no-match' },
+    { send: '\r', wait: ['Search resources'], without: '› Search' },
+    {
+      send: '2',
+      wait: ['No installed native marketplace plugins.', 'Claude Code: no installed marketplace plugins'],
+      without: 'No plugins match the current filters.',
+    },
+    { send: '1', wait: ['review@team'], without: 'Claude Code: no installed marketplace plugins' },
+    {
+      send: 'a',
+      wait: ['MARKETPLACE OFFERS', 'DETAILS', 'N install · P preview/audit'],
+      layout: [
+        'Search +Client +Marketplace +Sort by[\\s\\S]*Back to Marketplace[^\\r\\n]+Reload[\\s\\S]*MARKETPLACE OFFERS[^\\r\\n]+DETAILS',
+      ],
+      capture,
+    },
+    { send: '\x1b', wait: ['Installed native plugins'], without: 'MARKETPLACE OFFERS' },
+    {
+      send: 'g',
+      wait: ['MANAGE MARKETPLACES', 'Remove Claude', '1–9 details actions'],
+      layout: [
+        'Search +Sort by[\\s\\S]*Back to Marketplace[^\\r\\n]+Register marketplace[^\\r\\n]+Reload[\\s\\S]*MANAGE MARKETPLACES[^\\r\\n]+DETAILS',
+      ],
+      capture,
+    },
+    { send: '\x1b', wait: ['Installed native plugins'], without: 'MANAGE MARKETPLACES' },
+    { send: 'i', wait: ['Remove unmanaged (d)'] },
+    { click: 'Marketplace' },
+    { wait: ['Installed native plugins'] },
+    { click: 'Catalog 2' },
+    { wait: ['Remove unmanaged (d)'], without: 'Installed native plugins' },
+    { send: '?', wait: ['Close guide (q)', '1/3'] },
+    { send: 'q', wait: ['Remove unmanaged (d)'], without: 'Close guide (q)' },
     {
       send: 'p',
       wait: ['Installed preview / audit', 'SOURCE TREE'],
-      layout: ['│[^\\r\\n]+Source inspection', 'SOURCE TREE[^\\r\\n]+SOURCE'],
+      layout: ['┌─ Source inspection', 'SOURCE TREE[^\\r\\n]+SOURCE'],
       capture,
     },
     { send: 'q', wait: 'Remove unmanaged (d)' },
@@ -448,10 +504,141 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
   ];
   const frames = execFileSync(
     'python3',
-    [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '76', '186'],
+    [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '90', '240'],
     { cwd, env: environment, encoding: 'utf8', timeout: 24_000 },
   );
   if (frames) process.stdout.write(frames);
+});
+
+test('installed Ink dashboard matches the legacy reference viewport', { skip: windows, timeout: 24_000 }, () => {
+  const { cwd, environment, configDir, entry } = interactiveFixture('pty-reference-viewport');
+  environment.GIT_ALLOW_PROTOCOL = 'file';
+  scriptCatalog(configDir, 'upstream');
+  const actions = [
+    { wait: ['Close guide (q)', '1/3'], layout: ['┌─ 1/3 · CATALOG'] },
+    { send: '\x1b[C', wait: ['Close guide (q)', '2/3', 'ADD FROM CATALOG'], layout: ['┌─ 2/3 · ADD'] },
+    { send: '\x1b[C', wait: ['Close guide (q)', '3/3 · MANAGE CATALOG'], layout: ['┌─ 3/3 · MANAGE CATALOG'] },
+    {
+      send: '\x1b',
+      wait: ['Remove unmanaged (d)'],
+      layout: [
+        '│PROJECT +[0-9]+ *│[^\n]*│USER +[0-9]+ *│[^\n]*│UPDATES +[0-9]+ *│',
+        'INSTALLED RESOURCES[^\n]+DETAILS',
+      ],
+    },
+    { send: '2', wait: ['local-review · skill'] },
+    { send: 'f', wait: ['› Search'] },
+    { send: 'no-match', wait: ['No installed artifacts match.'] },
+    { send: '\x1b', wait: ['local-review · skill'], without: 'No installed artifacts match.' },
+    {
+      send: '\x1b[3~',
+      wait: ['CONFIRM REMOVE', 'Continue to final confirmation'],
+      layout: ['INSTALLED RESOURCES'],
+      present: entry,
+    },
+    { send: 'y', wait: ['CONFIRM PERMANENT REMOVAL', 'Permanently remove'], present: entry },
+    { send: '\x1b', wait: ['Remove unmanaged (d)'], without: 'CONFIRM PERMANENT REMOVAL', present: entry },
+    {
+      send: 'a',
+      wait: ['ADD FROM CATALOG', 'audited', 'Install resource'],
+      layout: ['RESOURCE +KIND +CATALOG +INSTALLED'],
+    },
+    { send: '\r', wait: ['INSTALL OPTIONS', 'Destinations', 'Review installation'], layout: ['┌─ INSTALL OPTIONS'] },
+    { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'INSTALL OPTIONS' },
+    { send: 'p', wait: ['Source preview / audit', 'SOURCE TREE'], without: 'ADD FROM CATALOG' },
+    { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'SOURCE TREE' },
+    { send: 'v', wait: ['RESOURCE REVISIONS', 'fixture'], layout: ['┌─ RESOURCE REVISIONS'] },
+    { send: '\r', wait: ['INSTALL OPTIONS', 'Destinations'] },
+    { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'INSTALL OPTIONS' },
+    { click: '[Back to Catalog]' },
+    { wait: ['Remove unmanaged (d)'] },
+    { send: 'c', wait: ['Choose what to publish'], without: 'INSTALLED RESOURCES' },
+    { send: '\x1b', wait: ['Remove unmanaged (d)'], without: 'Choose what to publish' },
+    { send: 'q' },
+  ];
+  execFileSync(
+    'python3',
+    [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '45', '120'],
+    {
+      cwd,
+      env: environment,
+      encoding: 'utf8',
+      timeout: 22_000,
+    },
+  );
+});
+
+test('installed Ink restores the catalog management dialogs without writing on cancel', { skip: windows }, () => {
+  const { cwd, environment, configDir } = interactiveFixture('pty-catalog-reference');
+  scriptCatalog(configDir);
+  put(configDir, 'onboarding-complete', '1\n');
+  const config = join(configDir, 'catalogSources.json');
+  const original = readFileSync(config, 'utf8');
+  const actions = [
+    { wait: 'Q quit' },
+    {
+      send: 'g',
+      wait: ['Team Tools', 'Add catalog (A)'],
+      layout: ['CATALOG +RESOURCES +INSTALLED +STATUS', 'DETAILS'],
+    },
+    { send: 'a', wait: ['ADD CATALOG', 'NAME:', '[Continue]'] },
+    { send: '\x1b', wait: ['Add catalog (A)'], without: '[Continue]' },
+    { send: 'p', wait: ['ADD CATALOG PRESET', '[Add selected preset]'] },
+    { send: '\x1b', wait: ['Add catalog (A)'], without: 'ADD CATALOG PRESET' },
+    { send: 'I', wait: ['IMPORT CATALOGS', 'Paste the JSON'] },
+    { send: '\x1b', wait: ['Add catalog (A)'], without: 'IMPORT CATALOGS' },
+    { send: 'x', wait: ['EXPORT CATALOGS', '[COPY]'] },
+    { send: '\x1b', wait: ['Add catalog (A)'], without: 'EXPORT CATALOGS' },
+    { send: 'e', wait: ['EDIT CATALOG', 'NAME: Team Tools'] },
+    { send: '\x1b', wait: ['Add catalog (A)'], without: 'EDIT CATALOG' },
+    { send: 'd', wait: ['REMOVE CATALOG', 'Choose a catalog to remove:'] },
+    { send: '\r', wait: ['CONFIRM CATALOG REMOVAL', 'Remove catalog Team Tools?'], contents: [config, original] },
+    { send: 'n', wait: ['REMOVE CATALOG', 'Choose a catalog to remove:'], contents: [config, original] },
+    { send: '\x1b', wait: ['Add catalog (A)'], without: 'REMOVE CATALOG' },
+    { click: '[Back to Catalog]' },
+    { wait: 'Q quit', then: 'q' },
+  ];
+  execFileSync(
+    'python3',
+    [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '45', '120'],
+    {
+      cwd,
+      env: environment,
+      encoding: 'utf8',
+      timeout: 23_000,
+    },
+  );
+  assert.equal(readFileSync(config, 'utf8'), original);
+});
+
+test('installed Ink keeps Add catalog rows usable at 80 columns', { skip: windows }, () => {
+  const { cwd, environment, configDir } = interactiveFixture('pty-add-compact');
+  scriptCatalog(configDir);
+  put(configDir, 'onboarding-complete', '1\n');
+  const actions = [
+    { wait: 'Q quit' },
+    { send: 'a', wait: ['ADD FROM CATALOG', 'audited', 'helper'], layout: ['RESOURCE +KIND +CATALOG +INSTALLED'] },
+    { send: 'f', wait: ['› Search'] },
+    { send: 'i', wait: ['ADD FROM CATALOG', '› Search', '│ i'] },
+    { send: '\x7f', wait: ['audited', 'helper'] },
+    { send: 'helper', wait: ['1 results', 'helper'] },
+    { send: '\r', wait: ['1 results'], without: '› Search' },
+    { send: '\r', wait: ['INSTALL OPTIONS', 'helper · agent'] },
+    { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'INSTALL OPTIONS' },
+    { send: '\x1b', wait: ['Q quit'], without: 'ADD FROM CATALOG' },
+    { send: 'p', wait: ['SOURCE · PAGE 1/1', 'User review agent.'], without: 'SOURCE TREE' },
+    { send: 't', wait: ['SOURCE TREE', '.claude/agents/user-review.md'], without: 'SOURCE · PAGE' },
+    { send: 'a', wait: ['AUDIT REPORT', 'no files skipped'], without: 'SOURCE TREE' },
+    { send: 's', wait: ['SOURCE · PAGE 1/1'], without: 'AUDIT REPORT' },
+    { send: '\x1b', wait: ['Q quit'], without: 'SOURCE · PAGE' },
+    { send: 'q' },
+  ];
+  execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '32', '80'], {
+    cwd,
+    env: environment,
+    encoding: 'utf8',
+    timeout: 23_000,
+  });
 });
 
 for (const [scenario, journey] of [
@@ -487,8 +674,8 @@ for (const [scenario, journey] of [
       {
         send: 'p',
         wait: ['Installed preview / audit', 'SOURCE TREE'],
-        layout: ['^Kitia [^\\r\\n]+[\\r\\n]+╭', 'SOURCE TREE[^\\r\\n]+SOURCE'],
-        without: 'Installed resources',
+        layout: ['██ ▄█▀', 'SOURCE TREE[^\\r\\n]+SOURCE'],
+        without: 'INSTALLED RESOURCES',
       },
       { send: '\x1b', wait: ['Remove unmanaged (d)'], without: 'SOURCE TREE' },
     ],
@@ -530,6 +717,7 @@ function interactiveFixture(name) {
 
 for (const [columns, layout] of [
   [124, ['Installed resources[^\\r\\n]+Details', 'Name +Kind +Status', '╭[^\\r\\n]+╮']],
+  [80, ['Installed resources[\\s\\S]+Name +Kind +Status[\\s\\S]+Details', '│ SHORTCUTS']],
   [60, ['Installed resources[\\s\\S]+Name +Kind +Status[\\s\\S]+Details', '╭[^\\r\\n]+╮']],
 ]) {
   test(`installed Ink dashboard keeps the inventory readable at ${columns} columns`, { skip: windows }, () => {
@@ -553,7 +741,14 @@ for (const [columns, layout] of [
     ];
     const frame = execFileSync(
       'python3',
-      [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '32', String(columns)],
+      [
+        join(__dirname, 'package-cutover-pty.py'),
+        shim,
+        JSON.stringify(actions),
+        cwd,
+        columns === 80 ? '30' : '32',
+        String(columns),
+      ],
       { cwd, env: environment, encoding: 'utf8', timeout: 24_000 },
     );
     if (frame) process.stdout.write(frame);
@@ -570,20 +765,22 @@ test(
     writeFileSync(entry, Array.from({ length: 20 }, (_, line) => `Review content line ${line + 1}\n`).join(''));
     const actions = [
       { wait: 'Close guide (q)', click: '[Next]' },
-      { wait: 'Getting started · 2 of 3' },
+      { wait: '2/3 · ADD' },
       { send: 'q', wait: 'Remove unmanaged (d)' },
       { send: '2', wait: 'local-review · skill' },
       {
         send: 'p',
-        wait: ['Installed preview / audit', 'Scope: Project', 'Scroll: Shift+↑/↓ or wheel (1/'],
+        wait: ['Installed preview / audit', 'Scope: Project', 'SOURCE · PAGE 1/'],
         without: 'Installed resources',
       },
       { send: 'm' },
       {
-        send: '\x1b[1;2B',
-        wait: ['Installed preview / audit', 'Scroll: Shift+↑/↓ or wheel (2/'],
+        send: '\x1b[C',
+        wait: ['Installed preview / audit', 'SOURCE · PAGE 2/'],
         without: 'Installed native plugins',
       },
+      { send: 'a', wait: ['› AUDIT REPORT'] },
+      { send: 't', wait: ['› SOURCE TREE'] },
       { send: 'q', wait: 'Remove unmanaged (d)' },
       { send: 'd', wait: 'Continue to final confirmation' },
       { send: 'y', wait: 'Permanently remove', present: entry },
@@ -593,28 +790,34 @@ test(
       { send: 'y', wait: 'Complete', absent: entry },
       { send: 'q', wait: 'No installed artifacts match.' },
       { send: 'g', wait: 'Add from preset (P)', click: 'Add from preset (P)' },
-      { wait: '[Add selected preset]', click: '[Cancel]' },
+      { wait: '[Add selected preset]', click: '[CANCEL]' },
       { wait: 'Add from preset (P)', click: '[Back to Catalog]' },
       { wait: 'No installed artifacts match.' },
       { send: 'm', wait: 'Installed native plugins' },
-      { send: 'a', wait: '3. Inspect' },
-      { send: '3', wait: `Pinned ref: ${native.ref}`, click: '2. install' },
-      { wait: 'install review@team project' },
+      { send: 'a', wait: ['MARKETPLACE OFFERS', 'review@team · claude', 'Install plugin (n)'] },
+      { send: 'n', wait: ['INSTALL OPTIONS', 'Install scope: Project', 'Inspect plugin'], select: 'Inspect plugin' },
+      { wait: [`Pinned ref: ${native.ref}`], click: '2. Install' },
+      { wait: ['Confirm native plugin action', 'install review@team project'] },
       { send: 'n', wait: 'cancelled', absent: native.installed },
+      { click: '[Cancel install]' },
+      { wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS' },
+      { send: 'm', wait: ['Installed native plugins'], without: 'MARKETPLACE OFFERS' },
       { send: 'g', wait: 'Refresh Claude', select: 'Refresh Claude' },
-      { wait: 'Refresh team (claude)? Press Y' },
+      { wait: ['Confirm marketplace action', 'Refresh team (claude)'] },
       { send: 'y', wait: 'Remove Claude', select: 'Remove Claude' },
-      { wait: 'Remove team (claude)? Press Y' },
+      { wait: ['Confirm marketplace action', 'Remove team (claude)'] },
       { send: 'n', wait: 'Remove Claude', select: 'Remove Claude' },
-      { wait: 'Remove team (claude)? Press Y' },
+      { wait: ['Confirm marketplace action', 'Remove team (claude)'] },
       { send: 'y', wait: 'Claude has no registered marketplaces', select: '[ ] Claude' },
       { wait: '[x] Claude', select: 'Register selected clients' },
-      { wait: 'Register team for claude? Press Y' },
+      { wait: ['Confirm marketplace action', 'Register team for claude'] },
       { send: 'y', wait: 'Remove Claude' },
-      { send: 'b', wait: 'Quit (q)' },
+      { send: 'a', wait: ['Register marketplace', 'Enter a source, press Tab'] },
+      { send: '\x1b', wait: ['Remove Claude'], without: 'Enter a source, press Tab' },
+      { send: 'i', wait: ['Q quit', 'Manage Catalog (g)'] },
       { send: 'q' },
     ];
-    execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
+    execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '36'], {
       cwd,
       env: environment,
       encoding: 'utf8',
@@ -940,7 +1143,7 @@ test(
         { wait: 'Apply reviewed changes (y)', then: 'y' },
         { wait: 'Complete', contents: [file, `${original}\nNew revision.\n`], then: 'q' },
         { wait: 'Revisions (v)', then: 'v' },
-        { wait: ref, click: ref },
+        { wait: `${ref.slice(0, 12)}…`, click: `${ref.slice(0, 12)}…` },
         { wait: 'Install this revision', click: 'Install this revision' },
         { wait: 'Review installation (i)', then: 'i' },
         { wait: 'Apply reviewed changes (y)', then: 'y' },
@@ -1313,20 +1516,21 @@ for (const [
             current: true,
             then: 'c',
           },
-          { wait: `> Kind: < ${kind} >` },
-          { send: '\t', wait: `> Mode: < ${mode} >` },
-          { send: '\t', wait: `> Scope: < ${scope} >` },
-          { send: '\t', wait: `> Identifier: ${id}` },
-          { send: '\t', wait: '> Catalog:' },
-          { send: 'Team Tools', wait: '> Catalog: Team Tools' },
-          { send: '\t', wait: managed ? '> Changed managed copy' : '> Local source copy' },
-          ...(scope === 'project' ? [{ send: '\t', wait: '> Project target' }] : []),
-          ...(managed ? [] : [{ send: '\t', wait: '> Repository destination' }]),
-          { send: '\t', wait: '> Review contribution' },
+          { wait: `› Kind: ${kind}` },
+          { send: '\t', wait: `› Mode: ${mode}` },
+          { send: '\t', wait: `› Scope: ${scope}` },
+          { send: '\t', wait: `› Identifier: ${id}` },
+          { send: '\t', wait: '› Catalog:' },
+          { send: 'Team Tools', wait: '› Catalog: Team Tools' },
+          { send: '\t', wait: managed ? '› Changed managed copy' : '› Local source copy' },
+          ...(scope === 'project' ? [{ send: '\t', wait: '› Project target' }] : []),
+          ...(managed ? [] : [{ send: '\t', wait: '› Repository destination' }]),
+          { send: '\t', wait: '› CANCEL' },
+          { send: '\t', wait: '› REVIEW FILES' },
           { send: '\r', wait: 'Awaiting review' },
           { send: 'p', wait: 'Preview only · no remote changes' },
           { send: 's', wait: 'Pull request created: https://github.com/acme/tools/pull/42' },
-          { send: '\x1b', wait: 'Select contribution · Tab next' },
+          { send: '\x1b', wait: 'Choose what to publish' },
           { send: '\x1b', wait: ['Inventory', `Paths: ${copy}`], then: 'q' },
         ];
         execFileSync(
@@ -1840,29 +2044,36 @@ for (const client of ['claude', 'copilot', 'omp'])
         { wait: 'Inventory' },
         { send: 'm', wait: 'Installed native plugins' },
         { send: 'g', wait: `Contribute plugin to team (${client})`, click: `[Contribute plugin to team (${client})]` },
-        { wait: '> Kind: < plugin >' },
-        { send: '\t', wait: '> Mode: < add >' },
-        ...(mode === 'update' ? [{ send: '\x1b[C', wait: '> Mode: < update >' }] : []),
-        { send: '\t', wait: `> Client: < ${client} >` },
-        { send: '\t', wait: '> Marketplace: team' },
-        { send: '\t', wait: '> Local package directory' },
-        { send: 'proposal-plugin', wait: '> Local package directory: proposal-plugin' },
+        { wait: '› Kind: plugin' },
+        { send: '\t', wait: '› Mode: add' },
+        ...(mode === 'update' ? [{ send: '\x1b[C', wait: '› Mode: update' }] : []),
+        { send: '\t', wait: `› Client: ${client}` },
+        { send: '\t', wait: '› Marketplace: team' },
+        { send: '\t', wait: '› Local package directory' },
+        { send: 'q', wait: ['› Local package directory: q'] },
+        { send: 'i', wait: ['› Local package directory: qi'] },
+        { send: 'm', wait: ['› Local package directory: qim'] },
+        { send: '\x7f', wait: ['› Local package directory: qi'], without: '› Local package directory: qim' },
+        { send: '\x7f', wait: ['› Local package directory: q'], without: '› Local package directory: qi' },
+        { send: '\x7f', wait: ['› Local package directory'], without: '› Local package directory: q' },
+        { send: 'proposal-plugin', wait: '› Local package directory: proposal-plugin' },
         ...(mode === 'add'
           ? [
-              { send: '\t', wait: '> Package destination' },
-              { send: 'plugins/proposal', wait: '> Package destination: plugins/proposal' },
+              { send: '\t', wait: '› Package destination' },
+              { send: 'plugins/proposal', wait: '› Package destination: plugins/proposal' },
             ]
           : [
-              { send: '\t', wait: '> Plugin name' },
-              { send: 'review', wait: '> Plugin name: review' },
+              { send: '\t', wait: '› Plugin name' },
+              { send: 'review', wait: '› Plugin name: review' },
             ]),
-        { send: '\t', wait: '> Review contribution' },
+        { send: '\t', wait: '› CANCEL' },
+        { send: '\t', wait: '› REVIEW FILES' },
         { send: '\r', wait: 'Awaiting review' },
         { send: 'p', wait: 'Preview only · no remote changes' },
         { send: 's', wait: 'Pull request created: https://github.com/acme/tools/pull/42' },
-        { send: '\x1b', wait: 'Select contribution · Tab next' },
+        { send: '\x1b', wait: 'Choose what to publish' },
         { send: '\x1b', wait: `Contribute plugin to team (${client})` },
-        { send: 'b', wait: 'Quit (q)' },
+        { send: 'i', wait: ['Q quit', 'Manage Catalog (g)'] },
         { send: 'q' },
       ];
       execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40'], {
@@ -1893,16 +2104,17 @@ test('installed executable blocks standalone and native proposals with credentia
     { wait: 'Scope: User' },
     { send: '2', wait: 'local-review · skill · unmanaged', tableRow: 'local-review' },
     { current: true, wait: ['Paths: .agents/skills/local-review/SKILL.md', 'Contribute (c)'], then: 'c' },
-    { wait: '> Kind: < skill >' },
-    { send: '\t', wait: '> Mode: < unmanaged >' },
-    { send: '\t', wait: '> Scope: < project >' },
-    { send: '\t', wait: '> Identifier: local-review' },
-    { send: '\t', wait: '> Catalog:' },
-    { send: 'Team Tools', wait: '> Catalog: Team Tools' },
-    { send: '\t', wait: '> Local source copy' },
-    { send: '\t', wait: '> Project target' },
-    { send: '\t', wait: '> Repository destination' },
-    { send: '\t', wait: '> Review contribution' },
+    { wait: '› Kind: skill' },
+    { send: '\t', wait: '› Mode: unmanaged' },
+    { send: '\t', wait: '› Scope: project' },
+    { send: '\t', wait: '› Identifier: local-review' },
+    { send: '\t', wait: '› Catalog:' },
+    { send: 'Team Tools', wait: '› Catalog: Team Tools' },
+    { send: '\t', wait: '› Local source copy' },
+    { send: '\t', wait: '› Project target' },
+    { send: '\t', wait: '› Repository destination' },
+    { send: '\t', wait: '› CANCEL' },
+    { send: '\t', wait: '› REVIEW FILES' },
     { send: '\r', wait: ['Contribution review contains blocked findings'], without: 'Awaiting review' },
     { send: '\x1b', wait: ['Inventory', 'Paths: .agents/skills/local-review/SKILL.md'], then: 'q' },
   ];
@@ -2073,38 +2285,51 @@ test(
     put(configDir, 'onboarding-complete', '1\n');
     const { copilot, omp, commands } = otherNativeClientFixture(cwd, environment);
     const actions = [
-      { wait: 'Quit (q)' },
+      { wait: 'Q quit' },
       { send: 'm', wait: 'Installed native plugins' },
-      { send: 'a', wait: [`[${copilot.id} · copilot]`, '2. install'], select: 'install' },
+      { send: 'a', wait: [`${copilot.id} · copilot`, 'Install plugin (n)'] },
+      { send: 'n', wait: ['INSTALL OPTIONS', '2. Install'], select: 'Install' },
       { wait: `install ${copilot.id} user` },
-      { send: 'y', wait: '. uninstall', select: 'uninstall', present: copilot.state },
+      { send: 'y', wait: '. Uninstall', select: 'Uninstall', present: copilot.state },
       { wait: `uninstall ${copilot.id}` },
-      { send: 'y', wait: '2. install', absent: copilot.state, click: 'Install scope: user' },
-      { wait: 'Install scope: user' },
-      { send: '\x1b[C', wait: ['Install scope: project', '2. install'], select: 'install' },
+      { send: 'y', wait: '2. Install', absent: copilot.state, click: 'Install scope: User' },
+      { wait: ['› Install scope: User'] },
+      { send: '\x1b[C', wait: ['Install scope: Project', '2. Install'], select: 'Install' },
       { wait: `install ${copilot.id} project` },
-      { send: 'y', wait: '2. Inspect', click: `[${omp.id} · omp]` },
-      { wait: '2. install', select: 'install' },
+      {
+        send: 'y',
+        wait: ['2. Inspect plugin'],
+        without: 'Confirm native plugin action',
+        absent: copilot.state,
+        click: '[Cancel install]',
+      },
+      { wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS', click: `${omp.id} · omp` },
+      { wait: ['Oh My Pi', 'Install plugin (n)'] },
+      { send: 'n', wait: [omp.id, 'Install scope: User', '2. Install'], click: 'Install scope: User' },
+      { wait: ['› Install scope: User'] },
+      { send: '\x1b[C', wait: ['Install scope: Project', '2. Install'], select: 'Install' },
       { wait: `install ${omp.id} project` },
       { send: 'n', wait: 'cancelled', absent: omp.state },
-      { select: 'install' },
+      { select: 'Install' },
       { wait: `install ${omp.id} project` },
-      { send: 'y', wait: '. update', select: 'update', present: omp.state },
+      { send: 'y', wait: '. Update', select: 'Update', present: omp.state },
       { wait: `update ${omp.id} project` },
-      { send: 'y', wait: '. uninstall', select: 'uninstall' },
+      { send: 'y', wait: ['"stdout":', '. Uninstall'], without: 'Confirm native plugin action', select: 'Uninstall' },
       { wait: `uninstall ${omp.id} project` },
-      { send: 'y', wait: '2. install', absent: omp.state },
-      { send: '\x1b[C', wait: ['Install scope: user', '2. install'], select: 'install' },
+      { send: 'y', wait: '2. Install', absent: omp.state, click: 'Install scope: Project' },
+      { current: true, wait: ['› Install scope: Project'], then: '\x1b[C' },
+      { wait: ['Install scope: User', '2. Install'], select: 'Install' },
       { wait: `install ${omp.id} user` },
-      { send: 'y', wait: '. update', select: 'update', present: omp.state },
+      { send: 'y', wait: '. Update', select: 'Update', present: omp.state },
       { wait: `update ${omp.id} user` },
-      { send: 'y', wait: '. uninstall', select: 'uninstall' },
+      { send: 'y', wait: ['"stdout":', '. Uninstall'], without: 'Confirm native plugin action', select: 'Uninstall' },
       { wait: `uninstall ${omp.id} user` },
-      { send: 'y', wait: '2. install', absent: omp.state },
-      { send: 'b', wait: 'Quit (q)' },
+      { send: 'y', wait: '2. Install', absent: omp.state, click: '[Cancel install]' },
+      { wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS' },
+      { send: 'i', wait: ['Q quit', 'Manage Catalog (g)'] },
       { send: 'q' },
     ];
-    execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
+    execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '42'], {
       cwd,
       env: environment,
       encoding: 'utf8',
@@ -2181,7 +2406,7 @@ test(
     const actions = [
       { wait: 'Kitia update available', click: '[Update]' },
       { wait: ['Kitia 998.0.0 is available.', '[Later (q)]'], click: '[Later (q)]' },
-      { wait: 'Quit (q)', without: 'Kitia update available' },
+      { wait: 'Q quit', without: 'Kitia update available' },
       { send: 'q' },
     ];
     execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), entry, JSON.stringify(actions), cwd], {

@@ -98,16 +98,16 @@ async function stopDashboard(io, completion) {
 test('real dashboard host guides a first run and navigates to Catalogs', async (t) => {
   const io = await dashboardFixture(t, { firstRun: true });
   try {
-    await waitForOutput(io, /Getting started · 1 of 3/);
+    await waitForOutput(io, /1\/3 · CATALOG/);
     assert.match(io.output(), /Inspect project and user installations/);
     let transition = io.output().length;
     await sendKey(io, 'q');
     await waitForChange(io, /Inventory/, transition);
     transition = io.output().length;
     await sendKey(io, 'm');
-    await waitForChange(io, new RegExp(String.fromCharCode(10) + 'Marketplace' + String.fromCharCode(10)), transition);
+    await waitForChange(io, /Installed native plugins/, transition);
     transition = io.output().length;
-    await sendKey(io, 'b');
+    await sendKey(io, 'i');
     await waitForChange(io, /Inventory/, transition);
     await sendKey(io, 'g');
     await waitForChange(io, /Catalogs/);
@@ -132,15 +132,15 @@ test('real dashboard scopes removal review to Project and rejects a changed targ
     await sendKey(io, '2');
     await waitForChange(io, /Scope: Project[\s\S]*› reviewer +agent +unmanaged/, projectScopeStart);
     await sendKey(io, 'c');
-    await waitForOutput(io, /Select contribution · Tab next/);
-    assert.match(io.output(), /Scope: < project >/);
+    await waitForOutput(io, /Choose what to publish/);
+    assert.match(io.output(), /Scope: project/);
     const returnToInventory = io.output().length;
     await sendKey(io, '\x1b');
     await waitForChange(io, /Remove unmanaged/, returnToInventory);
     await sendKey(io, 'd');
     await waitForOutput(io, /Continue to final confirmation/);
     assert.match(io.output(), /reviewer · project/);
-    assert.match(io.output(), /Remove unmanaged artifact/);
+    assert.match(io.output(), /CONFIRM REMOVE/);
     assert.match(io.output(), /\.claude\/agents\/reviewer\.md/);
     const finalConfirmationStart = io.output().length;
     await sendKey(io, 'y');

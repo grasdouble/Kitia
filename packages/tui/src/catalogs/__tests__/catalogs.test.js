@@ -142,13 +142,17 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
   try {
     await instance.waitUntilRenderFlush();
     const frame = io.output().replace(/\u001b\[[0-9;]*m/g, '');
-    assert.ok(frame.indexOf('Alpha · skill · core') < frame.indexOf('Beta · agent · community'));
-    assert.ok(frame.indexOf('Beta · agent · community') < frame.indexOf('Gamma · instruction · local'));
-    assert.ok(frame.indexOf('Gamma · instruction · local') < frame.indexOf('Delta · plugin · Claude, Codex'));
-    assert.ok(frame.indexOf('Catalog: All') < frame.indexOf('Kind: All'));
-    assert.ok(frame.indexOf('Kind: All') < frame.indexOf('License: All'));
-    assert.ok(frame.indexOf('License: All') < frame.indexOf('Tag: All'));
-    assert.ok(frame.indexOf('Tag: All') < frame.indexOf('Status: All'));
+    assert.ok(frame.indexOf('Alpha') < frame.indexOf('Beta'));
+    assert.ok(frame.indexOf('Beta') < frame.indexOf('Gamma'));
+    assert.ok(frame.indexOf('Gamma') < frame.indexOf('Delta'));
+    assert.ok(frame.indexOf('RESOURCE') < frame.indexOf('KIND'));
+    assert.ok(frame.indexOf('KIND') < frame.indexOf('CATALOG'));
+    assert.ok(frame.indexOf('CATALOG') < frame.indexOf('INSTALLED'));
+    assert.ok(frame.indexOf('Search') < frame.indexOf('Kind (K)'));
+    assert.ok(frame.indexOf('Kind (K)') < frame.indexOf('Catalog (C)'));
+    assert.ok(frame.indexOf('Catalog (C)') < frame.indexOf('License (L)'));
+    assert.ok(frame.indexOf('License (L)') < frame.indexOf('Tag (T)'));
+    assert.ok(frame.indexOf('Tag (T)') < frame.indexOf('Status (S)'));
     io.stdin.write('f');
     await new Promise((resolve) => setImmediate(resolve));
     io.stdin.write('bet');
@@ -165,23 +169,57 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
     io.stdin.write('c');
     await instance.waitUntilRenderFlush();
     assert.ok(calls.some(([type, value]) => type === 'catalog' && value === 'community'));
-    assert.ok(io.output().includes('Catalog: community'));
+    assert.ok(io.output().includes('community'));
     io.stdin.write('k');
     await instance.waitUntilRenderFlush();
     assert.ok(calls.some(([type, value]) => type === 'kind' && value === 'agent'));
-    assert.ok(io.output().includes('Kind: agent'));
+    assert.ok(io.output().includes('agent'));
     io.stdin.write('l');
     await instance.waitUntilRenderFlush();
     assert.deepEqual(calls.at(-1), ['license', 'Apache-2.0']);
-    assert.ok(io.output().includes('License: Apache-2.0'));
+    assert.ok(io.output().includes('Apache-2.0'));
     io.stdin.write('t');
     await instance.waitUntilRenderFlush();
     assert.deepEqual(calls.at(-1), ['tag', 'release']);
-    assert.ok(io.output().includes('Tag: release'));
+    assert.ok(io.output().includes('release'));
     io.stdin.write('s');
     await instance.waitUntilRenderFlush();
     assert.deepEqual(calls.at(-1), ['status', 'deprecated']);
-    assert.ok(io.output().includes('Status: deprecated'));
+    assert.ok(io.output().includes('deprecated'));
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('TUI catalog browser moves the selected resource with arrows and Enter', async () => {
+  const calls = [];
+  const io = terminal();
+  const instance = render(
+    renderCatalogList({
+      ...props,
+      resources: props.resources.slice(0, 2),
+      pluginGroups: [],
+      selected: props.resources[0],
+      getInstalledStatus: (resource) => resource.id === 'agent:beta',
+      onSelect: (id) => calls.push(id),
+    }),
+    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
+  );
+
+  try {
+    await instance.waitUntilRenderFlush();
+    const frame = io.output().replace(/\u001b\[[0-9;]*m/g, '');
+    assert.match(frame, /RESOURCE/);
+    assert.match(frame, /KIND/);
+    assert.match(frame, /CATALOG/);
+    assert.match(frame, /INSTALLED/);
+    assert.match(frame, /›/);
+    assert.match(frame, /yes/);
+    io.stdin.write('\x1B[B');
+    await instance.waitUntilRenderFlush();
+    io.stdin.write('\r');
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(calls, ['agent:beta', 'agent:beta']);
   } finally {
     instance.unmount();
   }

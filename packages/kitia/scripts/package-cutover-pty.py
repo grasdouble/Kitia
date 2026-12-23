@@ -12,9 +12,13 @@ import termios
 import time
 
 
+FRAME_HEADER = re.compile(r'(?: */\\_/\\ +██[^\r\n]*|^Kitia \S+)\r?$', re.MULTILINE)
+
+
 def screen_until(master, pattern, without=None, table_row=None):
     deadline = time.monotonic() + 8
     raw = b''
+    text = ''
     screen = None
     while time.monotonic() < deadline:
         remaining = max(0, deadline - time.monotonic())
@@ -33,14 +37,16 @@ def screen_until(master, pattern, without=None, table_row=None):
             break
         text = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode(errors='replace')
         if isinstance(pattern, list) or without is not None or table_row is not None:
-            headers = list(re.finditer(r'Kitia \S+\r?$', text, re.MULTILINE))
+            headers = list(FRAME_HEADER.finditer(text))
             frame = text[headers[-1].start():] if headers else text
             required = pattern if isinstance(pattern, list) else [pattern]
             visible = all(item in frame for item in required) and (without is None or without not in frame)
             screen = text if visible and (table_row is None or table_row.search(frame)) else None
         elif pattern in text:
             screen = text
-    raise AssertionError(f'Expected terminal text {pattern!r}; screen: {raw[-7000:]!r}')
+    headers = list(FRAME_HEADER.finditer(text))
+    frame = text[headers[-1].start():] if headers else text
+    raise AssertionError(f'Expected terminal text {pattern!r}; latest frame:\n{frame[-9500:]}')
 
 
 def wait_for_exit(master, pid):
@@ -75,7 +81,7 @@ def wait_for_exit(master, pid):
 
 
 def latest_frame(screen):
-    headers = list(re.finditer(r'Kitia \S+\r?$', screen, re.MULTILINE))
+    headers = list(FRAME_HEADER.finditer(screen))
     assert headers, screen
     return screen[headers[-1].start():]
 
@@ -128,8 +134,8 @@ def drive(executable, actions, cwd, rows=24, columns=124):
             if 'select' in action:
                 label = re.escape(action['select'])
                 frame = latest_frame(screen)
-                match = re.search(rf'^\s*([1-9])\. {label}\s*$', frame, re.MULTILINE)
-                assert match, f'No numbered action {action["select"]!r}: {screen!r}'
+                match = re.search(rf'(?<![\d.])([1-9])\. {label}[ \t]*(?=│|\r?$)', frame, re.MULTILINE)
+                assert match, f'No numbered action {action["select"]!r}:\n{frame}'
                 os.write(master, match[1].encode())
             if 'present' in action:
                 assert os.path.isfile(action['present']), action

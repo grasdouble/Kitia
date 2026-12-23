@@ -252,6 +252,7 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   const Marketplace = createMarketplaceDashboard(
     {
       ...components,
+      terminalLayout: true,
       Manager: ({ data }) => h('h3', null, `Manage ${data.registrations[0].name}`),
       NativeInventory: ({ plugins }) => h('h3', null, `Installed ${plugins.map(({ id }) => id).join(', ')}`),
     },
@@ -286,6 +287,8 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   assert.doesNotMatch(text(), /managed-plugin/);
   await click('Add');
   await click('review · Team · claude, copilot');
+  assert.doesNotMatch(text(), /Install review@team via claude/);
+  await click('Install plugin');
   assert.match(text(), /Install review@team via claude in project/);
   await set(
     'select[aria-label="Plugin offer"]',
@@ -296,7 +299,10 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   await set('select[aria-label="Client"]', 'copilot', 'change');
   assert.doesNotMatch(text(), /review · Team · claude, copilot|Install review@team via claude/);
   await click('check@team · copilot');
+  assert.doesNotMatch(text(), /Install check@team via copilot/);
+  await click('Install plugin');
   assert.match(text(), /Install check@team via copilot in project/);
+  await click('Back to Marketplace');
   await click('Manage Marketplace');
   assert.match(text(), /Manage Team/);
   await click('Contribute plugin to Team (claude)');

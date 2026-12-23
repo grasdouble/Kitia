@@ -1,5 +1,5 @@
 import { Box, Text, useBoxMetrics, useFocusManager, useInput, useWindowSize } from 'ink';
-import { createElement as h, memo, useRef } from 'react';
+import { createContext, createElement as h, memo, useContext, useRef } from 'react';
 
 import { useSpaciousDashboard } from './chrome.js';
 import { useMascot } from './mascot.js';
@@ -16,6 +16,7 @@ const wordmark = [
 const mascot = ['  /\\_/\\', ' (=o.o=)', ' /:>^<:\\    )', '/ .| |. \\  /', '\\__|_|__/_/'];
 const compactMascot = ['  /\\_/\\', ' ( o.o )', ' /|   |\\', '(_|___|_)'];
 const wide = 88;
+const JoinedPanels = createContext(false);
 
 const BrandLine = memo(function BrandLine({ line }) {
   return h(
@@ -47,64 +48,72 @@ function Mascot({ spacious }) {
 export function Brand({ label }) {
   const { columns, rows } = useWindowSize();
   const showArt = columns >= 48 && rows >= (columns >= wide ? 20 : 28);
-  const spacious = useSpaciousDashboard();
+  if (!showArt) return h(Heading, null, label);
   return h(
     Box,
     { flexDirection: 'column' },
-    h(Heading, null, label),
-    showArt
-      ? h(
-          Box,
-          { gap: 2 },
-          h(Mascot, { spacious }),
-          h(
-            Box,
-            { flexDirection: 'column' },
-            wordmark.map((line) => h(BrandLine, { key: line, line })),
-            spacious ? h(Text, { color: semantic.primary }, label.replace('Kitia ', 'Version ')) : null,
-          ),
-        )
-      : null,
+    h(
+      Box,
+      { gap: 2, paddingLeft: columns >= 76 ? 6 : 0 },
+      h(Mascot, { spacious: columns >= 76 }),
+      h(
+        Box,
+        { flexDirection: 'column' },
+        wordmark.map((line) => h(BrandLine, { key: line, line })),
+        h(Text, { color: semantic.primary }, label.replace('Kitia ', 'Version ')),
+      ),
+    ),
   );
 }
 
-export function Workspace({ children, inventory }) {
+const compactWorkspace = { gap: 1 };
+const expandedWorkspace = { marginTop: 1, flexGrow: 1, flexShrink: 1, minHeight: 6 };
+
+export function Workspace({ children, inventory, joined }) {
   const { columns } = useWindowSize();
   const spacious = useSpaciousDashboard() && inventory;
+  const sharedBorder = Boolean(spacious && joined);
   return h(
     Box,
     {
       flexDirection: columns >= wide ? 'row' : 'column',
       alignItems: 'stretch',
-      gap: spacious ? 0 : 1,
-      marginTop: spacious ? 1 : 0,
-      flexGrow: spacious ? 1 : undefined,
-      flexShrink: spacious ? 1 : undefined,
-      minHeight: spacious ? 6 : undefined,
+      ...(spacious ? expandedWorkspace : compactWorkspace),
+      borderStyle: sharedBorder ? 'single' : undefined,
+      borderColor: semantic.panel,
     },
-    children,
+    h(JoinedPanels.Provider, { value: sharedBorder }, children),
   );
 }
 
-export function DetailsPane({ children, inventory }) {
+export function DetailsPane({ children, inventory, footer }) {
   const { columns } = useWindowSize();
   const spacious = useSpaciousDashboard();
+  const joined = useContext(JoinedPanels);
   const panel = useRef(null);
+  const footerRef = useRef(null);
   const { height } = useBoxMetrics(panel);
+  const { height: footerHeight } = useBoxMetrics(footerRef);
   return h(
     Box,
     {
       ref: panel,
       width: spacious ? '26%' : columns >= wide ? '42%' : '100%',
       flexDirection: 'column',
-      borderStyle: 'round',
+      borderStyle: spacious ? 'single' : 'round',
       borderColor: semantic.panel,
+      ...joinedDetailBorder(joined),
       paddingX: 1,
     },
     spacious && inventory
-      ? h(ScrollContent, { maxHeight: Math.max(1, height - 3), pageKeys: true }, children)
+      ? h(ScrollContent, { maxHeight: Math.max(1, height - footerHeight - 3), pageKeys: true }, children)
       : children,
+    footer && h(Box, { ref: footerRef, flexDirection: 'column', flexShrink: 0 }, footer),
   );
+}
+
+function joinedDetailBorder(joined) {
+  return joined ? { borderTop: false, borderBottom: false, borderRight: false } : null;
 }
 
 const compactColumns = { kindWidth: '25%', statusWidth: '30%' };
@@ -152,10 +161,68 @@ function useResourceWindow(rows, capacity) {
   return Math.max(0, Math.min(selected, rows.length - capacity));
 }
 
+export function TablePane({ title, count, children }) {
+  const joined = useContext(JoinedPanels);
+  return h(
+    Box,
+    {
+      flexDirection: 'column',
+      flexGrow: 1,
+      flexBasis: 0,
+      minWidth: 0,
+      borderStyle: joined ? undefined : 'round',
+      borderColor: semantic.panel,
+      paddingX: 1,
+    },
+    h(
+      Box,
+      { justifyContent: 'space-between' },
+      h(Text, { bold: true, color: semantic.primary }, title),
+      h(Text, { color: semantic.muted }, `${count} results`),
+    ),
+    children,
+  );
+}
+
+export function TableColumns({ cells, selected = false, pointer, heading = false }) {
+  const spacious = useSpaciousDashboard();
+  const highlight = spacious && selected;
+  const color = highlight ? semantic.selectedForeground : selected ? semantic.selected : undefined;
+  return h(
+    Box,
+    { ref: pointer, width: '100%', gap: 1, backgroundColor: highlight ? semantic.selected : undefined },
+    cells.map(({ value, width }, index) =>
+      h(
+        Box,
+        { key: index, ...(width ? { width } : { flexGrow: 1, flexBasis: 0 }), minWidth: 0 },
+        h(Text, { wrap: 'truncate-end', color, dimColor: heading, bold: selected }, safeText(value)),
+      ),
+    ),
+  );
+}
+
+function resourceBorder(joined, spacious) {
+  if (joined) return undefined;
+  return spacious ? 'single' : 'round';
+}
+
+function inventoryTitle(spacious, count) {
+  return h(
+    Box,
+    { justifyContent: 'space-between' },
+    h(Text, { bold: true, color: semantic.primary }, spacious ? 'INSTALLED RESOURCES' : 'Installed resources'),
+    spacious ? h(Text, { color: semantic.muted }, `${count} results`) : null,
+  );
+}
+
+const spaciousHeadings = { name: 'RESOURCE', kind: 'KIND', status: 'STATUS' };
+const compactHeadings = { name: 'Name', kind: 'Kind', status: 'Status' };
+
 export function ResourceList({ children }) {
   const { columns, rows } = useWindowSize();
   const sideBySide = columns >= wide;
   const spacious = useSpaciousDashboard();
+  const joined = useContext(JoinedPanels);
   const panel = useRef(null);
   const { height } = useBoxMetrics(panel);
   const capacity = Math.max(2, spacious ? height - 5 : rows - (sideBySide ? 16 : 28));
@@ -167,17 +234,12 @@ export function ResourceList({ children }) {
       flexGrow: sideBySide ? 1 : 0,
       flexBasis: sideBySide ? 0 : 'auto',
       flexDirection: 'column',
-      borderStyle: 'round',
+      borderStyle: resourceBorder(joined, spacious),
       borderColor: semantic.panel,
       paddingX: 1,
     },
-    h(
-      Box,
-      { justifyContent: 'space-between' },
-      h(Text, { bold: true, color: semantic.primary }, 'Installed resources'),
-      spacious ? h(Text, { color: semantic.muted }, `${children.length} results`) : null,
-    ),
-    h(TableCells, { name: 'Name', kind: 'Kind', status: 'Status' }),
+    inventoryTitle(spacious, children.length),
+    h(TableCells, spacious ? spaciousHeadings : compactHeadings),
     children.slice(first, first + capacity),
     children.length > capacity
       ? h(Text, { color: semantic.muted }, `${first + 1}–${first + capacity} of ${children.length}  ↑/↓`)
