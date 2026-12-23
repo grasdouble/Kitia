@@ -1,9 +1,12 @@
 import { Box as InkBox, Text as InkText, useBoxMetrics, useFocus, useFocusManager, useInput, useWindowSize } from 'ink';
 import { createContext, createElement as h, useContext, useId, useRef, useState } from 'react';
 
+import { Panel, SectionTitle, useSpaciousDashboard } from './chrome.js';
 import { PointerClip, PointerEnabled, usePointer } from './pointer.js';
+import { DASHBOARD_THEME } from './theme.js';
 
 const Active = createContext(true);
+const FramedControls = createContext(false);
 const terminalControlCharacters = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
 export function safeText(value) {
@@ -19,21 +22,46 @@ export function Enabled({ active, children }) {
   return h(Active.Provider, { value: enabled }, h(PointerEnabled, { active: enabled }, children));
 }
 
-export function Frame({ overlay, children }) {
+export function Frame({ overlay, page, children }) {
   const { rows } = useWindowSize();
+  const spacious = useSpaciousDashboard();
+  const bounded = overlay || (spacious && page === 'inventory');
   return h(
     InkBox,
     {
       flexDirection: 'column',
-      height: overlay ? rows : undefined,
-      overflow: overlay ? 'hidden' : undefined,
+      height: bounded ? rows : undefined,
+      overflow: bounded ? 'hidden' : undefined,
     },
     children,
   );
 }
 
-export function Overlay({ mode, children }) {
+function isInspection(mode) {
+  return mode === 'local' || mode === 'source' || mode === 'history';
+}
+
+function FullscreenInspection({ version, rows, children }) {
+  return h(
+    InkBox,
+    {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: rows,
+      flexDirection: 'column',
+      backgroundColor: 'default',
+      overflow: 'hidden',
+    },
+    h(Heading, null, version ? `Kitia ${version}` : 'Kitia'),
+    children,
+  );
+}
+
+export function Overlay({ mode, version, children }) {
   const { rows, columns } = useWindowSize();
+  if (isInspection(mode)) return h(FullscreenInspection, { version, rows }, children);
   const top = Math.min(8, Math.max(0, rows - 16));
   const inset = columns >= 36 ? 2 : 0;
   return h(
@@ -47,20 +75,31 @@ export function Overlay({ mode, children }) {
       // Ink fills the underlying cells without applying a foreground/background palette.
       backgroundColor: 'default',
     },
-    mode === 'native' || mode === 'contribution' ? h(DialogContent, { key: mode }, children) : children,
+    mode === 'native' || mode === 'contribution'
+      ? h(Panel, { tone: 'primary', borderStyle: 'round' }, h(ScrollContent, { key: mode }, children))
+      : children,
   );
 }
 
-export function Box({ row, label, children }) {
+function boxLayout(row, label, controls, inventory, spacious) {
+  const flex = spacious && inventory ? 1 : undefined;
+  const columnGap = spacious ? 2 : 1;
+  const direction = row ? { flexDirection: 'row', flexWrap: 'wrap', columnGap } : { flexDirection: 'column' };
+  return {
+    ...direction,
+    marginTop: spacious && controls ? 1 : 0,
+    flexGrow: flex,
+    flexShrink: flex,
+    'aria-label': label,
+  };
+}
+
+export function Box({ row, label, controls, inventory, children }) {
+  const spacious = useSpaciousDashboard();
   return h(
     InkBox,
-    {
-      flexDirection: row ? 'row' : 'column',
-      flexWrap: row ? 'wrap' : undefined,
-      columnGap: row ? 1 : 0,
-      'aria-label': label,
-    },
-    children,
+    boxLayout(row, label, controls, inventory, spacious),
+    controls === 'actions' ? h(FramedControls.Provider, { value: spacious }, children) : children,
   );
 }
 
@@ -81,8 +120,20 @@ export function Heading({ children }) {
   return h(InkText, { bold: true }, safeText(children));
 }
 
+function actionStyle(fullWidth, framed, focused) {
+  const { semantic } = DASHBOARD_THEME;
+  return {
+    alignSelf: fullWidth ? 'stretch' : 'flex-start',
+    borderStyle: framed ? 'round' : undefined,
+    borderColor: focused ? semantic.primary : semantic.muted,
+    paddingX: framed ? 1 : 0,
+  };
+}
+
 export function Action({ label, onActivate, shortcut, disabled = false, selected = false, fullWidth, children }) {
   const active = useContext(Active) && !disabled;
+  const framed = useContext(FramedControls);
+  const { semantic } = DASHBOARD_THEME;
   const { isFocused } = useFocus({ isActive: active });
   const { activeId } = useFocusManager();
   const hit = usePointer(active, onActivate);
@@ -96,14 +147,27 @@ export function Action({ label, onActivate, shortcut, disabled = false, selected
   );
   return h(
     InkBox,
-    { ref: hit, alignSelf: fullWidth ? 'stretch' : 'flex-start' },
+    { ref: hit, ...actionStyle(fullWidth, framed, isFocused) },
     children
       ? children(isFocused)
       : h(
           InkText,
-          { dimColor: disabled, inverse: isFocused, bold: selected },
+          { dimColor: disabled, inverse: isFocused, bold: selected, color: selected ? semantic.selected : undefined },
           `[${safeText(label)}${shortcut ? ` (${shortcut})` : ''}]`,
         ),
+  );
+}
+
+function Control({ label, value, focused, hit, grow }) {
+  return h(
+    InkBox,
+    { ref: hit, flexDirection: 'column', flexGrow: grow ? 1 : 0 },
+    h(InkText, { bold: true }, label),
+    h(
+      InkBox,
+      { borderStyle: 'round', borderColor: DASHBOARD_THEME.semantic.muted, paddingX: 1 },
+      h(InkText, { inverse: focused }, value),
+    ),
   );
 }
 
@@ -121,10 +185,56 @@ export function Field({ label, value, onChange }) {
     },
     { isActive: active && isFocused },
   );
+  const spacious = useSpaciousDashboard();
+  if (spacious && label === 'Search')
+    return h(Control, { label, value: safeText(value) || 'Search resources…', focused: isFocused, hit, grow: true });
   return h(
     InkBox,
     { ref: hit, alignSelf: 'flex-start' },
     h(InkText, { inverse: isFocused }, `${label}: ${safeText(value) || '…'}`),
+  );
+}
+
+function ScopeChoice({ option, selected, active, onChange }) {
+  const hit = usePointer(active, () => onChange(option.value));
+  const { semantic } = DASHBOARD_THEME;
+  return h(
+    InkBox,
+    { ref: hit, paddingX: 1, backgroundColor: selected ? semantic.selected : undefined },
+    h(InkText, { bold: selected, color: selected ? semantic.selectedForeground : undefined }, option.label),
+  );
+}
+
+function controlValue(label, value, selectedLabel) {
+  return !value && label !== 'Sort by' ? `All ${label.toLowerCase()}s` : selectedLabel;
+}
+
+function SelectAppearance({ label, choice, value, shortcuts, options, onChange, active, isFocused, hit }) {
+  const spacious = useSpaciousDashboard();
+  const selectedLabel = safeText(choice?.label ?? value);
+  if (spacious && shortcuts) {
+    return h(
+      InkBox,
+      {
+        ref: hit,
+        alignSelf: 'flex-start',
+        borderStyle: 'round',
+        borderColor: DASHBOARD_THEME.semantic.muted,
+        columnGap: 1,
+      },
+      options.map((option) =>
+        h(ScopeChoice, { key: option.value, option, onChange, active, selected: option.value === value }),
+      ),
+    );
+  }
+  if (spacious && ['Kind', 'Catalog', 'License', 'Sort by'].includes(label)) {
+    const display = controlValue(label, value, selectedLabel);
+    return h(Control, { label, value: `${display} ▾`, focused: isFocused, hit });
+  }
+  return h(
+    InkBox,
+    { ref: hit, alignSelf: 'flex-start' },
+    h(InkText, { inverse: isFocused }, `${label}: ${selectedLabel}${shortcuts ? ' (1 User / 2 Project)' : ' (←/→)'}`),
   );
 }
 
@@ -151,31 +261,32 @@ export function Select({ label, options, value, onChange, shortcuts }) {
     { isActive: active },
   );
   const choice = options.find((option) => option.value === value);
-  return h(
-    InkBox,
-    { ref: hit, alignSelf: 'flex-start' },
-    h(
-      InkText,
-      { inverse: isFocused },
-      `${label}: ${safeText(choice?.label ?? value)}${shortcuts ? ' (1 User / 2 Project)' : ' (←/→)'}`,
-    ),
-  );
+  return h(SelectAppearance, { label, choice, value, shortcuts, options, onChange, active, isFocused, hit });
 }
 
-function DialogContent({ children }) {
+export function ScrollContent({ children, maxHeight, pageKeys }) {
+  const active = useDashboardActive();
   const [offset, setOffset] = useState(0);
   const { rows } = useWindowSize();
   const content = useRef(null);
   const { height } = useBoxMetrics(content);
-  const limit = Math.max(0, height - Math.max(1, rows - 12));
+  const viewportHeight = maxHeight ?? Math.max(1, rows - 12);
+  const limit = Math.max(0, height - viewportHeight);
   const position = Math.min(offset, limit);
   const move = (delta) => setOffset(Math.max(0, Math.min(position + delta, limit)));
-  const viewport = usePointer(limit > 0, move, true);
-  useInput((_input, key) => {
-    if (!key.shift) return;
-    if (key.upArrow) move(-1);
-    if (key.downArrow) move(1);
-  });
+  const viewport = usePointer(active && limit > 0, move, true);
+  useInput(
+    (_input, key) => {
+      if (pageKeys) {
+        if (key.pageUp) move(-viewportHeight);
+        if (key.pageDown) move(viewportHeight);
+        return;
+      }
+      if (key.shift && key.upArrow) move(-1);
+      if (key.shift && key.downArrow) move(1);
+    },
+    { isActive: active && limit > 0 },
+  );
   return h(
     InkBox,
     { flexDirection: 'column' },
@@ -184,7 +295,7 @@ function DialogContent({ children }) {
       {
         ref: viewport,
         flexDirection: 'column',
-        maxHeight: Math.max(1, rows - 12),
+        maxHeight: viewportHeight,
         overflow: 'hidden',
         contentOffsetY: -position,
       },
@@ -194,20 +305,27 @@ function DialogContent({ children }) {
         h(InkBox, { ref: content, flexShrink: 0, flexDirection: 'column' }, children),
       ),
     ),
-    limit > 0 ? h(Text, null, `Scroll: Shift+↑/↓ or wheel (${position + 1}/${limit + 1})`) : null,
+    limit > 0
+      ? h(Text, null, `Scroll: ${pageKeys ? 'PgUp/PgDn' : 'Shift+↑/↓'} or wheel (${position + 1}/${limit + 1})`)
+      : null,
   );
 }
 
-export function Dialog({ title, subtitle, closeLabel = 'Cancel', onClose, children }) {
+export function InspectionFrame(props) {
+  const { rows } = useWindowSize();
+  return h(Dialog, { ...props, closeLabel: 'Back to dashboard', maxHeight: Math.max(1, rows - 7) });
+}
+
+export function Dialog({ title, subtitle, closeLabel = 'Cancel', onClose, children, maxHeight }) {
   useInput((_input, key) => {
     if (key.escape) onClose?.();
   });
   return h(
-    InkBox,
-    { flexDirection: 'column', borderStyle: 'round', paddingX: 1 },
-    h(Heading, null, title),
+    Panel,
+    { tone: 'primary', borderStyle: 'round' },
+    h(SectionTitle, null, title),
     subtitle ? h(Text, null, subtitle) : null,
-    h(DialogContent, { key: title }, children),
+    h(ScrollContent, { key: title, maxHeight }, children),
     onClose ? h(Action, { label: closeLabel, shortcut: 'q', onActivate: onClose }) : null,
   );
 }

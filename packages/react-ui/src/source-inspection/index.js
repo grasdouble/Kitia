@@ -1,4 +1,4 @@
-import { createElement, useState } from 'react';
+import { createElement, Fragment, useState } from 'react';
 
 function revisionLabel(revision) {
   return `${revision.ref} · ${revision.message}`;
@@ -74,13 +74,15 @@ function sourceFiles({
   Action,
   File,
   List,
+  FileLayout,
+  FileTree,
 }) {
   const matchingFiles = visibleFiles(files, fileSearch);
   const tree = sourceTree(files, fileSearch, collapsed);
   const visible = tree.filter(({ kind }) => kind === 'file').map(({ file }) => file);
   const selected = visible.find(({ path }) => path === selectedFile) ?? visible[0];
 
-  return [
+  const navigation = [
     createElement(Heading, { key: 'source-files-heading', children: local ? 'Installed files' : 'Source files' }),
     createElement(Search, {
       key: 'installed-files-search',
@@ -103,22 +105,30 @@ function sourceFiles({
         }),
       ),
     ),
-    selected
-      ? createElement(File, {
-          key: selected.path,
-          path: selected.path,
-          contents: numberedContents(selected.contents),
-        })
-      : createElement(
-          Text,
-          { key: 'source-files-empty' },
-          matchingFiles.length ? 'No files visible; expand a directory.' : 'No files match this search.',
-        ),
   ];
+  const body = selected
+    ? createElement(File, { path: selected.path, contents: numberedContents(selected.contents) })
+    : createElement(
+        Text,
+        null,
+        matchingFiles.length ? 'No files visible; expand a directory.' : 'No files match this search.',
+      );
+  return createElement(FileLayout, { key: 'source' }, createElement(FileTree, null, navigation), body);
 }
 
 export function createSourceInspectionPanel(primitives) {
-  const { Section, Heading, Text, Action, File, Finding, List, Search } = primitives;
+  const {
+    Section,
+    Heading,
+    Text,
+    Action,
+    File,
+    Finding,
+    List,
+    Search,
+    FileLayout = Fragment,
+    FileTree = Fragment,
+  } = primitives;
 
   return function SourceInspectionPanel({
     title,
@@ -161,6 +171,8 @@ export function createSourceInspectionPanel(primitives) {
       Action,
       File,
       List,
+      FileLayout,
+      FileTree,
     });
     const history =
       scope || !revisions
@@ -186,7 +198,7 @@ export function createSourceInspectionPanel(primitives) {
       createElement(Heading, { children: title }),
       sourceDetails,
       ...auditContent({ audit, Heading, Text, Finding, List }),
-      ...content,
+      content,
       ...history,
       createElement(Action, { label: 'Back', onSelect: onBack }),
     );

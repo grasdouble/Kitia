@@ -125,21 +125,25 @@ function sourceIdentity(resource) {
   return resource.sourceKey ?? resource.key ?? resource.offers?.[0]?.key;
 }
 
-function createInspection({ Inspection, Dialog, Text, Busy = Text, Action }) {
+function createInspection({ Inspection, Dialog, InspectionFrame = Dialog, Text, Busy = Text, Action }) {
   return function InspectionDialog({ actions, dialog, setDialog, close, installRevision }) {
     const { inspection, loading, resource, mode, ref } = dialog;
     if (loading)
-      return h(Dialog, { title: 'Source inspection', onClose: close }, h(Busy, { role: 'status' }, 'Loading source…'));
+      return h(
+        InspectionFrame,
+        { title: 'Source inspection', onClose: close },
+        h(Busy, { role: 'status' }, 'Loading source…'),
+      );
     if (dialog.error)
       return h(
-        Dialog,
+        InspectionFrame,
         { title: 'Source inspection', onClose: close },
         h(Text, { role: 'alert' }, dialog.error.message),
       );
     const revision = (next) => openInspection(actions, { ...dialog, ref: next }, setDialog);
     const canInstall = ref && resource.kind !== 'plugin' && !resource.offers;
     return h(
-      Dialog,
+      InspectionFrame,
       { title: 'Source inspection', onClose: close },
       h(Inspection, {
         ...inspection,
@@ -242,14 +246,14 @@ function versionDialog({ Dialog, Text, Action }, notice, dismiss, request) {
   );
 }
 
-function navigation({ Box, Heading, Action, Brand }, version, page, go, openGuide, onExit) {
+function navigation({ Box, Heading, Action, Brand, NavigationBar = Box }, version, page, go, openGuide, onExit) {
   const label = `Kitia${version ? ` ${version}` : ''}`;
   return h(
     Box,
     null,
     Brand ? h(Brand, { label }) : h(Heading, null, label),
     h(
-      Box,
+      NavigationBar,
       { row: true },
       h(Action, { label: 'Catalog', selected: !page.startsWith('market'), onActivate: () => go('inventory') }),
       h(Action, {
@@ -273,6 +277,10 @@ function navigation({ Box, Heading, Action, Brand }, version, page, go, openGuid
   );
 }
 
+function NoShortcuts() {
+  return null;
+}
+
 function workspacePage(pages, page, props) {
   const Page = pages[page];
   return h(Page, props);
@@ -290,6 +298,7 @@ export function createDashboard(primitives) {
     Contribution,
     Frame = Box,
     Overlay = Fragment,
+    ShortcutPanel = NoShortcuts,
   } = primitives;
   const pages = {
     inventory: createInstalledDashboardView(primitives),
@@ -327,7 +336,7 @@ export function createDashboard(primitives) {
     };
     return h(
       Frame,
-      { overlay: !active },
+      { overlay: !active, page },
       h(
         Enabled,
         { active },
@@ -354,9 +363,10 @@ export function createDashboard(primitives) {
           switchScope,
         }),
       ),
+      h(ShortcutPanel, { page }),
       h(
         Overlay,
-        Overlay === Fragment ? null : { mode: dialog?.mode },
+        Overlay === Fragment ? null : { mode: dialog?.mode, version: session.value?.version },
         showingGuide ? h(Guide, { step: guide, onStep: setGuide, onClose: () => setGuide(null) }) : null,
         visibleNotice ? versionDialog(primitives, notice, dismiss, requestUpdate) : null,
         dialog

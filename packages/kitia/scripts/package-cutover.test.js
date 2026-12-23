@@ -399,6 +399,124 @@ else if (args[0] === 'install' || args[0] === 'uninstall') {
   return { commands, installed, blocked, root, manifest, ref };
 }
 
+test('installed Ink dashboard restores the legacy screen structure', { skip: windows, timeout: 25_000 }, () => {
+  const { cwd, environment, configDir } = interactiveFixture('pty-screen-structure');
+  nativeClientFixture(cwd, environment);
+  scriptCatalog(configDir, 'acme/tools', [{ client: 'claude', id: 'review@team', marketplace: 'team' }]);
+  const capture = Boolean(process.env.KITIA_CAPTURE_PTY);
+  const actions = [
+    {
+      wait: ['Close guide (q)'],
+      layout: ['╭─+╮[^\\r\\n]*\\r?\\n[^\\r\\n]*│ Inventory[^\\r\\n]*\\r?\\n[^\\r\\n]*│ Getting started'],
+      capture,
+    },
+    {
+      send: 'q',
+      wait: ['Inventory', 'Remove unmanaged (d)'],
+      layout: ['│ PROJECT[^\\r\\n]+│ USER[^\\r\\n]+│ UPDATES', 'Installed resources[^\\r\\n]+Details', '│ SHORTCUTS'],
+      capture,
+    },
+    { layout: ['│ User +Project'], click: 'Project' },
+    { wait: ['local-review · skill'] },
+    { send: '1', wait: ['user-review · agent'] },
+    {
+      send: 'a',
+      wait: 'Browse resources',
+      layout: ['│ Browse resources', '│ SHORTCUTS'],
+      capture,
+      click: '[Back to Catalog]',
+    },
+    { wait: 'Remove unmanaged (d)' },
+    {
+      send: 'g',
+      wait: 'Add from preset (P)',
+      layout: ['│[^\\r\\n]+Add from preset', '│ SHORTCUTS'],
+      capture,
+      click: '[Back to Catalog]',
+    },
+    { wait: 'Remove unmanaged (d)' },
+    { send: 'm', wait: 'Installed native plugins', layout: ['│ Installed native plugins', '│ SHORTCUTS'], capture },
+    { send: 'b', wait: 'Remove unmanaged (d)' },
+    {
+      send: 'p',
+      wait: ['Installed preview / audit', 'SOURCE TREE'],
+      layout: ['│[^\\r\\n]+Source inspection', 'SOURCE TREE[^\\r\\n]+SOURCE'],
+      capture,
+    },
+    { send: 'q', wait: 'Remove unmanaged (d)' },
+    { send: 'q' },
+  ];
+  const frames = execFileSync(
+    'python3',
+    [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '76', '186'],
+    { cwd, env: environment, encoding: 'utf8', timeout: 24_000 },
+  );
+  if (frames) process.stdout.write(frames);
+});
+
+for (const [scenario, journey] of [
+  [
+    'local metadata',
+    (cwd, environment) => {
+      put(join(environment.HOME), '.claude/agents/user-review.md', '---\ndescription: Review user drafts.\n---\n');
+      put(join(environment.HOME), '.copilot/agents/user-review.agent.md', 'Duplicate client copy.\n');
+      put(join(environment.HOME), '.vibe/skills/zz-review/SKILL.md', '---\ndescription: Check user changes.\n---\n');
+      put(cwd, '.claude/agents/zz-review.md', '---\ndescription: Review project drafts.\n---\n');
+      put(cwd, '.agents/skills/local-review/SKILL.md', '---\ndescription: Check project changes.\n---\n');
+      put(
+        cwd,
+        '.github/instructions/local-rules.instructions.md',
+        '---\ndescription: Apply project conventions.\n---\n',
+      );
+      return [
+        { layout: ['Check user changes\\.', 'Mistral Vibe'] },
+        {
+          send: '\x1b[B',
+          wait: ['user-review · agent'],
+          layout: ['Review user drafts\\.', 'INSTALLED FOR', 'Claude, Copilot', 'INSTALLED PATH', 'two confirmations'],
+        },
+        { send: '2', wait: ['local-review · skill'], layout: ['Check project changes\\.', 'Standard'] },
+        { send: '\x1b[B', wait: ['zz-review · agent'], layout: ['Review project drafts\\.', 'Claude'] },
+        { send: '\x1b[B', wait: ['local-rules · instruction'], layout: ['Apply project conventions\\.', 'Copilot'] },
+      ];
+    },
+  ],
+  [
+    'full-screen preview',
+    () => [
+      {
+        send: 'p',
+        wait: ['Installed preview / audit', 'SOURCE TREE'],
+        layout: ['^Kitia [^\\r\\n]+[\\r\\n]+╭', 'SOURCE TREE[^\\r\\n]+SOURCE'],
+        without: 'Installed resources',
+      },
+      { send: '\x1b', wait: ['Remove unmanaged (d)'], without: 'SOURCE TREE' },
+    ],
+  ],
+  ['animated mascot', () => [{ wait: '(=o.-=)' }, { wait: '(=o.o=)' }]],
+]) {
+  test(`installed Ink dashboard restores legacy ${scenario}`, { skip: windows, timeout: 22_000 }, () => {
+    const { cwd, environment } = interactiveFixture(`pty-legacy-${scenario.replaceAll(' ', '-')}`);
+    const steps = journey(cwd, environment);
+    const actions = [
+      { wait: 'Close guide (q)' },
+      { send: 'q', wait: ['Remove unmanaged (d)'] },
+      ...steps,
+      { send: 'q' },
+    ];
+    execFileSync(
+      'python3',
+      [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '76', '186'],
+      {
+        cwd,
+        env: environment,
+        encoding: 'utf8',
+        timeout: 20_000,
+      },
+    );
+  });
+}
+
 function interactiveFixture(name) {
   const dir = join(temporary, name);
   const cwd = join(dir, 'project');
@@ -455,9 +573,17 @@ test(
       { wait: 'Getting started · 2 of 3' },
       { send: 'q', wait: 'Remove unmanaged (d)' },
       { send: '2', wait: 'local-review · skill' },
-      { send: 'p', wait: ['Inventory', 'Project:', 'Scroll: Shift+↑/↓ or wheel (1/'] },
+      {
+        send: 'p',
+        wait: ['Installed preview / audit', 'Scope: Project', 'Scroll: Shift+↑/↓ or wheel (1/'],
+        without: 'Installed resources',
+      },
       { send: 'm' },
-      { send: '\x1b[1;2B', wait: ['Inventory', 'Scroll: Shift+↑/↓ or wheel (2/'], without: 'Installed native plugins' },
+      {
+        send: '\x1b[1;2B',
+        wait: ['Installed preview / audit', 'Scroll: Shift+↑/↓ or wheel (2/'],
+        without: 'Installed native plugins',
+      },
       { send: 'q', wait: 'Remove unmanaged (d)' },
       { send: 'd', wait: 'Continue to final confirmation' },
       { send: 'y', wait: 'Permanently remove', present: entry },
@@ -507,6 +633,7 @@ test(
   { timeout: 40_000 },
   async (t) => {
     const { cwd, environment, entry, configDir } = interactiveFixture('browser-journey');
+    writeFileSync(entry, '---\ndescription: Check project changes.\n---\n');
     const upstream = scriptCatalog(configDir, 'upstream');
     environment.GIT_ALLOW_PROTOCOL = 'file';
     const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
@@ -527,6 +654,8 @@ test(
     const [rowBounds, detailBounds] = await Promise.all([local.boundingBox(), details.boundingBox()]);
     assert.ok(detailBounds.y >= rowBounds.y + rowBounds.height);
     assert.equal(await page.locator('.dashboard-resource-meta').getByText('skill · unmanaged').isVisible(), true);
+    await details.getByText('Check project changes.', { exact: true }).waitFor();
+    await details.getByText('Standard', { exact: true }).waitFor();
     await button('Preview / audit').click();
     await page.getByText('Installed preview / audit', { exact: true }).waitFor();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();

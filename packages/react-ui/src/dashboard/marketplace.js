@@ -1,4 +1,4 @@
-import { createElement as h, useMemo, useState } from 'react';
+import { createElement as h, Fragment, useMemo, useState } from 'react';
 
 import { useDashboardResource } from './state.js';
 
@@ -188,7 +188,17 @@ function marketplaceLoads(load) {
 }
 
 export function createMarketplaceDashboard(primitives, services) {
-  const { Box, Heading, Text, Select, Action, NativeInventory, Manager, Contribution } = primitives;
+  const {
+    Box,
+    Heading,
+    Text,
+    Select,
+    Action,
+    NativeInventory,
+    Manager,
+    Contribution,
+    MarketplacePanel = Fragment,
+  } = primitives;
   const Offers = createOffers(primitives, services);
   const { read, refresh } = marketplaceLoads(services.marketplaces);
   const manager = { ...services.manager, load: refresh };
@@ -229,9 +239,13 @@ export function createMarketplaceDashboard(primitives, services) {
         h(Action, { label: 'Add', shortcut: 'a', onActivate: () => setView('offers') }),
         h(Action, { label: 'Manage Marketplace', shortcut: 'g', onActivate: () => setView('management') }),
       ),
-      selection
-        ? h(Contribution, { resource: selection, onBack: () => setSelection(null) })
-        : marketplacePage({ Offers, Text, NativeInventory, Manager, Action, Box }, context),
+      h(
+        MarketplacePanel,
+        null,
+        selection
+          ? h(Contribution, { resource: selection, onBack: () => setSelection(null) })
+          : marketplacePage({ Offers, Text, NativeInventory, Manager, Action, Box }, context),
+      ),
     );
   };
 }

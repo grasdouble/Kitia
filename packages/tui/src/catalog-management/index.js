@@ -4,7 +4,9 @@ import { createCatalogManager } from '@grasdouble/kitia-react-ui/catalog-managem
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
+import { ScreenPanel, SectionTitle } from '../dashboard/chrome.js';
 import { usePointer } from '../dashboard/pointer.js';
+import { DASHBOARD_THEME } from '../dashboard/theme.js';
 
 function PointerAction({ label, onAction, dimColor }) {
   const hit = usePointer(true, onAction);
@@ -392,7 +394,7 @@ function renderSetupHint(dialog) {
 
 function renderSetupError(dialog) {
   if (!dialog.message || dialog.kind === 'result') return null;
-  return createElement(Text, { color: 'red' }, dialog.message);
+  return createElement(Text, { color: DASHBOARD_THEME.semantic.danger }, dialog.message);
 }
 
 function setupModeControls(dialog, key) {
@@ -475,11 +477,11 @@ function CatalogScreen(props) {
     { isActive: props.active ?? true },
   );
   const CatalogManager = createCatalogManager({
-    Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-    Heading: ({ children }) => createElement(Text, { bold: true }, children),
+    Section: ScreenPanel,
+    Heading: SectionTitle,
     Search: ({ value }) => createElement(Text, null, `Search: ${value} (F to edit)`),
     Sort: ({ value }) => createElement(Text, null, `Sort: ${value} (S to change)`),
-    Actions: ({ children }) => createElement(Box, null, children),
+    Actions: ({ children }) => createElement(Box, { flexWrap: 'wrap', gap: 1 }, children),
     List: ({ children }) => {
       rows.current = Children.toArray(children);
       return createElement(

@@ -56,7 +56,20 @@ function resourceStatus(resource) {
   return resource.updateAvailable ? 'Update available' : resource.status;
 }
 
-function details({ Box, Heading, Text, Action }, resource, actions) {
+const clientLabels = new Map([
+  ['.agents', 'Standard'],
+  ['.claude', 'Claude'],
+  ['.copilot', 'Copilot'],
+  ['.github', 'Copilot'],
+  ['.vibe', 'Mistral Vibe'],
+]);
+
+function installedFor({ paths }) {
+  const clients = paths.map((path) => clientLabels.get(path.split('/', 1)[0])).filter(Boolean);
+  return [...new Set(clients)].sort().join(', ');
+}
+
+function details({ Box, Heading, Text, Action, DetailMetadata = Fragment }, resource, actions) {
   if (!resource) return null;
   return h(
     Box,
@@ -65,7 +78,15 @@ function details({ Box, Heading, Text, Action }, resource, actions) {
     h(Text, null, `${resource.name} · ${resource.kind} · ${resourceStatus(resource)}`),
     h(Text, null, resource.description ?? ''),
     h(Text, null, `Catalog: ${resource.catalog}`),
+    h(
+      DetailMetadata,
+      null,
+      h(Heading, null, 'INSTALLED FOR'),
+      h(Text, null, installedFor(resource)),
+      h(Heading, null, 'INSTALLED PATH'),
+    ),
     h(Text, null, `Paths: ${resource.paths.join(', ')}`),
+    h(DetailMetadata, null, resource.managed ? null : h(Text, null, 'Removal requires two confirmations.')),
     resource.issues.map(({ code }) => h(Text, { key: code }, code)),
     h(
       Box,
@@ -114,8 +135,10 @@ function inventoryFilters({ Field, Select }, resources, filter, setFilter) {
 
 const emptyFilter = { query: '', kind: '', catalog: '', license: '', sort: '' };
 
-function summary({ project = '…', user = '…' }, updates) {
-  return `Project: ${project} · User: ${user} · Updates: ${updates}`;
+function inventorySummary(Summary, Text, scope, current, other, updates) {
+  const [project, user] = scope === 'project' ? [current, other] : [other, current];
+  const text = `Project: ${project?.length ?? '…'} · User: ${user?.length ?? '…'} · Updates: ${updates}`;
+  return h(Summary, Summary === Fragment ? null : { project, user, updates }, h(Text, null, text));
 }
 
 function inventoryResult(Text, Busy, current, loading, visible) {
@@ -131,7 +154,9 @@ export function createInstalledDashboardView(primitives) {
     ResourceList = Box,
     ResourceRow,
     DetailsPane,
+    Summary = Fragment,
   } = primitives.InventoryLayout ?? primitives;
+  const workspaceProps = Workspace === Fragment ? null : { inventory: true };
   return function InstalledDashboard({ current, other, scope, switchScope, refresh, go, operations, loading }) {
     const [filter, setFilter] = useState(emptyFilter);
     const [showUnmanaged, setShowUnmanaged] = useState(true);
@@ -140,16 +165,15 @@ export function createInstalledDashboardView(primitives) {
     const visible = filterResources(resources, { ...filter, showUnmanaged });
     const resource = visible.find(({ key }) => key === selected) ?? visible[0];
     const updates = resources.filter((item) => item.kind === 'skill' && item.updateAvailable);
-    const totals = { [scope]: resources.length, [scope === 'project' ? 'user' : 'project']: other?.resources.length };
     return h(
       Box,
-      null,
+      { inventory: true },
       h(Heading, null, 'Inventory'),
-      h(Text, null, summary(totals, updates.length)),
-      h(Box, { row: true }, inventoryFilters(primitives, resources, filter, setFilter)),
+      inventorySummary(Summary, Text, scope, resources, other?.resources, updates.length),
+      h(Box, { row: true, controls: 'filters' }, inventoryFilters(primitives, resources, filter, setFilter)),
       h(
         Box,
-        { row: true },
+        { row: true, controls: 'actions' },
         h(Action, { label: 'Clear filters', onActivate: () => setFilter(emptyFilter) }),
         h(Action, { label: 'Refresh inventory', shortcut: 'r', onActivate: refresh }),
         h(Action, {
@@ -170,7 +194,7 @@ export function createInstalledDashboardView(primitives) {
       ...inventoryResult(Text, Busy, current, loading, visible),
       h(
         Workspace,
-        null,
+        workspaceProps,
         h(
           ResourceList,
           { label: 'Installed artifacts', className: 'dashboard-resource-list' },
@@ -195,7 +219,7 @@ export function createInstalledDashboardView(primitives) {
         resource && DetailsPane
           ? h(
               DetailsPane,
-              { className: 'dashboard-resource-details', label: 'Details' },
+              { className: 'dashboard-resource-details', label: 'Details', inventory: true },
               details(primitives, resource, operations),
             )
           : details(primitives, resource, operations),

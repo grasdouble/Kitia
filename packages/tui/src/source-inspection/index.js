@@ -1,8 +1,11 @@
 import { createSourceInspectionPanel } from '@grasdouble/kitia-react-ui/source-inspection';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useWindowSize } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
+import { Panel, SectionTitle } from '../dashboard/chrome.js';
 import { usePointer } from '../dashboard/pointer.js';
+import { Text as SafeText, safeText } from '../dashboard/primitives.js';
+import { DASHBOARD_THEME } from '../dashboard/theme.js';
 
 function selectRow(input, rows, role) {
   const index = Number(input) - 1;
@@ -30,12 +33,45 @@ function inspectionInput(input, key, props, rows, editing, setFileSearch, setEdi
   selectRow(input, rows, filesFocused ? 'source-files' : 'revisions');
 }
 
+function useSplitInspection() {
+  return useWindowSize().columns >= 100;
+}
+
+function FileLayout({ children }) {
+  const split = useSplitInspection();
+  return createElement(Box, { flexDirection: split ? 'row' : 'column', gap: 1 }, children);
+}
+
+function FileTree({ children }) {
+  const split = useSplitInspection();
+  return createElement(
+    Panel,
+    { width: split ? '28%' : '100%' },
+    createElement(SectionTitle, null, 'SOURCE TREE'),
+    children,
+  );
+}
+
+function SourceFile({ path, contents }) {
+  const split = useSplitInspection();
+  return createElement(
+    Panel,
+    { flexGrow: 1, flexBasis: split ? 0 : 'auto' },
+    createElement(SectionTitle, null, 'SOURCE'),
+    createElement(SafeText, null, `${path}\n${contents}`),
+  );
+}
+
 function InspectionOption({ label, onSelect, selected, kind, expanded }) {
   const hit = usePointer(true, onSelect);
   return createElement(
     Box,
     { ref: hit, alignSelf: 'flex-start' },
-    createElement(Text, null, `${selected ? '› ' : '  '}${actionPrefix(kind, expanded)}${label}`),
+    createElement(
+      Text,
+      { color: selected ? DASHBOARD_THEME.semantic.selected : undefined },
+      `${selected ? '› ' : '  '}${actionPrefix(kind, expanded)}${safeText(label)}`,
+    ),
   );
 }
 
@@ -50,12 +86,14 @@ function InspectionScreen(props) {
   );
   const Panel = createSourceInspectionPanel({
     Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-    Heading: ({ children }) => createElement(Text, { bold: true }, children),
-    Text: ({ children }) => createElement(Text, null, children),
+    Heading: SectionTitle,
+    Text: SafeText,
     Search: ({ label, value }) =>
       createElement(Text, null, `${label}: ${value || '(empty)'}${editing ? ' (Enter to finish)' : ' (F to edit)'}`),
     Action: InspectionOption,
-    File: ({ path, contents }) => createElement(Text, null, `${path}\n${contents}`),
+    File: SourceFile,
+    FileLayout,
+    FileTree,
     Finding: ({ code }) => createElement(Text, null, code),
     List: ({ children, role }) => {
       const current = Children.toArray(children);

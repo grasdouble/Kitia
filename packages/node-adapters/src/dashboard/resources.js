@@ -13,6 +13,7 @@ import {
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { createSourceInspection } from '../source-inspection/index.js';
+import { readLocalDescription } from './resource-details.js';
 
 function identity({ catalog, kind, id, client, packagePath }) {
   return JSON.stringify([catalog, kind, id, client ?? null, packagePath ?? null]);
@@ -42,7 +43,7 @@ async function catalogResources(catalogIndex) {
   };
 }
 
-function decorate(resource, all) {
+function decorate(resource, all, localDescription) {
   const source = resource.managed ? matchInstalledResource(resource, all) : undefined;
   return {
     ...resource,
@@ -50,10 +51,19 @@ function decorate(resource, all) {
     name: source?.name ?? resource.id,
     licenseStatus: source?.licenseStatus,
     licenseSpdx: source?.licenseSpdx,
-    description: source?.description,
+    description: source?.description ?? localDescription,
     sourceKey: source ? identity(source) : undefined,
     updateAvailable: resource.issues.some(({ code }) => code === 'UPDATE_AVAILABLE') && resource.issues.length === 1,
   };
+}
+
+async function dashboardInventory(resources, catalog, root) {
+  const inventory = [];
+  for (const resource of resources) {
+    const description = resource.managed ? undefined : await readLocalDescription(root, resource.paths);
+    inventory.push(decorate(resource, catalog, description));
+  }
+  return inventory;
 }
 
 function inspectionResource(resource) {
@@ -81,7 +91,7 @@ export function createDashboardResources({ workspace, resolveRoot, sourceFor }) 
       const [snapshot, { resources }] = await Promise.all([catalogIndex.read(), readInstalled(scope)]);
       assessCatalogSnapshot(resources, snapshot);
       return {
-        resources: resources.map((resource) => decorate(resource, snapshot.resources)),
+        resources: await dashboardInventory(resources, snapshot.resources, resolveRoot(scope)),
         errors: warnings(snapshot),
       };
     },

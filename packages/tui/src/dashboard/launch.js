@@ -14,6 +14,7 @@ import {
   renderNativeMarketplaces,
   renderNativePluginInventory,
 } from '../plugins/index.js';
+import { ScreenPanel } from './chrome.js';
 import { launchDashboard } from './index.js';
 import * as primitives from './primitives.js';
 
@@ -48,6 +49,7 @@ function createViews(context) {
       ...primitives,
       Manager: renderNativeMarketplaces,
       NativeInventory: renderNativePluginInventory,
+      MarketplacePanel: ScreenPanel,
       Contribution,
     },
     {

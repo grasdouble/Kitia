@@ -3,6 +3,7 @@ import { catalogFacetOptions, catalogSortChoices, createCatalogList } from '@gra
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useMemo, useRef, useState } from 'react';
 
+import { Panel, SectionTitle } from '../dashboard/chrome.js';
 import { usePointer } from '../dashboard/pointer.js';
 import { createCatalogInstallationAction, renderCatalogInstallationAction } from '../installations/index.js';
 
@@ -118,8 +119,8 @@ function CatalogListScreen(props) {
   });
 
   const CatalogList = createCatalogList({
-    Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
-    Heading: ({ children }) => createElement(Text, { bold: true }, children),
+    Section: ({ children }) => createElement(Panel, { flexGrow: 1, flexBasis: 0 }, children),
+    Heading: SectionTitle,
     Filter: ({ value }) => createElement(Text, null, `Filter: ${value} (F to edit)`),
     Facet: ({ label, value }) => {
       const shortcut = { Catalog: 'C', Kind: 'K', License: 'L', Tag: 'T', Status: 'S' }[label] ?? '?';

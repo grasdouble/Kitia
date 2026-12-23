@@ -6,7 +6,7 @@ import { render } from 'ink';
 
 import { renderSourceInspection } from '../index.js';
 
-function terminal() {
+function terminal(columns = 100) {
   const stdin = new PassThrough();
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
@@ -17,7 +17,7 @@ function terminal() {
       callback();
     },
   });
-  stdout.columns = 100;
+  stdout.columns = columns;
   stdout.rows = 30;
   stdout.isTTY = true;
   return {
@@ -86,9 +86,9 @@ test('TUI inspection keeps revision keyboard actions available when the audit is
     instance.unmount();
   }
 });
-test('TUI local-copy inspection filters its file tree and keyboard-selects a numbered source file', async () => {
+test('TUI local-copy inspection filters its stacked file tree and keyboard-selects a numbered source file', async () => {
   const calls = [];
-  const io = terminal();
+  const io = terminal(89);
   const instance = render(
     renderSourceInspection({
       title: 'Inspect installed skill',

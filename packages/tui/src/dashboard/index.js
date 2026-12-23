@@ -6,6 +6,7 @@ import { createElement as h } from 'react';
 import { renderCatalogManager } from '../catalog-management/index.js';
 import { renderCatalogList } from '../catalogs/index.js';
 import { renderSourceInspection } from '../source-inspection/index.js';
+import { DetailMetadata, InventorySummary, NavigationBar, ShortcutPanel } from './chrome.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import * as primitives from './primitives.js';
 import { Brand, DetailsPane, ResourceList, ResourceRow, Workspace } from './workspace.js';
@@ -17,7 +18,12 @@ export async function launchDashboard(options, createViews) {
   const Dashboard = createDashboard({
     ...primitives,
     Brand,
-    InventoryLayout: { DetailsPane, ResourceList, ResourceRow, Workspace },
+    NavigationBar,
+    ShortcutPanel,
+    DetailMetadata,
+    Workspace,
+    DetailsPane,
+    InventoryLayout: { DetailsPane, ResourceList, ResourceRow, Workspace, Summary: InventorySummary },
     CatalogList: renderCatalogList,
     CatalogManager: renderCatalogManager,
     Inspection: renderSourceInspection,
