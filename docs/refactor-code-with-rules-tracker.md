@@ -122,6 +122,11 @@ Use statuses `Not started`, `In progress`, `Blocked`, and `Done`. Fill the actua
 - Run `51308963303` failed `pnpm format:check` on Ubuntu, macOS, and Windows because four changed files did not match Oxfmt. The Changesets coverage step reported nine private workspace packages without an entry; the major Changeset already covered the published package.
 - GREEN locally: `pnpm format:check` passed after formatting only the four files named by CI. With `.changeset/upset-snails-rhyme.md` added to the PR file list, the pinned coverage action reported 10 covered packages and none missing. Changeset format and metadata checks passed; `pnpm exec changeset status --since=origin/main` still reports only the major bump for `@grasdouble/kitia`. No workflow or coverage rule changed. Remote confirmation requires a new pull-request run.
 
+### I9 Windows Marketplace inspection follow-up
+
+- RED: Windows run `51309679647` failed five Marketplace adapter integration tests: `git rev-parse --show-toplevel --show-prefix` rejected the Windows null-device path used as a global Git config. `node --test --test-name-pattern='pins a GitHub marketplace registration' packages/node-adapters/src/dashboard/__tests__/marketplace-inspection.integration.test.js` reproduced the portability invariant on macOS: Git was given a device instead of a regular config file.
+- GREEN locally: the same regression passed, along with all six Marketplace adapter integration tests and nine TUI/Web caller tests. Preview uses an empty regular Git config in its per-inspection temporary directory. Local Git still disallows transport; remote fetches still allow only HTTPS. CLI indexed package inspection is unchanged. Formatting, architecture, and Changesets checks passed; Windows confirmation requires a new pull-request run.
+
 ## I9 baseline gates (not cutover acceptance)
 
 - `pnpm app:test:package-smoke` passed (6/6 Web session tests against the legacy tarball).

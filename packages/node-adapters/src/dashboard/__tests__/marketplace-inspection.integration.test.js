@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -71,8 +71,10 @@ test('pins a GitHub marketplace registration to the fetched commit before resolv
   const source = 'https://github.com/acme/market';
   const { offer, marketplaceClients } = liveOffer(project, source);
   let fetches = 0;
-  const fetchRepository = async (directory, _env, repositoryName, ref, exact) => {
+  const fetchRepository = async (directory, env, repositoryName, ref, exact) => {
     fetches += 1;
+    assert.ok((await stat(env.GIT_CONFIG_GLOBAL)).isFile(), 'Git config must use a regular file, not a null device');
+    assert.equal(await readFile(env.GIT_CONFIG_GLOBAL, 'utf8'), '');
     assert.equal(repositoryName, 'acme/market');
     assert.equal(ref, 'HEAD');
     assert.equal(exact, undefined);

@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -100,23 +100,15 @@ function snapshot(directory, env, source, revision, prefix = '') {
   return { directory, env, source, ref, prefix, manifest, tree };
 }
 
-function inspectionEnvironment(env) {
+async function inspectionEnvironment(env, temporary) {
+  const globalConfig = path.join(temporary, 'empty.gitconfig');
+  await writeFile(globalConfig, '');
   return {
     ...env,
     GIT_NO_REPLACE_OBJECTS: '1',
     GIT_NO_LAZY_FETCH: '1',
     GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: os.devNull,
-    GIT_TERMINAL_PROMPT: '0',
-  };
-}
-
-function remoteEnvironment(env) {
-  return {
-    ...env,
-    GIT_ALLOW_PROTOCOL: 'https',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_GLOBAL: globalConfig,
     GIT_TERMINAL_PROMPT: '0',
   };
 }
@@ -146,7 +138,7 @@ async function fetchGitObjects(directory, env, repository, ref) {
 }
 
 async function fetchRepository(directory, env, repository, ref, exact = false) {
-  const isolated = remoteEnvironment(env);
+  const isolated = { ...env, GIT_ALLOW_PROTOCOL: 'https' };
   try {
     await fetchGitObjects(directory, isolated, repository, ref);
     const result = snapshot(directory, isolated, `github.com/${repository}`, 'FETCH_HEAD');
@@ -305,14 +297,7 @@ async function localSourceRoot(cwd, source, client) {
 
 async function localMarketplace(cwd, source, client, env) {
   const { root, manifestFile } = await localSourceRoot(cwd, source, client);
-  const options = {
-    ...env,
-    GIT_ALLOW_PROTOCOL: '',
-    GIT_NO_REPLACE_OBJECTS: '1',
-    GIT_NO_LAZY_FETCH: '1',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: os.devNull,
-  };
+  const options = { ...env, GIT_ALLOW_PROTOCOL: '' };
   const result = await run('git', ['rev-parse', '--show-toplevel', '--show-prefix'], gitOptions(root, options));
   const [repositoryRoot, prefix] = result.stdout.split(/\r?\n/, 2);
   if (path.resolve(repositoryRoot, prefix) !== path.resolve(root)) {
@@ -510,7 +495,7 @@ export async function inspectNativeMarketplaceOffer(
       registration,
       live.market,
       cwd,
-      inspectionEnvironment(env),
+      await inspectionEnvironment(env, temporary),
       temporary,
       fetchRemote,
     );
