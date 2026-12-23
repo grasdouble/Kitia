@@ -8,6 +8,7 @@ import { renderCatalogList } from '../catalogs/index.js';
 import { renderSourceInspection } from '../source-inspection/index.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import * as primitives from './primitives.js';
+import { Brand, DetailsPane, ResourceList, ResourceRow, Workspace } from './workspace.js';
 
 export async function launchDashboard(options, createViews) {
   const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr } = options;
@@ -15,6 +16,8 @@ export async function launchDashboard(options, createViews) {
   const extensions = createViews(workspace.context);
   const Dashboard = createDashboard({
     ...primitives,
+    Brand,
+    InventoryLayout: { DetailsPane, ResourceList, ResourceRow, Workspace },
     CatalogList: renderCatalogList,
     CatalogManager: renderCatalogManager,
     Inspection: renderSourceInspection,

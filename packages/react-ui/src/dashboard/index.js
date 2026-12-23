@@ -242,11 +242,12 @@ function versionDialog({ Dialog, Text, Action }, notice, dismiss, request) {
   );
 }
 
-function navigation({ Box, Heading, Action }, version, page, go, openGuide, onExit) {
+function navigation({ Box, Heading, Action, Brand }, version, page, go, openGuide, onExit) {
+  const label = `Kitia${version ? ` ${version}` : ''}`;
   return h(
     Box,
     null,
-    h(Heading, null, `Kitia${version ? ` ${version}` : ''}`),
+    Brand ? h(Brand, { label }) : h(Heading, null, label),
     h(
       Box,
       { row: true },

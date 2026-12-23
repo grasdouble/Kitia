@@ -12,7 +12,7 @@ import termios
 import time
 
 
-def screen_until(master, pattern, without=None):
+def screen_until(master, pattern, without=None, table_row=None):
     deadline = time.monotonic() + 8
     raw = b''
     screen = None
@@ -32,11 +32,12 @@ def screen_until(master, pattern, without=None):
                 raise
             break
         text = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode(errors='replace')
-        if isinstance(pattern, list) or without is not None:
+        if isinstance(pattern, list) or without is not None or table_row is not None:
             headers = list(re.finditer(r'Kitia \S+\r?$', text, re.MULTILINE))
             frame = text[headers[-1].start():] if headers else text
             required = pattern if isinstance(pattern, list) else [pattern]
-            screen = text if all(item in frame for item in required) and (without is None or without not in frame) else None
+            visible = all(item in frame for item in required) and (without is None or without not in frame)
+            screen = text if visible and (table_row is None or table_row.search(frame)) else None
         elif pattern in text:
             screen = text
     raise AssertionError(f'Expected terminal text {pattern!r}; screen: {raw[-7000:]!r}')
@@ -79,24 +80,26 @@ def latest_frame(screen):
     return screen[headers[-1].start():]
 
 
-def click(master, screen, label):
+def click(master, screen, target):
     for row, line in enumerate(latest_frame(screen).split('\n'), 1):
-        column = line.find(label)
-        if column >= 0:
-            # SGR input can arrive in more than one read.
-            os.write(master, b'\x1b[<')
-            os.write(master, f'0;{column + 1};{row}m'.encode())
-            return
-    raise AssertionError(f'No visible mouse target {label!r}: {screen!r}')
+        match = target.search(line)
+        if not match:
+            continue
+        column = match.start(target.groups)
+        # SGR input can arrive in more than one read.
+        os.write(master, b'\x1b[<')
+        os.write(master, f'0;{column + 1};{row}m'.encode())
+        return
+    raise AssertionError(f'No visible mouse target {target.pattern!r}: {screen!r}')
 
 
-def drive(executable, actions, cwd, rows=24):
+def drive(executable, actions, cwd, rows=24, columns=124):
     pid, master = pty.fork()
     if pid == 0:
         os.chdir(cwd)
         os.execv(executable, [executable, 'dashboard'])
     try:
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, 124, 0, 0))
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
         screen = ''
         for action in actions:
             if 'current' in action and all(item in latest_frame(screen) for item in action['wait']):
@@ -104,13 +107,24 @@ def drive(executable, actions, cwd, rows=24):
                 continue
             if 'send' in action:
                 os.write(master, action['send'].encode())
+            table_row = None
+            if 'tableRow' in action:
+                table_row = re.compile(r'^│ [› ] (' + re.escape(action['tableRow']) + r') +', re.MULTILINE)
             if 'wait' in action:
                 try:
-                    screen = screen_until(master, action['wait'], action.get('without'))
+                    screen = screen_until(master, action['wait'], action.get('without'), table_row)
                 except AssertionError as error:
                     raise AssertionError(f'{error}\nPrevious terminal frame: {screen[-2000:]!r}') from None
-            if 'click' in action:
-                click(master, screen, action['click'])
+            if 'layout' in action:
+                frame = latest_frame(screen)
+                for pattern in action['layout']:
+                    assert re.search(pattern, frame), f'Expected rendered layout {pattern!r}:\n{frame}'
+                if action.get('capture'):
+                    print(frame)
+            if table_row:
+                click(master, screen, table_row)
+            elif 'click' in action:
+                click(master, screen, re.compile(re.escape(action['click'])))
             if 'select' in action:
                 label = re.escape(action['select'])
                 frame = latest_frame(screen)

@@ -130,7 +130,7 @@ test('real dashboard scopes removal review to Project and rejects a changed targ
     await waitForOutput(io, /Scope: User/);
     const projectScopeStart = io.output().length;
     await sendKey(io, '2');
-    await waitForChange(io, /Scope: Project[^\n]*\n[^\n]*reviewer · agent · unmanaged/, projectScopeStart);
+    await waitForChange(io, /Scope: Project[\s\S]*› reviewer +agent +unmanaged/, projectScopeStart);
     await sendKey(io, 'c');
     await waitForOutput(io, /Select contribution · Tab next/);
     assert.match(io.output(), /Scope: < project >/);

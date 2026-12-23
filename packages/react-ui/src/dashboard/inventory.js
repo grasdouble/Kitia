@@ -126,6 +126,12 @@ function inventoryResult(Text, Busy, current, loading, visible) {
 
 export function createInstalledDashboardView(primitives) {
   const { Box, Heading, Text, Busy = Text, Select, Action } = primitives;
+  const {
+    Workspace = Fragment,
+    ResourceList = Box,
+    ResourceRow,
+    DetailsPane,
+  } = primitives.InventoryLayout ?? primitives;
   return function InstalledDashboard({ current, other, scope, switchScope, refresh, go, operations, loading }) {
     const [filter, setFilter] = useState(emptyFilter);
     const [showUnmanaged, setShowUnmanaged] = useState(true);
@@ -163,14 +169,14 @@ export function createInstalledDashboardView(primitives) {
       h(Select, { label: 'Scope', options: scopeChoices, value: scope, onChange: switchScope, shortcuts: ['1', '2'] }),
       ...inventoryResult(Text, Busy, current, loading, visible),
       h(
-        primitives.Workspace ?? Fragment,
+        Workspace,
         null,
         h(
-          Box,
+          ResourceList,
           { label: 'Installed artifacts', className: 'dashboard-resource-list' },
           visible.map((item) =>
-            primitives.ResourceRow
-              ? h(primitives.ResourceRow, {
+            ResourceRow
+              ? h(ResourceRow, {
                   key: item.key,
                   name: item.name,
                   kind: item.kind,
@@ -186,9 +192,9 @@ export function createInstalledDashboardView(primitives) {
                 }),
           ),
         ),
-        resource && primitives.DetailsPane
+        resource && DetailsPane
           ? h(
-              primitives.DetailsPane,
+              DetailsPane,
               { className: 'dashboard-resource-details', label: 'Details' },
               details(primitives, resource, operations),
             )

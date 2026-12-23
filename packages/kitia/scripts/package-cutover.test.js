@@ -410,6 +410,38 @@ function interactiveFixture(name) {
   return { cwd, environment, entry, configDir };
 }
 
+for (const [columns, layout] of [
+  [124, ['Installed resources[^\\r\\n]+Details', 'Name +Kind +Status', '╭[^\\r\\n]+╮']],
+  [60, ['Installed resources[\\s\\S]+Name +Kind +Status[\\s\\S]+Details', '╭[^\\r\\n]+╮']],
+]) {
+  test(`installed Ink dashboard keeps the inventory readable at ${columns} columns`, { skip: windows }, () => {
+    const { cwd, environment } = interactiveFixture(`pty-layout-${columns}`);
+    const home = join(cwd, '..', 'home');
+    put(home, '.claude/agents/second-review.md', 'Another agent.\n');
+    const overflow = columns === 60 ? Array.from({ length: 10 }, (_, index) => `zz-review-${index}`) : [];
+    for (const id of overflow) put(home, `.claude/agents/${id}.md`, 'Agent below the fold.\n');
+    const actions = [
+      { wait: 'Close guide (q)' },
+      {
+        send: 'q',
+        wait: ['Inventory', 'Remove unmanaged (d)'],
+        layout: ['██ ▄█▀', ...layout],
+        capture: Boolean(process.env.KITIA_CAPTURE_PTY),
+      },
+      { send: '\x1b[B', wait: 'user-review · agent' },
+      ...overflow.map((id) => ({ send: '\x1b[B', wait: `Paths: .claude/agents/${id}.md` })),
+      ...(overflow.length ? [{ layout: ['› zz-review-9 +agent +unmanaged', '9–12 of 12'] }] : []),
+      { send: 'q' },
+    ];
+    const frame = execFileSync(
+      'python3',
+      [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '32', String(columns)],
+      { cwd, env: environment, encoding: 'utf8', timeout: 24_000 },
+    );
+    if (frame) process.stdout.write(frame);
+  });
+}
+
 test(
   'installed Ink dashboard opens the first-run guide and requires both unmanaged removal confirmations',
   { skip: windows, timeout: 25_000 },
@@ -763,11 +795,10 @@ test(
     }
     commitCatalog(upstream);
     run('catalog', 'refresh', 'Team Tools');
-    for (const { id, kind, scope, file, original } of copies) {
-      const row = `${id} · ${kind} · Update available`;
+    for (const { id, scope, file, original } of copies) {
       const actions = [
         ...(scope === 'project' ? [{ wait: 'Scope: User' }, { send: '2' }] : []),
-        { wait: [scope === 'user' ? 'Scope: User' : 'Scope: Project', row], click: row },
+        { wait: scope === 'user' ? 'Scope: User' : 'Scope: Project', tableRow: id },
         {
           wait: [
             'Details',
@@ -787,12 +818,16 @@ test(
         { wait: 'Complete', contents: [file, original], then: 'q' },
         { wait: 'Update (u)', then: 'q' },
       ];
-      execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40'], {
-        cwd,
-        env: environment,
-        encoding: 'utf8',
-        timeout: 12_000,
-      });
+      execFileSync(
+        'python3',
+        [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40', '144'],
+        {
+          cwd,
+          env: environment,
+          encoding: 'utf8',
+          timeout: 12_000,
+        },
+      );
       for (const untouched of copies) assert.equal(readFileSync(untouched.file, 'utf8'), untouched.original);
     }
   },
@@ -1141,10 +1176,9 @@ for (const [
           put(skill, '.local-only', '# Never publish\n');
           put(skill, '__pycache__/drop.md', '# Never publish\n');
         }
-        const row = `${id} · ${kind} ·`;
         const actions = [
           ...(scope === 'project' ? [{ wait: 'Scope: User' }, { send: '2' }] : []),
-          { wait: [scope === 'user' ? 'Scope: User' : 'Scope: Project', row], click: `[${row}` },
+          { wait: scope === 'user' ? 'Scope: User' : 'Scope: Project', tableRow: id },
           {
             wait: [`Paths: ${copy}`, managed ? 'Propose local changes (c)' : 'Contribute (c)'],
             current: true,
@@ -1166,12 +1200,16 @@ for (const [
           { send: '\x1b', wait: 'Select contribution · Tab next' },
           { send: '\x1b', wait: ['Inventory', `Paths: ${copy}`], then: 'q' },
         ];
-        execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40'], {
-          cwd,
-          env: environment,
-          encoding: 'utf8',
-          timeout: 13_000,
-        });
+        execFileSync(
+          'python3',
+          [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40', '144'],
+          {
+            cwd,
+            env: environment,
+            encoding: 'utf8',
+            timeout: 13_000,
+          },
+        );
         const pulls = readFileSync(commands, 'utf8')
           .trim()
           .split('\n')
@@ -1724,7 +1762,7 @@ test('installed executable blocks standalone and native proposals with credentia
   assert.match(standaloneResult.stderr, /Contribution review contains blocked findings/);
   const terminalActions = [
     { wait: 'Scope: User' },
-    { send: '2', wait: 'local-review · skill · unmanaged', click: '[local-review · skill · unmanaged]' },
+    { send: '2', wait: 'local-review · skill · unmanaged', tableRow: 'local-review' },
     { current: true, wait: ['Paths: .agents/skills/local-review/SKILL.md', 'Contribute (c)'], then: 'c' },
     { wait: '> Kind: < skill >' },
     { send: '\t', wait: '> Mode: < unmanaged >' },

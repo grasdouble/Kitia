@@ -6,8 +6,12 @@ import { PointerClip, PointerEnabled, usePointer } from './pointer.js';
 const Active = createContext(true);
 const terminalControlCharacters = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
-function safeText(value) {
+export function safeText(value) {
   return typeof value === 'string' ? value.replace(terminalControlCharacters, ' ') : value;
+}
+
+export function useDashboardActive() {
+  return useContext(Active);
 }
 
 export function Enabled({ active, children }) {
@@ -30,7 +34,7 @@ export function Frame({ overlay, children }) {
 
 export function Overlay({ mode, children }) {
   const { rows, columns } = useWindowSize();
-  const top = Math.min(4, Math.max(0, rows - 16));
+  const top = Math.min(8, Math.max(0, rows - 16));
   const inset = columns >= 36 ? 2 : 0;
   return h(
     InkBox,
@@ -53,7 +57,7 @@ export function Box({ row, label, children }) {
     {
       flexDirection: row ? 'row' : 'column',
       flexWrap: row ? 'wrap' : undefined,
-      gap: row ? 1 : 0,
+      columnGap: row ? 1 : 0,
       'aria-label': label,
     },
     children,
@@ -77,7 +81,7 @@ export function Heading({ children }) {
   return h(InkText, { bold: true }, safeText(children));
 }
 
-export function Action({ label, onActivate, shortcut, disabled = false, selected = false }) {
+export function Action({ label, onActivate, shortcut, disabled = false, selected = false, fullWidth, children }) {
   const active = useContext(Active) && !disabled;
   const { isFocused } = useFocus({ isActive: active });
   const { activeId } = useFocusManager();
@@ -92,12 +96,14 @@ export function Action({ label, onActivate, shortcut, disabled = false, selected
   );
   return h(
     InkBox,
-    { ref: hit, alignSelf: 'flex-start' },
-    h(
-      InkText,
-      { dimColor: disabled, inverse: isFocused, bold: selected },
-      `[${safeText(label)}${shortcut ? ` (${shortcut})` : ''}]`,
-    ),
+    { ref: hit, alignSelf: fullWidth ? 'stretch' : 'flex-start' },
+    children
+      ? children(isFocused)
+      : h(
+          InkText,
+          { dimColor: disabled, inverse: isFocused, bold: selected },
+          `[${safeText(label)}${shortcut ? ` (${shortcut})` : ''}]`,
+        ),
   );
 }
 

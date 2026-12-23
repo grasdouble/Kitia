@@ -12,6 +12,7 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and native plugin consent is unchanged.
     - Review local catalog and marketplace changes from the terminal dashboard or the loopback-only browser interface. Unmanaged file removal requires two confirmations.
     - Keep the current terminal workspace visible behind review dialogs; scroll a long preview with Shift+arrow or the mouse wheel.
+    - Browse installed resources in a color-coded terminal table with a Details panel beside it on wide terminals and below it on narrow terminals.
     - Inspect verified native marketplace packages without executing them, and choose the client and scope before installing a grouped offer.
     - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review.
     - Managed skill proposals honor the skill's own ignore rules, keep new hidden files local, and can remove a shipped ignore file from an older installation when its source is verified.
