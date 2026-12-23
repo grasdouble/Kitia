@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
@@ -7,7 +7,164 @@ import {
   reviewCatalogResourceLifecycle,
 } from '@grasdouble/kitia-application/installations';
 
+import { createInstalledInventoryReader } from '../inventory/index.js';
 import { prepareInstruction } from './instructions.js';
+
+function safeRemovalPath(path) {
+  return (
+    typeof path === 'string' &&
+    !isAbsolute(path) &&
+    !path.includes('\\') &&
+    path.split(/[\\/]/).every((segment) => segment && segment !== '.' && segment !== '..')
+  );
+}
+
+function removalPaths(kind, artifact) {
+  if (!artifact || artifact.managed !== false || artifact.status !== 'unmanaged') return [];
+  if (kind !== artifact.kind || !Array.isArray(artifact.paths)) return [];
+  const paths = artifact.paths.map((path) => {
+    if (!safeRemovalPath(path)) throw new Error(`Unsafe unmanaged artifact path: ${path}`);
+    if (kind === 'skill') {
+      if (!/\/SKILL\.md$/i.test(path)) throw new Error(`Unexpected unmanaged skill entry file: ${path}`);
+      return path.slice(0, path.lastIndexOf('/'));
+    }
+    if (!path.endsWith('.md')) throw new Error(`Unexpected unmanaged artifact file: ${path}`);
+    return path;
+  });
+  return [...new Set(paths)].sort();
+}
+
+function trackedRemovalOverlap(kind, target, trackedPath) {
+  if (kind !== 'skill') return trackedPath === target;
+  return trackedPath === target || trackedPath.startsWith(`${target}/`);
+}
+
+function assertSupportedRemovalSelection(request) {
+  assertSupportedRemovalScope(request.scope);
+  assertSupportedRemovalKind(request.kind);
+  assertSupportedRemovalScopeKind(request.scope, request.kind);
+  assertValidRemovalIdentity(request.id, request.paths);
+}
+
+function assertSupportedRemovalScope(scope) {
+  if (!['project', 'user'].includes(scope)) throw new Error(`Unsupported inventory scope: ${scope}`);
+}
+
+function assertSupportedRemovalKind(kind) {
+  if (!['skill', 'agent', 'instruction'].includes(kind)) {
+    throw new Error(`Unsupported unmanaged artifact kind: ${kind}`);
+  }
+}
+
+function assertSupportedRemovalScopeKind(scope, kind) {
+  if (scope === 'user' && kind === 'instruction') {
+    throw new Error('Unsupported unmanaged artifact scope: user instructions are not available.');
+  }
+}
+
+function hasValidRemovalIdentity(id, paths) {
+  if (typeof id !== 'string') return false;
+  if (!id) return false;
+  if (!Array.isArray(paths)) return false;
+  return paths.length > 0;
+}
+
+function assertValidRemovalIdentity(id, paths) {
+  if (!hasValidRemovalIdentity(id, paths)) throw new Error('Invalid unmanaged artifact review.');
+}
+
+function assertReviewedRemovalPaths(currentPaths, reviewedPaths) {
+  if (!currentPaths.length || JSON.stringify(currentPaths) !== JSON.stringify(reviewedPaths)) {
+    throw new Error('Unmanaged artifact changed since review; review the action again.');
+  }
+}
+
+function pathOverlapsTracked(kind, target, trackedPaths) {
+  return trackedPaths.some((trackedPath) => trackedRemovalOverlap(kind, target, trackedPath));
+}
+
+function assertNoTrackedRemovalPaths(paths, kind, resources) {
+  const trackedPaths = resources.filter((entry) => entry.managed !== false).flatMap((entry) => entry.paths ?? []);
+  const protectedPath = paths.find((target) => pathOverlapsTracked(kind, target, trackedPaths));
+  if (protectedPath) throw new Error(`Refusing to remove ${protectedPath}; it contains files tracked by Kitia.`);
+}
+
+async function freshRemovalPaths({ scope, root, kind, id }, inspector) {
+  const resources = await inspector.inspect({ scope, root });
+  const artifact = resources.find((entry) => entry.kind === kind && entry.id === id && entry.managed === false);
+  return { resources, paths: removalPaths(kind, artifact) };
+}
+
+async function assertFreshUnmanagedRemoval(request, inspector) {
+  assertSupportedRemovalSelection(request);
+  const { resources, paths } = await freshRemovalPaths(request, inspector);
+  assertReviewedRemovalPaths(paths, request.paths);
+  assertNoTrackedRemovalPaths(paths, request.kind, resources);
+  return paths;
+}
+
+function assertRemovalRootType(stat, path, kind) {
+  const isExpectedType = kind === 'skill' ? stat.isDirectory() : stat.isFile();
+  if (!isExpectedType) throw new Error(`Unsafe unmanaged artifact target: ${path}`);
+}
+
+function assertNoRemovalLink(entry, parent) {
+  if (entry.isSymbolicLink()) {
+    throw new Error(`Unsafe symbolic link in unmanaged artifact: ${resolve(parent, entry.name)}`);
+  }
+}
+
+function updateRemovalDigest(digest, path, label, stat) {
+  const type = stat.isDirectory() ? 'd' : 'f';
+  digest.update(
+    `${type}\\0${label}\\0${stat.dev}\\0${stat.ino}\\0${stat.size}\\0${stat.mtimeMs}\\0${stat.mode & 0o7777}\\0`,
+  );
+}
+
+async function hashRemovalDirectory(path, label, digest, kind) {
+  const entries = (await readdir(path, { withFileTypes: true })).sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+  for (const entry of entries) {
+    assertNoRemovalLink(entry, path);
+    const childLabel = label ? `${label}/${entry.name}` : entry.name;
+    await hashRemovalEntry(resolve(path, entry.name), childLabel, digest, kind);
+  }
+}
+
+async function hashRemovalEntry(path, label, digest, kind) {
+  const stat = await lstat(path);
+  if (stat.isSymbolicLink()) throw new Error(`Unsafe symbolic link in unmanaged artifact: ${path}`);
+  if (!label) assertRemovalRootType(stat, path, kind);
+  if (stat.isDirectory()) {
+    updateRemovalDigest(digest, path, label, stat);
+    await hashRemovalDirectory(path, label, digest, kind);
+    return;
+  }
+  if (!stat.isFile()) throw new Error(`Unsafe special file in unmanaged artifact: ${path}`);
+  updateRemovalDigest(digest, path, label, stat);
+  digest.update(await readFile(path));
+}
+
+async function snapshotRemovalTarget(root, relativePath, kind) {
+  const target = await targetPath(root, relativePath);
+  const digest = createHash('sha256');
+  await hashRemovalEntry(target, '', digest, kind);
+  return { path: relativePath, fingerprint: digest.digest('hex') };
+}
+
+async function reviewedRemovalTargets(review) {
+  if (!Array.isArray(review?.targets) || !review.targets.length) throw new Error('Invalid unmanaged artifact review.');
+  const targets = [];
+  for (const entry of review.targets) {
+    if (!entry || !safeRemovalPath(entry.path) || typeof entry.fingerprint !== 'string') {
+      throw new Error('Invalid unmanaged artifact review target.');
+    }
+    targets.push(entry.path);
+  }
+  if (new Set(targets).size !== targets.length) throw new Error('Invalid duplicate unmanaged artifact target.');
+  return targets.sort();
+}
 
 async function readStat(path) {
   try {
@@ -454,11 +611,43 @@ export function createStandaloneInstallations({ source, publishLock = publishIns
     withInstallationOperationLock(review.request.root, review.operation, () =>
       withTransaction(review.request.root, () => applyReviewedCatalogResourceLifecycle(review, ports)),
     );
+  const installedInventory = createInstalledInventoryReader();
+  const reviewUnmanaged = async ({ root, scope, kind, id, paths }) => {
+    const checkedPaths = await assertFreshUnmanagedRemoval({ scope, root, kind, id, paths }, installedInventory);
+    const snapshots = [];
+    for (const path of checkedPaths) snapshots.push(await snapshotRemovalTarget(root, path, kind));
+    return snapshots;
+  };
+  const removeUnmanaged = async (review) => {
+    const { request } = review ?? {};
+    const { root, scope, kind, id, paths } = request ?? {};
+    const targetPaths = await reviewedRemovalTargets(review);
+    return withInstallationOperationLock(root, 'remove-unmanaged', async () => {
+      const currentPaths = await assertFreshUnmanagedRemoval({ scope, root, kind, id, paths }, installedInventory);
+      if (JSON.stringify([...targetPaths].sort()) !== JSON.stringify(currentPaths)) {
+        throw new Error('Unmanaged artifact review targets changed; review the action again.');
+      }
+      const reviewedByPath = new Map(review.targets.map(({ path, fingerprint }) => [path, fingerprint]));
+      const currentTargets = [];
+      for (const path of currentPaths) currentTargets.push(await snapshotRemovalTarget(root, path, kind));
+      for (const target of currentTargets) {
+        if (reviewedByPath.get(target.path) !== target.fingerprint) {
+          throw new Error(`Unmanaged artifact target changed since review: ${target.path}`);
+        }
+      }
+      for (const path of currentPaths) {
+        await rm(await targetPath(root, path), { recursive: kind === 'skill' });
+      }
+      return { removed: currentPaths };
+    });
+  };
   return {
     review(request) {
       return reviewCatalogResourceLifecycle(request, ports);
     },
     applyReview,
+    reviewUnmanaged,
+    removeUnmanaged,
     install(request) {
       return applyLifecycle(request, 'install', ports, withTransaction);
     },

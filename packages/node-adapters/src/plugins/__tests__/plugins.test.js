@@ -152,6 +152,26 @@ test('native marketplace browsing preserves client-specific individual offers', 
   assert.equal((await clients.copilot.browseOffers('copilot-market'))[0].plugin.id, 'Review@copilot-market');
   assert.equal((await clients.omp.browseOffers('omp-market'))[0].plugin.id, 'Review@omp-market');
 });
+
+test('native offer parsing preserves whether its source was externally declared', async () => {
+  const source = {
+    source: 'git-subdir',
+    url: 'https://github.com/acme/plugins',
+    sha: 'a'.repeat(40),
+    path: 'plugins/review',
+  };
+  const runner = runnerFor([
+    { stdout: '[{"name":"team","source":"https://github.com/acme/market"}]' },
+    { stdout: JSON.stringify([{ name: 'review', source }]) },
+  ]);
+  const clients = createNativeMarketplaceClients({ cwd: '/repo', run: runner.run });
+
+  const [offer] = await clients.copilot.browseOffers('team');
+
+  assert.equal(offer.plugin.reportsExternal, true);
+  assert.equal(offer.plugin.provenance, source.url);
+});
+
 test('native marketplace browsing rejects unknown or ambiguous registrations', async () => {
   const runner = runnerFor([{ stdout: '[{"name":"market","source":"github/org/repo"}]' }]);
   const clients = createNativeMarketplaceClients({ cwd: '/repo', run: runner.run });

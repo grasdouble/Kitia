@@ -5,12 +5,10 @@ catalog's resource content and the CLI's internal JavaScript organization.
 Report version 1 identifies the JSON wire format and is independent of the
 package version.
 
-## Target CLI contract (I8)
+## CLI contract for the new package
 
-This section records the target contract and the current package implementation.
-The private CLI adds `inspect` and top-level `--version` and groups the existing
-command families in top-level help. The executable shipped from `app/` remains
-unchanged until I9. The target retains the documented command families and
+The I9 package includes `inspect` and top-level `--version` and groups command
+families in top-level help. It retains the documented command families and
 version-1 report envelope, with the compatibility decisions below:
 
 - No arguments still select `dashboard`; `dashboard --non-interactive` and
@@ -54,12 +52,9 @@ version-1 report envelope, with the compatibility decisions below:
   There is no standalone runtime probe in `check`; native plugin checks remain
   delegated to their client.
 
-The shipped surface and pre-I8 private capabilities are inventoried below. The
-private CLI entry now dispatches command argv to package handlers. Only the
-interactive dashboard and local Web launchers are host-provided; the
-noninteractive dashboard reads both scopes directly. Private handler records
-are not public CLI contracts. I9 owns the published entry point and
-installed-package acceptance, not CLI argument dispatch.
+The table maps public commands to package capabilities. The noninteractive
+dashboard reads both scopes directly. Internal handler records are not public
+CLI output contracts.
 
 | Shipped CLI commands retained | Private capability modules from I4–I7 |
 |---|---|
@@ -123,10 +118,10 @@ local changes; neither command changes meaning.
 
 The public surface consists of the `kitia` command, documented options and
 defaults, and the machine-readable output described below. In a repository
-checkout, the executable is `app/dist/kitia.js`; in the published package
+checkout, the executable is `packages/kitia/dist/kitia.js`; in the published package
 archive it is `dist/kitia.js`. From a checkout, run
 `pnpm --filter @grasdouble/kitia run build` before using
-the executable. The other JavaScript modules in `app/dist/` are implementation
+the executable. The other JavaScript modules in `packages/kitia/dist/` are implementation
 details, not a supported JavaScript SDK.
 Human-readable messages, terminal colors, spacing and interactive layouts are
 not machine interfaces.
@@ -559,27 +554,19 @@ and instructions, use `--destination copilot` or
 scope. Updating does not add destinations or silently remove resources absent
 from the catalog. `--force` remains explicit and does not bypass path safety,
 operation locks, or unsupported inventory formats.
-JSON maintenance previews imply non-interactive behavior. For an ordinary skill
-update, Kitia uses `gh skill update` for the named skill in each tracked
-destination. GitHub CLI chooses the upstream version independently of the
-catalog snapshot. Kitia passes `--unpin` only to
-copies that are pinned; the pin is released when GitHub CLI applies an update.
-New installs are still pinned. Without `--force`, ordinary skill updates do not
-re-download an already-current skill. If the installed `SKILL.md` is missing
-or no longer has matching source metadata, reinstall or replace it with an
-explicit revision. Agents and instructions still update to the catalog pin.
+JSON maintenance previews do not write files. Ordinary skill updates review the
+upstream HEAD independently of the catalog snapshot. New installs use the
+catalog pin; ordinary agent and instruction updates also use that pin.
 
 Explicit `uninstall --catalog` resolves its selector against the selected
 target's installed inventory, including catalogs no longer registered; other
 catalog selectors remain limited to registered sources.
 
 `kitia versions <kind> <id> [--catalog <name>]` supports skills, agents, and
-instructions. It uses `gh api` against the GitHub commits endpoint, filtered
-to `<source_path>/SKILL.md` for skills and the exact Markdown file path for
-agents and instructions. History covers commits affecting that file only;
-supporting files are not listed. Results are newest first and bounded to five
-pages of 100 commits; displayed dates are commit committer dates. GitHub CLI
-authentication and network access are required.
+instructions. It reads pinned Git history for `<source_path>/SKILL.md` for skills
+and the exact Markdown file for agents and instructions. Supporting files are not
+listed. Results are newest first, show committer dates, and are limited to 500
+entries. A missing checkout or object may require a fetch.
 `kitia install <kind> <id> --ref <sha-or-prefix>` and the corresponding
 targeted `kitia update <kind> <id> --ref <sha-or-prefix>` use that commit for
 this operation without changing the catalog index pin. This is an explicit
@@ -597,8 +584,8 @@ fingerprints for agents and instructions. Unrelated commits do not count as
 updates; changes to a skill's supporting files do. If an older index or
 installation lacks the data for comparison, Kitia reports an unknown update
 status instead of guessing. Refresh older catalogs to populate the fingerprints.
-After a native skill update, the inventory shows its tree SHA and does not
-offer the same catalog tree again if GitHub CLI installed a different version.
+After a skill update, the inventory stores the reviewed source tree and does
+not offer the same catalog tree again when it has already been checked.
 An audited `install --ref` replacement of a tracked resource audits the selected
 revision before any destination or inventory write. If the audit blocks, every
 tracked destination in the chosen scope remains unchanged.
@@ -1030,8 +1017,8 @@ a write failure.
 
 Machine-readable schemas ship with the package:
 
-- [Discovery arrays](../app/schemas/cli-discovery-v1.schema.json)
-- [Reports, version 1](../app/schemas/cli-report-v1.schema.json)
+- [Discovery arrays](../packages/kitia/schemas/cli-discovery-v1.schema.json)
+- [Reports, version 1](../packages/kitia/schemas/cli-report-v1.schema.json)
 - [Installation inventory formats and migrations](inventory-migrations.md)
 
 Discovery schema versions are identified by the schema filename; the public
@@ -1088,13 +1075,12 @@ Doctor reports additionally include `checks` with `id`, `status`
 (`ok`, `warning`, `error`, `skipped`) and `message`.
 Reports for an explicit `--scope` additionally include `scope` and the absolute
 `target` root. Action paths remain relative to that root on every platform.
-The following delegation details describe the shipped executable, not the I8
-reviewed-file planner documented above. Delegation actions include
-`command.program` and `command.args`; source previews
-do not claim to enumerate auxiliary files managed by `gh skill`.
-Current planned actions are `install`, `overwrite`, `unchanged`, `remove`,
-`forget`, `delegate_install` and `delegate_update`. `forget` removes tracking
-for an already missing entry point and has a null path.
+Older releases used `delegate_install` and `delegate_update` actions with
+`command.program` and `command.args`. Standalone reviewed-file plans no longer
+use those actions.
+Standalone planned actions are `install`, `overwrite`, `unchanged`, `remove`
+and `forget`. `forget` removes tracking for an already missing entry point and
+has a null path.
 
 Argument and execution errors in JSON mode also use the versioned report
 envelope. Partial discovery is different by design: stdout remains an array,

@@ -1,3 +1,4 @@
+import { createContributionSelection } from '@grasdouble/kitia-react-ui/contributions';
 import { createElement, useState } from 'react';
 
 import { createWebContributionReview } from './panel.js';
@@ -33,6 +34,48 @@ const Review = createWebContributionReview({
 
 export function renderWebContributionReview({ proposal, actions, onBack = () => {} }) {
   return createElement(WebContributionReview, { proposal, actions, onBack });
+}
+
+const Selection = createContributionSelection();
+
+export function renderWebContributionSelection({ actions, source = '', request = {}, onBack = () => {} }) {
+  return createElement(WebContributionSelection, { actions, source, request, onBack });
+}
+
+function WebContributionSelection({ actions, source, request, onBack }) {
+  const [proposal, setProposal] = useState(null);
+  const [state, setState] = useState('Choose a contribution to review');
+  const [error, setError] = useState(null);
+  const create = async (selection) => {
+    setError(null);
+    setState('Reviewing contribution…');
+    try {
+      setProposal(await actions.review(selection));
+      setState('Contribution ready for review');
+    } catch (reason) {
+      setError(reason.message ?? String(reason));
+      setState('Contribution review failed');
+    }
+  };
+  return createElement(
+    'div',
+    null,
+    createElement('div', { hidden: Boolean(proposal) }, createElement(Selection, { source, request, create })),
+    proposal
+      ? createElement(WebContributionReview, {
+          proposal,
+          actions,
+          onBack: () => {
+            setProposal(null);
+            setState('Choose a contribution to review');
+            onBack();
+          },
+        })
+      : null,
+    !proposal ? createElement('p', { role: 'status' }, state) : null,
+    error && !proposal ? createElement('p', { role: 'alert' }, error) : null,
+    !proposal ? createElement('button', { type: 'button', onClick: onBack }, 'Back') : null,
+  );
 }
 
 function WebContributionReview({ proposal: initialProposal, actions, onBack }) {

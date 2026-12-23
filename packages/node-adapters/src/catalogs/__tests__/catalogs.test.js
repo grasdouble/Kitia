@@ -175,8 +175,12 @@ test('refreshes a pinned repository snapshot with configured resources and nativ
       execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     );
     assert.deepEqual(
-      snapshot.resources.map(({ kind }) => kind),
-      ['skill', 'agent', 'instruction'],
+      snapshot.resources.map(({ kind, id }) => [kind, id]),
+      [
+        ['skill', 'guide'],
+        ['agent', 'reviewer'],
+        ['instruction', 'rules'],
+      ],
     );
     assert.equal(snapshot.resources[2].apply_to, '**/*.js');
     assert.equal(snapshot.resources[2].description, 'Rules for JavaScript files. Keep changes local.');
@@ -240,11 +244,11 @@ test('custom setup mappings refresh artifacts outside Basic discovery roots for 
     const snapshot = JSON.parse(await readFile(join(indexDirectory, 'custom.json'), 'utf8'));
     assert.equal(result.resources, 3);
     assert.deepEqual(
-      snapshot.resources.map(({ kind, source_path }) => [kind, source_path]),
+      snapshot.resources.map(({ kind, id, source_path }) => [kind, id, source_path]),
       [
-        ['skill', 'outside/skills/meteor'],
-        ['agent', 'outside/agents/reviewer.agent.md'],
-        ['instruction', 'outside/instructions/rules.instructions.md'],
+        ['skill', 'meteor', 'outside/skills/meteor'],
+        ['agent', 'reviewer', 'outside/agents/reviewer.agent.md'],
+        ['instruction', 'rules', 'outside/instructions/rules.instructions.md'],
       ],
     );
   } finally {

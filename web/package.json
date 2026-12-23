@@ -6,12 +6,11 @@
     "dev": "vite",
     "preview": "vite preview",
     "test": "node --conditions=development --test src/analytics.test.mjs src/HomePage.test.mjs src/sectionScrolling.test.mjs src/components/core/Header.test.mjs src/components/sections/Changelog.test.mjs src/components/demo/browserTerminal.test.mjs src/components/demo/tuiDemoSession.test.mjs test/browser-ink-dev.test.mjs test/website-screenshots.test.mjs",
-    "test:termless": "node scripts/screenshots-generator/termless-preflight.js && pnpm --filter @grasdouble/kitia run build && node --test test/termless-dashboard.test.mjs",
-    "screenshots:update:termless": "node scripts/screenshots-generator/termless-preflight.js && pnpm --filter @grasdouble/kitia run build && node scripts/screenshots-generator/update-site-screenshots-termless.js",
+    "test:termless": "node scripts/screenshots-generator/termless-preflight.js && pnpm --filter @grasdouble/kitia-legacy run build && node --test test/termless-dashboard.test.mjs",
+    "screenshots:update:termless": "node scripts/screenshots-generator/termless-preflight.js && pnpm --filter @grasdouble/kitia-legacy run build && node scripts/screenshots-generator/update-site-screenshots-termless.js",
     "screenshots:update:local-web": "node scripts/screenshots-generator/update-site-screenshot-local-web.js"
   },
   "dependencies": {
-    "@grasdouble/kitia": "workspace:*",
     "@tanstack/react-router": "^1.171.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
@@ -28,6 +27,7 @@
     "util": "^0.12.5"
   },
   "devDependencies": {
+    "@grasdouble/kitia": "link:../app",
     "@resvg/resvg-js": "2.6.2",
     "@rollup/plugin-inject": "^5.0.5",
     "@termless/core": "0.12.0",

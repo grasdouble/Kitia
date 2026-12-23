@@ -570,7 +570,6 @@ test('standalone argv honors User and Project destination rules and reports inva
   for (const [command, args] of [
     ['install', ['instruction', 'rules', '--scope', 'user', '--dry-run', '--json']],
     ['install', ['skill', 'review', '--scope', 'user', '--target', fixture.project, '--dry-run', '--json']],
-    ['install', ['skill', 'review', '--destination', 'standard', '--destination', 'standard', '--dry-run', '--json']],
     ['update', ['--available-skills', '--force', '--dry-run', '--json']],
     ['update', ['--unknown', '--dry-run', '--json']],
   ]) {

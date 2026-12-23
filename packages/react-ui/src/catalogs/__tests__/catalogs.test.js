@@ -114,3 +114,17 @@ test('shared catalog filter narrows every row without changing its source data',
   assert.ok(!filteredOut.includes('Agent · agent · Team'));
   assert.ok(!filteredOut.includes('Skill · skill · Team'));
 });
+
+test('shared catalog browser lets hosts group controls without changing the default browser markup', () => {
+  const props = { title: 'Browse resources', filter: '', resources, pluginGroups: [] };
+  const defaultMarkup = renderToStaticMarkup(createElement(CatalogList, props));
+  const HostCatalogList = createCatalogList({
+    ...primitives,
+    Controls: ({ children }) => createElement('div', { className: 'catalog-controls' }, children),
+  });
+  const hostMarkup = renderToStaticMarkup(createElement(HostCatalogList, props));
+
+  assert.ok(!defaultMarkup.includes('catalog-controls'));
+  assert.match(hostMarkup, /class="catalog-controls"/);
+  assert.ok(hostMarkup.includes('Skill · skill · Team'));
+});

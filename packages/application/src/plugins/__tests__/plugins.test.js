@@ -11,6 +11,7 @@ import {
   updateCatalogPlugin,
   removeCatalogPlugin,
   installCatalogPlugins,
+  prepareCatalogPluginSelections,
 } from '../index.js';
 
 test('native marketplace discovery reports empty and unavailable client inventories separately', async () => {
@@ -213,6 +214,68 @@ test('catalog plugin lifecycle requires a current review and separate consent wi
     ['update', 'review@team', 'user'],
     ['remove', 'review@team', 'user'],
   ]);
+});
+
+test('catalog plugin package preparation inspects selected offers and preserves independent scope targets', async () => {
+  const sourceRef = 'a'.repeat(40);
+  const resource = {
+    catalog: 'trusted',
+    kind: 'plugin',
+    id: 'review@team',
+    client: 'claude',
+    sourceRepository: 'https://github.com/acme/plugins',
+    sourceRef,
+    path: 'plugins/review',
+    entry: 'plugin.json',
+  };
+  const inspected = [];
+  const selections = await prepareCatalogPluginSelections(
+    { name: 'Review', offers: [resource] },
+    [
+      { client: 'claude', id: resource.id, scope: 'user' },
+      { client: 'claude', id: resource.id, scope: 'project' },
+    ],
+    {
+      sourceInspection: {
+        async inspect(offer, ref) {
+          inspected.push([offer, ref]);
+          return { audit: { complete: true, findings: [] } };
+        },
+      },
+    },
+  );
+
+  assert.deepEqual(inspected, [[{ ...resource, ref: sourceRef }, sourceRef]]);
+  assert.deepEqual(selections, [
+    {
+      resource: { ...resource, ref: sourceRef },
+      review: { resource: { ...resource, ref: sourceRef }, ref: sourceRef, audit: { complete: true, findings: [] } },
+      targets: [
+        { client: 'claude', scope: 'user' },
+        { client: 'claude', scope: 'project' },
+      ],
+    },
+  ]);
+  await assert.rejects(
+    prepareCatalogPluginSelections({ offers: [resource] }, [{ client: 'copilot', id: resource.id, scope: 'user' }], {
+      sourceInspection: {
+        async inspect() {
+          assert.fail('invalid target must not inspect');
+        },
+      },
+    }),
+    /does not belong to the selected package/,
+  );
+  await assert.rejects(
+    prepareCatalogPluginSelections({ offers: [resource] }, [], {
+      sourceInspection: {
+        async inspect() {
+          assert.fail('empty selection must not inspect');
+        },
+      },
+    }),
+    /one or more installation targets/,
+  );
 });
 
 test('catalog plugin lifecycle rejects stale or conflicting reviews before native operations', async () => {

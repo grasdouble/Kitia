@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { createContributionReview } from '../index.js';
+import { createContributionReview, createContributionSelection } from '../index.js';
 
 test('shared contribution review presents target and file changes before preview and submit actions', () => {
   const Review = createContributionReview({
@@ -29,4 +29,25 @@ test('shared contribution review presents target and file changes before preview
   assert.match(html, /add: SKILL.md/);
   assert.ok(html.indexOf('add: SKILL.md') < html.indexOf('Preview only'));
   assert.ok(html.indexOf('Preview only') < html.indexOf('Submit pull request'));
+});
+
+test('contribution selection exposes resource, mode, source and destination controls before review', () => {
+  const Selection = createContributionSelection();
+  const html = renderToStaticMarkup(
+    createElement(
+      'div',
+      null,
+      createElement(Selection, { create() {} }),
+      createElement(Selection, { request: { kind: 'plugin', mode: 'add' }, source: '/workspace/plugin', create() {} }),
+    ),
+  );
+  assert.match(html, /Select contribution/);
+  assert.match(html, /name="kind"/);
+  assert.match(html, /name="mode"/);
+  assert.match(html, /name="scope"/);
+  assert.match(html, /name="id"/);
+  assert.match(html, /name="copy"/);
+  assert.match(html, /name="source"/);
+  assert.match(html, /name="destination"/);
+  assert.match(html, /Review contribution/);
 });

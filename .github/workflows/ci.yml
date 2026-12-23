@@ -39,6 +39,12 @@ jobs:
       - run: pnpm coverage:packages
       - run: pnpm --filter @grasdouble/kitia run validate
       - run: pnpm --filter @grasdouble/kitia run test:package-smoke
+      - name: Install Chromium for packed dashboard acceptance
+        if: matrix.os == 'ubuntu-latest'
+        run: pnpm --filter @grasdouble/kitia exec playwright install --with-deps chromium
+      - name: Exercise the installed package through CLI, terminal and browser
+        if: matrix.os == 'ubuntu-latest'
+        run: pnpm --filter @grasdouble/kitia run test:cutover
       - run: pnpm --filter @grasdouble/kitia-web run build
       - name: Test Termless dashboard on Node.js ${{ matrix.node }}
         if: matrix.os == 'ubuntu-latest'

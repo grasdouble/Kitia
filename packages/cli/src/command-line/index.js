@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { inspectInstalledCommand, installedHelp, terminalLine } from '../source-inspection/installed.js';
 import { createCommandContext } from './context.js';
 import { cliHelp } from './help.js';
+import { invalidArgument } from './options.js';
 import { createReport, writeJson } from './output.js';
 import { runRetainedCommand } from './retained.js';
 
@@ -50,9 +51,26 @@ function reportError(command, args, ctx, error) {
   return 1;
 }
 
+function validateSharedOptions(command, args) {
+  if (args.some((arg) => arg === '--tool' || arg.startsWith('--tool='))) {
+    throw invalidArgument(
+      '--tool was removed; use --destination instead. ' +
+        'For skills, --tool copilot used the shared .agents/skills directory: use --destination standard to keep it. ' +
+        'Replace --tool both with --destination standard --destination claude for skills, ' +
+        'or --destination copilot --destination claude for agents and instructions. ' +
+        'Replace --tool claude with --destination claude.',
+    );
+  }
+  if (command === 'install' || command === 'contribute' || (command === 'plugin' && args[0] === 'contribute')) return;
+  if (args.some((arg) => arg === '--destination' || arg.startsWith('--destination='))) {
+    throw invalidArgument('--destination is only supported for install and contribute');
+  }
+}
+
 async function runCommand([command = 'dashboard', ...args], options) {
   const ctx = createCommandContext(options);
   try {
+    validateSharedOptions(command, args);
     return await runRetainedCommand(command, args, ctx);
   } catch (error) {
     return reportError(command, args, ctx, error);

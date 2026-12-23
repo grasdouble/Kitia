@@ -25,6 +25,8 @@ export async function removeReviewedFiles({ root, review }, { files }) {
   return { removed: Object.keys(review.expected) };
 }
 
+export { inferDestinations, installedLockResource, standaloneDestinations } from './destinations.js';
+
 function lockResource(lock, resource) {
   return lock.sources?.[resource.catalog]?.[`${resource.kind}s`]?.[resource.id];
 }
@@ -184,7 +186,7 @@ function verifyOwnedFiles(expected, expectedExecutable, previous) {
       fingerprint !== previous.files?.[path]?.sha256 ||
       (expectedExecutable[path] !== undefined && expectedExecutable[path] !== previous.files?.[path]?.executable)
     ) {
-      throw new Error(`Installed file was modified: ${path}`);
+      throw Object.assign(new Error(`Installed file was modified: ${path}`), { reviewConflict: true });
     }
   }
 }

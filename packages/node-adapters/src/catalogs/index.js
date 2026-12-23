@@ -144,12 +144,14 @@ function pluginIdentity(plugin) {
   return { value, client, id, name, marketplace };
 }
 
+function pluginSourcePath(value) {
+  return value === '.' ? value : safeRelativePath(value, 'plugin sourcePath');
+}
+
 function pluginDetails(plugin) {
   return {
     ...metadataDetails(plugin),
-    ...(plugin.sourcePath === undefined
-      ? {}
-      : { packagePath: safeRelativePath(plugin.sourcePath, 'plugin sourcePath') }),
+    ...(plugin.sourcePath === undefined ? {} : { packagePath: pluginSourcePath(plugin.sourcePath) }),
     ...(plugin.version === undefined ? {} : { version: requiredString(plugin.version, 'plugin version') }),
     ...(plugin.description === undefined
       ? {}

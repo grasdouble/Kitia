@@ -1,0 +1,32 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0 auto; max-width: 76rem; padding: 1rem; }
+.section { margin-block: .4rem; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: end; }
+label { display: inline-flex; gap: .35rem; align-items: center; margin: .2rem; }
+button, input, select, textarea { font: inherit; max-width: 100%; }
+button { margin: .15rem; }
+button[aria-pressed='true'] { font-weight: bold; outline: 1px solid currentColor; }
+pre { overflow: auto; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; backdrop-filter: brightness(.55); padding: 1rem; }
+.dialog { box-sizing: border-box; max-width: min(60rem, 100%); max-height: 85vh; overflow: auto; padding: 1rem; background: Canvas; border: 1px solid currentColor; border-radius: .4rem; }
+[role='alert'] { font-weight: bold; }
+.dashboard-workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); align-items: start; gap: 1rem; }
+.dashboard-resource-details { min-width: 0; overflow-wrap: anywhere; }
+.dashboard-busy { display: flex; align-items: center; gap: 1rem; }
+.dashboard-busy pre { margin: 0; }
+.dashboard-resource-details p { overflow-wrap: anywhere; }
+.dashboard-resource-list { min-width: 0; }
+.dashboard-resource-row { box-sizing: border-box; display: flex; width: 100%; min-width: 0; flex-direction: column; align-items: flex-start; margin: .15rem 0; padding: .5rem; text-align: start; white-space: normal; }
+.dashboard-resource-name { max-width: 100%; font-weight: 650; overflow-wrap: anywhere; }
+.dashboard-resource-meta { max-width: 100%; font-size: .9em; overflow-wrap: anywhere; }
+.catalog-browser-list { min-width: 0; }
+.catalog-resource-list { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.catalog-resource-option { display: flex; min-width: 0; align-items: stretch; gap: .35rem; }
+.catalog-resource-select { flex: 1 1 auto; min-width: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 38rem) {
+  body { padding: .5rem; }
+  .toolbar { align-items: start; }
+  .dashboard-workspace { grid-template-columns: minmax(0, 1fr); }
+  .catalog-resource-option { align-items: flex-start; }
+  .catalog-resource-option > button { margin-inline: 0; }
+}

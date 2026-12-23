@@ -71,7 +71,7 @@ test('Web marketplace mutations keep partial registration outcomes and exact-cli
     new Request('http://kitia.local/api/plugins/marketplaces', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: { id: 'vendor:one' }, clients: ['claude', 'copilot', 'omp'] }),
+      body: JSON.stringify({ consent: true, source: { id: 'vendor:one' }, clients: ['claude', 'copilot', 'omp'] }),
     }),
   );
   const outcomes = await register.json();
@@ -84,14 +84,14 @@ test('Web marketplace mutations keep partial registration outcomes and exact-cli
     new Request('http://kitia.local/api/plugins/marketplaces', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client: 'omp', registrationId: 'omp-1' }),
+      body: JSON.stringify({ consent: true, client: 'omp', registrationId: 'omp-1' }),
     }),
   );
   const remove = await route(
     new Request('http://kitia.local/api/plugins/marketplaces', {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client: 'claude', registrationId: 'claude-1' }),
+      body: JSON.stringify({ consent: true, client: 'claude', registrationId: 'claude-1' }),
     }),
   );
   assert.equal(await refresh.json(), 'refreshed');

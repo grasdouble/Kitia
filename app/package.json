@@ -1,6 +1,7 @@
 {
-  "name": "@grasdouble/kitia",
+  "name": "@grasdouble/kitia-legacy",
   "version": "5.3.3",
+  "private": true,
   "description": "Kitia — Your AI toolkit, in good hands.",
   "keywords": [
     "agents",
@@ -35,10 +36,6 @@
     "docs/resource-collections.md"
   ],
   "type": "commonjs",
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.json && tsc -p tsconfig.web.json && vite build --config vite.web.config.mjs",
     "prepack": "pnpm run build && node scripts/stage-package-docs.js",

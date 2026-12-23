@@ -1,4 +1,4 @@
-import { createElement, useId } from 'react';
+import { createElement, Fragment, useId } from 'react';
 
 function resourceLabel(resource) {
   return `${resource.name} · ${resource.kind} · ${resource.catalog}`;
@@ -87,11 +87,34 @@ function matchesOfferGroup(group, filters) {
   );
 }
 
+export const catalogSortChoices = [
+  { value: '', label: 'Default' },
+  { value: 'name', label: 'Name' },
+  { value: 'catalog', label: 'Catalog' },
+];
+
+function rowCatalog({ resource }) {
+  return resource.catalog ?? resource.offers[0]?.catalog ?? '';
+}
+
+function orderCatalogRows(rows, sort) {
+  if (sort === 'name') rows.sort((a, b) => a.resource.name.localeCompare(b.resource.name));
+  if (sort === 'catalog') rows.sort((a, b) => rowCatalog(a).localeCompare(rowCatalog(b)));
+  return rows;
+}
+
+function defaultLayout(Section, props, heading, controls, list) {
+  return createElement(Section, props, heading, controls, list);
+}
+
 export function createCatalogList(primitives) {
-  const { Section, Heading, Filter, Facet, List, Option } = primitives;
+  const { Section = Fragment, Heading = Fragment, Filter, Facet, Sort, List = Fragment, Option } = primitives;
+  const Controls = primitives.Controls ?? Fragment;
+  const renderLayout = primitives.renderLayout ?? defaultLayout;
 
   return function CatalogList({
     title,
+    className,
     filter,
     onFilterChange,
     catalogFilter = '',
@@ -104,11 +127,15 @@ export function createCatalogList(primitives) {
     onLicenseFilterChange,
     onTagFilterChange,
     onStatusFilterChange,
+    sort = '',
+    onSortChange,
     resources,
     pluginGroups,
     onSelect,
     onInstall,
     canInstall,
+    getInstalledStatus,
+    selected,
   }) {
     const id = useId();
     const { catalogs, kinds, licenses, tags, statuses } = catalogFacetOptions(resources, pluginGroups);
@@ -128,51 +155,58 @@ export function createCatalogList(primitives) {
         .map((group) => ({ id: group.id, label: pluginLabel(group), resource: group })),
     ].filter(({ label }) => matches(label, filter));
 
-    return createElement(
+    return renderLayout(
       Section,
-      { 'aria-labelledby': `${id}-heading` },
+      { 'aria-labelledby': `${id}-heading`, className },
       createElement(Heading, { id: `${id}-heading`, children: title }),
-      createElement(Filter, { id: `${id}-filter`, value: filter, onChange: onFilterChange }),
-      createElement(Facet, {
-        label: 'Catalog',
-        value: catalogFilter,
-        options: catalogs,
-        onChange: onCatalogFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'Kind',
-        value: kindFilter,
-        options: kinds,
-        onChange: onKindFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'License',
-        value: licenseFilter,
-        options: licenses,
-        onChange: onLicenseFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'Tag',
-        value: tagFilter,
-        options: tags,
-        onChange: onTagFilterChange,
-      }),
-      createElement(Facet, {
-        label: 'Status',
-        value: statusFilter,
-        options: statuses,
-        onChange: onStatusFilterChange,
-      }),
+      createElement(
+        Controls,
+        null,
+        createElement(Filter, { id: `${id}-filter`, value: filter, onChange: onFilterChange }),
+        createElement(Facet, {
+          label: 'Catalog',
+          value: catalogFilter,
+          options: catalogs,
+          onChange: onCatalogFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'Kind',
+          value: kindFilter,
+          options: kinds,
+          onChange: onKindFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'License',
+          value: licenseFilter,
+          options: licenses,
+          onChange: onLicenseFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'Tag',
+          value: tagFilter,
+          options: tags,
+          onChange: onTagFilterChange,
+        }),
+        createElement(Facet, {
+          label: 'Status',
+          value: statusFilter,
+          options: statuses,
+          onChange: onStatusFilterChange,
+        }),
+        Sort ? createElement(Sort, { value: sort, options: catalogSortChoices, onChange: onSortChange }) : null,
+      ),
       createElement(
         List,
         null,
-        rows.map(({ id: rowId, label, resource }) =>
+        orderCatalogRows(rows, sort).map(({ id: rowId, label, resource }) =>
           createElement(Option, {
-            key: rowId,
+            key: JSON.stringify([resource.kind, resource.catalog, rowId]),
             id: rowId,
             label,
             resource,
-            onSelect: () => onSelect(rowId),
+            installed: getInstalledStatus?.(resource) ?? resource.installed ?? false,
+            selected: resource === selected,
+            onSelect: () => onSelect(rowId, resource),
             onInstall: onInstall && (canInstall?.(resource) ?? true) ? () => onInstall(resource) : undefined,
           }),
         ),

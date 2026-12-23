@@ -287,7 +287,14 @@ async function managedResource(root, identity, record) {
     ...(typeof resource.source_repository === 'string' ? { sourceRepository: resource.source_repository } : {}),
     ...(typeof resource.source_path === 'string' ? { sourcePath: resource.source_path } : {}),
     ...(typeof resource.source_ref === 'string' ? { sourceRef: resource.source_ref } : {}),
+    ...managedSkillMetadata(resource),
+  };
+}
+
+function managedSkillMetadata(resource) {
+  return {
     ...(resource.installed_skill_trees && { installedSkillTrees: resource.installed_skill_trees }),
+    ...(resource.verified_skill_copies && { verifiedSkillCopies: resource.verified_skill_copies }),
     ...(resource.checked_catalog_trees && { checkedCatalogTrees: resource.checked_catalog_trees }),
   };
 }

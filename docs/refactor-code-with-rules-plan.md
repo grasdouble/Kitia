@@ -1,6 +1,6 @@
 # Refactor Code with Rules: Migration Plan
 
-**Status:** Architecture agreed; migration implementation not started.  
+**Status:** I0–I8 completed. I9 passed local validation in its iteration worktree, including the installed cutover tarball; see the [iteration tracker](refactor-code-with-rules-tracker.md#i9-packaged-verification). The I9 branch has not been merged and the package has not been published.  
 **Baseline:** `main` at `9d1a397` after the requested fast-forward pull.  
 **Integration branch:** `refactor-code-with-rules`.
 
@@ -95,4 +95,4 @@ The tracker records per-iteration status and evidence. Do not mark an iteration 
 
 ## Cutover boundary
 
-The public package remains the only npm product. During construction, do not modify legacy implementation in `app/` or `web/`. After all target scenarios pass, a dedicated cutover iteration may update package metadata, build/bundle wiring, exports, and interface dispatch so the published package uses the new packages. Preserve the legacy implementation source for reference; deletion is outside this plan.
+`packages/kitia/` owns the only npm product, `@grasdouble/kitia`, including its entry points, bundle, release history, and installed-artifact tests. `app/` becomes the private `@grasdouble/kitia-legacy` reference; its existing implementation, build scripts, and tests are preserved. The public website in `web/` remains outside the migration: the demo still uses the legacy dashboard, and the release page reads the changelog of the published package.

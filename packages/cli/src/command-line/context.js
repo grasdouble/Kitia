@@ -2,8 +2,10 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
-import { createCatalogWorkspace } from '@grasdouble/kitia-node-adapters/catalog-management';
-import { createSourceInspection } from '@grasdouble/kitia-node-adapters/source-inspection';
+import {
+  createCatalogSourceResolver,
+  createCatalogWorkspace,
+} from '@grasdouble/kitia-node-adapters/catalog-management';
 
 import { terminalLine } from '../source-inspection/installed.js';
 
@@ -36,64 +38,6 @@ function chooseFromTerminal(stdin, stdout) {
   };
 }
 
-function configuredSource(catalogDefinitions, resource) {
-  return catalogDefinitions.then((definitions) => {
-    const definition = definitions.find(({ name }) => name.toUpperCase() === resource.catalog.toUpperCase());
-    if (!definition) throw new Error(`Unknown source catalog: ${resource.catalog}`);
-    return definition;
-  });
-}
-
-function sourceForResource(repositories, resource) {
-  let definition;
-  const getDefinition = () => (definition ??= configuredSource(repositories.definitions(), resource));
-  let port;
-  async function getPort() {
-    if (resource.url || resource.gitSubdir) return (port ??= createSourceInspection({}));
-    return (port ??= getDefinition().then(async (configured) => {
-      const repositoryRoot = await repositories.open(configured, resource.ref ?? resource.sourceRef);
-      return createSourceInspection({ repositoryRoot });
-    }));
-  }
-  return {
-    async inspect(input, ref) {
-      if (!resource.url && !resource.gitSubdir && /^[\da-f]{40,64}$/i.test(ref ?? '') && ref !== resource.ref) {
-        await repositories.open(await getDefinition(), ref);
-      }
-      return (await getPort()).inspect(input, ref);
-    },
-    async list(...args) {
-      return (await getPort()).list(...args);
-    },
-    async listStandalone(...args) {
-      return (await getPort()).listStandalone(...args);
-    },
-    async listPluginRevisions(...args) {
-      return (await getPort()).listPluginRevisions(...args);
-    },
-    async latest() {
-      return repositories.latest(await getDefinition());
-    },
-  };
-}
-
-function oncePerKey(pending, key, read) {
-  if (!pending.has(key)) pending.set(key, read());
-  return pending.get(key);
-}
-
-function repositoriesForCommand({ catalogDefinitions, readCatalogRepository }) {
-  let definitions;
-  const opened = new Map();
-  const latest = new Map();
-  return {
-    definitions: () => (definitions ??= catalogDefinitions.list()),
-    open: (definition, ref) =>
-      oncePerKey(opened, `${definition.id}:${ref ?? ''}`, () => readCatalogRepository.open(definition, ref)),
-    latest: (definition) => oncePerKey(latest, definition.id, () => readCatalogRepository.latest(definition)),
-  };
-}
-
 export function createCommandContext({
   cwd = process.cwd(),
   home = homedir(),
@@ -108,7 +52,6 @@ export function createCommandContext({
 } = {}) {
   const configurationRoot = resolve(cwd, configDir);
   const workspace = createCatalogWorkspace(configurationRoot);
-  const repositories = repositoriesForCommand(workspace);
   return {
     ...workspace,
     cwd,
@@ -123,6 +66,6 @@ export function createCommandContext({
     launchWeb,
     confirm: confirmFromTerminal(stdin, stdout),
     chooseResource: stdin.isTTY && stdout.isTTY ? chooseFromTerminal(stdin, stdout) : undefined,
-    sourceFor: (resource) => sourceForResource(repositories, resource),
+    sourceFor: createCatalogSourceResolver(workspace),
   };
 }

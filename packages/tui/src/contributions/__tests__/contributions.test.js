@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { render } from 'ink';
 
 import { createTuiContributionActions } from '../index.js';
-import { renderTuiContributionReview } from '../screen.js';
+import { renderTuiContributionReview, renderTuiContributionSelection } from '../screen.js';
 
 const run = promisify(execFile);
 
@@ -37,6 +37,91 @@ async function withGitIdentity(callback) {
   }
 }
 
+test('standalone contribution keeps supplied fields framed and advances through review in keyboard order', async () => {
+  const stdin = new PassThrough();
+  stdin.isTTY = true;
+  stdin.setRawMode = () => {};
+  let output = '';
+  const stdout = new Writable({
+    write(chunk, _encoding, callback) {
+      output += chunk.toString();
+      callback();
+    },
+  });
+  stdout.columns = 100;
+  stdout.rows = 40;
+  stdout.isTTY = true;
+  const stderr = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback();
+    },
+  });
+  let instance;
+  let reviewedRequest;
+  const proposal = {
+    title: 'feat(skill): add supplied-skill',
+    body: 'Review the supplied skill.',
+    review: { repository: 'acme/repo', baseBranch: 'main', base: 'abc123', files: [], findings: [] },
+  };
+  try {
+    const actions = {
+      review: async (request) => {
+        reviewedRequest = request;
+        return proposal;
+      },
+      preview() {},
+      submit: async () => ({ submitted: false, reason: 'cancelled' }),
+    };
+    instance = render(
+      renderTuiContributionSelection({
+        actions,
+        request: {
+          kind: 'skill',
+          mode: 'unmanaged',
+          scope: 'project',
+          id: 'supplied-skill',
+          catalog: 'DemoTools',
+          copy: '.skills/supplied-skill',
+          target: 'skills/supplied-skill',
+          destination: 'skills/supplied-skill',
+        },
+      }),
+      { stdin, stdout, stderr, interactive: true, patchConsole: false, exitOnCtrlC: false },
+    );
+    await waitForOutput();
+    assert.match(output, /Contribute to a catalog/);
+    assert.match(output, /╭/);
+    assert.match(output, /› Kind:/);
+    assert.match(output, /1 \/ 3 Choose what to publish/);
+    for (const label of [
+      'Kind',
+      'Mode',
+      'Scope',
+      'Identifier',
+      'Catalog',
+      'Local source copy',
+      'Project target',
+      'Repository destination',
+    ]) {
+      assert.match(output, new RegExp(label));
+    }
+    assert.ok(output.indexOf('CANCEL') < output.indexOf('REVIEW FILES'));
+    for (let index = 0; index < 9; index += 1) {
+      stdin.write('\t');
+      await waitForOutput();
+    }
+    stdin.write('\r');
+    await waitForOutput();
+    assert.equal(reviewedRequest.id, 'supplied-skill');
+    assert.equal(reviewedRequest.catalog, 'DemoTools');
+    assert.equal(reviewedRequest.copy, '.skills/supplied-skill');
+    assert.match(output, /2 \/ 3 Review files/);
+    assert.ok(output.indexOf('Preview only') < output.indexOf('Submit pull request'));
+  } finally {
+    instance?.unmount();
+  }
+});
+
 test('terminal review shows the scenario and exact file before preview/submit; P is read-only and S publishes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-proposal-'));
   const stdin = new PassThrough();
@@ -50,7 +135,7 @@ test('terminal review shows the scenario and exact file before preview/submit; P
     },
   });
   stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -113,17 +198,19 @@ test('terminal review shows the scenario and exact file before preview/submit; P
     await waitForOutput();
     stdin.write('\r');
     await waitForOutput();
-    assert.match(output, /Pull request title: feat\(skill\): add reviewed/);
+    assert.match(output, /Pull request title/);
+    assert.match(output, /feat\(skill\): add reviewed/);
     stdin.write('b');
     await waitForOutput();
     stdin.write('Please review this artifact');
     await waitForOutput();
     stdin.write('\u001b');
     await waitForOutput();
-    assert.match(output, /Pull request body: Please review this artifact/);
+    assert.match(output, /Pull request body/);
+    assert.match(output, /Please review this artifact/);
     assert.match(output, /add: SKILL\.md/);
-    assert.ok(output.indexOf('Pull request title:') < output.indexOf('Pull request body:'));
-    assert.ok(output.indexOf('Pull request body:') < output.indexOf('add: SKILL.md'));
+    assert.ok(output.indexOf('Pull request title') < output.indexOf('Pull request body'));
+    assert.ok(output.indexOf('Pull request body') < output.indexOf('add: SKILL.md'));
     assert.ok(output.indexOf('add: SKILL.md') < output.indexOf('P Preview only'));
     assert.equal((await run('git', ['ls-remote', '--heads', remote])).stdout.includes('kitia/contribute-'), false);
     stdin.write('p');
@@ -136,6 +223,7 @@ test('terminal review shows the scenario and exact file before preview/submit; P
       await submissionPromise;
       await waitForOutput();
     });
+    assert.match(output, /3 \/ 3 Publish contribution/);
     assert.match(output, /Pull request created/);
     assert.equal((await run('git', ['ls-remote', '--heads', remote])).stdout.includes('kitia/contribute-'), true);
   } finally {

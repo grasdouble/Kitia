@@ -78,3 +78,4 @@ export function createCatalogManagementAdapter({ filePath, refreshIndex, readSta
 }
 
 export { createCatalogWorkspace, toRegistryDocument } from './workspace.js';
+export { createCatalogSourceResolver } from './source.js';

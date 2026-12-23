@@ -2,16 +2,26 @@ import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 
-import { render } from 'ink';
+import { Box, render } from 'ink';
+import { createElement } from 'react';
 
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
+import { Frame } from '../../dashboard/primitives.js';
 import { renderCatalogManager } from '../index.js';
+
+function plainFrame(io) {
+  return io.output().replace(/\u001b\[[0-9;]*m/gu, '');
+}
+function screenComponent(props) {
+  return createElement(Box, { height: 30 }, renderCatalogManager(props));
+}
 
 function terminal() {
   const stdin = new PassThrough();
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
   let rendered = '';
+
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
       rendered += chunk.toString();
@@ -21,19 +31,21 @@ function terminal() {
   stdout.columns = 100;
   stdout.rows = 30;
   stdout.isTTY = true;
+  let errors = '';
   const stderr = new Writable({
-    write(_chunk, _encoding, callback) {
+    write(chunk, _encoding, callback) {
+      errors += chunk.toString();
       callback();
     },
   });
-  return { stdin, stdout, stderr, output: () => rendered };
+  return { stdin, stdout, stderr, output: () => rendered, errors: () => errors };
 }
 
 test('TUI catalog manager renders shared details and dispatches native filter, selection, and row actions', async () => {
   const calls = [];
   const io = terminal();
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [
         {
           id: 'alpha',
@@ -67,7 +79,7 @@ test('TUI catalog manager renders shared details and dispatches native filter, s
     assert.ok(frame.indexOf('Add catalog') < frame.indexOf('Add from preset'));
     assert.ok(frame.indexOf('Add from preset') < frame.indexOf('Import configuration'));
     assert.ok(frame.indexOf('Import configuration') < frame.indexOf('Export configuration'));
-    assert.ok(frame.indexOf('Export configuration') < frame.indexOf('Alpha · https://example.test'));
+    assert.ok(frame.indexOf('Export configuration') < frame.indexOf('Alpha'));
     assert.ok(frame.includes('Resources: 3'));
     assert.ok(frame.includes('Installed: 1'));
     assert.ok(frame.includes('Custom mappings: {'));
@@ -89,11 +101,71 @@ test('TUI catalog manager renders shared details and dispatches native filter, s
     instance.unmount();
   }
 });
+
+test('TUI catalog list keeps its details beside it and presents a centered add dialog', async () => {
+  const io = terminal();
+  const instance = render(
+    createElement(
+      Frame,
+      null,
+      screenComponent({
+        catalogs: [{ id: 'alpha', name: 'Alpha', url: 'https://example.test', resourceCount: 3, installedCount: 1 }],
+        selectedId: 'alpha',
+      }),
+    ),
+    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
+  );
+  try {
+    await instance.waitUntilRenderFlush();
+    let lines = plainFrame(io).split('\n');
+    const catalogLine = lines.findIndex((line) => line.includes('Alpha'));
+    assert.ok(catalogLine >= 0);
+    assert.ok(lines[catalogLine].includes('Name: Alpha'));
+
+    io.stdin.write('a');
+    await instance.waitUntilRenderFlush();
+    lines = plainFrame(io).split('\n');
+    const addBorder = lines.find((line) => line.includes('╭') && line.indexOf('╭') >= 5);
+    assert.ok(addBorder, 'add dialog should be horizontally centered in a frame');
+    assert.ok(plainFrame(io).includes('ADD CATALOG'));
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('TUI catalog removal requires a distinct confirmation before dispatching the remove action', async () => {
+  const calls = [];
+  const io = terminal();
+  const instance = render(
+    screenComponent({
+      catalogs: [{ id: 'alpha', name: 'Alpha', url: 'https://example.test' }],
+      selectedId: 'alpha',
+      onRemove: (id) => calls.push(id),
+    }),
+    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
+  );
+  try {
+    await instance.waitUntilRenderFlush();
+    io.stdin.write('d');
+    await instance.waitUntilRenderFlush();
+    assert.ok(plainFrame(io).includes('REMOVE CATALOG'));
+    io.stdin.write('\r');
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(calls, []);
+    assert.ok(plainFrame(io).includes('CONFIRM CATALOG REMOVAL'));
+    io.stdin.write('y');
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(calls, ['alpha']);
+  } finally {
+    instance.unmount();
+  }
+});
+
 test('TUI Custom setup collects repository mappings for every standalone kind before adding', async () => {
   const calls = [];
   const io = terminal();
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [],
       onAdd: (definition) => {
         calls.push(definition);
@@ -141,7 +213,7 @@ test('TUI preset chooser submits the selected preset instead of invoking a bare 
   const calls = [];
   const io = terminal();
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [],
       presets: [
         { id: 'first', name: 'First', url: 'https://github.com/example/first' },
@@ -176,8 +248,9 @@ test('TUI preset chooser uses built-in presets when no host override is supplied
   try {
     await instance.waitUntilRenderFlush();
     io.stdin.write('p');
+    await new Promise((resolve) => setImmediate(resolve));
     await instance.waitUntilRenderFlush();
-    assert.ok(io.output().includes('Anthropics'));
+    assert.ok(plainFrame(io).includes('Anthropics'), `${plainFrame(io)}\n${io.errors()}`);
     io.stdin.write('\r');
     await instance.waitUntilRenderFlush();
     assert.deepEqual(calls, ['anthropics']);
@@ -196,7 +269,7 @@ test('TUI configuration transfer reviews conflicts before importing selected cat
     ],
   };
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [{ id: 'existing', name: 'Existing', url: 'https://github.com/example/existing' }],
       onImportConfiguration: (value) => {
         calls.push(value);
@@ -207,12 +280,13 @@ test('TUI configuration transfer reviews conflicts before importing selected cat
   );
   try {
     await instance.waitUntilRenderFlush();
-    for (const input of ['i', JSON.stringify(configuration), '\x13']) {
+    for (const input of ['I', JSON.stringify(configuration), '\x13']) {
       io.stdin.write(input);
       await new Promise((resolve) => setImmediate(resolve));
     }
     await instance.waitUntilRenderFlush();
-    const frame = io.output().replace(/\u001b\[[0-9;]*m/g, '');
+    const frame = plainFrame(io);
+    assert.ok(frame.includes('REVIEW CATALOGS'));
     assert.ok(frame.includes('Already configured'));
     assert.ok(frame.includes('New'));
     io.stdin.write('\x13');
@@ -229,7 +303,7 @@ test('TUI import review displays an application rejection', async () => {
   const io = terminal();
   const configuration = { version: 1, catalogs: [{ id: 'new', name: 'New', url: 'https://github.com/example/new' }] };
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [],
       onImportConfiguration: async () => {
         throw new Error('Import denied by host');
@@ -239,7 +313,7 @@ test('TUI import review displays an application rejection', async () => {
   );
   try {
     await instance.waitUntilRenderFlush();
-    for (const input of ['i', JSON.stringify(configuration), '\x13']) {
+    for (const input of ['I', JSON.stringify(configuration), '\x13']) {
       io.stdin.write(input);
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -256,7 +330,7 @@ test('TUI import review displays an application rejection', async () => {
 test('TUI export action displays the returned configuration JSON', async () => {
   const io = terminal();
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [],
       onExportConfiguration: () => ({ version: 1, catalogs: [] }),
       onCopyConfiguration: async () => {},
@@ -266,6 +340,10 @@ test('TUI export action displays the returned configuration JSON', async () => {
   try {
     await instance.waitUntilRenderFlush();
     io.stdin.write('x');
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.ok(plainFrame(io).includes('EXPORT CATALOGS'));
+    io.stdin.write('\r');
     const frame = (await waitForOutput(io, /Configuration copied to clipboard\./)).replace(/\u001b\[[0-9;]*m/gu, '');
     assert.ok(frame.includes('"version": 1'));
     assert.ok(frame.includes('"catalogs": []'));
@@ -278,7 +356,7 @@ test('TUI export copies configuration JSON and reports copy failure', async () =
   const configuration = { version: 1, catalogs: [] };
   const copied = [];
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [],
       onExportConfiguration: () => configuration,
       onCopyConfiguration: async (text) => {
@@ -291,6 +369,9 @@ test('TUI export copies configuration JSON and reports copy failure', async () =
   try {
     await instance.waitUntilRenderFlush();
     io.stdin.write('x');
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    io.stdin.write('\r');
     const frame = (await waitForOutput(io, /clipboard denied/)).replace(/\u001b\[[0-9;]*m/gu, '');
     assert.deepEqual(copied, [`${JSON.stringify(configuration, null, 2)}\n`]);
     assert.ok(frame.includes('"catalogs": []'));
@@ -302,7 +383,7 @@ test('TUI edits an existing Custom catalog without changing its ID', async () =>
   const calls = [];
   const io = terminal();
   const instance = render(
-    renderCatalogManager({
+    screenComponent({
       catalogs: [
         {
           id: 'legacy-id',
@@ -319,7 +400,14 @@ test('TUI edits an existing Custom catalog without changing its ID', async () =>
   );
   try {
     await instance.waitUntilRenderFlush();
-    for (const input of ['e', '\r', '\r', '\r', 'new-skills', '\r', '\r', '\r']) {
+    await instance.waitUntilRenderFlush();
+    io.stdin.write('e');
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.ok(plainFrame(io).includes('EDIT CATALOG'));
+    io.stdin.write('\r');
+    await instance.waitUntilRenderFlush();
+    for (const input of ['\r', '\r', 'new-skills', '\r', '\r', '\r']) {
       io.stdin.write(input);
       await new Promise((resolve) => setImmediate(resolve));
     }

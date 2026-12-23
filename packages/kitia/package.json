@@ -1,0 +1,66 @@
+{
+  "name": "@grasdouble/kitia",
+  "version": "5.3.3",
+  "description": "Kitia — Your AI toolkit, in good hands.",
+  "keywords": [
+    "agents",
+    "ai",
+    "catalog",
+    "skills"
+  ],
+  "homepage": "https://github.com/grasdouble/Kitia#readme",
+  "bugs": {
+    "url": "https://github.com/grasdouble/Kitia/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/grasdouble/Kitia.git",
+    "directory": "packages/kitia"
+  },
+  "bin": {
+    "kitia": "dist/kitia.js"
+  },
+  "files": [
+    "dist/kitia.js",
+    "dist/runtime/",
+    "dist/local-web/",
+    "schemas/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "docs/cli-contract.md",
+    "docs/inventory-migrations.md",
+    "docs/native-plugins.md",
+    "docs/resource-audit.md",
+    "docs/resource-collections.md"
+  ],
+  "type": "commonjs",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "node scripts/build-package.mjs",
+    "prepack": "pnpm run build && node scripts/stage-package-docs.js",
+    "postpack": "node scripts/stage-package-docs.js --clean",
+    "test": "pnpm run test:contract",
+    "test:contract": "pnpm run build && node --test test/contract/cli-contract.test.js",
+    "test:cutover": "node --test scripts/package-cutover.test.js",
+    "test:package-smoke": "node scripts/package-smoke.js",
+    "validate": "pnpm run build && node dist/kitia.js validate"
+  },
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "playwright": "1.65.2",
+    "vite": "^8.4.2"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

@@ -11,7 +11,8 @@
     "./installations": "./src/installations/index.js",
     "./diagnostics": "./src/diagnostics/index.js",
     "./collections": "./src/collections/index.js",
-    "./contributions": "./src/contributions/index.js"
+    "./contributions": "./src/contributions/index.js",
+    "./onboarding": "./src/onboarding/index.js"
   },
   "scripts": {
     "test": "node --test",

@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 
@@ -99,9 +100,21 @@ function defaultLocalPath(resource) {
   return `${resource.path}/${resource.entry}`;
 }
 
+async function inventoryPaths(resource, root) {
+  if (resource.kind !== 'skill' || resource.managed)
+    return explicitLocalPaths({ ...resource, localPaths: resource.paths });
+  const files = [];
+  for (const localEntry of resource.paths) {
+    const path = localEntry.slice(0, -'/SKILL.md'.length);
+    files.push(...(await skillLocalPaths({ ...resource, path, localEntry }, root)));
+  }
+  return [...new Set(files)].sort();
+}
+
 async function installedPaths(resource, root) {
   const explicitPaths = explicitLocalPaths(resource);
   if (explicitPaths) return explicitPaths;
+  if (Array.isArray(resource.paths) && resource.paths.length) return inventoryPaths(resource, root);
   if (resource.kind === 'skill' && safeRelativePath(resource.path)) {
     return skillLocalPaths(resource, root);
   }
@@ -123,9 +136,13 @@ async function readFileBytes(handle, size) {
   return bytes.subarray(0, offset);
 }
 
-async function readBoundedBytes(absolute, size) {
-  const handle = await open(absolute, 'r');
+async function readBoundedBytes(absolute, observed, size) {
+  const handle = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== observed.dev || opened.ino !== observed.ino) {
+      throw new Error(`Installed file changed before reading: ${absolute}`);
+    }
     return await readFileBytes(handle, size);
   } finally {
     await handle.close();
@@ -152,7 +169,7 @@ async function readInstalledFile(root, path, index, remainingBytes) {
       0,
     ];
   }
-  const bytes = await readBoundedBytes(absolute, stat.size);
+  const bytes = await readBoundedBytes(absolute, stat, stat.size);
   let contents;
   try {
     contents = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -166,6 +183,12 @@ async function readInstalledFile(root, path, index, remainingBytes) {
     ];
   }
   return [{ path, contents, utf8Valid: true }, bytes.byteLength];
+}
+
+export async function readInstalledEntryHeader(root, path) {
+  const { absolute, stat } = await checkedPath(root, path, 'file');
+  const bytes = await readBoundedBytes(absolute, stat, Math.min(stat.size, 16 * 1024));
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: bytes.length < stat.size });
 }
 
 export async function readInstalledFiles(resource, root) {

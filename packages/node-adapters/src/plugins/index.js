@@ -16,13 +16,14 @@ function nativeExecutionError(error) {
   });
 }
 
-async function runNative(command, args, { cwd, env }) {
+async function runNative(command, args, { cwd, env, signal }) {
   try {
     return await execFileAsync(command, args, {
       cwd,
       encoding: 'utf8',
       windowsHide: true,
       timeout: 45_000,
+      signal,
       maxBuffer: 8 * 1024 * 1024,
       ...(env ? { env } : {}),
     });
@@ -148,6 +149,7 @@ function pluginFromOffer(item, market, client) {
     id,
     marketplace: market.name,
     provenance,
+    ...(isRegistrationObject(item.source) ? { reportsExternal: true } : {}),
     ...(typeof item.description === 'string' ? { description: item.description } : {}),
     ...(typeof item.version === 'string' ? { version: item.version } : {}),
     installed: false,
@@ -807,14 +809,15 @@ function createClient({
   };
 }
 
-export function createNativeMarketplaceClients({ cwd = process.cwd(), env, run = runNative } = {}) {
+export function createNativeMarketplaceClients({ cwd = process.cwd(), env, signal, run = runNative } = {}) {
+  const invoke = signal ? (command, args, options) => run(command, args, { ...options, signal }) : run;
   return {
     claude: createClient({
       client: 'claude',
       command: 'claude',
       cwd,
       env,
-      run,
+      run: invoke,
       listArgs: ['plugin', 'marketplace', 'list', '--json'],
       listPluginArgs: ['plugin', 'list', '--json'],
       addArgs: (source) => ['plugin', 'marketplace', 'add', source, '--scope', 'user'],
@@ -829,7 +832,7 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), env, run =
       command: 'copilot',
       cwd,
       env,
-      run,
+      run: invoke,
       listArgs: ['plugin', 'marketplace', 'list', '--json'],
       listPluginArgs: ['plugin', 'list', '--json'],
       addArgs: (source) => ['plugin', 'marketplace', 'add', source],
@@ -844,7 +847,7 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), env, run =
       command: 'omp',
       cwd,
       env,
-      run,
+      run: invoke,
       listArgs: ['plugin', 'marketplace', 'list'],
       listPluginArgs: ['plugin', 'list', '--json'],
       addArgs: (source) => ['plugin', 'marketplace', 'add', source],

@@ -37,7 +37,7 @@ function streams() {
 }
 
 async function catalogContext(fixture, streamsForTest) {
-  const definition = { id: 'basics', name: 'Basics', repository: 'https://github.com/acme/repo', setup: 'basic' };
+  const definition = { id: 'basics', name: 'Basics', url: 'https://github.com/acme/repo', setup: 'basic' };
   const indexFile = join(fixture.root, 'index.json');
   await writeFile(
     indexFile,
