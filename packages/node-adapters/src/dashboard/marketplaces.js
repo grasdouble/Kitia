@@ -1,6 +1,6 @@
 import { createNativeMarketplaceClients } from '../plugins/index.js';
-import { inspectNativeMarketplaceOffer } from './marketplace-inspection.js';
 import { createSourceInspection } from '../source-inspection/index.js';
+import { inspectNativeMarketplaceOffer } from './marketplace-inspection.js';
 
 export const dashboardNativeClients = ['claude', 'copilot', 'omp'];
 

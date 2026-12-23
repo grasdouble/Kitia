@@ -148,7 +148,7 @@ test('mounted browser dashboard loads a marketplace through visible navigation a
   }
 });
 
- test('mounted browser dashboard renders a failed offer request as an alert', async () => {
+test('mounted browser dashboard renders a failed offer request as an alert', async () => {
   const fetcher = async (url, options = {}) => {
     if (url.startsWith('/api/plugins/native/offers?')) {
       return Response.json({ error: 'Offer service unavailable' }, { status: 503 });
@@ -178,15 +178,51 @@ test('mounted browser dashboard loads a marketplace through visible navigation a
 
 test('packaged dashboard keeps inventory and catalog rows selectable with details', async () => {
   const resources = [
-    { key: 'skill-key', id: 'skill', name: 'Installed skill', kind: 'skill', status: 'Installed', catalog: 'Team', paths: [], issues: [], managed: true },
-    { key: 'agent-key', id: 'agent', name: 'Installed agent', kind: 'agent', status: 'Installed', catalog: 'Team', paths: [], issues: [], managed: true },
-    { key: 'instruction-key', id: 'instruction', name: 'Installed instruction', kind: 'instruction', status: 'Installed', catalog: 'Team', paths: [], issues: [], managed: true },
+    {
+      key: 'skill-key',
+      id: 'skill',
+      name: 'Installed skill',
+      kind: 'skill',
+      status: 'Installed',
+      catalog: 'Team',
+      paths: [],
+      issues: [],
+      managed: true,
+    },
+    {
+      key: 'agent-key',
+      id: 'agent',
+      name: 'Installed agent',
+      kind: 'agent',
+      status: 'Installed',
+      catalog: 'Team',
+      paths: [],
+      issues: [],
+      managed: true,
+    },
+    {
+      key: 'instruction-key',
+      id: 'instruction',
+      name: 'Installed instruction',
+      kind: 'instruction',
+      status: 'Installed',
+      catalog: 'Team',
+      paths: [],
+      issues: [],
+      managed: true,
+    },
   ];
   const browse = {
     resources: [
       { id: 'browse-skill', name: 'Browse skill', kind: 'skill', catalog: 'Team', description: 'Skill details' },
       { id: 'browse-agent', name: 'Browse agent', kind: 'agent', catalog: 'Team', description: 'Agent details' },
-      { id: 'browse-instruction', name: 'Browse instruction', kind: 'instruction', catalog: 'Team', description: 'Instruction details' },
+      {
+        id: 'browse-instruction',
+        name: 'Browse instruction',
+        kind: 'instruction',
+        catalog: 'Team',
+        description: 'Instruction details',
+      },
     ],
     pluginGroups: [
       {
@@ -225,7 +261,10 @@ test('packaged dashboard keeps inventory and catalog rows selectable with detail
       inventoryRows[1].click();
       await flushReact();
     });
-    assert.equal(document.querySelector('.dashboard-resource-row[aria-pressed="true"]').textContent.includes('Installed agent'), true);
+    assert.equal(
+      document.querySelector('.dashboard-resource-row[aria-pressed="true"]').textContent.includes('Installed agent'),
+      true,
+    );
     assert.match(document.querySelector('.dashboard-resource-details').textContent, /Installed agent/);
 
     await act(async () => {

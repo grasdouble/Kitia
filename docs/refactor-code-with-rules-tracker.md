@@ -117,6 +117,11 @@ Use statuses `Not started`, `In progress`, `Blocked`, and `Done`. Fill the actua
 - RED: `node --test scripts/__tests__/architecture-guardrails.test.mjs` accepted `@grasdouble/kitia-legacy`, skipped a forbidden import in a shipping entry point, and accepted a direct local Web client import in the composition source.
 - GREEN: the same command passed 12/12; `pnpm architecture:test` passed 15/15, and `pnpm architecture:check` passed on the actual workspace. Independent review of this guardrail change is required before merge.
 
+### I9 CI formatting and Changesets follow-up
+
+- Run `51308963303` failed `pnpm format:check` on Ubuntu, macOS, and Windows because four changed files did not match Oxfmt. The Changesets coverage step reported nine private workspace packages without an entry; the major Changeset already covered the published package.
+- GREEN locally: `pnpm format:check` passed after formatting only the four files named by CI. With `.changeset/upset-snails-rhyme.md` added to the PR file list, the pinned coverage action reported 10 covered packages and none missing. Changeset format and metadata checks passed; `pnpm exec changeset status --since=origin/main` still reports only the major bump for `@grasdouble/kitia`. No workflow or coverage rule changed. Remote confirmation requires a new pull-request run.
+
 ## I9 baseline gates (not cutover acceptance)
 
 - `pnpm app:test:package-smoke` passed (6/6 Web session tests against the legacy tarball).

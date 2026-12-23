@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 
-import { createElement as h, useState } from 'react';
 import { render, useFocusManager, useInput } from 'ink';
+import { createElement as h, useState } from 'react';
 
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import { Action, Box, Dialog, Enabled, Field, Heading, Select, Text } from '../primitives.js';
@@ -71,7 +71,10 @@ test('dashboard primitives sanitize terminal text and keep disabled actions inac
       h(Text, null, `Activated: ${activation}`),
     );
   }
-  const instance = mount(io, h(Box, null, h(FocusController), h(Heading, null, 'Title\u001b[31m'), h(ActionRow), h(Text, null, 42)));
+  const instance = mount(
+    io,
+    h(Box, null, h(FocusController), h(Heading, null, 'Title\u001b[31m'), h(ActionRow), h(Text, null, 42)),
+  );
   try {
     await instance.waitUntilRenderFlush();
     assert.match(io.output(), /Title \[31m/);
