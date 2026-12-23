@@ -10,9 +10,26 @@ function count(catalog, keys) {
   return 0;
 }
 
+export const CATALOG_SORT_OPTIONS = Object.freeze(['name', 'url', 'freshness', 'resources', 'installed']);
+
+const resourceCount = (catalog) => count(catalog, ['resourceCount', 'resources']);
+const installedCount = (catalog) => count(catalog, ['installedCount', 'installed']);
+const catalogComparators = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  url: (a, b) => a.url.localeCompare(b.url),
+  freshness: (a, b) => freshness(a).localeCompare(freshness(b)),
+  resources: (a, b) => resourceCount(b) - resourceCount(a),
+  installed: (a, b) => installedCount(b) - installedCount(a),
+};
+
+function compareCatalogs(sort, a, b) {
+  const compare = Object.hasOwn(catalogComparators, sort) ? catalogComparators[sort] : catalogComparators.name;
+  return compare(a, b) || catalogComparators.name(a, b) || a.id.localeCompare(b.id);
+}
+
 function label(catalog) {
-  const resources = count(catalog, ['resourceCount', 'resources']);
-  const installed = count(catalog, ['installedCount', 'installed']);
+  const resources = resourceCount(catalog);
+  const installed = installedCount(catalog);
   const mappings = catalog.customMappings ?? catalog.mappings ?? {};
   const mappingCount = Array.isArray(mappings) ? mappings.length : Object.keys(mappings).length;
   return `${catalog.name} · ${catalog.url} · ${freshness(catalog)} · ${resources} resources · ${installed} installed · ${mappingCount} custom mappings`;
@@ -48,8 +65,8 @@ function renderSelectedDetails(Details, Detail, selected) {
     createElement(Detail, { label: 'Name', value: selected.name }),
     createElement(Detail, { label: 'Repository', value: selected.url }),
     createElement(Detail, { label: 'Freshness', value: freshness(selected) }),
-    createElement(Detail, { label: 'Resources', value: count(selected, ['resourceCount', 'resources']) }),
-    createElement(Detail, { label: 'Installed', value: count(selected, ['installedCount', 'installed']) }),
+    createElement(Detail, { label: 'Resources', value: resourceCount(selected) }),
+    createElement(Detail, { label: 'Installed', value: installedCount(selected) }),
     createElement(Detail, { label: 'Custom mappings', value: JSON.stringify(mappings ?? {}, null, 2) }),
   );
 }
@@ -103,14 +120,14 @@ export function createCatalogManager(primitives) {
       .filter((catalog) =>
         `${catalog.id} ${catalog.name} ${catalog.url}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
       )
-      .sort((a, b) => String(a[sort] ?? a.name).localeCompare(String(b[sort] ?? b.name)) || a.id.localeCompare(b.id));
+      .sort((a, b) => compareCatalogs(sort, a, b));
     const selected = chooseCatalog(sourceCatalogs, catalogs, props.selectedId, activeId, props.selectFirst);
     return createElement(
       Section,
       { 'aria-labelledby': `${id}-heading` },
       createElement(Heading, { id: `${id}-heading`, children: props.title ?? 'Catalogs' }),
       createElement(Search, { value: query, onChange: props.onQueryChange }),
-      createElement(Sort, { value: sort, options: ['name', 'url', 'freshness'], onChange: props.onSortChange }),
+      createElement(Sort, { value: sort, options: CATALOG_SORT_OPTIONS, onChange: props.onSortChange }),
       createElement(
         Actions,
         null,

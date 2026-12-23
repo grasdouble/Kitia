@@ -1235,6 +1235,80 @@ test('installed Ink dashboard checks catalog freshness without refreshing', { sk
   }
 });
 
+function catalogCountsFixture(name) {
+  const { cwd, environment, configDir } = interactiveFixture(name);
+  scriptCatalog(configDir);
+  environment.GIT_ALLOW_PROTOCOL = 'file';
+  const registry = join(configDir, 'catalogSources.json');
+  const [team] = JSON.parse(readFileSync(registry, 'utf8'));
+  writeFileSync(registry, JSON.stringify([team, { ...team, id: 'alpha', name: 'Alpha Empty' }]));
+  const teamIndex = JSON.parse(readFileSync(join(configDir, 'source-catalogs', 'Team Tools.json'), 'utf8'));
+  put(
+    configDir,
+    'source-catalogs/Alpha Empty.json',
+    JSON.stringify({
+      ...teamIndex,
+      catalog_name: 'Alpha Empty',
+      resources: [],
+    }),
+  );
+  for (const scope of ['project', 'user']) {
+    const result = spawnSync(shim, ['install', 'skill', 'review', '--scope', scope, '--non-interactive'], {
+      cwd,
+      env: environment,
+      encoding: 'utf8',
+      shell: windows,
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  assert.ok(existsSync(join(cwd, '.agents/skills/review/SKILL.md')));
+  assert.ok(existsSync(join(environment.HOME, '.agents/skills/review/SKILL.md')));
+  return { cwd, environment };
+}
+
+test('installed browser dashboard counts and sorts tracked catalog copies', { timeout: 20_000 }, async (t) => {
+  const { cwd, environment } = catalogCountsFixture('browser-catalog-counts');
+  const { page, button } = await openBrowserDashboard(t, cwd, environment);
+  await button('Close guide').click();
+  await button('Manage Catalog').click();
+  const rows = page.getByRole('button', { name: /^(Team Tools|Alpha Empty) · .* resources · .* installed/ });
+  const labels = async () => (await rows.allTextContents()).map((label) => label.split(' · ')[0]);
+  await rows.last().waitFor();
+  assert.deepEqual(await labels(), ['Alpha Empty', 'Team Tools']);
+  assert.match(await rows.last().textContent(), /4 resources · 2 installed/);
+  assert.match(await rows.first().textContent(), /0 resources · 0 installed/);
+  for (const sort of ['resources', 'installed']) {
+    await page.getByRole('combobox', { name: /^Sort by/ }).selectOption(sort);
+    assert.deepEqual(await labels(), ['Team Tools', 'Alpha Empty']);
+  }
+});
+
+test('installed Ink dashboard counts and sorts tracked catalog copies', { skip: windows, timeout: 20_000 }, () => {
+  const { cwd, environment } = catalogCountsFixture('pty-catalog-counts');
+  const team = 'Team Tools +4 +2 +CURRENT';
+  const alpha = 'Alpha Empty +0 +0 +CURRENT';
+  const actions = [
+    { wait: 'Close guide (q)', then: 'q' },
+    { wait: ['Manage Catalog (g)', 'Installed resources', 'review'], then: 'g' },
+    { wait: ['Team Tools', 'Alpha Empty', 'CURRENT'], layout: [`${alpha}[\\s\\S]+${team}`], then: 's' },
+    { wait: 'Sort: url', then: 's' },
+    { wait: 'Sort: freshness', then: 's' },
+    { wait: 'Sort: resources', layout: [`${team}[\\s\\S]+${alpha}`], then: 's' },
+    { wait: 'Sort: installed', layout: [`${team}[\\s\\S]+${alpha}`], click: '[Back to Catalog]' },
+    { wait: 'Manage Catalog (g)', then: 'q' },
+  ];
+  execFileSync(
+    'python3',
+    [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd, '40', '144'],
+    {
+      cwd,
+      env: environment,
+      encoding: 'utf8',
+      timeout: 14_000,
+    },
+  );
+});
+
 function contributionFixture(
   cwd,
   environment,

@@ -16,6 +16,7 @@ import {
 import { prepareFirstRunGuide } from '@grasdouble/kitia-application/onboarding';
 
 import { createCatalogSourceResolver, createCatalogWorkspace } from '../catalog-management/index.js';
+import { createInstallationResourceInspector } from '../diagnostics/index.js';
 import { createOnboardingAdapter } from '../maintenance/index.js';
 import { createDashboardMaintenance } from './maintenance.js';
 import { createDashboardResources } from './resources.js';
@@ -24,10 +25,39 @@ import { createDashboardReviews } from './reviews.js';
 export { restartDashboardCommand } from './maintenance.js';
 export { createDashboardMarketplace, dashboardNativeClients } from './marketplaces.js';
 
-function catalogOperations(workspace) {
+async function catalogInstalledCounts(installations) {
+  const scopes = await Promise.all([
+    installations.inspect({ scope: 'project' }),
+    installations.inspect({ scope: 'user' }),
+  ]);
+  const counts = new Map();
+  for (const resources of scopes) {
+    for (const { catalog } of resources) {
+      const key = catalog.toUpperCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function catalogOperations(workspace, resolveRoot) {
+  const installations = createInstallationResourceInspector({ rootForScope: resolveRoot });
   const deps = { catalogDefinitions: workspace.catalogDefinitions, catalogIndex: workspace.catalogRegistryIndex };
   return {
-    catalogs: async () => ({ ...(await getCatalogStatuses({}, deps)), presets: CATALOG_PRESETS }),
+    async catalogs() {
+      const [{ catalogs, unavailable }, counts] = await Promise.all([
+        getCatalogStatuses({}, deps),
+        catalogInstalledCounts(installations),
+      ]);
+      return {
+        catalogs: catalogs.map((catalog) => ({
+          ...catalog,
+          installedCount: counts.get(catalog.name.toUpperCase()) ?? 0,
+        })),
+        unavailable,
+        presets: CATALOG_PRESETS,
+      };
+    },
     catalogAdd: (definition) => addCatalog(definition, deps),
     catalogPreset: ({ id }) => addCatalogFromPreset(id, deps),
     catalogEdit: ({ id, changes }) => editCatalog(id, changes, deps),
@@ -81,7 +111,7 @@ export function createDashboardWorkspace({
     actions: {
       ...reads,
       ...createDashboardReviews({ resources, resolveRoot, sourceFor }),
-      ...catalogOperations(workspace),
+      ...catalogOperations(workspace, resolveRoot),
       async session() {
         return { roots, version, firstRun: await (firstRun ??= prepareFirstRunGuide({ onboarding })) };
       },

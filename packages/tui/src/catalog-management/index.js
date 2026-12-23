@@ -1,6 +1,6 @@
 import { CATALOG_PRESETS } from '@grasdouble/kitia-application/catalog-management';
 import { copyTextToClipboard } from '@grasdouble/kitia-node-adapters/clipboard';
-import { createCatalogManager } from '@grasdouble/kitia-react-ui/catalog-management';
+import { CATALOG_SORT_OPTIONS, createCatalogManager } from '@grasdouble/kitia-react-ui/catalog-management';
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
@@ -64,7 +64,7 @@ function activateSelection(input, rows) {
 }
 
 function toggleSort(value) {
-  return value === 'name' ? 'url' : value === 'url' ? 'freshness' : 'name';
+  return CATALOG_SORT_OPTIONS[(CATALOG_SORT_OPTIONS.indexOf(value) + 1) % CATALOG_SORT_OPTIONS.length];
 }
 
 const screenActions = new Map([
