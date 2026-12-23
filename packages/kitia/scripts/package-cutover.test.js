@@ -1180,6 +1180,61 @@ async function openBrowserDashboard(t, cwd, environment, sessionUrl) {
   return { page, button: (name) => page.getByRole('button', { name, exact: true }), failures };
 }
 
+function catalogFreshnessFixture(name) {
+  const { cwd, environment, configDir } = interactiveFixture(name);
+  const upstream = scriptCatalog(configDir, 'upstream');
+  const index = join(configDir, 'source-catalogs', 'Team Tools.json');
+  const original = readFileSync(index, 'utf8');
+  return {
+    cwd,
+    environment: { ...environment, GIT_ALLOW_PROTOCOL: 'file' },
+    advance() {
+      put(upstream, 'README.md', 'A new upstream commit.\n');
+      assert.notEqual(commitCatalog(upstream), JSON.parse(original).source_ref);
+    },
+    assertIndexUnchanged() {
+      assert.equal(readFileSync(index, 'utf8'), original);
+      assert.equal(existsSync(join(configDir, 'source-catalogs', '.kitia-index')), false);
+      assert.equal(existsSync(join(configDir, 'source-catalogs', 'repositories')), false);
+    },
+  };
+}
+
+test('installed browser dashboard checks catalog freshness without refreshing', { timeout: 20_000 }, async (t) => {
+  const fixture = catalogFreshnessFixture('browser-catalog-freshness');
+  const { page, button, failures } = await openBrowserDashboard(t, fixture.cwd, fixture.environment);
+  await button('Close guide').click();
+  await button('Manage Catalog').click();
+  await page.getByRole('button', { name: /^Team Tools · .* · current · 4 resources/ }).waitFor();
+  fixture.assertIndexUnchanged();
+  fixture.advance();
+  await button('Back to Catalog').click();
+  await button('Manage Catalog').click();
+  await page.getByRole('button', { name: /^Team Tools · .* · outdated · 4 resources/ }).waitFor();
+  fixture.assertIndexUnchanged();
+  assert.deepEqual(failures, []);
+});
+
+test('installed Ink dashboard checks catalog freshness without refreshing', { skip: windows, timeout: 20_000 }, () => {
+  const fixture = catalogFreshnessFixture('pty-catalog-freshness');
+  for (const status of ['CURRENT', 'OUTDATED']) {
+    if (status === 'OUTDATED') fixture.advance();
+    const actions = [
+      ...(status === 'CURRENT' ? [{ wait: 'Close guide (q)', then: 'q' }] : []),
+      { wait: 'Remove unmanaged (d)', then: 'g' },
+      { wait: ['Add from preset (P)', 'Team Tools', status], layout: [`Team Tools +4 +0 +${status}`] },
+      { click: '[Back to Catalog]' },
+      { wait: 'Remove unmanaged (d)', then: 'q' },
+    ];
+    execFileSync(
+      'python3',
+      [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), fixture.cwd, '40', '144'],
+      { cwd: fixture.cwd, env: fixture.environment, encoding: 'utf8', timeout: 12_000 },
+    );
+    fixture.assertIndexUnchanged();
+  }
+});
+
 function contributionFixture(
   cwd,
   environment,

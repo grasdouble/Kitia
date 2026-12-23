@@ -10,6 +10,7 @@ import {
   createCatalogIndexReader,
   createCatalogIndexRefresher,
   createCatalogRepositoryReader,
+  readCatalogIndex,
 } from '../catalogs/index.js';
 import { createCatalogManagementAdapter } from './index.js';
 
@@ -138,9 +139,18 @@ export function createCatalogWorkspace(configDir) {
     indexFileFor: paths.canonical,
     countResources: countIndexedPackages,
   });
+  const readCatalogRepository = createCatalogRepositoryReader(join(indexDirectory, 'repositories'));
   const { catalogDefinitions, catalogIndex: catalogRegistryIndex } = createCatalogManagementAdapter({
     storage,
     refreshIndex,
+    async readStatus(definition) {
+      const index = await readCatalogIndex(paths.read(definition), definition);
+      const head = await readCatalogRepository.head(definition);
+      return {
+        freshness: index.source_ref.toLowerCase() === head ? 'current' : 'outdated',
+        resourceCount: countIndexedPackages(index),
+      };
+    },
   });
   return {
     catalogDefinitionsFile,
@@ -153,7 +163,7 @@ export function createCatalogWorkspace(configDir) {
     indexWriteFileFor: paths.canonical,
     encodeDefinitions: storage.encode,
     removeCatalogIndex: paths.remove,
-    readCatalogRepository: createCatalogRepositoryReader(join(indexDirectory, 'repositories')),
+    readCatalogRepository,
     refreshIndex,
   };
 }

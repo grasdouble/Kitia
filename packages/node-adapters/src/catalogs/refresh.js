@@ -98,6 +98,16 @@ async function fetchIfPinMissing(checkout, ref) {
   }
 }
 
+async function readRemoteHead(repository, checkout) {
+  const args = ['ls-remote', '--exit-code', '--', repository, 'HEAD'];
+  const { stdout } = checkout
+    ? await git(checkout, args)
+    : await run('git', args, { encoding: 'utf8', timeout: 30000 });
+  const ref = stdout.split(/\s/u, 1)[0];
+  if (!/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Configured repository has no usable HEAD');
+  return ref.toLowerCase();
+}
+
 export function createCatalogRepositoryReader(repositoryDirectory) {
   async function open({ id, url }, ref) {
     const checkout = join(repositoryDirectory, safeId(id));
@@ -107,11 +117,10 @@ export function createCatalogRepositoryReader(repositoryDirectory) {
   }
   return {
     open,
+    head: ({ url }) => readRemoteHead(url),
     async latest(definition) {
       const checkout = await open(definition);
-      const { stdout } = await git(checkout, ['ls-remote', '--exit-code', 'origin', 'HEAD']);
-      const ref = stdout.split(/\s/u, 1)[0];
-      if (!/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Configured repository has no usable HEAD');
+      const ref = await readRemoteHead('origin', checkout);
       await fetchIfPinMissing(checkout, ref);
       return { ref };
     },

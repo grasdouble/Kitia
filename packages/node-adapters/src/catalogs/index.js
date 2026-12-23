@@ -174,7 +174,7 @@ function pluginRecord(plugin, index, catalog) {
   };
 }
 
-async function readCatalogIndex(file, definition) {
+export async function readCatalogIndex(file, definition) {
   const size = (await stat(file)).size;
   if (size > MAX_INDEX_BYTES) throw new Error('Catalog index exceeds 2 MiB');
   const contents = await readFile(file, 'utf8');

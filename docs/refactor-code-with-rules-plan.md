@@ -1,6 +1,6 @@
 # Refactor Code with Rules: Migration Plan
 
-**Status:** I0–I8 completed. I9 passed local validation in its iteration worktree, including the installed cutover tarball; see the [iteration tracker](refactor-code-with-rules-tracker.md#i9-packaged-verification). The I9 branch has not been merged and the package has not been published.  
+**Status:** I0–I9 completed on `refactor-code-with-rules`. I9 passed installed tarball validation and was merged into the integration branch; see the [iteration tracker](refactor-code-with-rules-tracker.md#i9-packaged-verification). Merging I9 did not publish the package.  
 **Baseline:** `main` at `9d1a397` after the requested fast-forward pull.  
 **Integration branch:** `refactor-code-with-rules`.
 
