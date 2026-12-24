@@ -3,17 +3,28 @@ import { createCatalogPluginTargets, createNativePluginInspection } from '@grasd
 import { Box, Text, useInput } from 'ink';
 import { createElement, useRef, useState } from 'react';
 
-import { SectionTitle, useSpaciousDashboard } from '../dashboard/chrome.js';
+import { SectionTitle } from '../dashboard/chrome.js';
+import { useKeyboardOwner } from '../dashboard/ownership.js';
 import { usePointer } from '../dashboard/pointer.js';
 import {
   Box as DashboardBox,
   Enabled,
-  ScrollContent,
   safeText,
+  ScrollContent,
   useBlockNavigation,
   useNavigationBlocked,
+  useSearching,
 } from '../dashboard/primitives.js';
-import { DetailsPane, TableColumns, TablePane, Workspace } from '../dashboard/workspace.js';
+import { useTerminalSize } from '../dashboard/size-gate.js';
+import {
+  DetailsPane,
+  TableColumns,
+  TablePane,
+  TableRows,
+  useListWheel,
+  Workspace,
+  wrappedIndex,
+} from '../dashboard/workspace.js';
 import { InstalledPluginToolbar } from './workspace.js';
 
 function NumberedAction({ number, label, onActivate, active }) {
@@ -63,107 +74,152 @@ function emptyPluginMessage(visible, installed) {
   return installed.length ? 'No plugins match the current filters.' : 'No installed native marketplace plugins.';
 }
 
-function pluginDetails(Text, selected, onAction, onInspect, control) {
+function pluginDetails(selected) {
   if (!selected)
     return [
-      createElement(Text, { dimColor: true }, 'plugin'),
-      createElement(Text, null, 'Select an installed plugin to view details.'),
+      createElement(Text, { key: 'kind', dimColor: true }, 'plugin'),
+      createElement(Text, { key: 'none' }, 'Select an installed plugin to view details.'),
     ];
   return [
-    createElement(Text, { dimColor: true }, 'plugin'),
-    createElement(Text, { bold: true }, safeText(selected.id)),
-    createElement(Text, null, selected.description ?? 'Native plugin installed by the client.'),
+    createElement(Text, { key: 'kind', dimColor: true }, 'plugin'),
+    createElement(Text, { key: 'id', bold: true }, safeText(selected.id)),
+    createElement(Text, { key: 'description' }, selected.description ?? 'Native plugin installed by the client.'),
     createElement(Text, { key: 'client-label', bold: true }, 'CLIENT'),
     createElement(Text, { key: 'client' }, pluginClientNames[selected.client] ?? selected.client),
     createElement(Text, { key: 'scope-label', bold: true }, 'SCOPE'),
     createElement(Text, { key: 'scope' }, selected.scope ?? 'Not reported'),
-    createElement(Text, { key: 'actions-label', bold: true }, 'ACTIONS'),
-    ...(onAction
-      ? (selected.operations ?? []).map((operation) =>
-          control({
-            key: operation,
-            label: operation[0].toLocaleUpperCase() + operation.slice(1),
-            onActivate: () => onAction(operation, selected),
-          }),
-        )
-      : []),
-    onInspect
-      ? control({
-          key: 'inspect',
-          label: 'Inspect plugin',
-          onActivate: () => onInspect(selected),
-        })
-      : null,
   ];
 }
 
-function createInventoryView(actions, active, selectedKey, setSelectedKey) {
-  return function NativePluginInventory({
-    title = 'Installed native plugins',
-    plugins,
-    clientStatuses,
-    emptyMessage,
-    onAction,
-    onInspect,
-    onReload,
-    fill,
-    dashboard,
-  }) {
-    const blocked = useNavigationBlocked();
-    const selected = plugins.find((plugin) => pluginKey(plugin) === selectedKey) ?? plugins[0];
-    const selectedIndex = selected ? plugins.indexOf(selected) : -1;
-    useInput(
-      (_input, key) => {
-        if (blocked() || (!key.upArrow && !key.downArrow)) return;
-        const next = Math.max(0, Math.min(plugins.length - 1, selectedIndex + (key.upArrow ? -1 : 1)));
-        if (plugins[next]) setSelectedKey(pluginKey(plugins[next]));
+function pluginOperations(selected, onAction, control) {
+  if (!onAction) return [];
+  return (selected.operations ?? []).map((operation) =>
+    control({
+      key: operation,
+      label: operation[0].toLocaleUpperCase() + operation.slice(1),
+      onActivate: () => onAction(operation, selected),
+    }),
+  );
+}
+
+function pluginActions(selected, onAction, onInspect, control) {
+  if (!selected) return [];
+  // Controls are numbered as they are created: the operations come first.
+  const operations = pluginOperations(selected, onAction, control);
+  const inspect =
+    onInspect && control({ key: 'inspect', label: 'Inspect plugin', onActivate: () => onInspect(selected) });
+  return [...operations, inspect || null];
+}
+
+// A dialog about one plugin lists its details and actions in full: the dialog scrolls when they do not fit.
+function PluginSummary({ selected, actions }) {
+  const label = selected && createElement(Text, { key: 'actions-label', bold: true }, 'ACTIONS');
+  return createElement(Box, { flexDirection: 'column', flexShrink: 0 }, pluginDetails(selected), label, ...actions);
+}
+
+function PluginDetailsPane({ selected, actions, titled }) {
+  return createElement(
+    DetailsPane,
+    { inventory: true, scrollKey: selected && pluginKey(selected) },
+    titled && createElement(SectionTitle, null, 'DETAILS'),
+    createElement(PluginSummary, { selected, actions }),
+  );
+}
+
+function selectedPlugin(plugins, selectedKey) {
+  const found = plugins.findIndex((plugin) => pluginKey(plugin) === selectedKey);
+  const index = plugins.length ? Math.max(0, found) : -1;
+  return { index, selected: plugins[index] };
+}
+
+function usePluginSelection(plugins, selectedKey, setSelectedKey, active) {
+  const blocked = useNavigationBlocked();
+  const searching = useSearching();
+  const { index, selected } = selectedPlugin(plugins, selectedKey);
+  const select = (next) => setSelectedKey(pluginKey(plugins[next]));
+  const wheel = useListWheel(index, plugins.length, select, active);
+  useInput(
+    (_input, key) => {
+      if ((blocked() && !searching()) || (!key.upArrow && !key.downArrow)) return;
+      select(wrappedIndex(index, key.upArrow ? -1 : 1, plugins.length));
+    },
+    { isActive: active && plugins.length > 1 },
+  );
+  return { index, selected, wheel };
+}
+
+// Plugins are numbered after the two marketplace actions of the dashboard.
+function numberedControls(actions, dashboard, active) {
+  actions.current.length = dashboard ? 2 : 0;
+  return (props) => createElement(NumberedAction, { ...props, number: actions.current.push(props.onActivate), active });
+}
+
+function pluginTable({ plugins, selected, index, wheel, active, setSelectedKey, emptyMessage, clientStatuses }) {
+  return createElement(
+    TablePane,
+    { title: 'PLUGINS', count: plugins.length, pointer: wheel },
+    createElement(TableColumns, { heading: true, cells: pluginColumns('  RESOURCE', 'KIND', 'STATUS') }),
+    createElement(
+      TableRows,
+      {
+        selected: index,
+        rows: plugins.map((plugin) =>
+          createElement(PluginRow, {
+            key: pluginKey(plugin),
+            plugin,
+            selected: plugin === selected,
+            active,
+            onSelect: () => setSelectedKey(pluginKey(plugin)),
+          }),
+        ),
       },
-      { isActive: active && plugins.length > 1 },
-    );
-    actions.current.length = dashboard ? 2 : 0;
-    const control = (props) =>
-      createElement(NumberedAction, { ...props, number: actions.current.push(props.onActivate), active });
-    return createElement(
-      Box,
-      { flexDirection: 'column', ...fill },
-      createElement(Text, { bold: true }, title),
-      onReload ? control({ label: 'Reload native plugins', onActivate: onReload }) : null,
-      createElement(
-        Workspace,
-        { inventory: true, joined: Boolean(fill) },
-        createElement(
-          TablePane,
-          { title: 'PLUGINS', count: plugins.length },
-          createElement(TableColumns, { heading: true, cells: pluginColumns('  RESOURCE', 'KIND', 'STATUS') }),
-          createElement(
-            ScrollContent,
-            { pageKeys: true },
-            plugins.map((plugin) =>
-              createElement(PluginRow, {
-                key: pluginKey(plugin),
-                plugin,
-                selected: pluginKey(plugin) === pluginKey(selected ?? {}),
-                active,
-                onSelect: () => setSelectedKey(pluginKey(plugin)),
-              }),
-            ),
-            emptyMessage && createElement(Text, null, emptyMessage),
-            clientStatuses.map((label) => createElement(Text, { key: label, dimColor: true }, safeText(label))),
-          ),
+      emptyMessage && createElement(Text, null, emptyMessage),
+      clientStatuses.map((label) => createElement(Text, { key: label, dimColor: true }, safeText(label))),
+    ),
+  );
+}
+
+// Declared once: a component rebuilt on every render would lose the scroll position.
+function NativePluginList({
+  actions,
+  active,
+  selectedKey,
+  setSelectedKey,
+  title = 'Installed native plugins',
+  plugins,
+  clientStatuses,
+  emptyMessage,
+  onAction,
+  onInspect,
+  onReload,
+  fill,
+  dashboard,
+  single,
+}) {
+  const { index, selected, wheel } = usePluginSelection(plugins, selectedKey, setSelectedKey, active);
+  const control = numberedControls(actions, dashboard, active);
+  const reload = onReload ? control({ label: 'Reload native plugins', onActivate: onReload }) : null;
+  return createElement(
+    Box,
+    { flexDirection: 'column', ...fill },
+    createElement(Text, { bold: true }, title),
+    reload,
+    single
+      ? createElement(PluginSummary, {
+          selected,
+          actions: pluginActions(selected ?? null, onAction, onInspect, control),
+        })
+      : createElement(
+          Workspace,
+          { inventory: true, joined: Boolean(fill), bounded: Boolean(fill) },
+          pluginTable({ plugins, selected, index, wheel, active, setSelectedKey, emptyMessage, clientStatuses }),
+          createElement(PluginDetailsPane, {
+            selected,
+            actions: pluginActions(selected ?? null, onAction, onInspect, control),
+            titled: Boolean(fill),
+          }),
         ),
-        createElement(
-          DetailsPane,
-          { inventory: true },
-          fill && createElement(SectionTitle, null, 'DETAILS'),
-          createElement(
-            Box,
-            { flexDirection: 'column', flexShrink: 0 },
-            pluginDetails(Text, selected, onAction, onInspect, control),
-          ),
-        ),
-      ),
-    );
-  };
+  );
 }
 
 function createTargetView(actions) {
@@ -244,7 +300,11 @@ async function invokePluginAction(props, nativeActions, operation, plugin) {
   return nativeActions.mutate(nativeMutationRequest(operation, plugin));
 }
 
+// Rows the page keeps around the command of an approval, so that the title and the digest prompt stay in view.
+const approvalChrome = 38;
+
 function NativeConsent({ request }) {
+  const { rows } = useTerminalSize();
   if (!request) return null;
   const { prompt, value } = request;
   const { approval } = prompt;
@@ -257,7 +317,11 @@ function NativeConsent({ request }) {
       ? createElement(
           Box,
           { flexDirection: 'column' },
-          createElement(Text, null, approval.command),
+          createElement(
+            ScrollContent,
+            { maxHeight: Math.max(1, rows - approvalChrome) },
+            createElement(Text, null, approval.command),
+          ),
           createElement(Text, null, `Type this exact SHA-256 digest and press Enter: ${approval.digest}`),
           createElement(Text, null, value),
         )
@@ -277,7 +341,7 @@ function renderNativeFeedback({ inspection, inspectionError, actionResult, actio
 }
 
 function nativePanels({
-  Inventory,
+  selection,
   Targets,
   props,
   nativeActions,
@@ -304,10 +368,12 @@ function nativePanels({
       onInstall: props.onInstall || nativeActions ? installTargets : undefined,
     });
   }
-  return createElement(Inventory, {
+  return createElement(NativePluginList, {
+    ...selection,
     title: props.title,
     fill,
     dashboard: Boolean(props.dashboardControls),
+    single: props.single,
     plugins: presentation.plugins,
     clientStatuses: pluginClientStatuses(plugins, clients),
     emptyMessage: emptyPluginMessage(presentation.plugins, plugins),
@@ -322,9 +388,8 @@ function bindNativeActions({ marketplaceClients, sourceInspection }, confirm) {
     return createApplicationNativePluginActions({ marketplaceClients, sourceInspection, confirm });
 }
 
-function useNativeViewport(fill) {
-  const spacious = useSpaciousDashboard();
-  return spacious && fill ? { flexGrow: 1, flexShrink: 1 } : null;
+function nativeViewport(fill) {
+  return fill ? { flexGrow: 1, flexShrink: 1 } : null;
 }
 
 function useInventoryPresentation(controls, { plugins, clients, scope, active, reload }) {
@@ -335,14 +400,14 @@ function useInventoryPresentation(controls, { plugins, clients, scope, active, r
     plugins: visiblePlugins(plugins, query, sort),
     toolbar: createElement(
       Enabled,
-      { active, navigation: true },
+      { active },
       createElement(InstalledPluginToolbar, { ...controls, query, setQuery, sort, setSort, scope, reload, clients }),
     ),
   };
 }
 
 function NativePluginScreen(props) {
-  const viewport = useNativeViewport(props.fill);
+  const viewport = nativeViewport(props.fill);
   const blocked = useNavigationBlocked();
   const actions = useRef([]);
   const [plugins, setPlugins] = useState(props.plugins ?? []);
@@ -359,7 +424,12 @@ function NativePluginScreen(props) {
   const [actionResult, setActionResult] = useState(null);
   const active = props.active ?? true;
   const inventoryActive = active && !consentRequest;
-  const Inventory = createInventoryView(actions, inventoryActive, selectedPluginKey, setSelectedPluginKey);
+  const selection = {
+    actions,
+    active: inventoryActive,
+    selectedKey: selectedPluginKey,
+    setSelectedKey: setSelectedPluginKey,
+  };
   const Targets = createTargetView(actions);
 
   function confirm(prompt) {
@@ -439,6 +509,7 @@ function NativePluginScreen(props) {
   }
 
   useBlockNavigation(Boolean(consentRequest));
+  useKeyboardOwner(Boolean(consentRequest));
   const presentation = useInventoryPresentation(props.dashboardControls, {
     plugins,
     clients,
@@ -452,7 +523,7 @@ function NativePluginScreen(props) {
     presentation.toolbar,
     createElement(NativeConsent, { request: consentRequest }),
     nativePanels({
-      Inventory,
+      selection,
       Targets,
       props,
       fill: viewport,

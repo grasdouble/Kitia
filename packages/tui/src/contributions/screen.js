@@ -1,8 +1,9 @@
 import { selectedRequest, selectionDefaults } from '@grasdouble/kitia-react-ui/contributions';
-import { Box, Text, useInput, useWindowSize } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { createElement, useState } from 'react';
 
 import { ScrollContent, useBlockNavigation } from '../dashboard/primitives.js';
+import { useTerminalSize } from '../dashboard/size-gate.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
 import { createTuiContributionReview } from './panel.js';
 
@@ -135,7 +136,7 @@ function handleReviewInput(input, key, state, actions, proposal, setProposal, on
 }
 
 function TuiContributionReview({ proposal: initialProposal, actions, onBack }) {
-  const { rows } = useWindowSize();
+  const { rows } = useTerminalSize();
   const [proposal, setProposal] = useState(initialProposal);
   const [editField, setEditField] = useState(null);
   const [state, setState] = useState('Awaiting review');

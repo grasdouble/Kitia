@@ -6,13 +6,19 @@
 - Maintain [the feature matrix](docs/feature-matrix.md) in the same change whenever a user-facing capability is added, changed, or removed. Check all three interfaces, record partial or missing support, and explain intentional exceptions, including scope or artifact-kind limits.
 - For any change that can affect catalog artifact behavior, verify its applicability across all applicable combinations of skills, agents, and instructions; update all applicable code paths and regression tests, and document any intentional type-specific exception.
 
+## Remote repository
+
+- Never push anything to a remote: no `git push` in any form (branches, tags, commits, deletions, force pushes), and no other tool, script, subagent, or remote API call that creates or changes remote refs or content, including opening or updating pull requests.
+- This applies to the director session and every worker; include it in worker briefs.
+- Publishing is done by the user only.
+
 ## New package architecture
 
 For work in `packages/*`, follow [development rules](docs/development-rules.md), [change-safety rules](docs/change-safety.md), and [AI agent rules](docs/ai-agent-rules.md). Keep the [migration plan](docs/refactor-code-with-rules-plan.md) and [iteration tracker](docs/refactor-code-with-rules-tracker.md) current.
 
 During construction, treat implementation code in `app/` and `web/` as read-only. The first infrastructure iteration may update root workspace/format configuration; only an explicitly scoped final cutover may change package metadata, build wiring, or dispatch entry points. Do not delete legacy implementation files.
 
-Run every migration iteration in an Orca-managed child worktree based on `refactor-code-with-rules`, with only one active iteration worktree at a time. Advisor is session-scoped in `omp`: start it without the iteration brief, run `/advisor on` then `/advisor status`, and send the brief only after status confirms it is enabled. Alternatively, set `advisor.enabled: true` for new sessions in `~/.omp/agent/config.yml`, but still verify status before every brief. Record the worktree path, `omp` session, and verified status in the migration tracker. If status does not confirm Advisor is enabled, do not send the brief and report the blocker. Follow [the official Advisor instructions](https://omp.sh/docs/advisor).
+Run every remaining migration iteration (P2 to P4) in vibe mode: a director session drives persistent worker sessions, all in this worktree on branch `refactor-code-with-rules-pro`. Run iterations sequentially, one at a time, with no child worktrees, no intermediate iteration branches, and no branch merge between them. Each iteration records its starting SHA, the verified `task.agentAdvisor` value, the implementation worker session name, the runtime advisor confirmation, and acceptance evidence in the migration tracker. Product code and tests are written only by the `good` vibe worker (the `task` agent), which must be advised: the omp setting `task.agentAdvisor` has `task` set to `on`, enabled via the `/agents` hub (task, advisor on). The director confirms `cfg://task/agentAdvisor` before spawning the implementation worker of an iteration; if it is not confirmed, the director does not send the implementation brief and reports the blocker. After spawning the implementation worker and before accepting any of its edits, the director confirms it has a live advisor: an `__advisor*.jsonl` transcript under the worker's directory in the director session's artifacts, with at least one review turn (Agent Hub lists it under the worker). If it is missing, the director does not accept the edits and reports the blocker; the fix is `advisor.enabled: true` plus `task.agentAdvisor` `task: on` then the check is redone. The director session may run with Advisor enabled. `fast` workers are limited to read-only reconnaissance, running checks, and process documentation. See [the official omp Advisor documentation](https://omp.sh/docs/advisor).
 
 ## Interface boundaries
 

@@ -57,8 +57,8 @@ function terminal() {
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -148,11 +148,7 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
     assert.ok(frame.indexOf('RESOURCE') < frame.indexOf('KIND'));
     assert.ok(frame.indexOf('KIND') < frame.indexOf('CATALOG'));
     assert.ok(frame.indexOf('CATALOG') < frame.indexOf('INSTALLED'));
-    assert.ok(frame.indexOf('Search') < frame.indexOf('Kind (K)'));
-    assert.ok(frame.indexOf('Kind (K)') < frame.indexOf('Catalog (C)'));
-    assert.ok(frame.indexOf('Catalog (C)') < frame.indexOf('License (L)'));
-    assert.ok(frame.indexOf('License (L)') < frame.indexOf('Tag (T)'));
-    assert.ok(frame.indexOf('Tag (T)') < frame.indexOf('Status (S)'));
+    assert.match(frame, /Search +Kind +Catalog +License +Tag +Status +Sort by/);
     io.stdin.write('f');
     await new Promise((resolve) => setImmediate(resolve));
     io.stdin.write('bet');

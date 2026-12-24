@@ -650,19 +650,22 @@ while list or contextual-action focus is active; Search, filter menus, and modal
 retain their own keyboard input. The footer and panel hint show the paging
 shortcut only while the details pager can receive it.
 Preview uses a dedicated screen below the dashboard header and opens directly
-on source-file content, not an initial tree page. With enough terminal width
-and height, source files occupy the main pane on the left; the right sidebar
-stacks `AUDIT REPORT` above `SOURCE TREE`. On narrow or short terminals, one
-focused pane fills the available content area instead. Press `S`, `A`, or `T`
-to focus source, audit, or tree; `Tab` cycles those panes and `Shift+Tab` cycles
-backward. Left/Right or PageUp/PageDown navigate only the focused pane. Each
-pane retains its own page when focus changes, and pagination adapts to the
-available pane width and height. Enter or Esc closes Preview.
+on source-file content, not an initial tree page. A left sidebar stacks
+`SOURCE TREE` above `AUDIT REPORT`, and source files occupy the main pane on the
+right. Press `S`, `A`, or `T` to focus source, audit, or tree; `Tab` cycles
+source, audit, tree, and then the commits when they are listed, and `Shift+Tab`
+cycles backward. Left/Right or PageUp/PageDown navigate only the focused pane.
+Each pane retains its own page when focus
+changes, and pagination adapts to the available pane width and height. Enter or
+Esc closes Preview. `/` searches the files: `Enter` keeps the filter, while
+`Esc` abandons the search, lists every file again, and returns focus to the
+previous pane; the next `Esc` closes Preview. A preview that is still loading
+when it is closed never replaces the screen or dialog opened after it.
 The source pane groups its title, page counter, and filename into a distinct
 header above a theme-colored divider. The audit and tree panes likewise separate
 their existing title and page counter from the body with one divider row; they
 do not gain filename rows. Header rows are reserved separately from each pane's
-body pagination, including in narrow and short-terminal layouts.
+body pagination.
 Preview preserves Markdown source bodies, including tables, rules, frontmatter,
 and fenced examples. Source-only syntax colors distinguish Markdown headings,
 emphasis, links and code, plus comments, keywords, strings and other supported
@@ -713,30 +716,37 @@ installed native plugins by default; its **Add** action opens offers from native
 marketplace registrations, and **Manage Marketplace** opens registration
 management. Native marketplace offers are separate from app extensions. The selected
 tab has a thin underline. Catalog and Marketplace have separate management
-subviews. In Catalog, the Project and User cards report managed and unmanaged
-counts; Updates reports its count plus current and warning totals.
+subviews. In Catalog and Add, the Project and User cards report managed and
+unmanaged counts; Updates counts the pending updates of managed resources in both
+scopes, with their current and warning totals.
 Catalog and Add combine a bordered Search field with outlined Kind,
 Catalog, and License selectors, in that visual order. Rounded outlined action
 buttons use semantic primary, danger, and neutral emphasis. Keyboard navigation
-follows the visible control order. Below 40 terminal rows, these controls use
-compact single-row fields with side borders and no top or bottom borders; at
-shorter heights, dashboard summaries also switch to a compact presentation.
-These are terminal-rendering conventions, not pixel-identical browser controls.
+follows the visible control order, except in installed Catalog (see below). These
+are terminal-rendering conventions, not pixel-identical browser controls.
 
 Catalog and Add use joined list/details workspaces. Installed Catalog columns are
 `RESOURCE`, `KIND`, and `STATUS`; Add columns are `RESOURCE`, `KIND`, `CATALOG`,
 and `INSTALLED`. The User/Project switch is separate from the table; there is no
-scope column. On wide terminals, the list and selection details share a divider;
-on narrow terminals, they stack. Installed Catalog details include the catalog
-label, license, status, full revision, paths, source location, and resource
-metadata. Add details include description, catalog, license, installed scopes,
+scope column. The list and selection details share a divider. Installed Catalog
+details list the catalog, license, seven-character installed revision,
+installation destinations, installed paths, issues, the unmanaged removal note,
+and the source repository and path, with the resource actions below them. Add
+details include description, catalog, license, installed scopes,
 and pinned source. Long values wrap instead of being silently truncated;
 PageUp/PageDown paginate clipped details without changing selection.
 
-Manage Catalog uses a searchable, sortable table. Search matches catalog names
-and repository URLs; `Sort by` cycles through Default, Name, Status, Resources,
-and Installed. The selected catalog contains its details and Edit, Refresh, and
-Remove actions; Add and Presets remain above the table. Marketplace shows
+Manage Catalog uses a searchable, sortable table under the installation cards.
+Search matches catalog names and repository URLs, and `Escape` clears it.
+`Sort by` cycles through Default (the order in which catalogs were added), Name,
+Status, Resources, and Installed. The list appears at once with the cached
+resource counts and shows each catalog's state (`CHECKING` while its repository
+is read, then `UP TO DATE`, `OUTDATED`, or `UNAVAILABLE` with a short reason).
+Details for the selected catalog, which `D` hides, hold its Edit, Refresh, and
+Remove actions; Back to Catalog, Add catalog, Presets, Refresh all, Import, and
+Export remain above the table. `Tab` goes through the section tabs, search,
+sort, actions, and the list, and the selection, search, sort, and details
+visibility stay while other pages are visited. Marketplace shows
 installed native plugins; Add opens native offers,
 and Manage Marketplace handles registrations, refresh, removal, and contribution.
 
@@ -748,19 +758,33 @@ or the proprietary-license Add warning color. CLI text tables retain their
 existing format.
 
 The dashboard groups keyboard hints into Actions, Filters, Display, and
-Navigation in the bordered `SHORTCUTS` panel. Short or narrow terminals pack
-groups onto the same line when there is room. Search shows its own filtering hints,
-and modals keep their context-specific shortcut panels.
+Navigation in the bordered `SHORTCUTS` panel. Search shows its own filtering
+hints, and modals keep their context-specific shortcut panels.
 Use `I` for Catalog and `M` for Marketplace from any dashboard section. In Catalog, `A` opens Add and `G` opens Manage Catalog.
 In Marketplace, `A` opens marketplace offers and `G` opens Manage Marketplace. Press `Esc` from Add or a
 management subview to return to its parent list. Use `Q` to quit the dashboard.
 In Manage Catalog, use `Shift+I` to import catalog configuration. These
 dashboard navigation changes do not alter CLI commands or local Web navigation.
+`↑`/`↓` wrap from one end of a list to the other in installed Catalog, Add,
+installed plugins, Manage Catalog, and the revision chooser; they stop at the
+ends in Manage Marketplace and marketplace offers. They also move the selection
+while a list's search field is being edited. The mouse wheel moves the selection
+one row per notch and stops at the ends, except in Manage Catalog, where it
+wraps. In Manage Marketplace and marketplace offers, `PgUp`/`PgDn` scroll the
+details when they do not fit their pane; otherwise they move the selection by the
+number of rows shown and stop at the ends. `Tab` stops only at the rows a list
+currently shows, in list order; the installed Catalog list is a single stop.
+
+The dashboard needs at least 140 columns and 50 rows. Below either size it shows
+only **Terminal too small** with the current and required dimensions and, when
+they fit, how to quit. Keys, clicks, and the wheel are discarded and never
+replayed; `q` or `Ctrl+C` quits. Growing the terminal back restores the screen,
+filters, selection, and any open dialog or editor. Longer lists and details
+scroll. The local Web interface has no size requirement.
+
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
 controls. The panel reserves its full height before pane pagination is sized.
-Below 12 terminal rows, the shortcut frame temporarily occupies the screen;
-pane contents and independent page state return when the terminal is resized.
 These presentation changes do not change CLI command syntax, options, output
 contracts, or audit semantics.
 Human-readable CLI tables also adapt to terminal width; piped output retains
@@ -786,6 +810,18 @@ The setting applies to all kinds and scopes and combines with the other Catalog
 filters. It changes only the result list and selection, not inventory totals,
 installed files, or non-interactive CLI output.
 
+In installed Catalog, `Tab` starts at the tab bar, where `←`/`→` change section,
+then visits the scope switch, **Hide unmanaged**, the search and filters, the
+toolbar, the actions of the selection, and the list as one stop. `D` hides or
+shows the details, `K`, `C`, and `L` cycle the Kind, Catalog, and License
+filters, `U` updates the selection, and `Delete` uninstalls it or removes an
+unmanaged copy; `Backspace` does too once the search query is empty. The default
+order lists unmanaged copies first, then tracked resources by catalog, kind, and
+ID; **Sort by** also offers Name and Kind. Search, filters, sort, selection,
+details, and unmanaged visibility are kept while you visit other pages.
+Switching between User and Project clears the search, filters, sort, and
+selection.
+
 In the dashboard, new skill and agent installs default to **User**. Open
 **Scope** to see **User** first and choose **Project** if needed. If the
 selected scope cannot be scanned, Install Options shows the inventory error
@@ -804,23 +840,35 @@ originating Catalog or Add view. These buttons also work with `Tab` and `Enter`
 or `Space`; `Esc` cancels when no menu is open. Validate and Replace do not
 execute anything until confirmed. After installing, Catalog keeps
 the active filters and selected resource.
-Update and uninstall confirmations show the tracked destination paths.
+Update and uninstall confirmations show the tracked destination paths. The final
+review of the dashboard and local Web also names the source catalog, resource,
+and repository, the source revision (marked as selected, with the catalog pin
+unchanged, when it was chosen from history), and the target root.
 Instructions remain project-scoped. In Add, `F` enters
-search mode; while searching, all typed characters—including `T`, `S`, and `L`—
-are query text, and `Enter` applies the query. Outside search mode, `F` starts
-search, `C`/`K` cycle catalog/kind, and `L` cycles license within the active
-Catalog/Kind scope. Search and all three filters intersect when selecting visible
-resources. A stale license value advances to the first available value rather
-than appearing unchanged. Changing catalog or kind resets License to `ALL`.
-`Esc` while searching clears the query and License filter while preserving
-Catalog and Kind; opening Add with `A` likewise clears query and License while
-preserving Catalog and Kind. Tag and status remain resource
-metadata, but do not have Catalog browser filter controls.
-In installed Catalog, `L` cycles license within the active Catalog/Kind scope;
-license and text filters intersect, while `C`/`K` retain their paired cycling
-behavior. `Esc` from Catalog search clears only the text query; it preserves
-Catalog, Kind, License, and unmanaged visibility. While search is active, `L` and `H`
-are query text.
+search mode; while searching, all typed characters—including `T`, `S`, `L`, `Q`,
+`I`, `M`, and `?`—are query text, and no page shortcut acts. `↑`/`↓` still move
+the selection, while `PgUp`/`PgDn` do not scroll the details. `Enter`, `Tab`, or a
+click on a control ends the search and keeps the query. `Esc` while searching
+clears the query and License filter, preserves Catalog and Kind, and stays in
+Add. Outside search mode, `F` starts search, `C`/`K`/`L`/`T`/`S` cycle catalog,
+kind, license, tag, and status, and `O` cycles the sort order. Search and all
+filters intersect when selecting visible resources, and changing the query or a
+filter selects the first result. License offers the values that can match the
+active Catalog and Kind, and changing either one resets License to `ALL`. Each
+filter also opens a menu under its control with a click, or with `Enter` or
+`Space` once it has `Tab` focus: arrows move, `Enter` or `Space` chooses, `Esc`
+or an outside click closes it without a change, and `Tab` closes it and moves to
+the next control. Reopening Add restores the query, filters, sort, and selection
+for as long as the dashboard runs.
+Installed Catalog search, in the dashboard and local Web, matches every
+space-separated term, in any order and ignoring case, against the scope,
+catalog, kind, ID, name, status, description, and issue codes and paths.
+Each installed Catalog filter menu offers only the values that the other filters
+leave listed. `K` and `L` cycle through the same values as their menus; `C`
+cycles the catalogs of the selected kind. All filters intersect with the search
+text. `Esc` from Catalog search clears only the text query; it preserves Catalog,
+Kind, License, and unmanaged visibility. While search is active, `L` and `H` are
+query text.
 `V` on a skill opens its pinned commit history.
 Choosing a commit in Add applies that full SHA to this install only; choosing
 one in installed Catalog applies it to the confirmed update. Neither
@@ -861,17 +909,20 @@ for the CLI equivalent in the project scope, or pass `--scope user` for the
 user scope. `--dry-run --json` produces a plan; `--force` is not supported
 with this selector. Plain `kitia update` also updates managed agents and
 instructions.
-From installed Catalog, `U` updates the selection and `Delete` uninstalls it.
-Use `A` to open Add from Catalog and `G` to open Manage Catalog. There, `A`
-adds a catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
-Awesome Copilot, `Delete`
+From installed Catalog, `U` updates the selection and `Delete` uninstalls it or
+removes an unmanaged copy. Use `A` to open Add from Catalog and `G` to open Manage Catalog. There, `A`
+adds a catalog, `P` opens the preset picker for Anthropics, Matt Pocock, GitHub
+Awesome Copilot, or Blender Skills, `Delete`
 removes the selected catalog, `E` edits its name, repository, setup mode and
 custom paths, `R` refreshes the selected catalog, `Shift+R` refreshes all catalogs,
 `Shift+I` opens a multi-line JSON text area for import, and `X` copies the
-current configuration to the system clipboard.
-In the preset picker, use `↑`/`↓` to choose a catalog, `Enter` to add it, and
-`Esc` to cancel.
-Paste a complete JSON object and press `Ctrl+S` to review its catalog list.
+current configuration to the system clipboard. Removal preselects the selected
+catalog and asks for confirmation. A refresh shows a working dialog and then the
+number of resources indexed; `S` shows the failures.
+In the preset picker, which shows each repository, use `↑`/`↓` to choose a
+catalog, `Enter` to add it, and `Esc` to cancel.
+Paste a complete JSON object in the version-1 registry format (`catalog_version`,
+`sources`) and press `Ctrl+S` to review its catalog list.
 Use `↑`/`↓` to navigate, `Space` or `Enter` to toggle a catalog, then press
 `Ctrl+S` again to import the selected entries. Existing names or repositories
 are marked and excluded from the selection; use `Esc` to return to the pasted
@@ -879,8 +930,10 @@ configuration or cancel.
 Clipboard export requires the platform clipboard utility (`pbcopy`, `clip`,
 `wl-copy`, or `xclip`).
 The management screen compares each local index's commit with its repository's
-default-branch HEAD; unreachable repositories show `UNKNOWN`. Refresh updates
-metadata indexes only; use `U` in installed Catalog to update installed resources.
+default-branch HEAD; unreachable repositories show `UNAVAILABLE` and keep their
+cached resource count, and a catalog that was never indexed asks for a refresh.
+Refresh updates metadata indexes only; use `U` in installed Catalog to update
+installed resources.
 
 The edit dialog is prefilled from the selected catalog. In custom mode, use
 `↑`/`↓` to select a path, `Delete` to remove it, `A` to add a file or directory,
@@ -920,10 +973,18 @@ reinterpreted as another kind.
 
 ## User-registered catalogs
 
-The interactive dashboard adds a user catalog with `N`, then asks for a name,
-HTTPS GitHub URL, and setup mode. Press `R` to choose a user catalog to remove;
-its repository URL appears beside its name. Confirm before Kitia deletes its
-local definition and index. Installed artifacts from that source stay in place.
+In Manage Catalog, `A` adds a user catalog by asking for a name, an HTTPS GitHub
+URL, and a setup mode (chosen with `←`/`→`), then, for Custom, a list of kind
+and path entries; each step is checked before the next one. `Delete` removes the
+selected catalog after confirmation. A preset is saved, from the CLI or either
+dashboard, as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, or
+`blender-skills`.
+The terminal and local web dashboards index the repository before saving an added
+or edited catalog, including one added from a preset, and save nothing when that
+fails; the terminal dashboard reports the number of resources indexed. A rename
+drops the index and clone kept under the former name. Removal in a dashboard
+deletes the definition, the index, and Kitia's clone of the repository. Installed
+artifacts from that source stay in place.
 
 - **Basic** discovers nested `skills/**/SKILL.md` entries and Markdown resources
   in `agents/`, `.agents/agents/`, `.claude/agents/`, `.github/agents/`,
@@ -945,21 +1006,33 @@ discovery only. Files without a Kitia installation record appear with catalog
 resources. Their detected paths appear in the description.
 
 `kitia catalog add <name> <https-github-url>` performs Basic setup without the
-dashboard. Both paths clone the repository temporarily, pin the index to its
-current commit, then store only metadata and user path mappings under
-`~/.config/kitia/` (or `$KITIA_CONFIG_DIR`). Artifact bodies remain upstream.
+dashboard. Both paths clone the repository into `source-catalogs/repositories/`
+under `~/.config/kitia/` (or `$KITIA_CONFIG_DIR`) and pin the index to its
+current commit. The registry and indexes hold only metadata and user path
+mappings; artifact bodies stay in the repository and its clone. Kitia reuses a
+clone only when its stored origin is exactly the configured repository URL: a Git
+`url.<base>.insteadOf` rule still applies to network access without affecting
+that check, while a clone with another or an additional origin URL is refused
+with `origin does not match`.
 Each source is independent; `catalog list` displays user-managed sources, and
-`catalog remove <name>` removes only a user source definition/index. It does
-not remove already-installed artifacts; tracked installations can still be
-removed with `uninstall <kind> <id> --catalog <name>`.
+`catalog remove <name>` removes a user source definition, its index, and Kitia's
+clone of the repository, so the name can be registered again for another
+repository. It does not remove already-installed artifacts; tracked
+installations can still be removed with `uninstall <kind> <id> --catalog <name>`.
+`catalog add` and `catalog import` also replace any clone left under the name of
+the catalog they register.
 
-`kitia catalog export <file>` writes the version-1 catalog registry, including
-Basic/Custom modes and path mappings, without repository contents.
+`kitia catalog export <file>` writes the version-1 catalog registry
+(`catalog_version`, `sources`), including Basic/Custom modes and path mappings,
+without repository contents. The dashboards export and import the same format;
+other shapes, including `{version, catalogs}`, are refused.
 `kitia catalog import <file>` validates the complete file and merges its
 definitions into the current registry. Entries that conflict with an existing
 catalog name or repository are skipped individually; non-conflicting entries
-are imported. CLI output and the dashboard import summary identify added and
-ignored catalogs, including the reason each entry was skipped. The import
+are imported. Repositories compare without case, a trailing slash, or `.git`.
+CLI output and the dashboard import summary identify added and ignored catalogs,
+including the reason each entry was skipped; the dashboard summary also lists
+refreshed catalogs with their resource counts. The import
 refreshes newly added sources automatically. Refresh failures do not roll back
 the saved definitions; they appear in the CLI/dashboard summary, and the CLI
 exits nonzero if any new index could not be fetched. Retry with

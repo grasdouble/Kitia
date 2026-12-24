@@ -1,8 +1,10 @@
-import { Box as InkBox, Text as InkText, useBoxMetrics, useFocus, useFocusManager, useInput, useWindowSize } from 'ink';
+import { Box as InkBox, Text as InkText, useBoxMetrics, useFocus, useFocusManager, useInput } from 'ink';
 import { createContext, createElement as h, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 
-import { Panel, useSpaciousDashboard } from './chrome.js';
+import { Panel } from './chrome.js';
+import { KeyboardOwnersProvider, useKeyboardOwner, useKeyboardOwners } from './ownership.js';
 import { PointerClip, PointerEnabled, usePointer } from './pointer.js';
+import { useTerminalSize } from './size-gate.js';
 import { DASHBOARD_THEME } from './theme.js';
 
 const Active = createContext(true);
@@ -10,7 +12,16 @@ const FramedControls = createContext(false);
 const OverlayPublisher = createContext(null);
 const OverlayVisible = createContext(false);
 const NavigationLocks = createContext(null);
+const BoundedPage = createContext(false);
+const RoomForFrames = createContext(true);
+const Listed = createContext(true);
 const terminalControlCharacters = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+// False where framed action buttons would crowd out the content they act on.
+export const ActionFrames = RoomForFrames.Provider;
+
+// False around a row its list keeps mounted without showing it: it renders nothing and is no Tab stop.
+export const RowListed = Listed.Provider;
 
 export function safeText(value) {
   return typeof value === 'string' ? value.replace(terminalControlCharacters, ' ') : value;
@@ -20,9 +31,15 @@ export function useDashboardActive() {
   return useContext(Active);
 }
 
-export function Enabled({ active, navigation, children }) {
-  const blocked = useContext(OverlayVisible);
-  const enabled = useContext(Active) && active && !(navigation && blocked);
+// True when the page must lay itself out within the terminal height instead of scrolling past it.
+export function useBoundedPage() {
+  return useContext(BoundedPage);
+}
+
+// Nothing under a dialog drawn over the page takes focus, keys or clicks.
+export function Enabled({ active, children }) {
+  const covered = useContext(OverlayVisible);
+  const enabled = useContext(Active) && active && !covered;
   return h(Active.Provider, { value: enabled }, h(PointerEnabled, { active: enabled }, children));
 }
 
@@ -35,28 +52,37 @@ export function DashboardOverlay({ children }) {
   return publish ? null : children;
 }
 
-export function Frame({ overlay, children }) {
-  const { rows } = useWindowSize();
+export function Frame({ page, children }) {
+  const { rows } = useTerminalSize();
   const [localOverlay, publish] = useState(null);
   const navigationLocks = useRef(0);
-  const bounded = useSpaciousDashboard() || overlay || localOverlay;
+  const [keyboardOwners] = useState(() => new Set());
+  const boundedPage = ['browse', 'inventory', 'catalogs'].includes(page);
   return h(
     InkBox,
     {
       flexDirection: 'column',
-      height: bounded ? rows : undefined,
-      overflow: bounded ? 'hidden' : undefined,
+      height: rows,
+      overflow: 'hidden',
     },
     h(
-      OverlayPublisher.Provider,
-      { value: publish },
+      KeyboardOwnersProvider,
+      { value: keyboardOwners },
       h(
-        OverlayVisible.Provider,
-        { value: Boolean(localOverlay) },
-        h(NavigationLocks.Provider, { value: navigationLocks }, children),
+        OverlayPublisher.Provider,
+        { value: publish },
+        h(
+          OverlayVisible.Provider,
+          { value: Boolean(localOverlay) },
+          h(
+            NavigationLocks.Provider,
+            { value: navigationLocks },
+            h(BoundedPage.Provider, { value: boundedPage }, children),
+          ),
+        ),
       ),
+      localOverlay ? h(Overlay, { mode: 'workspace-dialog' }, localOverlay) : null,
     ),
-    localOverlay ? h(Overlay, { mode: 'workspace-dialog' }, localOverlay) : null,
   );
 }
 
@@ -73,8 +99,20 @@ export function useBlockNavigation(blocked) {
 
 export function useNavigationBlocked() {
   const locks = useContext(NavigationLocks);
-  const { activeId } = useFocusManager();
-  return () => Boolean(locks?.current || activeId?.startsWith('kitia-field-'));
+  const owners = useKeyboardOwners();
+  return () => Boolean(locks?.current || owners?.size);
+}
+
+// A dialog owns the input, including one drawn inside the page, such as an inline prompt.
+export function useDialogOpen() {
+  const locks = useContext(NavigationLocks);
+  return () => Boolean(locks?.current);
+}
+
+// Only a search field is being edited: as in the legacy TUI, the arrows still move through its results.
+export function useSearching() {
+  const owners = useKeyboardOwners();
+  return () => Boolean(owners?.size) && [...owners].every(({ passesArrows }) => passesArrows);
 }
 
 function isInspection(mode) {
@@ -124,32 +162,35 @@ function CenteredOverlay({ mode, columns, rows, children }) {
 }
 
 export function Overlay({ mode, version, Brand, children }) {
-  const { rows, columns } = useWindowSize();
+  const { rows, columns } = useTerminalSize();
   if (isInspection(mode) || mode === 'contribution') return h(FullscreenView, { version, rows, Brand }, children);
   return h(CenteredOverlay, { mode, columns, rows }, children);
 }
 
-function boxLayout(row, label, controls, inventory, spacious) {
-  const flex = spacious && inventory ? 1 : undefined;
-  const columnGap = spacious ? 2 : 1;
-  const direction = row ? { flexDirection: 'row', flexWrap: 'wrap', columnGap } : { flexDirection: 'column' };
+function inventoryFlex(inventory, bounded) {
+  if (!inventory) return null;
+  // A bounded page takes the height left by the fixed chrome, whatever its content.
+  if (bounded) return { flexGrow: 1, flexShrink: 1, flexBasis: 0 };
+  return { flexGrow: 1, flexShrink: 1 };
+}
+
+function boxLayout(row, label, controls, flush) {
+  const direction = row ? { flexDirection: 'row', flexWrap: 'wrap', columnGap: 2 } : { flexDirection: 'column' };
   return {
     ...direction,
-    marginTop: spacious && controls ? 1 : 0,
-    flexGrow: flex,
-    flexShrink: flex,
+    marginTop: controls && !flush ? 1 : 0,
     'aria-label': label,
   };
 }
 
-export function Box({ row, label, controls, inventory, maxWidth, children }) {
-  const spacious = useSpaciousDashboard();
-  const { rows } = useWindowSize();
+export function Box({ row, label, controls, flush, inventory, maxWidth, children }) {
+  const bounded = useBoundedPage();
+  const roomForFrames = useContext(RoomForFrames);
   return h(
     InkBox,
-    { ...boxLayout(row, label, controls, inventory, spacious), maxWidth },
+    { ...boxLayout(row, label, controls, flush), ...inventoryFlex(inventory, bounded), maxWidth },
     controls === 'details' || controls === 'toolbar'
-      ? h(FramedControls.Provider, { value: spacious && rows >= 50 }, children)
+      ? h(FramedControls.Provider, { value: roomForFrames }, children)
       : children,
   );
 }
@@ -171,12 +212,12 @@ export function Heading({ children }) {
   return h(InkText, { bold: true }, safeText(children));
 }
 
-function actionStyle(fullWidth, framed, focused) {
+function actionStyle(fullWidth, framed, focused, tone) {
   const { semantic } = DASHBOARD_THEME;
   return {
     alignSelf: fullWidth ? 'stretch' : 'flex-start',
     borderStyle: framed ? 'round' : undefined,
-    borderColor: focused ? semantic.primary : semantic.muted,
+    borderColor: focused ? semantic.primary : (tone ?? semantic.muted),
     paddingX: framed ? 1 : 0,
   };
 }
@@ -185,37 +226,31 @@ function actionLabel(label, shortcut) {
   return `[${safeText(label)}${shortcut ? ` (${shortcut})` : ''}]`;
 }
 
-export function Action({
-  label,
-  onActivate,
-  shortcut,
-  deleteKey,
-  disabled = false,
-  selected = false,
-  fullWidth,
-  children,
-}) {
+export function Action({ label, onActivate, shortcut, disabled = false, selected = false, fullWidth, tone, children }) {
   const active = useContext(Active) && !disabled;
+  const listed = useContext(Listed);
   const framed = useContext(FramedControls);
   const { semantic } = DASHBOARD_THEME;
-  const { isFocused } = useFocus({ isActive: active });
-  const { activeId } = useFocusManager();
+  const { isFocused } = useFocus({ isActive: active && listed });
+  const owners = useKeyboardOwners();
   const hit = usePointer(active, onActivate);
   useInput(
     (input, key) => {
-      const matches = input === shortcut || (deleteKey && key.delete);
-      if ((isFocused && key.return) || (shortcut && matches && !activeId?.startsWith('kitia-field-'))) onActivate?.();
+      if (owners?.size) return;
+      if ((isFocused && key.return) || (shortcut && input === shortcut)) onActivate?.();
     },
     { isActive: active },
   );
+  // Laying out hidden rows would slow every key press in a long list.
+  if (!listed) return null;
   return h(
     InkBox,
-    { ref: hit, ...actionStyle(fullWidth, framed, isFocused) },
+    { ref: hit, ...actionStyle(fullWidth, framed, isFocused, tone) },
     children
       ? children(isFocused)
       : h(
           InkText,
-          { dimColor: disabled, inverse: isFocused, bold: selected, color: selected ? semantic.selected : undefined },
+          { dimColor: disabled, inverse: isFocused, bold: selected, color: selected ? semantic.selected : tone },
           actionLabel(label, shortcut),
         ),
   );
@@ -243,33 +278,40 @@ function editField(input, key, value, onChange) {
   if (input && !key.ctrl && !key.meta && !key.return) onChange(value + input);
 }
 
-function fieldInput(input, key, field, focusManager) {
-  const { focused, search, value, onChange, id } = field;
+function fieldInput(input, key, field, { focus, blur }) {
+  const { focused, search, value, onChange } = field;
   if (!focused) {
-    if (search && input === 'f') focusManager.focus(id);
+    if (search && input === 'f') focus();
     return;
   }
-  if (search && key.return) {
-    focusManager.disableFocus();
-    return focusManager.enableFocus();
-  }
+  if (search && key.return) return blur();
   if (key.escape) return search && onChange('');
   editField(input, key, value, onChange);
 }
 
 export function Field({ label, value, onChange }) {
   const active = useContext(Active);
-  const id = `kitia-field-${useId()}`;
+  const id = useId();
   const { isFocused } = useFocus({ isActive: active, id });
-  const focusManager = useFocusManager();
-  const hit = usePointer(active, () => focusManager.focus(id));
+  const { focus, disableFocus, enableFocus } = useFocusManager();
+  const select = () => focus(id);
+  const blur = () => {
+    disableFocus();
+    enableFocus();
+  };
   const search = label === 'Search';
-  useInput((input, key) => fieldInput(input, key, { focused: isFocused, search, value, onChange, id }, focusManager), {
-    isActive: active,
-  });
-  const spacious = useSpaciousDashboard();
-  if (spacious && label === 'Search')
-    return h(Control, { label, value: safeText(value) || 'Search resources…', focused: isFocused, hit, grow: true });
+  useKeyboardOwner(isFocused, { close: blur, handlesEscape: false, passesArrows: search });
+  const hit = usePointer(active, select);
+  useInput(
+    (input, key) => fieldInput(input, key, { focused: isFocused, search, value, onChange }, { focus: select, blur }),
+    {
+      isActive: active,
+    },
+  );
+  if (label === 'Search') {
+    const shown = isFocused ? `${safeText(value)}▏` : safeText(value) || 'Search resources…';
+    return h(Control, { label, value: shown, focused: isFocused, hit, grow: true });
+  }
   return h(
     InkBox,
     { ref: hit, alignSelf: 'flex-start' },
@@ -283,7 +325,11 @@ function ScopeChoice({ option, selected, active, onChange }) {
   return h(
     InkBox,
     { ref: hit, paddingX: 1, backgroundColor: selected ? semantic.selected : undefined },
-    h(InkText, { bold: selected, color: selected ? semantic.selectedForeground : undefined }, option.label),
+    h(
+      InkText,
+      { bold: selected, color: selected ? semantic.selectedForeground : undefined },
+      `${selected ? '›' : ' '} ${option.label}`,
+    ),
   );
 }
 
@@ -297,16 +343,15 @@ function framedSelectValue(label, value, selectedLabel) {
 }
 
 function SelectAppearance({ label, choice, value, shortcuts, options, onChange, active, isFocused, hit }) {
-  const spacious = useSpaciousDashboard();
   const selectedLabel = safeText(choice?.label ?? value);
-  if (spacious && shortcuts) {
+  if (shortcuts) {
     return h(
       InkBox,
       {
         ref: hit,
         alignSelf: 'flex-start',
         borderStyle: 'round',
-        borderColor: DASHBOARD_THEME.semantic.muted,
+        borderColor: isFocused ? DASHBOARD_THEME.semantic.primary : DASHBOARD_THEME.semantic.muted,
         columnGap: 1,
       },
       options.map((option) =>
@@ -314,7 +359,7 @@ function SelectAppearance({ label, choice, value, shortcuts, options, onChange, 
       ),
     );
   }
-  if (spacious && ['Kind', 'Catalog', 'License', 'Sort by', 'Client', 'Marketplace'].includes(label)) {
+  if (['Kind', 'Catalog', 'License', 'Sort by', 'Client', 'Marketplace'].includes(label)) {
     return h(Control, { label, value: framedSelectValue(label, value, selectedLabel), focused: isFocused, hit });
   }
   return h(
@@ -336,13 +381,13 @@ export function Select({ label, options, value, onChange, shortcuts }) {
   const active = useContext(Active);
   const id = useId();
   const { isFocused } = useFocus({ isActive: active, id });
-  const { activeId, focus } = useFocusManager();
-  const directShortcuts = activeId?.startsWith('kitia-field-') ? undefined : shortcuts;
+  const { focus } = useFocusManager();
+  const owners = useKeyboardOwners();
   const hit = usePointer(active, () => focus(id));
   useInput(
     (input, key) => {
       if (!active) return;
-      const direct = directShortcuts?.indexOf(input);
+      const direct = owners?.size ? -1 : shortcuts?.indexOf(input);
       if (direct >= 0) return onChange(options[direct].value);
       if (!isFocused) return;
       if (key.leftArrow) onChange(nextOption(options, value, -1).value);
@@ -354,26 +399,40 @@ export function Select({ label, options, value, onChange, shortcuts }) {
   return h(SelectAppearance, { label, choice, value, shortcuts, options, onChange, active, isFocused, hit });
 }
 
-export function ScrollContent({ children, maxHeight, pageKeys }) {
+function scrollDirection(key, pageKeys) {
+  if (pageKeys) return Number(key.pageDown) - Number(key.pageUp);
+  return key.shift ? Number(key.downArrow) - Number(key.upArrow) : 0;
+}
+
+// Brings the followed line back into view when it moves outside, without stopping the user from scrolling away.
+function useFollowedLine(line, viewportHeight, setOffset) {
+  useLayoutEffect(() => {
+    if (line === undefined || line < 0) return;
+    setOffset((offset) => Math.min(line, Math.max(offset, line - viewportHeight + 1)));
+  }, [line, viewportHeight, setOffset]);
+}
+
+export function ScrollContent({ children, maxHeight, pageKeys, follow, paged }) {
   const active = useDashboardActive();
+  const owners = useKeyboardOwners();
   const [offset, setOffset] = useState(0);
-  const { rows } = useWindowSize();
+  const { rows } = useTerminalSize();
   const content = useRef(null);
   const { height } = useBoxMetrics(content);
   const viewportHeight = maxHeight ?? Math.max(1, rows - 12);
+  useFollowedLine(follow, viewportHeight, setOffset);
   const limit = Math.max(0, height - viewportHeight);
   const position = Math.min(offset, limit);
+  // Tells the list beside the details whether the page keys are taken.
+  if (paged) paged.current = limit > 0;
   const move = (delta) => setOffset(Math.max(0, Math.min(position + delta, limit)));
   const viewport = usePointer(active && limit > 0, move, true);
   useInput(
     (_input, key) => {
-      if (pageKeys) {
-        if (key.pageUp) move(-viewportHeight);
-        if (key.pageDown) move(viewportHeight);
-        return;
-      }
-      if (key.shift && key.upArrow) move(-1);
-      if (key.shift && key.downArrow) move(1);
+      // Page keys belong to the page: they do nothing behind a text editor or an open menu.
+      if (pageKeys && owners?.size) return;
+      const direction = scrollDirection(key, pageKeys);
+      if (direction) move(direction * (pageKeys ? viewportHeight : 1));
     },
     { isActive: active && limit > 0 },
   );
@@ -387,7 +446,7 @@ export function ScrollContent({ children, maxHeight, pageKeys }) {
         flexDirection: 'column',
         maxHeight: viewportHeight,
         overflow: 'hidden',
-        contentOffsetY: -position,
+        contentOffsetY: position,
       },
       h(
         PointerClip,
@@ -396,15 +455,19 @@ export function ScrollContent({ children, maxHeight, pageKeys }) {
       ),
     ),
     limit > 0
-      ? h(Text, null, `Scroll: ${pageKeys ? 'PgUp/PgDn' : 'Shift+↑/↓'} or wheel (${position + 1}/${limit + 1})`)
+      ? h(
+          InkText,
+          { wrap: 'truncate-end' },
+          `Scroll: ${pageKeys ? 'PgUp/PgDn' : 'Shift+↑/↓'}, wheel (${position + 1}/${limit + 1})`,
+        )
       : null,
   );
 }
 
 export function InspectionFrame(props) {
-  const { rows, columns } = useWindowSize();
-  const artHeight = columns >= 48 && rows >= (columns >= 88 ? 20 : 28) ? 6 : 1;
-  return h(Dialog, { ...props, closeLabel: 'Back to dashboard', maxHeight: Math.max(1, rows - artHeight - 4) });
+  const { rows } = useTerminalSize();
+  // The dashboard art and the dialog frame take ten rows.
+  return h(Dialog, { ...props, closeLabel: 'Back to dashboard', maxHeight: rows - 10 });
 }
 
 function DialogHeader({ title, width }) {
@@ -417,8 +480,9 @@ function DialogHeader({ title, width }) {
 }
 
 export function Dialog({ title, subtitle, closeLabel = 'Cancel', onClose, children, maxHeight }) {
+  const owners = useKeyboardOwners();
   useInput((_input, key) => {
-    if (key.escape) onClose?.();
+    if (key.escape && ![...(owners ?? [])].some(({ handlesEscape }) => handlesEscape)) onClose?.();
   });
   const frame = useRef(null);
   const { width } = useBoxMetrics(frame);

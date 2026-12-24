@@ -17,11 +17,11 @@ Every assigned iteration must state:
 
 Do not silently expand the task. If another package, interface, rule, threshold, exclusion, or unrelated production file must change, stop and request an explicit scope update before editing it. Directly related tests and callers are in scope when required to preserve the agreed behavior.
 
-## Orca iteration isolation
+## Iteration workflow
 
-Run each migration iteration in its own Orca-managed child worktree, created from the current `refactor-code-with-rules` integration branch. Keep only one iteration worktree active at a time; merge its branch into the integration branch before creating the next iteration worktree.
+Run each remaining migration iteration (P2 to P4) in vibe mode: a director session drives persistent worker sessions, all in the current worktree on branch `refactor-code-with-rules-pro`. Do not create Orca child worktrees or intermediate iteration branches, and do not merge branches between iterations. Run iterations sequentially, one at a time. Each iteration records its starting SHA and acceptance evidence in the iteration tracker.
 
-Advisor belongs to the `omp` session, not to an Orca worktree. Create the child worktree and start `omp` without sending the iteration brief (omit `--prompt`); in that session run `/advisor on`, then `/advisor status`, and confirm it reports enabled before sending the brief. Alternatively, set `advisor.enabled: true` for new sessions in `~/.omp/agent/config.yml`, but still verify `/advisor status` before sending each brief. Record the child worktree path, `omp` session, and verified Advisor status in the iteration tracker. If status does not confirm Advisor is enabled, do not send the task brief; report the blocker. See the [official omp Advisor documentation](https://omp.sh/docs/advisor).
+Advisor applies to the implementation worker, not the director session. Product code and tests are written only by the `good` vibe worker (the `task` agent), which must be advised: the omp setting `task.agentAdvisor` has `task` set to `on`, enabled via the `/agents` hub (task, advisor on). Before spawning the implementation worker of an iteration, the director confirms `cfg://task/agentAdvisor` reports `on` for `task`; if not, it does not send the implementation brief and reports the blocker. After spawning the implementation worker and before accepting any of its edits, the director confirms it has a live advisor: an `__advisor*.jsonl` transcript under the worker's directory in the director session's artifacts, with at least one review turn (Agent Hub lists it under the worker). If it is missing, the director does not accept the edits and reports the blocker; the fix is `advisor.enabled: true` plus `task.agentAdvisor` `task: on` then the check is redone. The director session may run with Advisor enabled. `fast` workers are limited to read-only reconnaissance, running checks, and process documentation. Record the starting SHA, the verified `task.agentAdvisor` value, the runtime advisor confirmation, and the implementation worker session name in the iteration tracker. See the [official omp Advisor documentation](https://omp.sh/docs/advisor).
 
 ## Legacy is a read-only reference
 
@@ -53,4 +53,4 @@ Keep new functions within the agreed complexity and nesting limits. Do not split
 
 ## Completion report
 
-For each iteration, update the tracker with the branch and worktree, files/packages changed, acceptance scenarios, RED and GREEN evidence, relevant gate results, and any intentional behavior differences. If a gate is blocked or fails, report the exact command and observed result; do not mark the iteration complete.
+For each iteration, update the tracker with the branch, starting SHA, files/packages changed, acceptance scenarios, RED and GREEN evidence, relevant gate results, and any intentional behavior differences. If a gate is blocked or fails, report the exact command and observed result; do not mark the iteration complete.

@@ -195,7 +195,7 @@ function createOffers(primitives, services) {
       terminalLayout ? null : h(Heading, null, 'Available plugin offers'),
       h(
         Enabled,
-        { active, navigation: true },
+        { active },
         offerToolbar(primitives, {
           allOffers,
           filters,
@@ -208,10 +208,10 @@ function createOffers(primitives, services) {
       ...offerLoadingState(Text, Busy, result),
       h(
         Workspace,
-        { inventory: true, joined: terminalLayout },
+        { inventory: true, joined: terminalLayout, bounded: terminalLayout },
         h(
           Enabled,
-          { active, navigation: true },
+          { active },
           OfferTable
             ? h(OfferTable, {
                 rows: groups,
@@ -482,7 +482,7 @@ export function createMarketplaceDashboard(primitives, services) {
       terminalLayout ? null : h(Heading, null, 'Marketplace'),
       h(
         Enabled,
-        { active: active && !selection, navigation: true },
+        { active: active && !selection },
         marketplaceToolbar(primitives, { view, setView, scope, switchScope }),
       ),
       h(

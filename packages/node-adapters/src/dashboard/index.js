@@ -3,15 +3,15 @@ import { resolve } from 'node:path';
 
 import {
   CATALOG_PRESETS,
-  addCatalog,
-  addCatalogFromPreset,
-  editCatalog,
+  addIndexedCatalog,
+  addIndexedPreset,
+  editIndexedCatalog,
   exportCatalogConfiguration,
   getCatalogStatuses,
-  importCatalogConfiguration,
+  importIndexedCatalogs,
   refreshAllCatalogs,
   refreshCatalog,
-  removeCatalog,
+  removeIndexedCatalog,
 } from '@grasdouble/kitia-application/catalog-management';
 import { prepareFirstRunGuide } from '@grasdouble/kitia-application/onboarding';
 
@@ -44,34 +44,58 @@ async function catalogInstalledCounts(installations) {
   return { counts, unavailableScopes };
 }
 
+// Catalogs are listed in the order they were added, each with the number of resources installed from it.
+function catalogListing(catalogs, definitions, { counts, unavailableScopes }) {
+  const added = new Map(definitions.map(({ id }, position) => [id, position]));
+  return {
+    catalogs: [...catalogs]
+      .sort((a, b) => added.get(a.id) - added.get(b.id))
+      .map((catalog) => ({
+        ...catalog,
+        installedCount: unavailableScopes.length === 2 ? null : (counts.get(catalog.name.toUpperCase()) ?? 0),
+        installedCountPartial: unavailableScopes.length === 1,
+      })),
+    installedCountUnavailableScopes: unavailableScopes,
+    presets: CATALOG_PRESETS,
+  };
+}
+
 function catalogOperations(workspace, resolveRoot) {
   const installations = createInstallationResourceInspector({ rootForScope: resolveRoot });
-  const deps = { catalogDefinitions: workspace.catalogDefinitions, catalogIndex: workspace.catalogRegistryIndex };
+  const { catalogDefinitions, catalogRegistryIndex: catalogIndex, catalogFiles, catalogIdForName } = workspace;
+  const deps = { catalogDefinitions, catalogIndex, catalogFiles, catalogIdForName };
   return {
     async catalogs() {
-      const [{ catalogs, unavailable }, { counts, unavailableScopes }] = await Promise.all([
+      const [{ catalogs, unavailable }, installed, definitions] = await Promise.all([
         getCatalogStatuses({}, deps),
         catalogInstalledCounts(installations),
+        catalogDefinitions.list(),
       ]);
-      return {
-        catalogs: catalogs.map((catalog) => ({
-          ...catalog,
-          installedCount: unavailableScopes.length === 2 ? null : (counts.get(catalog.name.toUpperCase()) ?? 0),
-          installedCountPartial: unavailableScopes.length === 1,
-        })),
-        unavailable,
-        installedCountUnavailableScopes: unavailableScopes,
-        presets: CATALOG_PRESETS,
-      };
+      return { ...catalogListing(catalogs, definitions, installed), unavailable };
     },
-    catalogAdd: (definition) => addCatalog(definition, deps),
-    catalogPreset: ({ id }) => addCatalogFromPreset(id, deps),
-    catalogEdit: ({ id, changes }) => editCatalog(id, changes, deps),
-    catalogRemove: ({ id }) => removeCatalog(id, deps),
+    // What is held locally, to be shown while the repositories are checked.
+    async listedCatalogs() {
+      const [definitions, installed] = await Promise.all([
+        catalogDefinitions.list(),
+        catalogInstalledCounts(installations),
+      ]);
+      const catalogs = await Promise.all(
+        definitions.map(async (definition) => ({
+          ...definition,
+          freshness: 'checking',
+          resourceCount: await workspace.cachedResourceCount(definition),
+        })),
+      );
+      return catalogListing(catalogs, definitions, installed);
+    },
+    catalogAdd: (definition) => addIndexedCatalog(definition, deps),
+    catalogPreset: ({ id }) => addIndexedPreset(id, deps),
+    catalogEdit: ({ id, changes }) => editIndexedCatalog(id, changes, deps),
+    catalogRemove: ({ id }) => removeIndexedCatalog(id, deps),
     catalogRefresh: ({ id }) => refreshCatalog(id, deps),
     catalogRefreshAll: () => refreshAllCatalogs({}, deps),
     catalogExport: () => exportCatalogConfiguration({}, deps),
-    catalogImport: (configuration) => importCatalogConfiguration(configuration, deps),
+    catalogImport: (configuration) => importIndexedCatalogs(configuration, deps),
   };
 }
 

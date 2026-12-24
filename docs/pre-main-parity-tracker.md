@@ -5,14 +5,14 @@
 
 ## Iterations
 
-Iteration statuses: `Not started`, `In progress`, `Blocked`, `Done`. Before sending a brief, record the actual child worktree path, starting integration SHA, `omp` session ID and verified `/advisor status`. One Orca child worktree at a time; merge each iteration into `refactor-code-with-rules` before starting the next.
+Iteration statuses: `Not started`, `In progress`, `Blocked`, `Done`. P2 to P4 run sequentially, one at a time, in vibe mode (a director session driving persistent worker sessions) in this worktree on `refactor-code-with-rules-pro`; no Orca child worktrees, no intermediate iteration branches, and no merges between iterations. Advisor applies to the implementation worker: the `good` vibe worker (the `task` agent) must run with `task.agentAdvisor` set to `on` for `task`, confirmed via `cfg://task/agentAdvisor` before the implementation brief and at runtime before edits are accepted. The director session may run with Advisor enabled. Before the first brief of an iteration, record the starting SHA, the verified `task.agentAdvisor` value, and the implementation worker session name, and record each iteration's acceptance evidence in its row.
 
 | ID | Branch | Status | Worktree / base / session / Advisor | Acceptance |
 | --- | --- | --- | --- | --- |
 | P1 | `refactor-code-with-rules-parity-01-audit` | Done | `/Users/noofreuuuh/orca/workspaces/Kitia/P1-parity-audit`; base `c4f117950aba012ec1eed0b5737778107c2f90ba`; omp session `01a2a2f4-1743-7698-bb50-19c65fe55cfe`; Advisor `default [running]`, verified before the initial brief | Comparative development audit, code/test traces, isolated probes, and remaining verification blockers recorded. No product changes or parity acceptance. |
-| P2 | `refactor-code-with-rules-parity-02-tui` | Not started | Record before brief | Address TUI blockers, pointer/keyboard gaps, size handling and UI differences from the audit. Record the confirmed minimum and run its boundary cases. |
-| P3 | `refactor-code-with-rules-parity-03-contracts` | Not started | Record before brief | Address remaining TUI gaps and shared behavior, check affected Web and CLI callers, and address confirmed CLI contract regressions. Preserve Web UI and UX findings for the later plan. |
-| P4 | `refactor-code-with-rules-parity-04-acceptance` | Not started | Record before brief | Accept the TUI using development evidence, verified minimum, comparative captures and approved exceptions; record its revision and evidence for the later Web alignment. Final tarball acceptance stays after Web alignment. |
+| P2 | `refactor-code-with-rules-pro` | In progress | this worktree (vibe mode); base `1693413`; `task.agentAdvisor` = `{"task":"on"}` (global config) verified before the implementation brief; implementation worker `P2Resume` (replacing `P2TUI`, `P2TUIb` and `P2TUIc`); the user confirmed in Agent Hub that the `P2Resume` Advisor is present at runtime; then worker `P2Screens`, `task.agentAdvisor` = `{"task":"on"}`, its live advisor transcript confirmed by the director and the user on 2026-12-24 | Address TUI blockers, pointer/keyboard gaps, size handling and UI differences from the audit. Record the confirmed minimum and run its boundary cases. |
+| P3 | `refactor-code-with-rules-pro` | Not started | This worktree (vibe mode); record starting SHA, verified `task.agentAdvisor`, and implementation worker session before the implementation brief | Address remaining TUI gaps and shared behavior, check affected Web and CLI callers, and address confirmed CLI contract regressions. Preserve Web UI and UX findings for the later plan. |
+| P4 | `refactor-code-with-rules-pro` | Not started | This worktree (vibe mode); record starting SHA, verified `task.agentAdvisor`, and implementation worker session before the implementation brief | Accept the TUI using development evidence, verified minimum, comparative captures and approved exceptions; record its revision and evidence for the later Web alignment. Final tarball acceptance stays after Web alignment. |
 
 Split correction work into additional sequential iterations if P1 shows independently reviewable workflows; assign them before P4 and do not defer a known gap to the final smoke check.
 
@@ -153,6 +153,259 @@ Results in order: **2/2**, **11/11**, **25/25**, **6/6**, **15/15**, **7/7**, **
 **Not audited.** [The feature matrix](feature-matrix.md) requires an eligible global npm or pnpm installation to close the interactive dashboard before updating and reopen it after success. Q05 covers the CLI command only and is not evidence for the interactive flow.
 
 Trace the legacy TUI entry point, eligibility and confirmation checks, update invocation, restart logic, and relevant tests. Compare them with the candidate and record code findings separately from executed evidence. At P4, use an isolated eligible global installation with a controlled update candidate and verify that the old interactive session closes, the update succeeds, and the dashboard reopens on the installed new version. Also check that an ineligible installation does not attempt the update and that a failed update is not reported as success. Record the package manager, exact commands, and observed behavior; a workspace build is not evidence for this case. Keep unexecuted variants explicitly unverified. **This case does not block P2 Add corrections; it is required for TUI acceptance.**
+
+## P2 correction evidence
+
+### E01 — bounded Add list (T01, T02)
+
+Development build from base `1693413` plus uncommitted P2 changes. Functional tests live in `packages/tui/src/catalogs/__tests__/catalog-viewport.integration.test.js` and mount the real dashboard with the 52-row fixture at explicit dimensions.
+
+- **RED**, `node --test src/catalogs/__tests__/catalog-viewport.integration.test.js` in `packages/tui`, before product changes: 6/6 failed. Add at 80 × 24 and 120 × 42 did not keep `ADD FROM CATALOG 52 results` in view; 160 × 50 lost the column headings; after resizing, Search left the view.
+- **RED**, added scenarios: at 80 × 24, two PgDn left the details pane blank instead of showing the license (the scroll offset moved content the wrong way, also at base). With the previous top-pinned window, Installed inventory moved its first row on the first Down.
+- **GREEN**, same command: keyboard scrolling in both directions with a sticky first row, wheel, click after scrolling, details paging, focus ownership, resize, filtering and dialog cancel, and the Installed inventory window. `node --test` in `packages/tui` passes.
+- **Real PTY**, built `packages/kitia` at 80 × 24 and 120 × 42, keyboard and SGR mouse: filters, headings, selected row, details and actions stayed in view. The list showed 4 rows at 80 × 24 and 13 at 120 × 42. Down ×18 selected `skill-19`; one Up kept the same window. Wheel notches moved one row each. A click selected a visible row after scrolling, the License facet could be clicked, and Cancel after a resize kept the selection and filter.
+- **Behavior changes:** on terminals shorter than 38 rows, Add replaces the shortcut panel with the one-line navigation hints; below 30 rows it also drops the top and bottom filter borders. Long details page with PgUp/PgDn or the wheel.
+
+Remaining at the end of E01: the details pane can show only a few lines on short terminals. The minimum size is covered under T04 below.
+
+### E02–E04 — Search Escape, keyboard ownership, facet menus
+
+Development build from base `1693413` plus uncommitted P2 changes. Approved E02 decision: follow the legacy TUI. Escape while editing Search clears the query and License, keeps Catalog and Kind, and stays in Add; reopening Add restores the query, filters and selection. `cli-contract.md` now says so.
+
+- **RED**, `node --test src/catalogs/__tests__/catalog-input.integration.test.js src/dashboard/__tests__/input-ownership.integration.test.js src/plugins/__tests__/plugins.test.js` in `packages/tui`, before the E02–E04 changes: 23 tests, 16 failed. Add had no facet menu at either size, Escape kept the query and License, reopening was unfiltered, and keys or clicks reached the page during Add search, Installed search, installed-file search, catalog management and plugin consent. The 7 passing tests are plugin scenarios.
+- **GREEN**, same command: 23/23.
+- **RED**, review follow-up: `node --test src/catalogs/__tests__/*.test.js` had 5 failures. A facet or query change kept the old selection (legacy selects the first result), arrows did nothing during Add search (legacy moves the selection), and at 120 × 42 and 160 × 50 the first frame dropped a letter from the description.
+- **GREEN**, after those fixes, with page keys also ignored behind a search field or menu: `node --test` in `packages/tui` passes (79/79).
+- **Real PTY**, built `packages/kitia` at 80 × 24 and 120 × 42, keyboard and SGR mouse: clicking License opened a menu under the control and choosing MIT gave 26 results. `q`, `?` and `m` typed in Search stayed query text. Escape while searching gave 52 results and stayed in Add; `p` typed after `skill-19` opened no preview. Escape then `A` restored the query, License and selection. After resizing between the two sizes, the Kind menu opened and was operated by keyboard. Installed search and installed-file search kept typed shortcut letters.
+- **Not driven in PTY**, covered by functional tests only: the plugin consent prompt and the marketplace registration editor, which need a native client fixture.
+- **Behavior changes:** Add facets open a menu instead of cycling on click (the letter shortcuts still cycle). Catalog, Kind and License offer only values that can match, and a Catalog or Kind change resets License. A query or facet change selects the first result. While any editor, menu or prompt owns the keyboard, page shortcuts and page keys are ignored; a click on a control ends the editor first. As in legacy, arrows still move the selection during Add and Installed search.
+
+Remaining: Escape in installed-file search ends editing but keeps the typed filter (E08). The contributions keyboard-order test failed once under coverage while it waited a fixed 30 ms per step; it now waits for the expected output. An earlier single coverage failure was not identified. In a PTY run without `GIT_TERMINAL_PROMPT=0`, the catalog freshness check of an unreachable private repository let Git print a username prompt over Manage Catalog. Corrected since: the TUI and local Web dashboards set `GIT_TERMINAL_PROMPT=0` (`git-prompt.integration.test.js`). E05 and E08 are covered in the last P2 subsection.
+
+### Details at 100 × 45 (follow-up to E01)
+
+The advisor noted that a clipping case seen at 100 × 45 was missing from the previous report. It is a defect. `P2TUI` became unreachable while investigating it; `P2TUIb` reproduced and fixed it.
+
+- **RED**, `node --test src/catalogs/__tests__/catalog-viewport.integration.test.js`: 13 tests, 2 failed. The framed action buttons left the Details pane only the first description line at 100 × 45 and none at 100 × 50. With the whole-column pane width removed, 100 × 45 also lost letters while paging.
+- **GREEN**: 13/13. Action buttons are framed only when the Details pane has at least 24 rows.
+- **Real PTY**, 100 × 45: the description wrapped without lost letters and the three actions were in view.
+
+### List arrows and wheel
+
+Legacy (`app/src/tui`, source reading): arrows wrap in Add, installed inventory, installed plugins, Manage Catalog and the revision lists, and stop at the ends in marketplace management and offers. The wheel stops at the ends everywhere except Manage Catalog, where it wraps. The candidate now matches.
+
+- **RED**: 5/5 new scenarios in `dashboard`, `catalogs` and `catalog-management` navigation tests failed, 1/1 revision chooser scenario failed, and 3/3 in `plugins/__tests__/list-navigation.integration.test.js` failed.
+- **GREEN**: those files and their neighbours pass (60/60).
+- **RED/GREEN**, follow-up: in the marketplace manager view without a Back control, which the dashboard does not use, arrows did nothing during `F` search. The dashboard view already moved the selection; both do now.
+- **Real PTY**, 120 × 42: Up on the first Add row selected `instruction-06`, Down returned to `skill-01`, and wheel up on the first row did not move.
+- **Gap:** when installed plugins overflow their pane, the wheel over the rows scrolls the pane, as before, instead of moving the selection, and the arrows do not keep the selected row in view.
+
+### T04 — minimum size and hidden input
+
+Below 80 columns or 24 rows the dashboard shows **Terminal too small**, the current and required dimensions and, when it fits, `Press q to quit`. The dashboard stays mounted and laid out at its last usable size, clipped out of view. The terminal input drops keys, clicks and wheel without queueing them; only `q` and `Ctrl+C` quit. 80 × 24 was the candidate at that time; the minimum is now 140 × 50 (see the last P2 subsection).
+
+- **RED**, `node --test src/dashboard/__tests__/size-gate.integration.test.js`: 7 tests, 6 failed. No warning at 79 × 24, 80 × 23, 40 × 10 or 12 × 3, and a shrunk dialog or search stayed on screen and took input. The 80 × 24 case passed.
+- **RED**, added scenario: opening Add emitted `MaxListenersExceededWarning`, which Node prints over the screen.
+- **GREEN**: 8/8. The dashboard now listens for resizes once.
+- **Real PTY**, built `packages/kitia` with the P1 fixture: starting at 79 × 24 and 80 × 23 showed only the warning, typed keys had no effect after growing to 80 × 24, and `q` exited 0. From 120 × 42 with Install Options open, shrinking to 79 × 24, 80 × 23 and 60 × 10 while sending keys, clicks and wheel, then restoring 120 × 42, gave the same content below the header; Escape closed the dialog with `skill-05` and Apache-2.0 kept. An Add search shrunk and restored at 80 × 24 gave an identical screen and continued to `skill-19`. At 40 × 10 and 12 × 3 the warning came first.
+
+#### Fit at 80 × 24 (superseded by 140 × 50)
+
+Observed with a throwaway probe on the real dashboard unless marked "component only" (mounted without tabs and brand).
+
+Does not fit:
+
+- **Installed inventory**: 30 lines; brand, tabs and Project/User totals are above the screen.
+- **Installed plugins with no native client**: 26 lines; the top is above the screen.
+- **Manage Catalog with an unreachable catalog**: 27 lines because of the long freshness error (20 lines and fits when the catalog is reachable).
+- **Contribution form** (`C` on an installed skill): fields are squeezed over each other and unreadable.
+- **Add filters**: the screen fits, but every filter value is truncated (`All …`, `Apac…`, `Def…`).
+- **Installed plugins with 8 rows** (component only): the details actions are cut off.
+- **Marketplace management with 3 registrations** (component only): 26 lines before tabs and brand.
+
+Fits: installed preview, delete confirmation, guide, Add with its License menu, Install Options, Revisions, Manage Catalog add/preset/edit/import/export/remove dialogs, empty marketplace offers and management, marketplace registration, marketplace confirmation (component only) and contribution review (component only, scrolls). Dialogs over installed inventory leave fragments of the page beside them, with or without the size gate.
+
+Not probed: native consent prompt, catalog plugin install targets, offers with rows and offer inspection, second removal confirmation, update-all.
+
+### Fitting 80 × 24 (superseded by 140 × 50)
+
+`packages/tui/src/dashboard/__tests__/fit.integration.test.js` renders each case at 80 × 24 with temporary fake clients (`fake-clients.js`) and requires the whole frame to fit, the named actions to be on screen, and the selected row to stay in view. Each case failed before its correction and passes after it: installed inventory, installed plugins, Manage Catalog with unreachable catalogs, Add filter values, contribution form, marketplace management, marketplace offers, and plugin install options. Short terminals (under 30 rows) place details beside lists, pin detail actions under the pane, and write filters and form fields on one line.
+
+Probed afterwards, no test: the plugin action confirmation, both removal confirmations and a failed offer inspection fit or scroll. Not verified: update-all with available updates, the third-party command approval prompt, catalog plugin install targets (`renderCatalogPluginTargets`), and a real-PTY pass of these layouts at 80 × 24 and 120 × 42.
+
+Difference from legacy, **approved by the user**: in Manage Catalog, when search hides the selected catalog, `↑` selects the last visible catalog; legacy `cycleIndex` from no selection selects the one before last.
+
+E05 and E08 are covered in the next subsection.
+
+### 140 × 50, E05 and E08 (worker `P2Resume`)
+
+Development build from base `1693413` plus uncommitted P2 changes. **The minimum TUI size is 140 columns × 50 rows** (user decision; it supersedes every 80 × 24 statement in the P2 subsections above, which record earlier runs). P1 evidence is unchanged.
+
+**Full-run failures of the previous handoff.** Both were fixed in the tests without changing assertions. "installed plugins fit 140 × 50" was reproduced under CPU load: the input settled before Ink's measured repaint (seen up to 329 ms later); the test now waits for the `CLIENT` column. "Escape while editing Add search" was **not reproduced**; the inferred cause, from Ink's source, is that it holds a lone Escape back, so it can be handled after the input settled. The test now waits for `40 results`. Three runs of both files under CPU load then passed. The two unrun `plugins.test.js` tests pass.
+
+**Screens checked at 140 × 50** with temporary fake clients, never real installations: first run and guide, register-marketplace and Manage Catalog dialogs (up to 40 catalogs), both removal confirmations, installed preview and revisions, native command approval (including a long one), catalog plugin install targets, offer inspection, and update-all. Corrected, each with a failing test before the change:
+
+- From `P2TUIc`'s last pass, not in its handoff: `r` on a selection hidden by search refreshed every catalog (also at `1693413`; `catalog-management.test.js`), Manage Catalog search matched internal ids (in the audit below), and a table row that did not fit could vanish from the middle of the list (`dashboard/workspace.js`; `primitives.test.js`, "table rows that do not fit are cut at the end").
+- A skill with an update left no detail lines above the Installed actions.
+- A long approval command pushed the panel out of bounds; it now scrolls.
+- Manage Catalog dialogs with long catalog lists did not keep title and actions in view.
+- Pre-existing at `1693413`: `r` on an unreachable catalog and Backspace in the removal and export dialogs crashed the dashboard; `R` discarded per-catalog errors. All now keep the dashboard open, and refresh shows the errors. Refresh-result presentation (E07a) stays in P3.
+
+**E05 and E08**, RED before and GREEN after:
+
+| Change | Test (RED → GREEN) |
+| --- | --- |
+| Installed Catalog search matches each term, in any order, against scope, catalog, kind, ID, name, status, description and issue codes and paths (TUI and Web) | `react-ui` `dashboard.test.js`, "inventory search matches every term": 1 failed → 32/32 |
+| Final review shows source catalog and repository, revision (marked when selected from history) and target root (TUI and Web) | same file, "the final review names its source, revision, and target": 1 failed → 35/35 |
+| A closed preview that resolves or rejects late no longer replaces a newer dialog (TUI and Web) | same file, "a closed preview that … late": 2 failed → 34/34 |
+| Escape in the preview file search clears it and restores the previous pane (TUI) | `source-inspection.test.js`, "Escape abandons the file search": 1 failed → 9/9; the mounted assertion in `input-ownership.integration.test.js` that pinned the kept filter is updated |
+
+**Shared-code audit.** Web is not size-gated; these are all the non-test differences from the base in `react-ui` and `web`:
+
+| File | Change | Why; effect on Web |
+| --- | --- | --- |
+| `react-ui/catalog-management` | Search drops the internal `id` | Legacy TUI and Web match name and repository only |
+| `react-ui/dashboard/index.js` | Pending-dialog identity; `roots` passed to the review; unused `navigation` prop removed | E08 and E05; Web `Enabled` never read `navigation` |
+| `react-ui/dashboard/inventory.js` | Search terms (E05); detail actions can be pinned under a terminal pane | Web search changes as legacy Web; Web details markup unchanged (`terminalLayout` only, extra pane props ignored) |
+| `react-ui/dashboard/marketplace.js` | `bounded` workspace in terminals; `navigation` removed | Terminal height only; Web ignores both |
+| `react-ui/dashboard/operations.js` | Source, revision and target in the review | E05, intended on Web |
+| `web/server/dashboard` | `GIT_TERMINAL_PROMPT=0` | Git must not ask for credentials on the server's terminal |
+
+**Gates before the follow-up below:** `tui` 118/118 with coverage (lines 96.53%, branches 88.34%); `react-ui` 35/35; `pnpm --filter @grasdouble/kitia-local-web test` 68/68 (the earlier 29/29 came from `@grasdouble/kitia-web`, the root public website); `architecture:check`; `docs:test` 2/2; changeset format; `oxfmt` on modified JavaScript; `pnpm --filter @grasdouble/kitia build`.
+
+**Real PTY**, built `packages/kitia`, the P1 fixture layout, keyboard only, at 140 × 50 and 180 × 60: two-term inventory search; Add, install options and final review with source, revision and target; shrink to 139 columns showing the warning and discarding `y`; restore, apply, and the installed file present; installed preview with file search and Escape; Manage Catalog refresh; marketplace; guide; `q` exits 0. Starting at 139 × 50, 140 × 49 and 12 × 3 showed the warning.
+
+**Not verified:** real native clients; native-client screens and pointer input in this PTY pass (functional tests only); the local Web interface in a real browser.
+
+**Open:**
+
+- No user decision is pending. Approved: the Manage Catalog `↑` difference above, and keeping the Tag/Status/Sort filters in Add with their contract wording.
+- Unchanged from base: a native action result prints as raw JSON.
+- Unchanged from base's wide table, source reading: a marketplace offer row holding `Tab` focus shows no highlight.
+
+### Follow-up: table rows, preview panes, overflowing plugin lists (worker `P2Resume`)
+
+| Change | Test (RED → GREEN) |
+| --- | --- |
+| A table row that does not fit is cut at the end (fix already in place, now tested) | `primitives.test.js`: without `flexShrink: 0` rows 1, 3, 5, 7 showed → rows 1 to 4 |
+| Preview panes cycle as in legacy (`workflow.mts`: source, audit, tree) and `Shift+Tab` goes backward. The candidate also ran `Tab` in the opposite order | `source-inspection.test.js`, "Tab cycles the preview panes": failed → passed |
+| The wheel over a plugin, marketplace, or offer list longer than its pane moves the selection instead of the view. Arrows were already as in legacy: they wrap for installed plugins, stop at the ends elsewhere | `fit.integration.test.js`, "overflowing installed plugins": failed on the wheel → passed |
+
+The three plugin tables now use the sticky window of the Catalog table (`useResourceWindow`) instead of a scrolled area, so client diagnostics stay under the rows and no `Scroll:` line is drawn. Rows outside the window stay mounted and hidden (`TableRows`): unmounting them changed the `Tab` order of the offer rows, caught by "marketplace offers fit" (`Shift+Tab` reached `offer-18` instead of `offer-40`), and would have dropped their number keys. The marketplace and offer wheel assertions passed before the change too; they are regression guards.
+
+**Gates after the follow-up**, all after that follow-up's last code edit: `tui` 121/121 with coverage (lines 96.71%, branches 88.43%); `architecture:check`; `docs:test` 2/2; changeset format; `oxfmt --check` on modified JavaScript; `pnpm --filter @grasdouble/kitia build`. `react-ui` and Web have no edits in this follow-up and were not rerun. One earlier coverage run failed in "Manage Catalog dialogs with long content": the input settled before the pasted import text was drawn; the test now waits for it, with the same assertions.
+
+**Real PTY**, rebuilt `packages/kitia`, fake clients with 40 rows, at 140 × 50 and 180 × 60, after the last code edit: SGR wheel to both ends of the installed plugins, marketplace management, and offer lists with the selection in view; client diagnostics under the rows; offer number outside the window; `Shift+Tab` to the last offer; `q` exits 0. This run predates the changes in the next follow-up. Preview `Tab` and `Shift+Tab` and arrow wrap in installed plugins passed in an earlier pass at both sizes, before the row-mounting change, which touches neither.
+
+### Follow-up: marketplace page keys and `Tab` order (worker `P2Resume`)
+
+| Change | Test (RED → GREEN) |
+| --- | --- |
+| In marketplace management and offers, `PgUp`/`PgDn` move the selection by the listed rows when the details cannot page (`plugin-screen.mts`). Installed plugins page only their details, as in legacy | `fit.integration.test.js`, "marketplace management fits" and "marketplace offers fit": the selection did not move → passed. The overflowing-details case and the installed plugins `PgDn` assertion passed before too; they are regression guards |
+| Installed inventory rows keep their `Tab` order after the list scrolls, and a row outside a list window is no `Tab` stop (also in the plugin tables). The inventory now keeps those rows mounted, as the offer table does; a hidden row renders nothing | `list-navigation.integration.test.js`, "Installed inventory Tab stops": `local-04` instead of `local-12` → passed. "marketplace offers fit": `Shift+Tab` reached `offer-40` outside the window → passed |
+| The revision chooser, which also sliced its rows at `1693413`, keeps them mounted the same way | `source-inspection.test.js`, "TUI revision chooser Tab stops": picked `r06`, `r05` instead of `r00`, `r33` → passed |
+| Numbered details actions in marketplace management are cleared and rendered together. Selecting the current row again could clear them without rendering them | `plugins.test.js`, "same grouped source states": no browse call once the page keys re-selected the row → passed. The arrows could re-select the row the same way at `1693413`; not reproduced inside the dashboard |
+
+One coverage run failed in "Installed inventory fits": the input settled on a layout that was not yet measured. The test now waits for the description, with the same assertions. Twelve runs under CPU load did not reproduce it, with or without the `Tab` order change.
+
+Keeping rows mounted costs something in long lists. With 500 installed skills, the median arrow press took 13 ms when rows were unmounted, 68 ms with every hidden row rendered, and 32 ms with hidden rows rendering nothing (one probe, not a test).
+
+**Gates**, all after the last code edit: `tui` 124/124 with coverage (lines 96.75%, branches 88.75%); `architecture:check`; `docs:test` 2/2; changeset format; `oxfmt --check` on the JavaScript changed from the base; `pnpm --filter @grasdouble/kitia build`. `react-ui` and Web have no edits in this follow-up and were not rerun. The page keys and `Tab` order were not checked in a real PTY.
+
+### Handoff: Catalog and Manage Catalog audit batch (final P2 state)
+
+The audit rows are those of `agent://CatalogScreensAudit` (A1–A15, B1–B30). Worker `P2Resume` started the batch and stopped on user request; worker `P2Screens` finished it.
+
+| Rows | State |
+| --- | --- |
+| B1–B5 | Done, RED/GREEN (`P2Resume`). |
+| B7, B8, B9, B28, clone origin check | Done; "Catalog audit phase B" below. |
+| A1–A15 | Done; "Installed Catalog screen" below. |
+| B6, B10–B27, B29, B30, `name[folder]` labels | Done; "Manage Catalog screen" below. |
+
+No finding was rejected as wrong. A12, which the audit flagged as possibly stale, is covered with the installed screen. TUI tests that add a catalog must use `packages/tui/src/__tests__/local-repositories.js`, or they clone from GitHub.
+
+**Open for P3:**
+
+- Web default order of the installed inventory (A5): Web keeps the inventory's own order, while legacy Web sorts by scope, catalog, kind and ID.
+- Web default order of Manage Catalog (B15): legacy Web defaults to the order of addition (`app/src/web/client/catalog-management.tsx`), while Web sorts by name and offers no Default.
+- `createCatalogManagementRoute` (`packages/web/src/server/catalog-management`) saves without indexing. Its only consumer is its own test; the live server does not mount it.
+- Unchanged from base: a native action result prints as raw JSON, and a marketplace offer row holding `Tab` focus shows no highlight.
+- Not verified: real native clients; the local Web interface in a real browser; the layouts for update-all with available updates, the third-party command approval prompt and catalog plugin install targets.
+
+### Catalog audit phase B and the clone origin check (worker `P2Screens`)
+
+Recorded in the CLI contract, the feature matrix and `.changeset/clear-local-inspection.md` (the release entry for the new package).
+
+| Rows | Behaviour | Tests |
+| --- | --- | --- |
+| B7 | Dashboard add, preset and edit index the repository before saving, and save nothing when that fails. The TUI reports the resource count; local Web only confirms the change | `application` catalog-management: indexed before it is saved, preset indexed, not saved when indexing fails, edit indexed before saving. `node-adapters` `catalog-actions.integration.test.js`: an added catalog is listed with its resources. TUI: waits while a new catalog is indexed, then reports the count |
+| B8 | Dashboard removal deletes the definition, index and Kitia's clone; a rename drops the former ones | `application`: a removed catalog is forgotten, a renamed one leaves no index. `node-adapters`: a removed name can serve another repository |
+| B9 | The dashboards export and import the version-1 registry format (`catalog_version`, `sources`); `{version, catalogs}` files are no longer accepted | TUI configuration transfer; Web `configuration import submits the chosen catalogs`; CLI and Web "never save a registry that cannot be read back" |
+| B28 | Import results list added, ignored (with reasons), refreshed and failed catalogs. CLI `Ignored:` lines give the specific reason | `application`: ignored with a reason, indexes what it adds and keeps what fails. `node-adapters`: an import indexes the added catalogs. CLI: `.git` suffix |
+| Pre-existing at `1693413` | A user `url.<base>.insteadOf` rule made every existing clone fail with `origin does not match` (`remote get-url` shows the rewritten URL). The check now reads the stored URL | `node-adapters`: "editing a catalog reindexes its existing clone under a rewritten repository URL" |
+| Follow-up to that fix | `config --get` returns the last of several origin URLs while `git fetch` uses the first, so such a clone passed. Every stored origin URL, from any configuration file, must now be the configured one | `catalogs.test.js`, "refuses a checkout that … makes fetch from another origin URL" for the checkout, the global configuration and an included file: 3 failed → passed |
+
+Legacy has no counterpart to the origin check: it clones into a new temporary directory for every index (`app/src/core/catalogs/repository.ts`).
+
+**Cutover journeys.** `package-cutover.test.js` had not run since the minimum size changed: its PTY driver now defaults to 140 × 50 and the Ink journeys follow the large layout. The three inventory journeys at 60, 80 and 124 columns, sizes that now only show the warning, are one journey with a long inventory at the minimum size. The Add journey at 80 columns is now "keeps the Add catalog search and local preview keyboard journey": the same keys at 140 × 50, with preview checks that follow the side-by-side panes.
+
+**Gates**, all after the last code edit, with isolated configuration and fake clients: with coverage, `tui` 129/129 (lines 96.83%, branches 89.37%), `domain` 27/27, `application` 78/78, `node-adapters` 119/119, `react-ui` 36/36, CLI 74/74, Web 70/70; `architecture:check`; `oxfmt --check` on the JavaScript changed from the base; `docs:test` 2/2; changeset format and status; `@grasdouble/kitia` contract 11/11 (builds the package) and `test:cutover` 55/55, one of which reruns the contract suite against the installed executable. The phase B behaviour had no separate real-PTY pass.
+
+**Since this run:**
+
+- CLI `catalog remove` kept the clone, so `catalog add` of another repository under the same name failed with `origin does not match` (reproduced with the built package; present at `1693413`). The CLI now adds, imports and removes through the shared use cases; `catalog-files.integration.test.js` covers removal and a leftover clone on add and import: three cases failed, then passed.
+
+### Installed Catalog screen, audit rows A1–A15 (worker `P2Screens`)
+
+The terminal screen is `packages/tui/src/inventory/screen.js`; local Web keeps its own layout and facet options. None of these rows changes the CLI. The view model shared with Web also searches every term over more fields, as the feature matrix records.
+
+| Rows | Behaviour in the terminal | Local Web |
+| --- | --- | --- |
+| A1–A4 | Cards count both scopes, with managed/unmanaged and current/warning breakdowns. No page title; bordered toolbar; **Hide unmanaged** beside the scope switch | Unchanged |
+| A5 | Unmanaged copies first, then catalog, kind and ID | Unchanged: it keeps the inventory's own order, while legacy Web sorts by scope, catalog, kind and ID (`application/snapshot.ts`, source reading). Open for the Web alignment |
+| A6, A7, A14 | Capitalized statuses; selected row white on blue, `›` on the scope, other rows in their kind colour; `No matching resources.` | Unchanged |
+| A8, A9 | Paged record: catalog, license, revision, clients, paths, readable issues, unmanaged note and source. Legacy action order and labels | Unchanged |
+| A10, A11 | `D` hides the details; `K`, `C`, `L` cycle the filters; `Delete`, or `Backspace` with an empty search, removes. The hints name these keys | Unchanged |
+| A12, A13, A15 | Legacy `Tab` order with the list as one stop; search, filters, sort, selection, details and visibility kept across pages; one line per unreadable inventory | Unchanged |
+| Facets | Each menu offers only what the other facets leave listed; `C` cycles the catalogs of the selected kind (`helpers.mts`) | Unchanged: every value is listed |
+| Scope switch | Another scope starts from no search, filter, sort or selection; unmanaged and details visibility stay (`dashboard.mts`) | Unchanged |
+
+Audit correction to A10: legacy `C`, `K` and `L` cycle the filters; they open no menu (`app/src/tui/dashboard.mts`).
+
+Tests: `installed-screen.integration.test.js`, eleven cases. Against the sources as staged before this screen, eight failed, each at its first changed behaviour: breakdowns (A2), action order (A9), unmanaged path and client (A8), `D` (A10), hints (A11), the tab bar in the `Tab` order (A12), empty wording (A14), and default order in the Manage Catalog round trip (A5). A1, A13 and A15 sit behind those first assertions; they rest on the audit and the passing cases. The facet and scope switch cases were also observed failing, then passing. The case keeping `Delete` and `Backspace` from removing while the search is focused passed without a change.
+
+**Real PTY** at 140 × 50 and 180 × 60, rebuilt `packages/kitia`, isolated configuration and stub clients, with skills whose `SKILL.md` carries the metadata legacy reads. At both sizes: cards, default order, hints, the whole shortcut panel with the five-action outdated row selected, `PgDn` down to `SOURCE PATH`, `K` cycling, and the User/Project switch clearing the Kind filter. Legacy on the same files shows the same record on the first details page at both sizes, and the same update count. At 140 × 50 only, in an earlier run: `C`, `D`, `Backspace` opening the uninstall review (not confirmed), and `PgDn` reaching the unmanaged note below the fold. Legacy keys were not exercised. The driver strips colours, so A7 rests on source. `Tab` order, state kept across pages and the unreadable inventory were checked by the integration tests only.
+
+The `name[folder]` label of custom catalog resources, left open here, is recorded below.
+
+**Gates**, with isolated configuration and fake clients (none was invoked). After the last code edit: with coverage, `tui` 140/140 (lines 97.04%, branches 89.9%), `react-ui` 36/36 and Web 70/70; `architecture:check`; `oxfmt --check` on the JavaScript changed from the base; `docs:test` 2/2; changeset format; `@grasdouble/kitia` contract 11/11 and `test:cutover` 55/55. Run before that edit, which touches only `react-ui` and a TUI test, with coverage: `domain` 27/27, `application` 78/78, `node-adapters` 119/119, CLI 77/77.
+
+### Manage Catalog screen, audit rows B6, B10–B27, B29, B30 (worker `P2Screens`)
+
+The terminal screen is `packages/tui/src/catalog-management/` (`screen.js`, `dialogs.js`, `wizard.js`, `transfer.js`, `modal.js`), rewritten against `app/src/tui`. CLI and local Web are unaffected unless the row says otherwise.
+
+| Rows | Behaviour in the terminal | CLI and local Web |
+| --- | --- | --- |
+| B6 | `D` hides and shows the details; `Delete` or `Backspace` opens removal | Unchanged |
+| B10 | The preset picker shows each repository. Presets save as `Anthropics`, `matt-pocock`, `github-awesome-copilot` and `blender-skills` | CLI `catalog add <preset>` and Web preset additions save the same names |
+| B11 | An unreachable catalog is `UNAVAILABLE` with a short reason and keeps its cached resource count; a refresh reports the full error. A catalog never indexed asks for a refresh, also in the installed screen's warning line | Web shows the same reason and count. CLI unaffected |
+| B12 | The list appears at once with cached counts; each row shows a sleeping cat until its repository is checked | Unchanged |
+| B13 | One refresh and refresh all show a working dialog, then counts, with failures behind `S` | Output unchanged; the shared refresh use cases also report `resources` |
+| B14, B16, B17 | `Tab` goes through section tabs, search, sort, buttons and the list as one stop. Selection, search, sort and details visibility stay across pages. The search shows a cursor and `Escape` clears it | Unchanged |
+| B15 | Default (order of addition), Name, Status, Resources, Installed | Web keeps its sort options and re-sorts the listing, which now arrives in order of addition |
+| B18–B21, B23–B25 | Legacy no-match message with an empty details pane; installation cards; `CONNECTED CATALOGS N`; legacy buttons and status words; paged `catalog` details without names or mapping JSON; legacy shortcut hints | Unchanged |
+| B22 | Status, selection, action and dialog colours by meaning | Unchanged |
+| B26 | Add and edit check each step: name, HTTPS GitHub URL, Basic or Custom with the arrows, then a list of entries (`A` adds, `Delete` removes) | Unchanged |
+| B27, B29, B30 | Removal preselects, confirms, waits and reports, with key hints at each step; `Escape` in the import review returns to the pasted text; export reports one line and shows the JSON only when the clipboard fails | Unchanged |
+
+**Custom labels.** A resource of a custom catalog is labelled `name[folder]` in the installed screen's list filter and details (`inventory/catalog-labels.js`, from the saved mappings now returned with the dashboard inventory). As in legacy, folders installed in either scope decide how same-named ones are told apart; a case covering that failed, then passed. Web and CLI are unchanged. The terminal and Web `installedFor` mappings differ on purpose (legacy terminal names, order and ` · ` separator against the Web's sorted, comma-separated labels), so they are not shared.
+
+Tests: `catalog-management.test.js` and `catalog-management-navigation.integration.test.js` in `packages/tui` cover the rows, with `catalog-management-colors.test.js` for B22; `catalog-labels.test.js` and `installed-screen.integration.test.js` cover the labels; `application` covers preset names and refresh counts, `catalog-actions.integration.test.js` the unindexed warning. Against the previous screen (`catalog-management/index.js` and `chrome.js` as staged before it), 16 of the 18 screen cases and 8 of the 13 navigation cases fail; the others guard kept behaviour (refused refresh, export without a clipboard, wrapping and wheel, removal preselection). Each case fails at its first changed behaviour, so not every row was seen failing on its own. The colour case (B22) also fails against that screen, and the shortcut hint assertion (B25) fails with only the old hint line restored. The cutover journeys follow the new screen: `Delete` for removal, clicks on **Sort by**, the default order, and a report to close after refresh all.
+
+**Real PTY** at 140 × 50 and 180 × 60, rebuilt `packages/kitia`, isolated `HOME` and configuration, local Git repositories, a stub clipboard: list, unreachable and never-indexed catalogs, details toggle, sort, search, both refreshes with their errors, a Custom add with a refused URL and path, presets, edit, export, import with its review, removal, and selection and sort kept after leaving. Colours were read from the emulator for the selected row, `UNAVAILABLE`, **Add catalog**, **Remove** and the card titles. At 140 × 50 an unreachable or unindexed catalog's details take two pages. Legacy was not run again for this screen: the comparison rests on the audit's PTY observations and `app/src/tui` source. Pointer input was not exercised in this pass.
+
+**Gates**, all after the last code edit, with isolated configuration and fake clients: with coverage, `tui` 152/152 (lines 97.48%, branches 90.71%), `domain` 27/27, `application` 80/80, `node-adapters` 119/119, `react-ui` 36/36, CLI 77/77, Web 70/70; `architecture:check` and `architecture:test` 15/15; `oxfmt --check` on the JavaScript changed from the base; `docs:test`; changeset format; `@grasdouble/kitia` contract 11/11 and `test:cutover` 55/55.
 
 ## PR readiness
 

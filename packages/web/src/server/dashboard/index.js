@@ -23,6 +23,8 @@ function showBrowser(url, stderr) {
 
 export async function launchWeb(options, createRoutes) {
   const { openBrowser, clientRoot, stdout = process.stdout, stderr = process.stderr } = options;
+  // Git would ask for credentials on the server's terminal and leave the browser waiting.
+  process.env.GIT_TERMINAL_PROMPT = '0';
   const workspace = createDashboardWorkspace(options);
   let apply;
   const session = await startDashboardHttp({

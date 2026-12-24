@@ -22,8 +22,8 @@ function terminal() {
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   return {
     stdin,

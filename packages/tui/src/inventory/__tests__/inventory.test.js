@@ -35,8 +35,8 @@ test('mounted TUI inventory preserves control order and routes scope, filter, an
       callback();
     },
   });
-  stdout.columns = 80;
-  stdout.rows = 24;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -92,8 +92,8 @@ test('TUI scope changes rescan the corresponding Project or User root', async ()
       callback();
     },
   });
-  stdout.columns = 80;
-  stdout.rows = 24;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -139,8 +139,8 @@ test('TUI ignores a stale Project result after switching to User', async () => {
       callback();
     },
   });
-  stdout.columns = 80;
-  stdout.rows = 24;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -189,8 +189,8 @@ test('TUI rescan reads new directories from its selected root', async () => {
       callback();
     },
   });
-  stdout.columns = 80;
-  stdout.rows = 24;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {

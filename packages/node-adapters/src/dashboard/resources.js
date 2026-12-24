@@ -26,7 +26,11 @@ function catalogEntry(entries, id) {
 }
 
 function warnings({ unavailable }) {
-  return unavailable.map(({ catalog, error }) => `${catalog}: ${error.message}`);
+  // A catalog without an index was saved and never read: say what to do, not which file is missing.
+  return unavailable.map(
+    ({ catalog, error }) =>
+      `${catalog}: ${error.code === 'ENOENT' ? 'Not indexed yet. Refresh this catalog.' : error.message}`,
+  );
 }
 
 async function catalogResources(catalogIndex) {
@@ -75,7 +79,7 @@ function inspectionResource(resource) {
 export function createDashboardResources({ workspace, resolveRoot, sourceFor }) {
   const installedInventory = createInstalledInventoryReader({ rootForScope: resolveRoot });
   const installedSource = createSourceInspection({});
-  const { catalogIndex } = workspace;
+  const { catalogIndex, catalogDefinitions } = workspace;
   const readInstalled = (scope) => scanInstalledInventory({ scope, root: resolveRoot(scope) }, { installedInventory });
   const installed = async (id, scope) => catalogEntry((await readInstalled(scope)).resources, id);
   const indexed = async (id) => catalogEntry((await catalogIndex.read()).resources, id);
@@ -88,10 +92,16 @@ export function createDashboardResources({ workspace, resolveRoot, sourceFor }) 
     },
     browse: () => catalogResources(catalogIndex),
     async inventory({ scope }) {
-      const [snapshot, { resources }] = await Promise.all([catalogIndex.read(), readInstalled(scope)]);
+      const [snapshot, { resources }, definitions] = await Promise.all([
+        catalogIndex.read(),
+        readInstalled(scope),
+        catalogDefinitions.list(),
+      ]);
       assessCatalogSnapshot(resources, snapshot);
       return {
         resources: await dashboardInventory(resources, snapshot.resources, resolveRoot(scope)),
+        // Custom mappings name the folder a resource came from.
+        catalogs: definitions.filter(({ setup }) => setup === 'custom').map(({ name, entries }) => ({ name, entries })),
         errors: warnings(snapshot),
       };
     },

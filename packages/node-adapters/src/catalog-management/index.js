@@ -77,5 +77,5 @@ export function createCatalogManagementAdapter({ filePath, refreshIndex, readSta
   return { catalogDefinitions, catalogIndex };
 }
 
-export { createCatalogWorkspace, toRegistryDocument } from './workspace.js';
+export { createCatalogWorkspace } from './workspace.js';
 export { createCatalogSourceResolver } from './source.js';

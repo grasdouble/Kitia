@@ -310,3 +310,89 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   assert.match(text(), /Manage Team/);
   assert.equal(marketplaceReads, 1);
 });
+
+test('inventory search matches every term, in any order, against the metadata of a resource', async (t) => {
+  const { actions } = workspaceFixture();
+  const issues = [{ code: 'UPDATE_AVAILABLE', paths: ['.agents/skills/review/SKILL.md'] }];
+  const outdated = { ...managed, status: 'current', issues };
+  const Dashboard = createDashboard(components);
+  const { set } = await host(t, Dashboard, {
+    actions: {
+      ...actions,
+      session: async () => ({ roots: {} }),
+      inventory: async ({ scope }) => ({ resources: scope === 'user' ? [outdated, local] : [], errors: [] }),
+    },
+  });
+  const found = async (query) => {
+    await set('input[aria-label="Search"]', query, 'input');
+    return [...document.querySelectorAll('button')]
+      .map((button) => button.textContent)
+      .filter((label) => label.includes(' · '))
+      .map((label) => label.split(' · ')[0]);
+  };
+
+  assert.deepEqual(await found('  review   user '), ['Managed review', 'Local review']);
+  assert.deepEqual(await found('available team'), ['Managed review']);
+  assert.deepEqual(await found('skill unmanaged local'), ['Local review']);
+  assert.deepEqual(await found('update_available skills/review'), ['Managed review']);
+  assert.deepEqual(await found('review nothing'), []);
+});
+
+const latePreviews = {
+  resolve: { files: [{ contents: 'Stale preview' }], audit: { complete: true } },
+  reject: new Error('Stale failure'),
+};
+
+for (const [settle, value] of Object.entries(latePreviews)) {
+  test(`a closed preview that ${settle}s late leaves the newer dialog in place`, async (t) => {
+    const { actions } = workspaceFixture();
+    const late = Promise.withResolvers();
+    const Dashboard = createDashboard(components);
+    const { text, click } = await host(t, Dashboard, {
+      actions: { ...actions, session: async () => ({ roots: { user: '/user' } }), localInspection: () => late.promise },
+    });
+    await click('Later');
+    await click('Preview / audit');
+    await click('Cancel');
+    await click('Update');
+    assert.match(text(), /Apply reviewed changes/);
+    await act(async () => late[settle](value));
+    assert.match(text(), /Apply reviewed changes/);
+    assert.doesNotMatch(text(), /Stale/);
+  });
+}
+
+test('the final review names its source, revision, and target', async (t) => {
+  const { actions } = workspaceFixture();
+  const pinned = 'a'.repeat(40);
+  const chosen = 'b'.repeat(40);
+  const reviewed = { ...source, sourceRepository: 'org/tools', sourceRef: pinned };
+  const Dashboard = createDashboard(components);
+  const { text, click } = await host(t, Dashboard, {
+    actions: {
+      ...actions,
+      session: async () => ({ roots: { user: '/home/sample' } }),
+      history: async () => [{ ref: chosen }],
+      review: async ({ scope, ref = pinned }) => ({
+        token: 'reviewed',
+        scope,
+        ref,
+        resource: reviewed,
+        paths: managed.paths,
+        audit: { complete: true, findings: [] },
+      }),
+    },
+  });
+
+  await click('Later');
+  await click('Update');
+  assert.match(text(), /Source: Team · skill:review · org\/tools/);
+  assert.ok(text().includes(`Revision: ${pinned}`), text());
+  assert.ok(text().includes('Target: /home/sample'), text());
+  await click('Cancel');
+  await click('Revisions');
+  await click(`Revision ${chosen}`);
+  await click('Install this revision');
+  await click('Review installation');
+  assert.ok(text().includes(`Selected revision: ${chosen} (catalog pin unchanged)`), text());
+});

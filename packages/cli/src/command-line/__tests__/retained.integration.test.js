@@ -124,11 +124,17 @@ test('catalog argv rejects conflicting identities and invalid refresh requests w
   assert.match(empty.err, /No user catalogs/);
   const original = {
     catalog_version: 1,
-    sources: [source, { name: 'Anthropics', repository: 'https://github.com/anthropics/skills' }],
+    sources: [
+      source,
+      { name: 'Anthropics', repository: 'https://github.com/anthropics/skills' },
+      { name: 'matt-pocock', repository: 'https://github.com/acme/mine' },
+    ],
   };
   await jsonFile(registry, original);
   for (const [command, diagnostic] of [
     [['catalog', 'add', 'anthropics'], /already exists/],
+    // A preset keeps the catalog name the legacy CLI saved it under.
+    [['catalog', 'add', 'matt-pocock'], /already exists: matt-pocock/],
     [['catalog', 'add', 'team tools', 'https://github.com/acme/other'], /already exists/],
     [['catalog', 'add', 'Other', 'https://github.com/ACME/tools.git/'], /repository is already registered/],
     [['catalog', 'add', 'unavailable-preset'], /Unknown catalog preset/],
@@ -146,6 +152,22 @@ test('catalog argv rejects conflicting identities and invalid refresh requests w
   assert.equal(imported.code, 0, imported.err);
   assert.match(imported.out, /0 added, 1 ignored/);
   assert.deepEqual(JSON.parse(await readFile(registry, 'utf8')), original);
+});
+
+test('catalog argv import ignores a configured repository written with a .git suffix', async (t) => {
+  const options = await fixture(t);
+  const registry = join(options.configDir, 'catalogSources.json');
+  const original = { catalog_version: 1, sources: [source] };
+  await jsonFile(registry, original);
+  await jsonFile(join(options.cwd, 'suffixed.json'), {
+    catalog_version: 1,
+    sources: [{ name: 'Copy', repository: `${source.repository}.git` }],
+  });
+  const imported = await invoke(['catalog', 'import', 'suffixed.json'], options);
+  assert.equal(imported.code, 0, imported.err);
+  assert.match(imported.out, /0 added, 1 ignored/);
+  assert.deepEqual(JSON.parse(await readFile(registry, 'utf8')), original);
+  assert.equal((await invoke(['catalog', 'list'], options)).code, 0);
 });
 
 test('refresh --all indexes healthy sources, reports a failed source, and preserves installed files when removing a registry entry', async (t) => {

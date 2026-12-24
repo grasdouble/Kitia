@@ -9,11 +9,13 @@ import { promisify } from 'node:util';
 
 import { render } from 'ink';
 
+import { waitForOutput as waitForMatch } from '../../__tests__/wait-for-output.js';
 import { createTuiContributionActions } from '../index.js';
 import { renderTuiContributionReview, renderTuiContributionSelection } from '../screen.js';
 
 const run = promisify(execFile);
 
+// Paces key presses. What a step must show is awaited with `waitForMatch`, since a loaded run renders late.
 async function waitForOutput() {
   await new Promise((resolve) => setTimeout(resolve, 30));
 }
@@ -42,14 +44,15 @@ test('standalone contribution keeps supplied fields framed and advances through 
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
   let output = '';
+  const ui = { output: () => output };
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
       output += chunk.toString();
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 40;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -88,7 +91,7 @@ test('standalone contribution keeps supplied fields framed and advances through 
       }),
       { stdin, stdout, stderr, interactive: true, patchConsole: false, exitOnCtrlC: false },
     );
-    await waitForOutput();
+    await waitForMatch(ui, /1 \/ 3 Choose what to publish/);
     assert.match(output, /Contribute to a catalog/);
     assert.match(output, /╭/);
     assert.match(output, /› Kind:/);
@@ -111,11 +114,10 @@ test('standalone contribution keeps supplied fields framed and advances through 
       await waitForOutput();
     }
     stdin.write('\r');
-    await waitForOutput();
+    await waitForMatch(ui, /2 \/ 3 Review files/);
     assert.equal(reviewedRequest.id, 'supplied-skill');
     assert.equal(reviewedRequest.catalog, 'DemoTools');
     assert.equal(reviewedRequest.copy, '.skills/supplied-skill');
-    assert.match(output, /2 \/ 3 Review files/);
     assert.ok(output.indexOf('Preview only') < output.indexOf('Submit pull request'));
   } finally {
     instance?.unmount();
@@ -128,13 +130,14 @@ test('terminal review shows the scenario and exact file before preview/submit; P
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
   let output = '';
+  const ui = { output: () => output };
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
       output += chunk.toString();
       callback();
     },
   });
-  stdout.columns = 100;
+  stdout.columns = 140;
   stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
@@ -188,8 +191,7 @@ test('terminal review shows the scenario and exact file before preview/submit; P
       patchConsole: false,
       exitOnCtrlC: false,
     });
-    await waitForOutput();
-    assert.match(output, /feat\(skill\): add review/);
+    await waitForMatch(ui, /feat\(skill\): add review/);
     stdin.write('t');
     await waitForOutput();
     stdin.write('\u0015');
@@ -197,9 +199,8 @@ test('terminal review shows the scenario and exact file before preview/submit; P
     stdin.write('feat(skill): add reviewed');
     await waitForOutput();
     stdin.write('\r');
-    await waitForOutput();
+    await waitForMatch(ui, /feat\(skill\): add reviewed/);
     assert.match(output, /Pull request title/);
-    assert.match(output, /feat\(skill\): add reviewed/);
     stdin.write('b');
     await waitForOutput();
     stdin.write('Please review this artifact');
@@ -221,10 +222,9 @@ test('terminal review shows the scenario and exact file before preview/submit; P
       stdin.write('s');
       await waitForOutput();
       await submissionPromise;
-      await waitForOutput();
+      await waitForMatch(ui, /Pull request created/);
     });
     assert.match(output, /3 \/ 3 Publish contribution/);
-    assert.match(output, /Pull request created/);
     assert.equal((await run('git', ['ls-remote', '--heads', remote])).stdout.includes('kitia/contribute-'), true);
   } finally {
     instance?.unmount();

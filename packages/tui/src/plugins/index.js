@@ -7,8 +7,9 @@ import {
 } from '@grasdouble/kitia-application/plugins';
 import { createNativeMarketplaceList, createNativeMarketplaceOfferResult } from '@grasdouble/kitia-react-ui/plugins';
 import { Box, Text, useInput } from 'ink';
-import { Children, createElement, useMemo, useRef, useState } from 'react';
+import { Children, cloneElement, createElement, useMemo, useRef, useState } from 'react';
 
+import { useKeyboardOwner } from '../dashboard/ownership.js';
 import { usePointer } from '../dashboard/pointer.js';
 import {
   Action as DashboardAction,
@@ -20,8 +21,17 @@ import {
   Select,
   useBlockNavigation,
   useNavigationBlocked,
+  useSearching,
 } from '../dashboard/primitives.js';
-import { DetailsPane, TableColumns, TablePane, Workspace } from '../dashboard/workspace.js';
+import {
+  clampedIndex,
+  DetailsPane,
+  TableColumns,
+  TablePane,
+  TableRows,
+  useListWheel,
+  Workspace,
+} from '../dashboard/workspace.js';
 import { clientsColumn, MarketplaceBack, MarketplaceFilterRow, MarketplaceIssues } from './workspace.js';
 
 export async function listNativeMarketplaces(clients, ports) {
@@ -93,6 +103,13 @@ function MarketplaceTableRow({ row, selected, active, onSelect, joined }) {
   );
 }
 
+// The details actions register their numbers as they render. Clearing the registry and rendering them happen together:
+// React may run the table again for an unchanged selection and then discard what it rendered.
+function NumberedActions({ registry, elements }) {
+  registry.current = [];
+  return elements.map((element) => cloneElement(element));
+}
+
 function marketplaceDetails(Text, selected) {
   if (!selected) return createElement(Text, null, 'Select a marketplace to view its details.');
   return [
@@ -107,12 +124,12 @@ function marketplaceDetails(Text, selected) {
     createElement(Text, { key: 'source' }, selected.props.source ?? 'Not reported'),
     createElement(Text, { key: 'clients-label', bold: true }, 'CLIENTS'),
     createElement(Text, { key: 'clients' }, selected.props.clients?.join(', ') || 'Not reported'),
-    ...selected.props.actions,
   ];
 }
 
 function MarketplaceTable({ children, active, actions, joined }) {
   const blocked = useNavigationBlocked();
+  const searching = useSearching();
   const rows = Children.toArray(children);
   const [selectedKey, setSelectedKey] = useState(rows[0]?.key ?? null);
   const selectedIndex = Math.max(
@@ -120,39 +137,47 @@ function MarketplaceTable({ children, active, actions, joined }) {
     rows.findIndex(({ key }) => key === selectedKey),
   );
   const selected = rows[selectedIndex];
+  const select = (index) => setSelectedKey(rows[index].key);
+  const wheel = useListWheel(selectedIndex, rows.length, select, active);
   useInput(
     (_input, key) => {
-      if (blocked() || (!key.upArrow && !key.downArrow)) return;
-      const next = Math.max(0, Math.min(rows.length - 1, selectedIndex + (key.upArrow ? -1 : 1)));
-      setSelectedKey(rows[next]?.key ?? null);
+      if ((blocked() && !searching()) || (!key.upArrow && !key.downArrow)) return;
+      select(clampedIndex(selectedIndex, key.upArrow ? -1 : 1, rows.length));
     },
     { isActive: active && rows.length > 1 },
   );
-  actions.current = [];
   return createElement(
     Workspace,
-    { inventory: true, joined },
+    { inventory: true, joined, bounded: joined },
     createElement(
       TablePane,
-      { title: 'MANAGE MARKETPLACES', count: rows.length },
+      { title: 'MANAGE MARKETPLACES', count: rows.length, pointer: wheel },
       createElement(TableColumns, { heading: true, cells: [{ value: '  MARKETPLACE' }, clientsColumn('CLIENTS')] }),
-      rows.map((row, index) =>
-        createElement(MarketplaceTableRow, {
-          key: row.key,
-          row: row.props,
-          joined,
-          active,
-          selected: index === selectedIndex,
-          onSelect: () => setSelectedKey(row.key),
-        }),
+      createElement(
+        TableRows,
+        {
+          selected: selectedIndex,
+          onPage: select,
+          rows: rows.map((row, index) =>
+            createElement(MarketplaceTableRow, {
+              key: row.key,
+              row: row.props,
+              joined,
+              active,
+              selected: index === selectedIndex,
+              onSelect: () => setSelectedKey(row.key),
+            }),
+          ),
+        },
+        !rows.length ? createElement(Text, null, 'No native marketplaces found.') : null,
       ),
-      !rows.length ? createElement(Text, null, 'No native marketplaces found.') : null,
     ),
     createElement(
       DetailsPane,
-      { inventory: true },
+      { inventory: true, scrollKey: selected?.key },
       createElement(Text, { bold: true }, 'DETAILS'),
       marketplaceDetails(Text, selected),
+      createElement(NumberedActions, { registry: actions, elements: selected?.props.actions ?? [] }),
     ),
   );
 }
@@ -317,7 +342,9 @@ function MarketplaceScreen(props) {
   const [editingRegistrationSource, setEditingRegistrationSource] = useState(true);
   const [source, setSource] = useState('');
   const [registerClients, setRegisterClients] = useState([]);
-  useBlockNavigation(editing || registering || Boolean(pending));
+  useBlockNavigation(registering || Boolean(pending));
+  useKeyboardOwner(editing, { close: () => setEditing(false), passesArrows: true });
+  useKeyboardOwner(registering && editingRegistrationSource, { close: () => setEditingRegistrationSource(false) });
   const actions = useRef([]);
   const reload = async () => setData(await props.load());
   const activate = async (action) => {
@@ -412,7 +439,6 @@ function MarketplaceScreen(props) {
       }),
     [props.active, props.onBack],
   );
-  actions.current = [];
   const closeRegistration = () => setRegistering(false);
   const openRegistration = () => {
     setSource('');

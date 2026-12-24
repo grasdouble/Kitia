@@ -1,96 +1,163 @@
 import { resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 import { catalogFacetOptions, catalogSortChoices, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
-import { Box, Text, useInput, useWindowSize } from 'ink';
-import { Children, cloneElement, createElement, useMemo, useRef, useState } from 'react';
+import { Box, useBoxMetrics, useFocusManager, useInput } from 'ink';
+import {
+  Children,
+  cloneElement,
+  createContext,
+  createElement,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { InventorySummary, useSpaciousDashboard } from '../dashboard/chrome.js';
+import { InventorySummary } from '../dashboard/chrome.js';
+import { useKeyboardOwner } from '../dashboard/ownership.js';
 import { usePointer } from '../dashboard/pointer.js';
-import { Action, Box as DashboardBox, useBlockNavigation } from '../dashboard/primitives.js';
-import { DASHBOARD_THEME } from '../dashboard/theme.js';
-import { TableColumns, TablePane, Workspace } from '../dashboard/workspace.js';
+import { Action, Box as DashboardBox, useBoundedPage } from '../dashboard/primitives.js';
+import {
+  clampedIndex,
+  TableColumns,
+  TablePane,
+  useResourceWindow,
+  Workspace,
+  wrappedIndex,
+} from '../dashboard/workspace.js';
 import { createCatalogInstallationAction, renderCatalogInstallationAction } from '../installations/index.js';
+import { FacetControl, handleMenuInput, useFacetMenu } from './facet-menu.js';
 
-function editCatalogFilter(input, key, filter, setFilter, onFilterChange, setEditing) {
-  if (key.escape || key.return) {
-    setEditing(false);
-    return;
-  }
+// In menu order. `values` names the option list and, in the plural, the facet.
+const facets = [
+  { label: 'Catalog', field: 'catalog', values: 'catalogs', key: 'c', changed: 'onCatalogFilterChange' },
+  { label: 'Kind', field: 'kind', values: 'kinds', key: 'k', changed: 'onKindFilterChange' },
+  { label: 'License', field: 'license', values: 'licenses', key: 'l', changed: 'onLicenseFilterChange' },
+  { label: 'Tag', field: 'tag', values: 'tags', key: 't', changed: 'onTagFilterChange' },
+  { label: 'Status', field: 'status', values: 'statuses', key: 's', changed: 'onStatusFilterChange' },
+];
+const facetByLabel = Object.fromEntries(facets.map((facet) => [facet.label, facet]));
+// Selects whatever row comes first, rather than the last resource chosen on the page.
+const firstRow = Symbol('first row');
+
+function editQuery(input, key, filter, search) {
   if (!key.backspace && !input) return;
-  const next = key.backspace ? filter.slice(0, -1) : filter + input;
-  setFilter(next);
-  onFilterChange?.(next);
+  search(key.backspace ? filter.slice(0, -1) : filter + input);
+}
+
+function editSearch(input, key, filter, { search, clearSearch, endSearch, move }) {
+  if (key.escape) return clearSearch();
+  // Tab moves on to the next control.
+  if (key.return || key.tab) return endSearch();
+  // As in the legacy TUI, the arrows keep moving through the results.
+  if (key.upArrow || key.downArrow) return move(key.upArrow ? -1 : 1);
+  editQuery(input, key, filter, search);
 }
 
 function catalogSelectionIndex(input, key, current, length) {
-  if (key.upArrow || key.downArrow) {
-    const direction = key.upArrow ? -1 : 1;
-    return current < 0 ? (direction < 0 ? length - 1 : 0) : Math.max(0, Math.min(length - 1, current + direction));
-  }
+  if (key.upArrow || key.downArrow) return wrappedIndex(current, key.upArrow ? -1 : 1, length);
   if (key.return) return current < 0 ? 0 : current;
   return Number(input) - 1;
 }
 
-function selectCatalogRow(input, key, rows, selected, setSelected) {
+// Reads the refs so that several wheel notches received at once each move the selection.
+function moveCatalogSelection(direction, rows, selected, step) {
+  const visible = rows.current;
+  const current = visible.findIndex(({ key }) => key === selected.current);
+  visible[step(current, direction, visible.length)]?.props.onSelect();
+}
+
+function selectCatalogRow(input, key, rows, selected) {
   const visible = rows.current;
   if (!visible.length) return;
-  const current = visible.findIndex(({ props }) => props.resource === selected.current);
+  const current = visible.findIndex((row) => row.key === selected.current);
   if (input.toLocaleLowerCase() === 'i') {
     visible[current < 0 ? 0 : current]?.props.onInstall?.();
     return;
   }
 
-  const index = catalogSelectionIndex(input, key, current, visible.length);
-  if (Number.isInteger(index) && index >= 0 && index < visible.length) {
-    const row = visible[index];
-    selected.current = row.props.resource;
-    setSelected(row.props.resource);
-    row.props.onSelect();
-    if (key.return) row.props.onInstall?.();
-  }
+  const row = visible[catalogSelectionIndex(input, key, current, visible.length)];
+  if (!row) return;
+  row.props.onSelect();
+  if (key.return) row.props.onInstall?.();
 }
 
-function cycleFacet(input, keyName, value, options, onChange, setValue) {
-  if (input.toLocaleLowerCase() !== keyName.toLocaleLowerCase()) return false;
-  const values = ['', ...options];
-  const next = values[(values.indexOf(value) + 1) % values.length];
-  setValue(next);
-  onChange?.(next);
+function cycleFacet(input, { view, values, choose }) {
+  const facet = facets.find(({ key }) => key === input.toLocaleLowerCase());
+  if (!facet) return false;
+  const choices = ['', ...values[facet.values]];
+  choose(facet, choices[(choices.indexOf(view[facet.field]) + 1) % choices.length]);
   return true;
 }
 
-function applyCatalogFacet(input, state, options, props, setters) {
-  return (
-    cycleFacet(input, 'c', state.catalog, options.catalogs, props.onCatalogFilterChange, setters.setCatalog) ||
-    cycleFacet(input, 'k', state.kind, options.kinds, props.onKindFilterChange, setters.setKind) ||
-    cycleFacet(input, 'l', state.license, options.licenses, props.onLicenseFilterChange, setters.setLicense) ||
-    cycleFacet(input, 't', state.tag, options.tags, props.onTagFilterChange, setters.setTag) ||
-    cycleFacet(input, 's', state.status, options.statuses, props.onStatusFilterChange, setters.setStatus)
-  );
-}
-
-function handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters) {
-  if (editing)
-    return editCatalogFilter(input, key, state.filter, setters.setFilter, props.onFilterChange, setters.setEditing);
+function handleCatalogInput(input, key, screen) {
+  const { editing, view, props, rows, selected, actions } = screen;
+  if (editing) return editSearch(input, key, view.filter, actions);
   if (key.escape) return props.onBack?.();
   if (props.onBack && input === 'i') return;
-  if (input === 'f') return setters.setEditing(true);
-  if (input === 'o') return setters.cycleSort();
-  if (applyCatalogFacet(input, state, options, props, setters)) return;
-  selectCatalogRow(input, key, rows, selected, setters.setSelected);
+  if (input === 'f') return actions.startSearch();
+  if (input === 'o') return actions.cycleSort();
+  if (cycleFacet(input, screen)) return;
+  selectCatalogRow(input, key, rows, selected);
 }
 
-function useCatalogSort({ sort = '' }) {
-  const [value, setSort] = useState(sort);
-  return [
-    value,
-    () =>
-      setSort(
-        (current) =>
-          catalogSortChoices[
-            (catalogSortChoices.findIndex((choice) => choice.value === current) + 1) % catalogSortChoices.length
-          ].value,
+function offeredIn(groups, catalog) {
+  if (!catalog) return groups;
+  return groups
+    .map((group) => ({ ...group, offers: group.offers.filter((offer) => offer.catalog === catalog) }))
+    .filter((group) => group.offers.length);
+}
+
+// Each facet offers the values that can still match under the catalog and kind already chosen.
+function facetValues({ resources, pluginGroups }, { catalog, kind }) {
+  const matching = (inCatalog, ofKind) =>
+    catalogFacetOptions(
+      resources.filter(
+        (resource) => (!inCatalog || resource.catalog === inCatalog) && (!ofKind || resource.kind === ofKind),
       ),
-  ];
+      !ofKind || ofKind === 'plugin' ? offeredIn(pluginGroups, inCatalog) : [],
+    );
+  return {
+    ...catalogFacetOptions(resources, pluginGroups),
+    catalogs: matching('', kind).catalogs,
+    kinds: matching(catalog, '').kinds,
+    licenses: matching(catalog, kind).licenses,
+  };
+}
+
+function initialView({
+  filter = '',
+  catalogFilter = '',
+  kindFilter = '',
+  licenseFilter = '',
+  tagFilter = '',
+  statusFilter = '',
+  sort = '',
+}) {
+  return {
+    filter,
+    catalog: catalogFilter,
+    kind: kindFilter,
+    license: licenseFilter,
+    tag: tagFilter,
+    status: statusFilter,
+    sort,
+  };
+}
+
+// Query, facets and sort. They are kept in `memory`, so reopening the screen restores them.
+function useCatalogView(props, memory) {
+  const [view, setView] = useState(() => memory.view ?? initialView(props));
+  useLayoutEffect(() => {
+    memory.view = view;
+  }, [memory, view]);
+  return [view, (changes) => setView((current) => ({ ...current, ...changes }))];
+}
+
+function nextSort(sort) {
+  const index = catalogSortChoices.findIndex((choice) => choice.value === sort);
+  return catalogSortChoices[(index + 1) % catalogSortChoices.length].value;
 }
 
 function resourceCatalog(resource) {
@@ -110,9 +177,13 @@ function catalogColumns([name, kind, catalog, installed]) {
     { value: name },
     { value: kind, width: '17%' },
     { value: catalog, width: '24%' },
-    { value: installed, width: '12%' },
+    { value: installed, width: 'INSTALLED'.length },
   ];
 }
+
+// What the shared list's renderer primitives need from the screen. The primitives are declared once, so the
+// components below the list keep their focus, measurements and scroll window when the screen state changes.
+const CatalogView = createContext(null);
 
 function CatalogOption({ resource, onSelect, selected, installed }) {
   const row = usePointer(true, onSelect);
@@ -128,20 +199,6 @@ function CatalogOption({ resource, onSelect, selected, installed }) {
   });
 }
 
-function CatalogControl({ label, value, width = 17, onActivate }) {
-  const hit = usePointer(Boolean(onActivate), onActivate);
-  return createElement(
-    Box,
-    { ref: hit, flexDirection: 'column', width: width ?? undefined, flexShrink: 1, flexGrow: width ? undefined : 1 },
-    createElement(Text, { color: DASHBOARD_THEME.semantic.muted }, label),
-    createElement(
-      Box,
-      { borderStyle: 'round', borderColor: DASHBOARD_THEME.semantic.muted, paddingX: 1 },
-      createElement(Text, { wrap: 'truncate-end' }, value),
-    ),
-  );
-}
-
 function CatalogTableHeader() {
   return createElement(TableColumns, {
     heading: true,
@@ -149,10 +206,9 @@ function CatalogTableHeader() {
   });
 }
 
-function addSummary({ current = [], other, scope }) {
+function addSummary({ current, other, scope }) {
   const [project, user] = scope === 'project' ? [current, other] : [other, current];
-  const updates = current.reduce((count, item) => count + Number(item.kind === 'skill' && item.updateAvailable), 0);
-  return createElement(InventorySummary, { project, user, updates, active: current });
+  return createElement(InventorySummary, { project, user });
 }
 
 function orderControls(children) {
@@ -162,17 +218,47 @@ function orderControls(children) {
     .map((child, key) => cloneElement(child, { key }));
 }
 
-function catalogLayout(props, controls, list, selected, spacious) {
+const listedRows = { flexDirection: 'column' };
+// Takes the height left in the pane, so that measuring it gives the number of rows that fit.
+const measuredRows = { flexDirection: 'column', flexGrow: 1, flexBasis: 0, overflow: 'hidden' };
+
+function CatalogTable({ title, rows, onScroll }) {
+  const bounded = useBoundedPage();
+  const viewport = useRef(null);
+  const { height } = useBoxMetrics(viewport);
+  const capacity = bounded ? height : rows.length;
+  const selected = rows.findIndex(({ props }) => props.selected);
+  const first = useResourceWindow(selected, capacity, rows.length);
+  const wheel = usePointer(rows.length > 1, onScroll, true);
+  return createElement(
+    TablePane,
+    { title, count: rows.length, pointer: wheel },
+    createElement(CatalogTableHeader),
+    createElement(
+      Box,
+      { ref: viewport, ...(bounded ? measuredRows : listedRows) },
+      rows.slice(first, first + capacity),
+    ),
+  );
+}
+
+// Details scroll back to the top when the selected resource changes.
+function catalogDetails(props, rows, resource) {
+  const details = props.renderDetails?.(resource);
+  return details && cloneElement(details, { scrollKey: rows.find(({ props }) => props.selected)?.key });
+}
+
+function catalogLayout(props, { controls, rows, resource, bounded, onScroll, menu }) {
   const workspace = createElement(
     Workspace,
-    { inventory: true, joined: true },
-    createElement(TablePane, { title: props.title, count: list.length }, createElement(CatalogTableHeader), list),
-    props.renderDetails?.(selected),
+    { inventory: true, joined: true, bounded },
+    createElement(CatalogTable, { title: props.title, rows: rows.current, onScroll }),
+    catalogDetails(props, rows.current, resource),
   );
   return createElement(
     DashboardBox,
     { inventory: true },
-    spacious && props.inventory ? addSummary(props.inventory) : null,
+    props.inventory ? addSummary(props.inventory) : null,
     controls,
     props.onBack
       ? createElement(
@@ -182,186 +268,174 @@ function catalogLayout(props, controls, list, selected, spacious) {
         )
       : null,
     workspace,
+    // Last, so that it is drawn over the page.
+    menu,
   );
 }
 
-function useCatalogFilters(props) {
-  const [filter, setFilter] = useState(props.filter ?? '');
-  const [catalogFilter, setCatalogFilter] = useState(props.catalogFilter ?? '');
-  const [kindFilter, setKindFilter] = useState(props.kindFilter ?? '');
-  const [licenseFilter, setLicenseFilter] = useState(props.licenseFilter ?? '');
-  const [tagFilter, setTagFilter] = useState(props.tagFilter ?? '');
-  const [statusFilter, setStatusFilter] = useState(props.statusFilter ?? '');
-  return {
-    filter,
-    setFilter,
-    catalogFilter,
-    setCatalogFilter,
-    kindFilter,
-    setKindFilter,
-    licenseFilter,
-    setLicenseFilter,
-    tagFilter,
-    setTagFilter,
-    statusFilter,
-    setStatusFilter,
-  };
-}
-
-function nextCatalogFacet(value, options) {
-  const index = options.indexOf(value) + 1;
-  return options[index] ?? '';
-}
-
-function catalogFacet({ label, value, options, onChange }, compact, spacious, wideFacet, active) {
-  const shortcut = { Catalog: 'C', Kind: 'K', License: 'L', Tag: 'T', Status: 'S' }[label] ?? '?';
-  const plural = label === 'Status' ? 'statuses' : `${label.toLowerCase()}s`;
-  return createElement(CatalogControl, {
-    label: compact || spacious ? label : `${label} (${shortcut})`,
-    value: `${value || `All ${plural}`}${spacious ? ' ▾' : ''}`,
-    width: catalogControlWidth(compact, spacious, 9, wideFacet, 17),
-    onActivate: active ? () => onChange(nextCatalogFacet(value, options)) : undefined,
-  });
-}
-
-function catalogControlWidth(compact, spacious, small, wide, regular) {
-  if (spacious) return wide;
-  return compact ? small : regular;
-}
-
+// The selection is a row key, so it survives reloaded resources and a reopened screen.
 function bindCatalogRows(children, rows, selected, setSelected) {
   const options = Children.toArray(children);
-  const resource = options.some(({ props }) => props.resource === selected.current)
-    ? selected.current
-    : (options.find(({ props }) => props.selected)?.props.resource ?? options[0]?.props.resource);
-  selected.current = resource;
+  const row =
+    options.find(({ key }) => key === selected.current) ??
+    (selected.current === firstRow ? undefined : options.find(({ props }) => props.selected)) ??
+    options[0];
+  if (row) selected.current = row.key;
   rows.current = options.map((child) =>
     cloneElement(child, {
-      selected: child.props.resource === resource,
+      selected: child === row,
       onSelect: () => {
-        selected.current = child.props.resource;
+        selected.current = child.key;
         setSelected(child.props.resource);
         child.props.onSelect();
       },
     }),
   );
-  return resource;
+  return row?.props.resource;
+}
+
+function CatalogControls({ children }) {
+  return createElement(Box, { flexDirection: 'row', flexWrap: 'wrap', gap: 1 }, orderControls(children));
+}
+
+function CatalogSearch({ value }) {
+  const { editing, active, startSearch } = useContext(CatalogView);
+  return createElement(FacetControl, {
+    active,
+    label: editing ? '› Search' : 'Search',
+    value: value || 'Search resources…',
+    width: null,
+    onActivate: active ? startSearch : undefined,
+  });
+}
+
+function CatalogFacet({ label, value }) {
+  const { active, openMenu } = useContext(CatalogView);
+  const focusId = useId();
+  const facet = facetByLabel[label];
+  return createElement(FacetControl, {
+    active,
+    label,
+    value: `${value || `All ${facet.values}`} ▾`,
+    width: 20,
+    focusId,
+    onActivate: active ? (anchor) => openMenu(facet, anchor, focusId) : undefined,
+  });
+}
+
+function CatalogSort({ value, options }) {
+  const { active, cycleSort } = useContext(CatalogView);
+  return createElement(FacetControl, {
+    active,
+    label: 'Sort by',
+    value: options.find((choice) => choice.value === value)?.label ?? 'Default',
+    width: 12,
+    onActivate: active ? cycleSort : undefined,
+  });
+}
+
+function CatalogLayout({ controls, options }) {
+  const { screen, rows, selected, setSelected, menu } = useContext(CatalogView);
+  const bounded = useBoundedPage();
+  const resource = bindCatalogRows(options, rows, selected, setSelected);
+  const onScroll = (direction) => moveCatalogSelection(direction, rows, selected, clampedIndex);
+  return catalogLayout(screen, { controls, rows, resource, bounded, onScroll, menu });
+}
+
+const CatalogList = createCatalogList({
+  Controls: CatalogControls,
+  Filter: CatalogSearch,
+  Facet: CatalogFacet,
+  Sort: CatalogSort,
+  renderLayout: (_section, _props, _heading, controls, list) =>
+    createElement(CatalogLayout, { controls, options: list.props.children }),
+  Option: CatalogOption,
+});
+
+function useSearch(props, selected, patch) {
+  const [editing, setEditing] = useState(false);
+  const search = (filter) => {
+    selected.current = firstRow;
+    patch({ filter });
+    props.onFilterChange?.(filter);
+  };
+  const endSearch = () => setEditing(false);
+  useKeyboardOwner(editing, { close: endSearch });
+  const clearSearch = () => {
+    endSearch();
+    search('');
+    patch({ license: '' });
+    props.onLicenseFilterChange?.('');
+  };
+  return { editing, search, endSearch, clearSearch, startSearch: () => setEditing(true) };
 }
 
 function CatalogListScreen(props) {
-  const { columns } = useWindowSize();
-  const compact = columns < 88;
-  const wideFacet = columns >= 140 ? 20 : 15;
-  const spacious = useSpaciousDashboard();
+  const { activeId } = useFocusManager();
   const active = props.active ?? true;
-  const {
-    filter,
-    setFilter,
-    catalogFilter,
-    setCatalogFilter,
-    kindFilter,
-    setKindFilter,
-    licenseFilter,
-    setLicenseFilter,
-    tagFilter,
-    setTagFilter,
-    statusFilter,
-    setStatusFilter,
-  } = useCatalogFilters(props);
-  const [editing, setEditing] = useState(false);
-  useBlockNavigation(editing);
-  const [sort, cycleSort] = useCatalogSort(props);
   const rows = useRef([]);
-  const selected = useRef(props.selected);
+  const selected = (props.memory.selected ??= { current: undefined });
   const [selectedResource, setSelectedResource] = useState(props.selected);
-  const options = catalogFacetOptions(props.resources, props.pluginGroups);
-  const state = {
-    filter,
-    catalog: catalogFilter,
-    kind: kindFilter,
-    license: licenseFilter,
-    tag: tagFilter,
-    status: statusFilter,
+  const [view, patch] = useCatalogView(props, props.memory);
+  const search = useSearch(props, selected, patch);
+  const values = facetValues(props, view);
+  // Licenses belong to the chosen catalog and kind, so changing either of them resets License.
+  const choose = ({ field, changed }, value) => {
+    // As in the legacy TUI, a new facet value starts from its first result.
+    selected.current = firstRow;
+    props[changed]?.(value);
+    const resetsLicense = field === 'catalog' || field === 'kind';
+    if (resetsLicense) props.onLicenseFilterChange?.('');
+    patch(resetsLicense ? { [field]: value, license: '' } : { [field]: value });
   };
-  const setters = {
-    setEditing,
-    setFilter,
-    setCatalog: setCatalogFilter,
-    setKind: setKindFilter,
-    setLicense: setLicenseFilter,
-    setTag: setTagFilter,
-    setStatus: setStatusFilter,
-    cycleSort,
+  const menu = useFacetMenu(view, values, choose);
+  const cycleSort = () => patch({ sort: nextSort(view.sort) });
+  const move = (direction) => moveCatalogSelection(direction, rows, selected, wrappedIndex);
+  const actions = { ...search, cycleSort, move };
+
+  useInput(
+    (input, key) => {
+      if (menu.input) return handleMenuInput(input, key, menu.input);
+      // A focused control owns Enter; the list must not open the selected resource as well.
+      if (key.return && activeId && !search.editing) return;
+      handleCatalogInput(input, key, { editing: search.editing, view, values, choose, props, rows, selected, actions });
+    },
+    { isActive: active },
+  );
+
+  const screen = {
+    screen: props,
+    editing: search.editing,
+    active,
+    rows,
+    selected,
     setSelected: setSelectedResource,
+    startSearch: search.startSearch,
+    cycleSort,
+    openMenu: menu.open,
+    menu: menu.element,
   };
-
-  useInput((input, key) => handleCatalogInput(input, key, editing, state, options, props, rows, selected, setters), {
-    isActive: props.active ?? true,
-  });
-
-  const CatalogList = createCatalogList({
-    Controls: ({ children }) =>
-      createElement(Box, { flexDirection: 'row', flexWrap: 'wrap', gap: 1 }, orderControls(children)),
-    Filter: ({ value }) =>
-      createElement(CatalogControl, {
-        label: editing ? '› Search' : 'Search',
-        value: value || 'Search resources…',
-        width: catalogControlWidth(compact, spacious, 17, null, 25),
-        onActivate: active ? () => setEditing(true) : undefined,
-      }),
-    Facet: (facet) => catalogFacet(facet, compact, spacious, wideFacet, active),
-    Sort: ({ value, options }) =>
-      createElement(CatalogControl, {
-        label: compact || spacious ? 'Sort by' : 'Sort by (O)',
-        value: options.find((choice) => choice.value === value)?.label ?? 'Default',
-        width: catalogControlWidth(compact, spacious, 8, 12, 15),
-        onActivate: active ? cycleSort : undefined,
-      }),
-    renderLayout: (_section, _props, _heading, controls, list) => {
-      const resource = bindCatalogRows(list.props.children, rows, selected, setSelectedResource);
-      return catalogLayout(props, controls, rows.current, resource, spacious);
-    },
-    Option: CatalogOption,
-  });
-
-  return createElement(CatalogList, {
+  const list = createElement(CatalogList, {
     ...props,
-    filter,
-    onFilterChange: setFilter,
-    catalogFilter,
-    kindFilter,
-    licenseFilter,
-    tagFilter,
-    statusFilter,
-    sort,
-    onCatalogFilterChange: (nextFilter) => {
-      props.onCatalogFilterChange?.(nextFilter);
-      setCatalogFilter(nextFilter);
-    },
-    onKindFilterChange: (nextFilter) => {
-      props.onKindFilterChange?.(nextFilter);
-      setKindFilter(nextFilter);
-    },
-    onLicenseFilterChange: (nextFilter) => {
-      props.onLicenseFilterChange?.(nextFilter);
-      setLicenseFilter(nextFilter);
-    },
-    onTagFilterChange: (nextFilter) => {
-      props.onTagFilterChange?.(nextFilter);
-      setTagFilter(nextFilter);
-    },
-    onStatusFilterChange: (nextFilter) => {
-      props.onStatusFilterChange?.(nextFilter);
-      setStatusFilter(nextFilter);
-    },
+    filter: view.filter,
+    onFilterChange: search.search,
+    catalogFilter: view.catalog,
+    kindFilter: view.kind,
+    licenseFilter: view.license,
+    tagFilter: view.tag,
+    statusFilter: view.status,
+    sort: view.sort,
     onInstall: props.onInstall,
     canInstall: props.canInstall,
     selected: selectedResource ?? props.selected,
     getInstalledStatus: props.getInstalledStatus,
   });
+  return createElement(CatalogView.Provider, { value: screen }, list);
 }
 
 function CatalogScreen(props) {
+  // Outlives the list, which a review started from this screen replaces.
+  const [memory] = useState(() => props.memory ?? {});
   const [installationRequest, setInstallationRequest] = useState();
   const fallbackLifecycle = useMemo(
     () => (props.source ? createCatalogInstallationAction({ source: props.source }) : undefined),
@@ -391,6 +465,7 @@ function CatalogScreen(props) {
 
   return createElement(CatalogListScreen, {
     ...props,
+    memory,
     onInstall: installCatalogResource,
     canInstall: (resource) => (Array.isArray(resource.offers) ? Boolean(props.onInstall) : resource.kind !== 'plugin'),
   });
@@ -398,4 +473,10 @@ function CatalogScreen(props) {
 
 export function renderCatalogList(props) {
   return createElement(CatalogScreen, props);
+}
+
+// The dashboard's Add screen: its query, filters, sort and selection last as long as the dashboard.
+export function createCatalogBrowser() {
+  const memory = {};
+  return (props) => renderCatalogList({ ...props, memory });
 }

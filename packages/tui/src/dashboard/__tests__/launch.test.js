@@ -41,8 +41,8 @@ function terminal() {
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -102,15 +102,15 @@ test('real dashboard host guides a first run and navigates to Catalogs', async (
     assert.match(io.output(), /Inspect project and user installations/);
     let transition = io.output().length;
     await sendKey(io, 'q');
-    await waitForChange(io, /Inventory/, transition);
+    await waitForChange(io, /INSTALLED RESOURCES/, transition);
     transition = io.output().length;
     await sendKey(io, 'm');
     await waitForChange(io, /Installed native plugins/, transition);
     transition = io.output().length;
     await sendKey(io, 'i');
-    await waitForChange(io, /Inventory/, transition);
+    await waitForChange(io, /INSTALLED RESOURCES/, transition);
     await sendKey(io, 'g');
-    await waitForChange(io, /Catalogs/);
+    await waitForChange(io, /CONNECTED CATALOGS/);
     assert.match(io.output(), /Manage Catalog/);
     await sendKey(io, 'q');
     assert.equal(await io.completion, 0);
@@ -127,17 +127,20 @@ test('real dashboard scopes removal review to Project and rejects a changed targ
   const projectFile = join(io.project, '.claude', 'agents', 'reviewer.md');
   const userFile = join(io.user, '.claude', 'agents', 'reviewer.md');
   try {
-    await waitForOutput(io, /Scope: User/);
+    await waitForOutput(io, /› reviewer +agent +Unmanaged/);
     const projectScopeStart = io.output().length;
     await sendKey(io, '2');
-    await waitForChange(io, /Scope: Project[\s\S]*› reviewer +agent +unmanaged/, projectScopeStart);
-    await sendKey(io, 'c');
+    await waitForChange(io, /› reviewer +agent +Unmanaged/, projectScopeStart);
+    // Shift+Tab reaches the list, then the last action of the details: Contribute.
+    await sendKey(io, '\x1b[Z');
+    await sendKey(io, '\x1b[Z');
+    await sendKey(io, '\r');
     await waitForOutput(io, /Choose what to publish/);
     assert.match(io.output(), /Scope: project/);
     const returnToInventory = io.output().length;
     await sendKey(io, '\x1b');
-    await waitForChange(io, /Remove unmanaged/, returnToInventory);
-    await sendKey(io, 'd');
+    await waitForChange(io, /\[Remove\]/, returnToInventory);
+    await sendKey(io, '\x1b[3~');
     await waitForOutput(io, /Continue to final confirmation/);
     assert.match(io.output(), /reviewer · project/);
     assert.match(io.output(), /CONFIRM REMOVE/);

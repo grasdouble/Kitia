@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { readRegistryDocument } from '@grasdouble/kitia-application/catalog-management';
+import { readRegistryDocument, registryDocument } from '@grasdouble/kitia-application/catalog-management';
 import { groupPluginOffers } from '@grasdouble/kitia-application/catalogs';
 
 import {
@@ -17,16 +17,6 @@ import { createCatalogManagementAdapter } from './index.js';
 const registryName = 'catalogSources.json';
 const key = (name) => name.toUpperCase();
 const canonicalId = (name) => createHash('sha256').update(key(name)).digest('hex');
-
-function persistedCatalog({ name, url, setup = 'basic', entries, mappings = {} }) {
-  const paths =
-    entries ?? Object.entries(mappings).flatMap(([kind, values]) => [values].flat().map((path) => ({ kind, path })));
-  return { name, repository: url, mode: setup, entries: paths };
-}
-
-export function toRegistryDocument(definitions) {
-  return { catalog_version: 1, sources: definitions.map(persistedCatalog) };
-}
 
 function privateDefinition({ name, repository, mode, entries }) {
   return { id: canonicalId(name), name, url: repository, setup: mode, entries };
@@ -57,8 +47,12 @@ async function writeRegistry(filePath, value) {
 }
 
 function createRegistryStore(filePath) {
+  // Every registry write goes through here: what the reader would reject is never saved.
   async function encode(definitions) {
-    return Array.isArray(await readRegistry(filePath)) ? definitions : toRegistryDocument(definitions);
+    if (Array.isArray(await readRegistry(filePath))) return definitions;
+    const document = registryDocument(definitions);
+    readRegistryDocument(document);
+    return document;
   }
   return {
     async read() {
@@ -118,6 +112,51 @@ function createIndexPaths(indexDirectory) {
   return { canonical, read, remove };
 }
 
+// What a workspace holds locally for a catalog: its index files and the clone they are read from.
+function createCatalogFiles(repositoryDirectory, paths, refreshIndex) {
+  async function release({ id }) {
+    if (!safePackagedId(id)) return;
+    const clone = join(repositoryDirectory, id);
+    // Only a clone is dropped; anything else found there is left for the next indexing to refuse.
+    if (existsSync(join(clone, '.git'))) await rm(clone, { recursive: true, force: true });
+  }
+  async function forget(definition) {
+    await release(definition);
+    await paths.remove(definition);
+  }
+  return { index: refreshIndex, release, forget };
+}
+
+function unlessMissing(error) {
+  if (error.code === 'ENOENT') return undefined;
+  throw error;
+}
+
+// Cached counts stay known when the repository cannot be checked. The reason of a failed check can quote local
+// paths and command lines: a refresh reports it in full.
+function createStatusReader(paths, readCatalogRepository) {
+  const readIndex = (definition) => readCatalogIndex(paths.read(definition), definition);
+  async function cachedResourceCount(definition) {
+    try {
+      return countIndexedPackages(await readIndex(definition));
+    } catch {
+      return 0;
+    }
+  }
+  async function readStatus(definition) {
+    const index = await readIndex(definition).catch(unlessMissing);
+    if (!index) return { unavailable: true, error: 'Not indexed yet. Refresh this catalog.', resourceCount: 0 };
+    const resourceCount = countIndexedPackages(index);
+    try {
+      const head = await readCatalogRepository.head(definition);
+      return { freshness: index.source_ref.toLowerCase() === head ? 'current' : 'outdated', resourceCount };
+    } catch {
+      return { unavailable: true, error: 'The repository could not be checked. Refresh to see why.', resourceCount };
+    }
+  }
+  return { cachedResourceCount, readStatus };
+}
+
 function countIndexedPackages(index) {
   const offers = (index.plugins ?? []).map(({ id, sourcePath }) => ({
     id,
@@ -139,20 +178,16 @@ export function createCatalogWorkspace(configDir) {
     indexFileFor: paths.canonical,
     countResources: countIndexedPackages,
   });
-  const readCatalogRepository = createCatalogRepositoryReader(join(indexDirectory, 'repositories'));
+  const repositoryDirectory = join(indexDirectory, 'repositories');
+  const readCatalogRepository = createCatalogRepositoryReader(repositoryDirectory);
+  const { cachedResourceCount, readStatus } = createStatusReader(paths, readCatalogRepository);
   const { catalogDefinitions, catalogIndex: catalogRegistryIndex } = createCatalogManagementAdapter({
     storage,
     refreshIndex,
-    async readStatus(definition) {
-      const index = await readCatalogIndex(paths.read(definition), definition);
-      const head = await readCatalogRepository.head(definition);
-      return {
-        freshness: index.source_ref.toLowerCase() === head ? 'current' : 'outdated',
-        resourceCount: countIndexedPackages(index),
-      };
-    },
+    readStatus,
   });
   return {
+    cachedResourceCount,
     catalogDefinitionsFile,
     catalogIdForName: canonicalId,
     indexDirectory,
@@ -162,8 +197,7 @@ export function createCatalogWorkspace(configDir) {
     indexFileFor: paths.read,
     indexWriteFileFor: paths.canonical,
     encodeDefinitions: storage.encode,
-    removeCatalogIndex: paths.remove,
+    catalogFiles: createCatalogFiles(repositoryDirectory, paths, refreshIndex),
     readCatalogRepository,
-    refreshIndex,
   };
 }

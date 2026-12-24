@@ -1,37 +1,43 @@
 import { createSourceInspectionPanel } from '@grasdouble/kitia-react-ui/source-inspection';
-import { Box, Text, useInput, useWindowSize } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useRef, useState } from 'react';
 
 import { Panel, SectionTitle } from '../dashboard/chrome.js';
+import { useKeyboardOwner } from '../dashboard/ownership.js';
 import { usePointer } from '../dashboard/pointer.js';
 import { Text as SafeText, safeText } from '../dashboard/primitives.js';
+import { useTerminalSize } from '../dashboard/size-gate.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
+import { wrappedIndex } from '../dashboard/workspace.js';
 
 function roleForPane(pane) {
   return pane === 'tree' ? 'source-files' : pane === 'history' ? 'revisions' : undefined;
 }
 const INSPECTION_PANE_BY_KEY = { s: 'source', a: 'audit', t: 'tree' };
 
-function editSearch(input, key, setFileSearch, setEditing) {
-  if (key.escape || key.return) return setEditing(false);
-  setFileSearch((current) => (key.backspace ? current.slice(0, -1) : current + input));
+// Escape abandons the search, so every file comes back and focus returns where `/` was pressed.
+function editSearch(input, key, search) {
+  if (key.escape) return search.cancel();
+  if (key.return) return search.finish();
+  search.type((current) => (key.backspace ? current.slice(0, -1) : current + input));
 }
 
+// The legacy order, which Tab follows and Shift+Tab reverses, with the commits after it when they are listed.
 function inspectionPanes(props) {
-  const panes = ['tree', 'audit', 'source'];
+  const panes = ['source', 'audit', 'tree'];
   if (props.revisions?.length && !props.scope) panes.push('history');
   return panes;
 }
 
-function changeInspectionPane(input, key, props, pane, setPane, setEditing) {
+function changeInspectionPane(input, key, props, pane, setPane, search) {
   if (key.tab) {
     const panes = inspectionPanes(props);
-    setPane(panes[(panes.indexOf(pane) + 1) % panes.length]);
+    setPane(panes[wrappedIndex(panes.indexOf(pane), key.shift ? -1 : 1, panes.length)]);
     return true;
   }
   if (input === '/') {
+    search.start(pane);
     setPane('tree');
-    setEditing(true);
     return true;
   }
   const targetPane = INSPECTION_PANE_BY_KEY[input];
@@ -92,9 +98,7 @@ function inspectionInput(
   key,
   props,
   rows,
-  editing,
-  setFileSearch,
-  setEditing,
+  search,
   pane,
   setPane,
   activeIndex,
@@ -102,9 +106,9 @@ function inspectionInput(
   sourcePage,
   setSourcePage,
 ) {
-  if (editing) return editSearch(input, key, setFileSearch, setEditing);
+  if (search.editing) return editSearch(input, key, search);
   if (key.escape || input === 'b') return props.onBack();
-  if (changeInspectionPane(input, key, props, pane, setPane, setEditing)) return;
+  if (changeInspectionPane(input, key, props, pane, setPane, search)) return;
   if (navigateSourcePage(key, sourcePage, setSourcePage)) return;
   navigateInspectionOptions(input, key, rows, pane, activeIndex, setActiveIndex);
 }
@@ -131,10 +135,10 @@ function AuditReport({ children, focused }) {
   );
 }
 
-function SourceFile({ path, contents, page, pageCount, focused, sideBySide }) {
+function SourceFile({ path, contents, page, pageCount, focused }) {
   return createElement(
     Panel,
-    { tone: focused ? 'primary' : 'panel', flexGrow: 1, flexBasis: sideBySide ? 0 : 'auto', flexShrink: 1 },
+    { tone: focused ? 'primary' : 'panel', flexGrow: 1, flexBasis: 0, flexShrink: 1 },
     createElement(PanelTitle, { focused }, `SOURCE · PAGE ${page}/${pageCount}`),
     createElement(SafeText, null, `FILE ${path}\n${'─'.repeat(48)}\n${contents}`),
   );
@@ -163,25 +167,18 @@ function InspectionOption({ label, onSelect, selected, focused, kind, expanded }
 }
 
 function InspectionLayout({ tree, audit, source, history, focusedPane, local }) {
-  const columns = useWindowSize().columns;
-  if (columns >= 100) {
-    return createElement(
+  return createElement(
+    Box,
+    { flexDirection: 'row', gap: 1, flexGrow: 1 },
+    createElement(
       Box,
-      { flexDirection: 'row', gap: 1, flexGrow: 1 },
-      createElement(
-        Box,
-        { flexDirection: 'column', width: '36%', flexShrink: 1 },
-        createElement(FileTree, { focused: focusedPane === 'tree', local }, tree),
-        createElement(AuditReport, { focused: focusedPane === 'audit' }, audit),
-        history,
-      ),
-      createElement(SourceFile, { ...source.props, focused: focusedPane === 'source', sideBySide: true }),
-    );
-  }
-  if (focusedPane === 'tree') return createElement(FileTree, { focused: true, local }, tree);
-  if (focusedPane === 'audit') return createElement(AuditReport, { focused: true }, audit);
-  if (focusedPane === 'history') return history;
-  return createElement(SourceFile, { ...source.props, focused: true });
+      { flexDirection: 'column', width: '36%', flexShrink: 1 },
+      createElement(FileTree, { focused: focusedPane === 'tree', local }, tree),
+      createElement(AuditReport, { focused: focusedPane === 'audit' }, audit),
+      history,
+    ),
+    createElement(SourceFile, { ...source.props, focused: focusedPane === 'source' }),
+  );
 }
 
 function ShortcutFooter() {
@@ -201,22 +198,34 @@ function ShortcutFooter() {
 function InspectionScreen(props) {
   const rows = useRef({});
   const [fileSearch, setFileSearch] = useState(props.fileSearch ?? '');
-  const [editing, setEditing] = useState(false);
+  // Set while the file search is edited: the pane to return to if the search is abandoned.
+  const [returnPane, setReturnPane] = useState();
+  const editing = returnPane !== undefined;
   const [selectedFile, setSelectedFile] = useState(props.selectedFile);
   const [pane, setPane] = useState(props.revisions?.length && !props.scope ? 'history' : 'source');
   const [activeIndex, setActiveIndex] = useState(0);
   const [sourcePage, setSourcePage] = useState(0);
-  const { rows: terminalRows } = useWindowSize();
+  const { rows: terminalRows } = useTerminalSize();
   const sourcePageSize = Math.max(1, terminalRows - 18);
+  const search = {
+    editing,
+    start: setReturnPane,
+    type: setFileSearch,
+    finish: () => setReturnPane(),
+    cancel: () => {
+      setFileSearch('');
+      setPane(returnPane);
+      setReturnPane();
+    },
+  };
+  useKeyboardOwner(editing, { close: search.finish });
   useInput((input, key) =>
     inspectionInput(
       input,
       key,
       props,
       rows,
-      editing,
-      setFileSearch,
-      setEditing,
+      search,
       pane,
       setPane,
       activeIndex,

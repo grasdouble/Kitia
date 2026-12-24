@@ -85,10 +85,22 @@ const reviewStatus = new Map([
   ['complete-with-errors', 'Completed with errors'],
 ]);
 
-function reviewDetails(Text, review) {
+// An unmanaged artifact has no source repository, and an uninstall review carries only the installed pin.
+function sourceRows(Text, { resource, ref = resource.sourceRef }, chosen) {
+  const { catalog, kind, id, sourceRepository } = resource;
+  return [
+    sourceRepository ? h(Text, { key: 'source' }, `Source: ${catalog} · ${kind}:${id} · ${sourceRepository}`) : null,
+    chosen ? h(Text, { key: 'revision' }, `Selected revision: ${ref} (catalog pin unchanged)`) : null,
+    !chosen && ref ? h(Text, { key: 'revision' }, `Revision: ${ref}`) : null,
+  ];
+}
+
+function reviewDetails(Text, review, chosen, roots) {
   if (!review) return null;
   return [
     h(Text, { key: 'name' }, `${review.resource.name ?? review.resource.id} · ${review.scope}`),
+    sourceRows(Text, review, chosen),
+    h(Text, { key: 'target' }, `Target: ${roots[review.scope]}`),
     ...review.paths.map((path) => h(Text, { key: path }, path)),
     auditRows(Text, review.audit),
   ];
@@ -111,8 +123,8 @@ function reviewTitle(operation, phase, terminalLayout) {
 }
 
 export function createReviewDialog({ Dialog, Text, Busy = Text, Action, terminalLayout }) {
-  return function ReviewDialog({ state, onContinue, onClose }) {
-    const { phase, operation, review, error, outcomes } = state;
+  return function ReviewDialog({ state, roots, onContinue, onClose }) {
+    const { phase, operation, payload, review, error, outcomes } = state;
     const title = reviewTitle(operation, phase, terminalLayout);
     const label = confirmLabels.get(phase);
     const status = reviewStatus.get(phase);
@@ -120,7 +132,7 @@ export function createReviewDialog({ Dialog, Text, Busy = Text, Action, terminal
     return h(
       Dialog,
       { title, onClose: phase === 'applying' ? undefined : onClose },
-      reviewDetails(Text, review),
+      reviewDetails(Text, review, Boolean(payload.ref), roots),
       error ? h(Text, { role: 'alert' }, error.message) : null,
       status ? h(Status, { role: 'status' }, status) : null,
       updateOutcomes(Text, outcomes),

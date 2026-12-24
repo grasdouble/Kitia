@@ -13,7 +13,7 @@ const catalog = {
   freshness: 'fresh',
   resourceCount: 3,
   installedCount: 1,
-  customMappings: { skill: 'local' },
+  entries: [{ kind: 'skill', path: 'local' }],
 };
 
 test('web catalog manager exposes native search, sort, selection, and per-catalog actions', async () => {
@@ -257,7 +257,7 @@ test('web preset selector loads built-in presets from the same-origin server', a
     else globalThis.IS_REACT_ACT_ENVIRONMENT = previous[2];
   }
 });
-test('web configuration import reviews conflicts and submits only selected new catalogs', async () => {
+test('web configuration import submits the chosen catalogs and lists what the import did', async () => {
   const calls = [];
   const dom = new JSDOM('<div id="root"></div>');
   const previous = [globalThis.window, globalThis.document, globalThis.IS_REACT_ACT_ENVIRONMENT];
@@ -274,7 +274,12 @@ test('web configuration import reviews conflicts and submits only selected new c
           catalogs: [{ id: 'existing', name: 'Existing', url: 'https://github.com/example/existing' }],
           onImportConfiguration: (configuration) => {
             calls.push(configuration);
-            return { imported: ['new'], conflicts: [{ catalog: 'same-name' }], warnings: ['Refresh failed'] };
+            return {
+              added: ['New'],
+              ignored: [{ name: 'Existing', reason: 'Catalog name already exists.' }],
+              refreshed: [],
+              refreshFailures: [{ name: 'New', message: 'Repository not found' }],
+            };
           },
         }),
       ),
@@ -287,15 +292,15 @@ test('web configuration import reviews conflicts and submits only selected new c
     );
     assert.ok(textarea);
     const config = {
-      version: 1,
-      catalogs: [
-        { id: 'same-name', name: 'Existing', url: 'https://github.com/example/other' },
+      catalog_version: 1,
+      sources: [
+        { name: 'Existing', repository: 'https://github.com/example/other' },
+        { name: 'Skipped', repository: 'https://github.com/example/skipped' },
         {
-          id: 'new',
           name: 'New',
-          url: 'https://github.com/example/new',
-          setup: 'custom',
-          mappings: { skill: 'catalog/skills' },
+          repository: 'https://github.com/example/new',
+          mode: 'custom',
+          entries: [{ kind: 'skill', path: 'catalog/skills' }],
         },
       ],
     };
@@ -308,15 +313,21 @@ test('web configuration import reviews conflicts and submits only selected new c
     });
     await act(async () => button('Review import').click());
     const choices = [...dom.window.document.querySelectorAll('input[type="checkbox"]')];
-    assert.equal(choices.length, 2);
+    assert.equal(choices.length, 3);
     assert.equal(choices[0].disabled, true);
     assert.equal(choices[0].checked, false);
-    assert.equal(choices[1].checked, true);
+    assert.equal(choices[2].checked, true);
+    assert.match(dom.window.document.body.textContent, /New · https:\/\/github\.com\/example\/new/);
+    await act(async () => choices[1].click());
     await act(async () => button('Import selected catalogs').click());
     await act(async () => new Promise((resolve) => setImmediate(resolve)));
-    assert.deepEqual(calls, [{ version: 1, catalogs: [config.catalogs[1]] }]);
-    assert.match(dom.window.document.body.textContent, /Imported 1, ignored 1/);
-    assert.match(dom.window.document.body.textContent, /Refresh failed/);
+    // The already configured catalog is sent along, so that the import reports why it was ignored.
+    assert.deepEqual(calls, [{ catalog_version: 1, sources: [config.sources[0], config.sources[2]] }]);
+    const result = dom.window.document.body.textContent;
+    assert.match(result, /Imported 1, ignored 1, refreshed 0, refresh failed 1\./);
+    assert.match(result, /Added \(1\): New/);
+    assert.match(result, /Existing: Catalog name already exists\./);
+    assert.match(result, /New: Repository not found/);
   } finally {
     if (root) await act(async () => root.unmount());
     dom.window.close();
@@ -348,7 +359,11 @@ test('web editor loads existing Custom mappings and saves an in-place change', a
               name: 'Existing Custom',
               url: 'https://github.com/example/existing',
               setup: 'custom',
-              mappings: { skill: 'skills', agent: 'agents', instruction: 'instructions' },
+              entries: [
+                { kind: 'skill', path: 'skills' },
+                { kind: 'agent', path: 'agents' },
+                { kind: 'instruction', path: 'instructions' },
+              ],
             },
           ],
           onEdit: (id, changes) => calls.push({ id, changes }),
@@ -416,8 +431,8 @@ test('web export offers JSON download and reports clipboard failure without hidi
         renderCatalogManager({
           catalogs: [],
           onExportConfiguration: () => ({
-            version: 1,
-            catalogs: [{ id: 'one', name: 'One', url: 'https://github.com/example/one' }],
+            catalog_version: 1,
+            sources: [{ name: 'One', repository: 'https://github.com/example/one' }],
           }),
         }),
       ),
@@ -427,7 +442,7 @@ test('web export offers JSON download and reports clipboard failure without hidi
     await act(async () => button('Export configuration').click());
     await act(async () => new Promise((resolve) => setImmediate(resolve)));
     const exported = dom.window.document.querySelector('textarea[aria-label="Exported catalog JSON"]');
-    assert.ok(exported?.value.includes('"id": "one"'));
+    assert.ok(exported?.value.includes('"repository": "https://github.com/example/one"'));
     const download = dom.window.document.querySelector('a[download="catalog-configuration.json"]');
     assert.ok(download?.href.startsWith('data:application/json'));
     await act(async () => button('Copy JSON').click());

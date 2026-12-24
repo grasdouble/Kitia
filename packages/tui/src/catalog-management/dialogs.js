@@ -1,0 +1,228 @@
+import { CATALOG_PRESETS } from '@grasdouble/kitia-application/catalog-management';
+import { createElement as h } from 'react';
+
+import { accept, back, cancel, close, commit, DialogScroll, line, Modal, Option } from './modal.js';
+import { exporting, importing } from './transfer.js';
+import { addWizard, save, wizard } from './wizard.js';
+
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const step = (key) => Number(Boolean(key.downArrow)) - Number(Boolean(key.upArrow));
+const cycled = (index, direction, length) => (index + direction + length) % length;
+
+export function removeDialog(index) {
+  return { kind: 'remove', step: 'select', index };
+}
+
+export function presetDialog() {
+  return { kind: 'preset', index: 0 };
+}
+
+function refreshResult(message, details = []) {
+  return { kind: 'refresh', step: 'result', message, details };
+}
+
+function refresh(target, change, done, set) {
+  commit(set, { kind: 'refresh', step: 'working', message: `Refreshing ${target}…` }, change, done, (detail) =>
+    refreshResult('Catalog refresh failed.', [`${target}: ${detail}`]),
+  );
+}
+
+export function refreshCatalog({ id, name }, { props, set }) {
+  const done = (result) => {
+    const count = result?.resources;
+    const indexed = count === undefined ? '' : ` · ${plural(count, 'resource')} indexed`;
+    return refreshResult(`Refreshed ${name}${indexed}.`);
+  };
+  refresh(name, () => props.onRefresh?.(id), done, set);
+}
+
+// Refreshing all catalogs resolves with the ones that failed. Ids can be hashes: the report names the catalog.
+function refreshedAll({ results = [], errors = [] } = {}, catalogs) {
+  const count = results.reduce((total, { resources = 0 }) => total + resources, 0);
+  const summary = results.length
+    ? `Refreshed ${plural(results.length, 'catalog')} · ${plural(count, 'resource')} indexed.`
+    : 'No catalogs were refreshed.';
+  if (!errors.length) return refreshResult(summary);
+  const nameOf = (id) => catalogs.find((catalog) => catalog.id === id)?.name ?? id;
+  const details = errors.map(({ catalog, message }) => `${nameOf(catalog)}: ${message}`);
+  return refreshResult(`${summary} Failed: ${plural(errors.length, 'catalog')}.`, details);
+}
+
+export function refreshAllCatalogs({ props, catalogs, set }) {
+  refresh(
+    'all catalogs',
+    () => props.onRefreshAll?.(),
+    (result) => refreshedAll(result, catalogs),
+    set,
+  );
+}
+
+const refreshInputs = {
+  result(dialog, input, key, { set }) {
+    if (dialog.details.length && input.toLocaleLowerCase() === 's') return set({ ...dialog, step: 'errors' });
+    if (key.return || key.escape || input === ' ') set(null);
+  },
+  errors(dialog, _input, key, { set }) {
+    if (key.return || key.escape) set({ ...dialog, step: 'result' });
+  },
+  working() {},
+};
+
+const refreshViews = {
+  working: (dialog) => ({ body: [line(dialog.message), line('PLEASE WAIT')] }),
+  result: (dialog) => {
+    const failed = dialog.details.length > 0;
+    return {
+      body: [line(dialog.message)],
+      buttons: [...(failed ? [{ label: 'Show details', input: 's' }] : []), close],
+      hint: failed ? 'S SHOW DETAILS · ENTER / ESC CLOSE' : 'ENTER / ESC CLOSE',
+    };
+  },
+  errors: (dialog) => ({
+    title: 'CATALOG REFRESH ERRORS',
+    body: [
+      line('Refresh error details:'),
+      h(
+        DialogScroll,
+        { key: 'details' },
+        dialog.details.map((text, index) => line(text, null, index)),
+      ),
+    ],
+    buttons: [back],
+    hint: 'ENTER / ESC BACK',
+  }),
+};
+
+function refreshTone({ step, details }) {
+  if (step === 'working') return 'warning';
+  return details.length ? 'danger' : 'success';
+}
+
+const refreshing = {
+  input: (dialog, input, key, context) => refreshInputs[dialog.step](dialog, input, key, context),
+  view: (dialog) => ({ title: 'REFRESH CATALOG', tone: refreshTone(dialog), ...refreshViews[dialog.step](dialog) }),
+};
+
+function removeSelected(dialog, { props, set }) {
+  const { catalog } = dialog;
+  const finished = (message, failed) => ({ ...dialog, step: 'result', message, failed });
+  commit(
+    set,
+    { ...dialog, step: 'working', message: `Removing catalog ${catalog.name}…` },
+    () => props.onRemove?.(catalog.id),
+    () => finished(`Removed catalog ${catalog.name}. Installed artifacts were not removed.`, false),
+    (detail) => finished(`Catalog removal failed: ${detail}`, true),
+  );
+}
+
+const removeInputs = {
+  select(dialog, _input, key, { catalogs, set }) {
+    if (key.escape) return set(null);
+    if (step(key)) return set({ ...dialog, index: cycled(dialog.index, step(key), catalogs.length) });
+    if (key.return) set({ ...dialog, step: 'confirm', catalog: catalogs[dialog.index] });
+  },
+  confirm(dialog, input, key, context) {
+    const answer = input.toLocaleLowerCase();
+    if (key.escape || answer === 'n') return context.set({ ...dialog, step: 'select' });
+    if (key.return || answer === 'y') removeSelected(dialog, context);
+  },
+  result(_dialog, input, key, { set }) {
+    if (key.return || key.escape || input === ' ') set(null);
+  },
+  working() {},
+};
+
+const removeViews = {
+  select: (dialog, { catalogs, set }) => ({
+    body: [
+      line('Choose a user catalog to remove:'),
+      h(
+        DialogScroll,
+        { key: 'catalogs', follow: dialog.index },
+        catalogs.map(({ id, name, url }, index) =>
+          h(Option, {
+            key: id,
+            label: `${name} (${url})`,
+            selected: index === dialog.index,
+            onPress: () => set({ ...dialog, index }),
+          }),
+        ),
+      ),
+    ],
+    buttons: [accept('Continue'), cancel],
+    hint: '↑↓ SELECT · ENTER CONTINUE · ESC CANCEL',
+  }),
+  confirm: (dialog) => ({
+    title: 'CONFIRM CATALOG REMOVAL',
+    body: [
+      line(`Remove catalog ${dialog.catalog.name}?`),
+      line('This removes its local definition and index.'),
+      line('Already-installed artifacts are not removed.'),
+    ],
+    buttons: [back, accept('Remove', 'danger')],
+    hint: 'Y / ENTER REMOVE · N / ESC BACK',
+  }),
+  working: (dialog) => ({ body: [line(dialog.message), line('PLEASE WAIT')] }),
+  result: (dialog) => ({
+    tone: dialog.failed ? 'danger' : 'success',
+    body: [line(dialog.message)],
+    buttons: [close],
+    hint: 'ENTER / ESC CLOSE',
+  }),
+};
+
+const removing = {
+  input: (dialog, input, key, context) => removeInputs[dialog.step](dialog, input, key, context),
+  view: (dialog, context) => ({
+    title: 'REMOVE CATALOG',
+    tone: 'warning',
+    ...removeViews[dialog.step](dialog, context),
+  }),
+};
+
+function presetsFor({ presets }) {
+  return presets?.length ? presets : CATALOG_PRESETS;
+}
+
+function addPreset(preset, { props, set }) {
+  save(addWizard(), preset.catalogName ?? preset.name, () => props.onAddPreset?.(preset.id), set);
+}
+
+const preset = {
+  input(dialog, _input, key, context) {
+    const presets = presetsFor(context.props);
+    if (key.escape) return context.set(null);
+    if (step(key)) return context.set({ ...dialog, index: cycled(dialog.index, step(key), presets.length) });
+    if (key.return) addPreset(presets[dialog.index], context);
+  },
+  view: (dialog, { props, set }) => ({
+    title: 'ADD CATALOG PRESET',
+    tone: 'selected',
+    body: [
+      line('Choose a catalog preset:'),
+      presetsFor(props).map(({ id, name, url }, index) =>
+        h(Option, {
+          key: id,
+          label: `${name} · ${url}`,
+          selected: index === dialog.index,
+          onPress: () => set({ ...dialog, index }),
+        }),
+      ),
+    ],
+    buttons: [accept('Add'), cancel],
+    hint: '↑↓ SELECT · ENTER ADD · ESC CANCEL',
+  }),
+};
+
+const dialogs = { wizard, import: importing, export: exporting, refresh: refreshing, remove: removing, preset };
+
+export function dialogInput(dialog, input, key, context) {
+  return dialogs[dialog.kind].input(dialog, input, key, context);
+}
+
+export function CatalogDialog({ dialog, context }) {
+  return h(Modal, {
+    ...dialogs[dialog.kind].view(dialog, context),
+    press: (input, key) => dialogInput(dialog, input, key, context),
+  });
+}

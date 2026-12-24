@@ -49,6 +49,7 @@ function createViews(context) {
       clients,
       load,
       title: 'Selected plugin',
+      single: true,
       active,
       inspect: () => previewPluginOffer(offer, ports),
     });

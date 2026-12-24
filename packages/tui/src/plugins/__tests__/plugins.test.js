@@ -82,8 +82,8 @@ test('TUI marketplace screen shows the same grouped source states and action pla
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -144,10 +144,19 @@ test('TUI marketplace screen shows the same grouped source states and action pla
     }),
     { stdin, stdout, stderr, interactive: true, patchConsole: false, exitOnCtrlC: false },
   );
+  // Outside the dashboard frame the panes are as tall as their table: page through the Details pane.
+  const readDetails = async () => {
+    for (let page = 0; page < 8; page += 1) {
+      stdin.write('\u001b[6~');
+      await instance.waitUntilRenderFlush();
+    }
+  };
   try {
     await instance.waitUntilRenderFlush();
+    await readDetails();
     stdin.write('\u001b[B');
     await instance.waitUntilRenderFlush();
+    await readDetails();
     stdin.write('1');
     await instance.waitUntilRenderFlush();
     await new Promise((resolve) => setImmediate(resolve));
@@ -188,8 +197,8 @@ test('native marketplace registration form confirms a raw source for selected cl
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -242,6 +251,78 @@ test('native marketplace registration form confirms a raw source for selected cl
   }
 });
 
+test('registration source typing owns the dialog shortcuts, such as q', async () => {
+  const stdin = new PassThrough();
+  stdin.isTTY = true;
+  stdin.setRawMode = () => {};
+  let output = '';
+  const stdout = new Writable({
+    write(chunk, _encoding, callback) {
+      output += chunk.toString();
+      callback();
+    },
+  });
+  stdout.columns = 140;
+  stdout.rows = 50;
+  stdout.isTTY = true;
+  const stderr = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback();
+    },
+  });
+  const registered = [];
+  const data = { registrations: [], discovered: [], unavailable: [], empty: ['claude'] };
+  const marketplaces = renderNativeMarketplaces({
+    clients: ['claude'],
+    data,
+    async load() {
+      return data;
+    },
+    async register(source, clients) {
+      registered.push([source, clients]);
+      return [{ client: 'claude', ok: true }];
+    },
+    async refresh() {},
+    async remove() {},
+    async browse() {},
+    confirmMutations: true,
+  });
+  const instance = render(h(primitives.Frame, {}, marketplaces), {
+    stdin,
+    stdout,
+    stderr,
+    interactive: true,
+    patchConsole: false,
+    exitOnCtrlC: false,
+  });
+  try {
+    await instance.waitUntilRenderFlush();
+    stdin.write('a');
+    await instance.waitUntilRenderFlush();
+    assert.match(output.replace(/\u001b\[[0-9;]*m/g, ''), /Register marketplace/);
+    for (const character of 'https://example.test/quality') {
+      stdin.write(character);
+      await instance.waitUntilRenderFlush();
+    }
+    stdin.write('\t');
+    await instance.waitUntilRenderFlush();
+    stdin.write('1');
+    await instance.waitUntilRenderFlush();
+    stdin.write('\r');
+    await instance.waitUntilRenderFlush();
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(registered, []);
+    stdin.write('y');
+    await instance.waitUntilRenderFlush();
+    await new Promise((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    assert.deepEqual(registered, [['https://example.test/quality', ['claude']]]);
+  } finally {
+    instance.unmount();
+  }
+});
+
 test('marketplace offers expose a separate details and scoped native install path', async () => {
   const stdin = new PassThrough();
   stdin.isTTY = true;
@@ -253,8 +334,8 @@ test('marketplace offers expose a separate details and scoped native install pat
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -298,6 +379,8 @@ test('marketplace offers expose a separate details and scoped native install pat
       Contribution: () => null,
       MarketplacePanel: ({ children }) => h(primitives.Box, null, children),
       terminalLayout: true,
+      OfferInstallFrame: ({ children, onClose }) =>
+        h(primitives.DashboardOverlay, null, h(primitives.Dialog, { title: 'INSTALL OPTIONS', onClose }, children)),
     },
     {
       marketplaces: async () => ({ registrations: [registration], discovered: [], empty: [], unavailable: [] }),
@@ -314,7 +397,8 @@ test('marketplace offers expose a separate details and scoped native install pat
       OfferInstall,
     },
   );
-  const instance = render(h(Marketplace, { scope: 'project', switchScope() {}, active: true }), {
+  const dashboard = h(primitives.Frame, null, h(Marketplace, { scope: 'project', switchScope() {}, active: true }));
+  const instance = render(dashboard, {
     stdin,
     stdout,
     stderr,
@@ -361,8 +445,8 @@ test('native plugin action requires consent and exact digest entry before retryi
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -425,8 +509,8 @@ test('TUI catalog package target selection persists checked client and default s
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {

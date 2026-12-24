@@ -3,19 +3,15 @@ import { resolve } from 'node:path';
 
 import {
   CATALOG_PRESETS,
+  addIndexedCatalog,
+  catalogDefinition,
   catalogRepositoryId,
-  registryCatalog,
+  importIndexedCatalogs,
+  removeIndexedCatalog,
 } from '@grasdouble/kitia-application/catalog-management';
-import { toRegistryDocument } from '@grasdouble/kitia-node-adapters/catalog-management';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
-import {
-  addConfiguredCatalog,
-  exportConfiguredCatalogs,
-  importConfiguredCatalogs,
-  listConfiguredCatalogs,
-  removeConfiguredCatalog,
-} from './index.js';
+import { exportConfiguredCatalogs, listConfiguredCatalogs } from './index.js';
 
 const usage = `Usage: kitia catalog <list|add|remove|refresh|import|export>\n`;
 const key = (name) => name.toUpperCase();
@@ -31,11 +27,6 @@ async function selectCatalog(name, ctx) {
   return definition;
 }
 
-function definitionFor(source, ctx) {
-  const { name, repository: url, mode: setup, entries } = registryCatalog(source);
-  return { id: ctx.catalogIdForName(name), name, url, setup, entries };
-}
-
 async function list(args, ctx) {
   ensureCount(args, 0);
   const { catalogs } = await listConfiguredCatalogs({}, ctx);
@@ -48,47 +39,39 @@ function sourceToAdd(args) {
   ensureCount(args, 1);
   const preset = CATALOG_PRESETS.find(({ id }) => id === args[0]);
   if (!preset) throw invalidArgument(`Unknown catalog preset: ${args[0]}`);
-  return { name: preset.name, repository: preset.url };
-}
-
-function repositoryKey(url) {
-  return url
-    .toUpperCase()
-    .replace(/\/+$/, '')
-    .replace(/\.GIT$/, '');
+  return { name: preset.catalogName, repository: preset.url };
 }
 
 async function add(args, ctx) {
-  const definition = definitionFor(sourceToAdd(args), ctx);
-  const definitions = await ctx.catalogDefinitions.list();
-  const repository = catalogRepositoryId(definition.url);
-  if (definitions.some(({ name }) => key(name) === key(definition.name)))
-    throw new Error(`Catalog already exists: ${definition.name}`);
-  if (definitions.some(({ url }) => repositoryKey(url) === repositoryKey(definition.url))) {
-    throw new Error(`Catalog repository is already registered: ${repository}`);
-  }
-  await ctx.refreshIndex(definition);
-  await addConfiguredCatalog(definition, ctx);
-  ctx.stdout.write(`Added catalog ${definition.name} (${repository}).\n`);
+  const definition = catalogDefinition(sourceToAdd(args), ctx.catalogIdForName);
+  await addIndexedCatalog(definition, ctx);
+  ctx.stdout.write(`Added catalog ${definition.name} (${catalogRepositoryId(definition.url)}).\n`);
   return 0;
 }
 
 async function remove(args, ctx) {
   ensureCount(args, 1);
-  const definition = await selectCatalog(args[0], ctx);
-  await removeConfiguredCatalog(definition.id, ctx);
-  await ctx.removeCatalogIndex(definition);
-  ctx.stdout.write(`Removed user catalog ${definition.name}.\n`);
+  const { id } = await selectCatalog(args[0], ctx);
+  const { catalog } = await removeIndexedCatalog(id, ctx);
+  ctx.stdout.write(`Removed user catalog ${catalog}.\n`);
   return 0;
+}
+
+function writeRefreshed(name, resources, ctx) {
+  ctx.stdout.write(`Refreshed catalog ${name} · ${resources} resources indexed.\n`);
+}
+
+function writeRefreshFailure(name, message, ctx) {
+  ctx.stderr.write(`Catalog refresh failed for ${name}: ${message}\n`);
 }
 
 async function refreshOne(definition, ctx) {
   try {
     const result = await ctx.catalogRegistryIndex.refresh(definition.id);
-    ctx.stdout.write(`Refreshed catalog ${definition.name} · ${result.resources} resources indexed.\n`);
+    writeRefreshed(definition.name, result.resources, ctx);
     return 0;
   } catch (error) {
-    ctx.stderr.write(`Catalog refresh failed for ${definition.name}: ${error.message}\n`);
+    writeRefreshFailure(definition.name, error.message, ctx);
     return 1;
   }
 }
@@ -105,34 +88,32 @@ async function refresh(args, ctx) {
 
 async function exportConfig(args, ctx) {
   ensureCount(args, 1);
-  const { catalogs } = await exportConfiguredCatalogs({}, ctx);
-  await writeFile(resolve(ctx.cwd, args[0]), `${JSON.stringify(toRegistryDocument(catalogs), null, 2)}\n`);
+  const document = await exportConfiguredCatalogs({}, ctx);
+  await writeFile(resolve(ctx.cwd, args[0]), `${JSON.stringify(document, null, 2)}\n`);
   ctx.stdout.write(`Exported catalog configuration to ${args[0]}.\n`);
   return 0;
 }
 
-function readImport(document, ctx) {
+async function readImport(file) {
+  const document = JSON.parse(await readFile(file, 'utf8'));
   if (document?.catalog_version !== 1 || !Array.isArray(document.sources))
     throw invalidArgument('Unsupported catalog configuration');
-  return document.sources.map((source) => definitionFor(source, ctx));
+  return document;
 }
 
 async function importConfig(args, ctx) {
   ensureCount(args, 1);
-  const document = JSON.parse(await readFile(resolve(ctx.cwd, args[0]), 'utf8'));
-  const catalogs = readImport(document, ctx);
-  const { imported, conflicts } = await importConfiguredCatalogs({ version: 1, catalogs }, ctx);
-  const byId = new Map(catalogs.map((catalog) => [catalog.id, catalog]));
-  ctx.stdout.write(`Catalog import: ${imported.length} added, ${conflicts.length} ignored.\n`);
-  for (const { catalog } of conflicts)
-    ctx.stdout.write(`Ignored: ${byId.get(catalog).name} · catalog or repository already configured.\n`);
-  let status = 0;
-  for (const id of imported) {
-    const catalog = byId.get(id);
-    ctx.stdout.write(`Added: ${catalog.name}\n`);
-    status |= await refreshOne(catalog, ctx);
+  const document = await readImport(resolve(ctx.cwd, args[0]));
+  const { added, ignored, refreshed, refreshFailures } = await importIndexedCatalogs(document, ctx);
+  ctx.stdout.write(`Catalog import: ${added.length} added, ${ignored.length} ignored.\n`);
+  for (const { name, reason } of ignored) ctx.stdout.write(`Ignored: ${name} · ${reason}\n`);
+  for (const name of added) {
+    ctx.stdout.write(`Added: ${name}\n`);
+    const indexed = refreshed.find((catalog) => catalog.name === name);
+    if (indexed) writeRefreshed(name, indexed.count, ctx);
+    else writeRefreshFailure(name, refreshFailures.find((catalog) => catalog.name === name).message, ctx);
   }
-  return status;
+  return refreshFailures.length ? 1 : 0;
 }
 
 const handlers = new Map(Object.entries({ list, add, remove, refresh, export: exportConfig, import: importConfig }));

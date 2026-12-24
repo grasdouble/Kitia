@@ -1,4 +1,11 @@
-import { createCatalogManager } from '@grasdouble/kitia-react-ui/catalog-management';
+import {
+  catalogImportConflict,
+  catalogImportSelection,
+  catalogImportSummary,
+  catalogMappings,
+  createCatalogManager,
+  parseCatalogConfiguration,
+} from '@grasdouble/kitia-react-ui/catalog-management';
 import { createElement, useState } from 'react';
 
 const CatalogManager = createCatalogManager({
@@ -49,13 +56,6 @@ function mappingValue(value) {
     .map((path) => path.trim())
     .filter(Boolean);
   return paths.length > 1 ? paths : (paths[0] ?? '');
-}
-
-function importOutcome(result, selectedCount) {
-  const imported = Array.isArray(result?.imported) ? result.imported.length : selectedCount;
-  const ignored = Array.isArray(result?.conflicts) ? result.conflicts.length : 0;
-  const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
-  return `Imported ${imported}, ignored ${ignored}.${warnings.length ? ` Warnings: ${warnings.join('; ')}` : ''}`;
 }
 
 function setupDefinition(draft) {
@@ -160,26 +160,6 @@ function PresetForm({ presets, selected, onSelect, onSubmit, onCancel }) {
   );
 }
 
-function normalizedUrl(url) {
-  return String(url ?? '')
-    .trim()
-    .toLocaleLowerCase()
-    .replace(/\/+$/u, '')
-    .replace(/\.git$/u, '');
-}
-
-function hasConflict(candidate, catalogs) {
-  return catalogs.some(
-    (catalog) =>
-      catalog.id === candidate.id ||
-      catalog.name.trim().toLocaleLowerCase() ===
-        String(candidate.name ?? '')
-          .trim()
-          .toLocaleLowerCase() ||
-      normalizedUrl(catalog.url) === normalizedUrl(candidate.url),
-  );
-}
-
 function ImportForm({ existingCatalogs, onImport, onCancel }) {
   const [text, setText] = useState('');
   const [configuration, setConfiguration] = useState();
@@ -187,13 +167,11 @@ function ImportForm({ existingCatalogs, onImport, onCancel }) {
   const [error, setError] = useState('');
   function review() {
     try {
-      const parsed = JSON.parse(text);
-      if (parsed.version !== 1 || !Array.isArray(parsed.catalogs))
-        throw new Error('Expected version 1 catalog configuration.');
+      const parsed = parseCatalogConfiguration(text);
       setConfiguration(parsed);
       setSelected(
         new Set(
-          parsed.catalogs.flatMap((candidate, index) => (hasConflict(candidate, existingCatalogs) ? [] : [index])),
+          parsed.sources.flatMap((source, index) => (catalogImportConflict(source, existingCatalogs) ? [] : [index])),
         ),
       );
       setError('');
@@ -236,12 +214,12 @@ function ImportForm({ existingCatalogs, onImport, onCancel }) {
       ? createElement(
           'div',
           null,
-          createElement('p', { role: 'status' }, `Review ${configuration.catalogs.length} catalog definitions.`),
-          configuration.catalogs.map((catalog, index) => {
-            const conflict = hasConflict(catalog, existingCatalogs);
+          createElement('p', { role: 'status' }, `Review ${configuration.sources.length} catalog definitions.`),
+          configuration.sources.map((source, index) => {
+            const conflict = catalogImportConflict(source, existingCatalogs);
             return createElement(
               'label',
-              { key: `${catalog.id ?? index}-${index}` },
+              { key: index },
               createElement('input', {
                 type: 'checkbox',
                 checked: selected.has(index),
@@ -253,7 +231,7 @@ function ImportForm({ existingCatalogs, onImport, onCancel }) {
                   setSelected(next);
                 },
               }),
-              `${catalog.name ?? catalog.id ?? `Catalog ${index + 1}`} · ${catalog.url ?? ''}${conflict ? ' · Already configured' : ''}`,
+              `${source?.name ?? `Catalog ${index + 1}`} · ${source?.repository ?? ''}${conflict ? ' · Already configured' : ''}`,
             );
           }),
           createElement(
@@ -262,10 +240,7 @@ function ImportForm({ existingCatalogs, onImport, onCancel }) {
               type: 'button',
               disabled: !selected.size,
               onClick: () =>
-                onImport({
-                  ...configuration,
-                  catalogs: configuration.catalogs.filter((_, index) => selected.has(index)),
-                }),
+                onImport(catalogImportSelection(configuration, (index) => selected.has(index), existingCatalogs)),
             },
             'Import selected catalogs',
           ),
@@ -366,7 +341,7 @@ function CatalogManagerScreen(props) {
 
   function importConfiguration(configuration) {
     Promise.resolve(props.onImportConfiguration?.(configuration)).then(
-      (result) => setDialog({ kind: 'result', message: importOutcome(result, configuration.catalogs.length) }),
+      (result) => setDialog({ kind: 'result', message: catalogImportSummary(result).join('\n') }),
       (failure) => setError(failure instanceof Error ? failure.message : 'Could not import catalog configuration.'),
     );
     setDialog({ kind: 'loading', message: 'Importing catalog configuration…' });
@@ -399,7 +374,7 @@ function CatalogManagerScreen(props) {
       });
     if (dialog.kind === 'export')
       return createElement(ExportView, { text: dialog.text, onCancel: () => setDialog(null) });
-    return createElement('p', { role: dialog.kind === 'result' ? 'status' : 'status' }, dialog.message);
+    return dialog.message.split('\n').map((line, index) => createElement('p', { key: index, role: 'status' }, line));
   }
 
   return createElement(
@@ -419,7 +394,7 @@ function CatalogManagerScreen(props) {
         const catalog =
           typeof idOrCatalog === 'string' ? props.catalogs?.find((item) => item.id === idOrCatalog) : idOrCatalog;
         if (!catalog) return props.onEdit?.(idOrCatalog);
-        const mappings = catalog.mappings ?? {};
+        const mappings = catalogMappings(catalog);
         setDraft({
           id: catalog.id,
           name: catalog.name,

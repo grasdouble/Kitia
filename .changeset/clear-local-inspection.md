@@ -4,6 +4,7 @@
 
 Ship the new Kitia CLI, terminal dashboard, and local Web interface in one package
   - **User-Facing**
+    - The terminal dashboard requires at least 140 columns and 50 rows. Below either size it shows only a "Terminal too small" screen and ignores input other than quitting; resizing restores your screen, filters, selection, and open dialog.
     - Use `kitia inspect` to audit a specific local skill, agent, or instruction and optionally preview one file without changing the installation.
     - Run `kitia --version` to print the running version without opening a dashboard or checking for updates.
     - Find installed-copy inspection and inventory migration in top-level help; use `preview` to inspect pinned catalog source.
@@ -11,12 +12,19 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Standalone checks use saved catalog content, so unrelated repository commits do not appear as available updates.
     - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and native plugin consent is unchanged.
     - Review local catalog and marketplace changes from the terminal dashboard or the loopback-only browser interface. Unmanaged file removal requires two confirmations.
+    - Adding or editing a catalog in either dashboard indexes its repository before saving it, so its resources are listed at once; a repository that cannot be read leaves your catalogs unchanged.
+    - Removing a catalog, from the CLI or either dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
+    - Exchange catalog configurations between the CLI and both dashboards in one format. Imports say why each ignored catalog was skipped, and the dashboards also list what was added, refreshed, or failed.
+    - Catalogs keep working when Git rewrites repository URLs with `url.<base>.insteadOf`.
     - See whether a configured catalog is current or behind upstream in both dashboards without changing the saved index.
+    - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count and says why.
+    - Catalog presets are saved as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, and `blender-skills`.
+    - Resources from a custom catalog are labelled `name[folder]` in the terminal inventory.
     - Sort catalogs by indexed resources or tracked installations across Project and User in both dashboards. Unreadable installation inventories make counts partial or unavailable without blocking catalog management.
     - Inspect source and audit results in a full-screen terminal view, then return to the same selection. Use the source, audit, and file-tree shortcuts to switch panes; page long source files with the arrow or page keys. Review and confirmation dialogs keep the workspace visible behind them.
     - See local descriptions, installation clients, and paths for unmanaged copies. The terminal mascot winks, grooms, and scratches while the dashboard is idle.
-    - Switch between the Catalog and Marketplace tabs by keyboard or mouse; use the shortcut panel to reopen the guide or quit. Larger terminals show inventory summary breakdowns, framed controls, and a color-coded resource table. Compact terminals keep a condensed workspace.
-    - Follow the guide through inventory, Add, and catalog management. Search and sort installed native plugins; on larger terminals, use filters and actions above joined result tables and detail panes in Add and Marketplace. In Add, choose a standalone revision before selecting its installation scope. Wide terminals show the tree and audit next to the numbered source; narrow terminals switch between panes.
+    - Switch between the Catalog and Marketplace tabs by keyboard or mouse; use the shortcut panel to reopen the guide or quit. The terminal dashboard shows framed controls, inventory tallies, and a color-coded resource table.
+    - Follow the guide through inventory, Add, and catalog management. Search and sort installed native plugins, and use filters and actions above joined result tables and detail panes in Add and Marketplace. In Add, choose a standalone revision before selecting its installation scope. Previews show the source tree and audit next to the numbered source.
     - Marketplace search in the terminal distinguishes no matching plugins from an empty installation scope and keeps native client errors visible.
     - Inspect verified native marketplace packages without executing them, including on Windows, and choose the client and scope before installing a grouped offer.
     - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review.

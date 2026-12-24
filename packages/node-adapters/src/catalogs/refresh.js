@@ -50,7 +50,9 @@ async function verifyOwnedCheckout(checkout, repository) {
   const actualRoot = (await git(checkout, ['rev-parse', '--show-toplevel'])).stdout.trim();
   if ((await realpath(actualRoot)) !== (await realpath(checkout)))
     throw new Error('Catalog checkout is not the Git root');
-  const actualOrigin = (await git(checkout, ['remote', 'get-url', 'origin'])).stdout.trim();
+  // Every stored URL, as written: git fetches the first configured one, whichever file holds it, and `remote get-url`
+  // would show it as the user's `insteadOf` rules rewrite it.
+  const actualOrigin = (await git(checkout, ['config', '--get-all', 'remote.origin.url'])).stdout.trim();
   if (actualOrigin !== repository) throw new Error('Catalog checkout origin does not match its configured repository');
 }
 

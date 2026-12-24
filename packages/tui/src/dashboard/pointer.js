@@ -4,6 +4,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { measureElement } from 'ink';
 import { createContext, createElement, useContext, useLayoutEffect, useRef } from 'react';
 
+import { useKeyboardOwners } from './ownership.js';
+import { isTooSmall } from './size-gate.js';
+
 const Pointer = createContext(null);
 const Clip = createContext(null);
 const prefix = '\x1b[<';
@@ -24,10 +27,16 @@ function within({ x, y, width, height }, column, row) {
 
 const gestures = { M: { 64: -1, 65: 1 }, m: { 0: 0, 3: 0 } };
 
+function claimed(handles, column, row, wheel) {
+  for (const handle of handles) if (handle(column, row, wheel)) return true;
+  return false;
+}
+
 function dispatch(regions, button, column, row, end) {
   const wheel = gestures[end][button & ~28];
   if (wheel === undefined) return;
-  for (const handle of regions) if (handle(column, row, wheel)) return;
+  // Layers are drawn over the page, so they see the pointer before the controls under them.
+  if (!claimed(regions.layers, column, row, wheel)) claimed(regions.controls, column, row, wheel);
 }
 
 function scanMouse(input, emit, onReport) {
@@ -49,7 +58,13 @@ function scanMouse(input, emit, onReport) {
   return '';
 }
 
-function inputDecoder(onReport) {
+// While the dashboard is hidden its input is dropped, never queued; only quitting gets through, as Ctrl+C.
+function keysFor(text, hidden) {
+  if (!hidden) return text;
+  return text === 'q' || text === '\x03' ? '\x03' : '';
+}
+
+function inputDecoder(onReport, hidden) {
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let timer;
@@ -57,10 +72,14 @@ function inputDecoder(onReport) {
   return new Transform({
     transform(chunk, _encoding, done) {
       reset();
-      pending = scanMouse(pending + decoder.write(chunk), (text) => this.push(text), onReport);
+      const emit = (text) => {
+        const keys = keysFor(text, hidden());
+        if (keys) this.push(keys);
+      };
+      pending = scanMouse(pending + decoder.write(chunk), emit, onReport);
       if (pending)
         timer = setTimeout(() => {
-          if (!pending.startsWith(prefix)) this.push(pending);
+          if (!pending.startsWith(prefix)) emit(pending);
           pending = '';
         }, 25);
       done();
@@ -73,12 +92,14 @@ function inputDecoder(onReport) {
 }
 
 export function createTerminalPointer(stdin, stdout, frame) {
-  const regions = new Set();
-  const transport = inputDecoder((button, column, row, end) => {
-    if (!frame.current) return;
+  const regions = { layers: new Set(), controls: new Set() };
+  const hidden = () => isTooSmall(stdout);
+  const report = (button, column, row, end) => {
+    if (!frame.current || hidden()) return;
     const overflow = Math.max(0, measureElement(frame.current).height - (stdout.rows || 24));
     dispatch(regions, button, column, row + overflow, end);
-  });
+  };
+  const transport = inputDecoder(report, hidden);
   const input = new PassThrough();
   input.isTTY = true;
   input.setRawMode = (mode) => stdin.setRawMode(mode);
@@ -102,21 +123,50 @@ export function createTerminalPointer(stdin, stdout, frame) {
   };
 }
 
+// A control inside a scrolled area is hit only where the area's viewport shows it.
+function pointedAt(element, clip, column, row) {
+  if (clip?.viewport.current && !within(measureElement(clip.viewport.current), column, row)) return false;
+  return within(measureElement(element), column, row + (clip?.offset ?? 0));
+}
+
 export function usePointer(active, action, scroll = false) {
   const element = useRef(null);
   const regions = useContext(Pointer);
   const clip = useContext(Clip);
+  const owners = useKeyboardOwners();
   useLayoutEffect(() => {
     if (!active || !action || !regions) return;
     const hit = (column, row, wheel) => {
       if (!element.current || scroll !== Boolean(wheel)) return false;
-      if (clip?.viewport.current && !within(measureElement(clip.viewport.current), column, row)) return false;
-      if (!within(measureElement(element.current), column, row + (clip?.offset ?? 0))) return false;
+      if (!pointedAt(element.current, clip, column, row)) return false;
+      if (!wheel) for (const { close } of owners ?? []) close?.();
       action(wheel);
       return true;
     };
-    regions.add(hit);
-    return () => regions.delete(hit);
-  }, [active, action, clip, regions, scroll]);
+    regions.controls.add(hit);
+    return () => regions.controls.delete(hit);
+  }, [active, action, clip, owners, regions, scroll]);
+  return element;
+}
+
+// A surface drawn over the page. It keeps the clicks and wheel inside it; `onClick` receives the clicked line, and
+// `onOutside` a click elsewhere, which then reaches the control under it.
+export function usePointerLayer({ onClick, onOutside }) {
+  const element = useRef(null);
+  const regions = useContext(Pointer);
+  useLayoutEffect(() => {
+    if (!regions) return;
+    const hit = (column, row, wheel) => {
+      if (!element.current) return false;
+      const box = measureElement(element.current);
+      const inside = within(box, column, row);
+      if (wheel) return inside;
+      if (inside) onClick(row - box.y);
+      else onOutside();
+      return inside;
+    };
+    regions.layers.add(hit);
+    return () => regions.layers.delete(hit);
+  }, [onClick, onOutside, regions]);
   return element;
 }

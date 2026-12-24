@@ -3,19 +3,24 @@ import { createDashboard } from '@grasdouble/kitia-react-ui/dashboard';
 import { Box, render } from 'ink';
 import { createElement as h } from 'react';
 
-import { renderCatalogManager } from '../catalog-management/index.js';
-import { renderCatalogList } from '../catalogs/index.js';
+import { createCatalogManagementScreen } from '../catalog-management/index.js';
+import { createCatalogBrowser } from '../catalogs/index.js';
+import { labelInventory } from '../inventory/catalog-labels.js';
+import { InventoryScreen } from '../inventory/screen.js';
 import { renderSourceInspection } from '../source-inspection/index.js';
 import { RevisionChooser } from '../source-inspection/revisions.js';
-import { DetailHeading, DetailMetadata, InventoryHeading, InventorySummary, ShortcutPanel } from './chrome.js';
+import { DetailHeading, ShortcutPanel } from './chrome.js';
 import { DashboardGuide } from './guide.js';
 import { DashboardTabs } from './navigation.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import * as primitives from './primitives.js';
-import { Brand, DetailsPane, ResourceList, ResourceRow, Workspace } from './workspace.js';
+import { SizeGate } from './size-gate.js';
+import { Brand, DetailsPane, Workspace } from './workspace.js';
 
 export async function launchDashboard(options, createViews) {
   const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr } = options;
+  // Git asks for credentials on the controlling terminal, over the dashboard drawn there.
+  process.env.GIT_TERMINAL_PROMPT = '0';
   const workspace = createDashboardWorkspace(options);
   const extensions = createViews(workspace.context);
   const Dashboard = createDashboard({
@@ -24,15 +29,14 @@ export async function launchDashboard(options, createViews) {
     Guide: DashboardGuide,
     terminalLayout: true,
     DashboardTabs,
-    InventoryHeading,
     ShortcutPanel,
-    DetailMetadata,
     DetailHeading,
     Workspace,
     DetailsPane,
-    InventoryLayout: { DetailsPane, ResourceList, ResourceRow, Workspace, Summary: InventorySummary },
-    CatalogList: renderCatalogList,
-    CatalogManager: renderCatalogManager,
+    InventoryScreen,
+    labelInventory,
+    CatalogList: createCatalogBrowser(),
+    CatalogManager: createCatalogManagementScreen(),
     Inspection: renderSourceInspection,
     RevisionChooser,
     ...extensions,
@@ -48,11 +52,15 @@ export async function launchDashboard(options, createViews) {
         h(
           Box,
           { ref: frame, flexDirection: 'column' },
-          h(Dashboard, {
-            actions: workspace.actions,
-            onExit: () => ui.unmount(),
-            onUpdateRequested: () => ui.unmount(),
-          }),
+          h(
+            SizeGate,
+            null,
+            h(Dashboard, {
+              actions: workspace.actions,
+              onExit: () => ui.unmount(),
+              onUpdateRequested: () => ui.unmount(),
+            }),
+          ),
         ),
       ),
       {

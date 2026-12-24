@@ -1,430 +1,350 @@
 import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
-import { Box, render } from 'ink';
-import { createElement } from 'react';
+import { render } from 'ink';
+import { createElement as h } from 'react';
 
-import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import { Frame } from '../../dashboard/primitives.js';
-import { renderCatalogManager } from '../index.js';
+import { createCatalogManagementScreen } from '../index.js';
 
-function plainFrame(io) {
-  return io.output().replace(/\u001b\[[0-9;]*m/gu, '');
-}
-function screenComponent(props) {
-  return createElement(Box, { height: 30 }, renderCatalogManager(props));
-}
+const enter = '\r';
+const escape = '\x1b';
+const down = '\x1b[B';
+const right = '\x1b[C';
+const remove = '\x1b[3~';
+const save = '\x13';
+
+const team = { name: 'Team', repository: 'https://github.com/acme/team' };
+const alpha = {
+  id: 'alpha',
+  name: 'Alpha',
+  url: 'https://github.com/acme/alpha',
+  setup: 'basic',
+  entries: [],
+  freshness: 'outdated',
+  resourceCount: 3,
+  installedCount: 1,
+};
+const zulu = { ...alpha, id: 'zulu', name: 'Zulu', url: 'https://github.com/acme/zulu', freshness: 'current' };
 
 function terminal() {
   const stdin = new PassThrough();
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
-  let rendered = '';
-
+  let frame = '';
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
-      rendered += chunk.toString();
+      const text = chunk.toString().replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/gu, '');
+      if (text.includes('\n')) frame = text;
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
-  stdout.isTTY = true;
-  let errors = '';
-  const stderr = new Writable({
-    write(chunk, _encoding, callback) {
-      errors += chunk.toString();
-      callback();
-    },
-  });
-  return { stdin, stdout, stderr, output: () => rendered, errors: () => errors };
+  Object.assign(stdout, { columns: 140, rows: 50, isTTY: true });
+  const stderr = new Writable({ write: (_chunk, _encoding, callback) => callback() });
+  return { stdin, stdout, stderr, frame: () => frame };
 }
 
-test('TUI catalog manager renders shared details and dispatches native filter, selection, and row actions', async () => {
-  const calls = [];
+async function open(t, props, Screen = createCatalogManagementScreen()) {
   const io = terminal();
-  const instance = render(
-    screenComponent({
-      catalogs: [
-        {
-          id: 'alpha',
-          name: 'Alpha',
-          url: 'https://example.test',
-          freshness: 'fresh',
-          resourceCount: 3,
-          installedCount: 1,
-          customMappings: { skill: 'local' },
-        },
-      ],
-      selectedId: 'alpha',
-      onQueryChange: (value) => calls.push(['query', value]),
-      onSelect: (id) => calls.push(['select', id]),
-      onEdit: () => calls.push(['edit']),
-      onRemove: (id) => calls.push(['remove', id]),
-      onRefresh: (id) => calls.push(['refresh', id]),
-      onAddPreset: () => calls.push(['preset']),
-      onImportConfiguration: () => calls.push(['import']),
-      onExportConfiguration: () => calls.push(['export']),
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    const frame = io
-      .output()
-      .replace(/\u001b\[[0-9;]*m/g, '')
-      .replace(/\s+/g, ' ');
-    assert.ok(frame.indexOf('Search:') < frame.indexOf('Add catalog'));
-    assert.ok(frame.indexOf('Add catalog') < frame.indexOf('Add from preset'));
-    assert.ok(frame.indexOf('Add from preset') < frame.indexOf('Import configuration'));
-    assert.ok(frame.indexOf('Import configuration') < frame.indexOf('Export configuration'));
-    assert.ok(frame.indexOf('Export configuration') < frame.indexOf('Alpha'));
-    assert.ok(frame.includes('Resources: 3'));
-    assert.ok(frame.includes('Installed: 1'));
-    assert.ok(frame.includes('Custom mappings: {'));
-    io.stdin.write('f');
-    await new Promise((resolve) => setImmediate(resolve));
-    io.stdin.write('a');
-    await new Promise((resolve) => setImmediate(resolve));
-    io.stdin.write('\r');
-    await new Promise((resolve) => setImmediate(resolve));
-    io.stdin.write('1');
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(
-      calls.filter(([type]) => ['preset', 'import', 'export'].includes(type)),
-      [],
-    );
-    assert.ok(calls.some(([type, value]) => type === 'query' && value === 'a'));
-    assert.ok(calls.some(([type, value]) => type === 'select' && value === 'alpha'));
-  } finally {
-    instance.unmount();
-  }
-});
-
-test('TUI catalog list keeps its details beside it and presents a centered add dialog', async () => {
-  const io = terminal();
-  const instance = render(
-    createElement(
-      Frame,
-      null,
-      screenComponent({
-        catalogs: [{ id: 'alpha', name: 'Alpha', url: 'https://example.test', resourceCount: 3, installedCount: 1 }],
-        selectedId: 'alpha',
-      }),
-    ),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    let lines = plainFrame(io).split('\n');
-    const catalogLine = lines.findIndex((line) => line.includes('Alpha'));
-    assert.ok(catalogLine >= 0);
-    assert.ok(lines[catalogLine].includes('Name: Alpha'));
-
-    io.stdin.write('a');
-    await instance.waitUntilRenderFlush();
-    lines = plainFrame(io).split('\n');
-    const addBorder = lines.find((line) => line.includes('╭') && line.indexOf('╭') >= 5);
-    assert.ok(addBorder, 'add dialog should be horizontally centered in a frame');
-    assert.ok(plainFrame(io).includes('ADD CATALOG'));
-  } finally {
-    instance.unmount();
-  }
-});
-
-test('TUI catalog removal requires a distinct confirmation before dispatching the remove action', async () => {
-  const calls = [];
-  const io = terminal();
-  const instance = render(
-    screenComponent({
-      catalogs: [{ id: 'alpha', name: 'Alpha', url: 'https://example.test' }],
-      selectedId: 'alpha',
-      onRemove: (id) => calls.push(id),
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('d');
-    await instance.waitUntilRenderFlush();
-    assert.ok(plainFrame(io).includes('REMOVE CATALOG'));
-    io.stdin.write('\r');
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, []);
-    assert.ok(plainFrame(io).includes('CONFIRM CATALOG REMOVAL'));
-    io.stdin.write('y');
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, ['alpha']);
-  } finally {
-    instance.unmount();
-  }
-});
-
-test('TUI Custom setup collects repository mappings for every standalone kind before adding', async () => {
-  const calls = [];
-  const io = terminal();
-  const instance = render(
-    screenComponent({
-      catalogs: [],
-      onAdd: (definition) => {
-        calls.push(definition);
-        return { resources: 3 };
-      },
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    for (const input of [
-      'a',
-      'Custom source',
-      '\r',
-      'https://github.com/example/custom',
-      '\r',
-      'c',
-      '\r',
-      'skills',
-      '\r',
-      'agents',
-      '\r',
-      'instructions',
-      '\r',
-    ]) {
-      io.stdin.write(input);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, [
-      {
-        id: 'custom-source',
-        name: 'Custom source',
-        url: 'https://github.com/example/custom',
-        setup: 'custom',
-        mappings: { skill: 'skills', agent: 'agents', instruction: 'instructions' },
-      },
-    ]);
-  } finally {
-    instance.unmount();
-  }
-});
-
-test('TUI preset chooser submits the selected preset instead of invoking a bare callback', async () => {
-  const calls = [];
-  const io = terminal();
-  const instance = render(
-    screenComponent({
-      catalogs: [],
-      presets: [
-        { id: 'first', name: 'First', url: 'https://github.com/example/first' },
-        { id: 'second', name: 'Second', url: 'https://github.com/example/second' },
-      ],
-      onAddPreset: (id) => calls.push(id),
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('p');
-    await new Promise((resolve) => setImmediate(resolve));
-    io.stdin.write('\x1B[B');
-    await new Promise((resolve) => setImmediate(resolve));
-    io.stdin.write('\r');
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, ['second']);
-  } finally {
-    instance.unmount();
-  }
-});
-test('TUI preset chooser uses built-in presets when no host override is supplied', async () => {
-  const calls = [];
-  const io = terminal();
-  const instance = render(renderCatalogManager({ catalogs: [], onAddPreset: (id) => calls.push(id) }), {
+  const instance = render(h(Frame, { page: 'catalogs' }, h(Screen, props)), {
     ...io,
+    debug: true,
     interactive: true,
     patchConsole: false,
     exitOnCtrlC: false,
   });
-  try {
+  const close = () => instance.unmount();
+  t.after(close);
+  const settle = async () => {
+    await delay(40);
     await instance.waitUntilRenderFlush();
-    io.stdin.write('p');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    assert.ok(plainFrame(io).includes('Anthropics'), `${plainFrame(io)}\n${io.errors()}`);
-    io.stdin.write('\r');
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, ['anthropics']);
-  } finally {
-    instance.unmount();
-  }
-});
-test('TUI configuration transfer reviews conflicts before importing selected catalogs', async () => {
-  const calls = [];
-  const io = terminal();
-  const configuration = {
-    version: 1,
-    catalogs: [
-      { id: 'existing', name: 'Existing', url: 'https://github.com/example/existing' },
-      { id: 'new', name: 'New', url: 'https://github.com/example/new' },
-    ],
   };
-  const instance = render(
-    screenComponent({
-      catalogs: [{ id: 'existing', name: 'Existing', url: 'https://github.com/example/existing' }],
-      onImportConfiguration: (value) => {
-        calls.push(value);
-        return { imported: ['new'], conflicts: [{ catalog: 'existing' }] };
-      },
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    for (const input of ['I', JSON.stringify(configuration), '\x13']) {
+  const send = async (...inputs) => {
+    for (const input of inputs) {
       io.stdin.write(input);
-      await new Promise((resolve) => setImmediate(resolve));
+      await settle();
     }
-    await instance.waitUntilRenderFlush();
-    const frame = plainFrame(io);
-    assert.ok(frame.includes('REVIEW CATALOGS'));
-    assert.ok(frame.includes('Already configured'));
-    assert.ok(frame.includes('New'));
-    io.stdin.write('\x13');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, [{ version: 1, catalogs: [configuration.catalogs[1]] }]);
-    assert.ok(io.output().includes('Imported 1, ignored 1'));
-  } finally {
-    instance.unmount();
-  }
+  };
+  await settle();
+  return { send, settle, close, frame: io.frame };
+}
+
+// One key press per character, as typing does.
+const typed = (text) => [...text];
+
+test('the catalogs are listed with their status, the buttons above them and the actions in the details', async (t) => {
+  const screen = await open(t, { catalogs: [alpha, zulu], onBack: () => {} });
+  const frame = screen.frame();
+  const inOrder = ['Search', 'Sort by', 'Back to Catalog', 'Add catalog', 'Presets', 'Refresh all', 'Import', 'Export'];
+  const positions = inOrder.map((label) => frame.indexOf(label));
+  assert.deepEqual(
+    positions.toSorted((a, b) => a - b),
+    positions,
+    frame,
+  );
+  assert.ok(
+    positions.every((position) => position >= 0),
+    frame,
+  );
+  assert.match(frame, /CONNECTED CATALOGS 2/);
+  assert.match(frame, /› Alpha +3 +1 +OUTDATED/);
+  assert.match(frame, /Zulu +3 +1 +UP TO DATE/);
+  for (const text of ['DETAILS', 'catalog', 'REPOSITORY', 'https://github.com/acme/alpha'])
+    assert.ok(frame.includes(text));
+  for (const text of ['Edit', 'Refresh', 'Remove']) assert.ok(frame.includes(text), text);
+  assert.doesNotMatch(frame, /Custom mappings|Name:|\[E edit\]/);
 });
 
-test('TUI import review displays an application rejection', async () => {
-  const io = terminal();
-  const configuration = { version: 1, catalogs: [{ id: 'new', name: 'New', url: 'https://github.com/example/new' }] };
-  const instance = render(
-    screenComponent({
-      catalogs: [],
-      onImportConfiguration: async () => {
-        throw new Error('Import denied by host');
-      },
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    for (const input of ['I', JSON.stringify(configuration), '\x13']) {
-      io.stdin.write(input);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('\x13');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    assert.ok(io.output().includes('Import denied by host'));
-  } finally {
-    instance.unmount();
-  }
+test('D hides and shows the details, and only Delete asks for a removal', async (t) => {
+  const screen = await open(t, { catalogs: [alpha] });
+  await screen.send('d');
+  assert.doesNotMatch(screen.frame(), /REMOVE CATALOG|REPOSITORY/);
+  await screen.send('d');
+  assert.match(screen.frame(), /REPOSITORY/);
+  await screen.send(remove);
+  assert.match(screen.frame(), /REMOVE CATALOG[\s\S]*↑↓ SELECT · ENTER CONTINUE · ESC CANCEL/);
 });
 
-test('TUI export action displays the returned configuration JSON', async () => {
-  const io = terminal();
-  const instance = render(
-    screenComponent({
-      catalogs: [],
-      onExportConfiguration: () => ({ version: 1, catalogs: [] }),
-      onCopyConfiguration: async () => {},
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('x');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    assert.ok(plainFrame(io).includes('EXPORT CATALOGS'));
-    io.stdin.write('\r');
-    const frame = (await waitForOutput(io, /Configuration copied to clipboard\./)).replace(/\u001b\[[0-9;]*m/gu, '');
-    assert.ok(frame.includes('"version": 1'));
-    assert.ok(frame.includes('"catalogs": []'));
-  } finally {
-    instance.unmount();
-  }
-});
-test('TUI export copies configuration JSON and reports copy failure', async () => {
-  const io = terminal();
-  const configuration = { version: 1, catalogs: [] };
-  const copied = [];
-  const instance = render(
-    screenComponent({
-      catalogs: [],
-      onExportConfiguration: () => configuration,
-      onCopyConfiguration: async (text) => {
-        copied.push(text);
-        throw new Error('clipboard denied');
-      },
-    }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('x');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('\r');
-    const frame = (await waitForOutput(io, /clipboard denied/)).replace(/\u001b\[[0-9;]*m/gu, '');
-    assert.deepEqual(copied, [`${JSON.stringify(configuration, null, 2)}\n`]);
-    assert.ok(frame.includes('"catalogs": []'));
-  } finally {
-    instance.unmount();
-  }
-});
-test('TUI edits an existing Custom catalog without changing its ID', async () => {
+test('a removal asks twice, then says what it keeps', async (t) => {
   const calls = [];
-  const io = terminal();
-  const instance = render(
-    screenComponent({
-      catalogs: [
-        {
-          id: 'legacy-id',
-          name: 'Existing Custom',
-          url: 'https://github.com/example/existing',
-          setup: 'custom',
-          mappings: { skill: 'skills', agent: 'agents', instruction: 'instructions' },
-        },
-      ],
-      selectedId: 'legacy-id',
-      onEdit: (id, changes) => calls.push({ id, changes }),
+  const removal = Promise.withResolvers();
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onRemove: (id) => {
+      calls.push(id);
+      return removal.promise;
+    },
+  });
+  await screen.send(remove, enter);
+  assert.match(screen.frame(), /CONFIRM CATALOG REMOVAL[\s\S]*Y \/ ENTER REMOVE · N \/ ESC BACK/);
+  assert.deepEqual(calls, []);
+  await screen.send('y', 'y', enter, escape);
+  assert.deepEqual(calls, ['alpha']);
+  assert.match(screen.frame(), /Removing catalog Alpha…[\s\S]*PLEASE WAIT/);
+  removal.resolve({ catalog: 'Alpha' });
+  await screen.settle();
+  assert.match(screen.frame(), /Removed catalog Alpha\. Installed artifacts were not removed\./);
+});
+
+test('the preset picker shows each repository', async (t) => {
+  const calls = [];
+  const screen = await open(t, { catalogs: [], onAddPreset: (id) => (calls.push(id), { resources: 2 }) });
+  await screen.send('p');
+  assert.match(screen.frame(), /› Anthropics · https:\/\/github\.com\/anthropics\/skills/);
+  assert.match(screen.frame(), /Matt Pocock · https:\/\/github\.com\/mattpocock\/skills/);
+  await screen.send(down, enter);
+  assert.deepEqual(calls, ['matt-pocock']);
+  assert.match(screen.frame(), /Catalog added: matt-pocock · 2 resources indexed\./);
+});
+
+test('one refresh and a refresh of all wait, then report counts, with failures behind S', async (t) => {
+  const refreshing = Promise.withResolvers();
+  const screen = await open(t, {
+    catalogs: [alpha, zulu],
+    onRefresh: () => refreshing.promise,
+    onRefreshAll: () => ({
+      results: [{ catalog: 'zulu', resources: 4 }],
+      errors: [{ catalog: 'alpha', message: 'Repository not found' }],
     }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
-  try {
-    await instance.waitUntilRenderFlush();
-    await instance.waitUntilRenderFlush();
-    io.stdin.write('e');
-    await new Promise((resolve) => setImmediate(resolve));
-    await instance.waitUntilRenderFlush();
-    assert.ok(plainFrame(io).includes('EDIT CATALOG'));
-    io.stdin.write('\r');
-    await instance.waitUntilRenderFlush();
-    for (const input of ['\r', '\r', 'new-skills', '\r', '\r', '\r']) {
-      io.stdin.write(input);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    await instance.waitUntilRenderFlush();
-    assert.deepEqual(calls, [
-      {
-        id: 'legacy-id',
-        changes: {
-          id: 'legacy-id',
-          name: 'Existing Custom',
-          url: 'https://github.com/example/existing',
-          setup: 'custom',
-          mappings: { skill: 'skillsnew-skills', agent: 'agents', instruction: 'instructions' },
-        },
-      },
-    ]);
-  } finally {
-    instance.unmount();
+  });
+  await screen.send('r');
+  assert.match(screen.frame(), /REFRESH CATALOG[\s\S]*Refreshing Alpha…[\s\S]*PLEASE WAIT/);
+  refreshing.resolve({ catalog: 'alpha', resources: 3 });
+  await screen.settle();
+  assert.match(screen.frame(), /Refreshed Alpha · 3 resources indexed\./);
+  await screen.send(enter, 'R');
+  assert.match(screen.frame(), /Refreshed 1 catalog · 4 resources indexed\. Failed: 1 catalog\./);
+  assert.doesNotMatch(screen.frame(), /Repository not found/);
+  await screen.send('s');
+  assert.match(screen.frame(), /CATALOG REFRESH ERRORS[\s\S]*Alpha: Repository not found/);
+  await screen.send(escape);
+  assert.match(screen.frame(), /Refreshed 1 catalog/);
+  await screen.send(escape);
+  assert.doesNotMatch(screen.frame(), /REFRESH CATALOG/);
+});
+
+test('a refused refresh reports the catalog and its reason behind S', async (t) => {
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onRefresh: () => Promise.reject(new Error('Repository not found')),
+  });
+  await screen.send('r', 's');
+  assert.match(screen.frame(), /Alpha: Repository not found/);
+});
+
+test('the add wizard checks each step and waits for the index', async (t) => {
+  const calls = [];
+  const indexing = Promise.withResolvers();
+  const screen = await open(t, {
+    catalogs: [],
+    onAdd: (definition) => {
+      calls.push(definition);
+      return indexing.promise;
+    },
+  });
+  await screen.send('a', enter);
+  assert.match(screen.frame(), /ADD CATALOG[\s\S]*Catalog name: …▏[\s\S]*ENTER CONTINUES · ESC CANCEL/);
+  await screen.send(...typed('Team'), enter, ...typed('notaurl'), enter);
+  assert.match(screen.frame(), /HTTPS GitHub URL: notaurl▏[\s\S]*Enter an HTTPS GitHub repository URL\./);
+  await screen.send(...Array(7).fill('\x7f'), ...typed(team.repository), enter);
+  assert.match(screen.frame(), /Choose catalog setup:[\s\S]*› Basic[\s\S]*Custom[\s\S]*← → CHOOSE/);
+  await screen.send(right, right, enter);
+  assert.match(screen.frame(), /Adding catalog Team…/);
+  // Neither a second Enter nor Escape may start it again or hide it.
+  await screen.send(enter, escape, enter);
+  assert.deepEqual(calls, [{ name: 'Team', url: team.repository, setup: 'basic', entries: [] }]);
+  indexing.resolve({ catalog: 'Team', resources: 1 });
+  await screen.settle();
+  assert.match(screen.frame(), /ADD CATALOG RESULT[\s\S]*Catalog added: Team · 1 resource indexed\./);
+  await screen.send(enter);
+  assert.doesNotMatch(screen.frame(), /ADD CATALOG/);
+});
+
+test('a custom catalog is a list of entries that are added and removed one by one', async (t) => {
+  const calls = [];
+  const screen = await open(t, { catalogs: [], onAdd: (definition) => (calls.push(definition), { resources: 2 }) });
+  await screen.send('a', ...typed('Team'), enter, ...typed(team.repository), enter, right, enter);
+  assert.match(screen.frame(), /Artifact kind:[\s\S]*› skill[\s\S]*agent[\s\S]*instruction/);
+  await screen.send(enter, enter);
+  assert.match(screen.frame(), /Enter a safe repository-relative directory or Markdown file path\./);
+  await screen.send(...typed('skills/'), enter);
+  assert.match(screen.frame(), /Entries configured: 1[\s\S]*› skill ← skills/);
+  await screen.send('a', right, enter, ...typed('agents'), enter);
+  assert.match(screen.frame(), /› agent ← agents/);
+  await screen.send(remove);
+  assert.doesNotMatch(screen.frame(), /agent ← agents/);
+  await screen.send(remove, enter);
+  assert.match(screen.frame(), /Add at least one explicit entry/);
+  await screen.send('a', enter, ...typed('skills'), enter, enter);
+  assert.deepEqual(calls, [
+    { name: 'Team', url: team.repository, setup: 'custom', entries: [{ kind: 'skill', path: 'skills' }] },
+  ]);
+});
+
+test('editing a custom catalog keeps its entries and identifies it by its id', async (t) => {
+  const calls = [];
+  const entries = [{ kind: 'agent', path: 'agents', id: 'reviewer' }];
+  const screen = await open(t, {
+    catalogs: [{ ...alpha, setup: 'custom', entries }],
+    onEdit: (id, changes) => (calls.push({ id, changes }), { resources: 1 }),
+  });
+  await screen.send('e');
+  assert.match(screen.frame(), /EDIT CATALOG[\s\S]*Catalog name: Alpha▏/);
+  await screen.send(enter, enter, enter);
+  assert.match(screen.frame(), /› agent ← agents/);
+  await screen.send(enter);
+  assert.deepEqual(calls, [{ id: 'alpha', changes: { name: 'Alpha', url: alpha.url, setup: 'custom', entries } }]);
+  assert.match(screen.frame(), /Catalog updated: Alpha · 1 resource indexed\./);
+});
+
+test('Escape in the import review returns to the pasted text', async (t) => {
+  const screen = await open(t, { catalogs: [alpha] });
+  await screen.send('I', JSON.stringify({ catalog_version: 1, sources: [team] }), save);
+  assert.match(screen.frame(), /Choose which catalogs to import:[\s\S]*\[x\] Team · https:\/\/github\.com\/acme\/team/);
+  await screen.send(escape);
+  assert.match(screen.frame(), /Paste the JSON catalog configuration below:[\s\S]*"catalog_version":1/);
+  await screen.send(escape);
+  assert.doesNotMatch(screen.frame(), /IMPORT CATALOGS/);
+});
+
+test('an import leaves out what is configured and lists what it did', async (t) => {
+  const calls = [];
+  const existing = { name: 'Alpha', repository: alpha.url };
+  const extra = { name: 'Extra', repository: 'https://github.com/acme/extra' };
+  const configuration = { catalog_version: 1, sources: [existing, team, extra] };
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onImportConfiguration: (value) => {
+      calls.push(value);
+      return {
+        added: ['Extra'],
+        ignored: [{ name: 'Alpha', reason: 'Catalog name already exists.' }],
+        refreshed: [],
+        refreshFailures: [{ name: 'Extra', message: 'Repository not found' }],
+      };
+    },
+  });
+  await screen.send('I', JSON.stringify(configuration), save);
+  assert.match(screen.frame(), /› \[ \] Alpha · already configured/);
+  // Space leaves a configured catalog out, and takes Team out of the selection.
+  await screen.send(' ', down, ' ', save);
+  assert.deepEqual(calls, [{ catalog_version: 1, sources: [existing, extra] }]);
+  for (const line of ['Added (1): Extra', 'Alpha: Catalog name already exists.', 'Extra: Repository not found']) {
+    assert.ok(screen.frame().includes(line), line);
   }
+});
+
+test('a refused import stays in the review with its reason', async (t) => {
+  const screen = await open(t, {
+    catalogs: [],
+    onImportConfiguration: () => Promise.reject(new Error('Import denied by host')),
+  });
+  await screen.send('I', JSON.stringify({ catalog_version: 1, sources: [team] }), save, save);
+  assert.match(screen.frame(), /IMPORT CATALOGS[\s\S]*\[x\] Team[\s\S]*Import denied by host/);
+});
+
+test('an export copies the configuration and says so in one line', async (t) => {
+  const copied = [];
+  const configuration = { catalog_version: 1, sources: [team] };
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onExportConfiguration: () => configuration,
+    onCopyConfiguration: async (text) => copied.push(text),
+  });
+  await screen.send('x', enter);
+  assert.deepEqual(copied, [`${JSON.stringify(configuration, null, 2)}\n`]);
+  assert.match(screen.frame(), /Configuration copied to clipboard\./);
+  assert.doesNotMatch(screen.frame(), /catalog_version/);
+});
+
+test('an export that cannot reach the clipboard shows the configuration', async (t) => {
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onExportConfiguration: () => ({ catalog_version: 1, sources: [team] }),
+    onCopyConfiguration: () => Promise.reject(new Error('clipboard denied')),
+  });
+  await screen.send('x', enter);
+  assert.match(screen.frame(), /clipboard denied[\s\S]*"repository": "https:\/\/github\.com\/acme\/team"/);
+});
+
+test('catalogs keep the order they were added in until another sort is chosen', async (t) => {
+  const screen = await open(t, { catalogs: [zulu, alpha] });
+  assert.match(screen.frame(), /Sort by[\s\S]*Default[\s\S]*Zulu +3[\s\S]*Alpha +3/);
+  // Tab reaches the search, then the sort.
+  await screen.send('\t', '\t', enter);
+  assert.match(screen.frame(), /Name[\s\S]*Alpha +3[\s\S]*Zulu +3/);
+});
+
+test('the search shows a cursor, Escape clears it, and no match says so', async (t) => {
+  const screen = await open(t, { catalogs: [alpha, zulu] });
+  await screen.send('f', ...typed('zu'));
+  assert.match(screen.frame(), /zu▏/);
+  assert.doesNotMatch(screen.frame(), /Alpha +3/);
+  await screen.send(...typed('qq'));
+  assert.match(screen.frame(), /No user catalogs connected[\s\S]*DETAILS|DETAILS[\s\S]*No user catalogs connected/);
+  await screen.send(escape);
+  assert.match(screen.frame(), /Search resources…[\s\S]*Alpha +3/);
+});
+
+test('R on a selection hidden by search refreshes nothing, and Shift-R refreshes all', async (t) => {
+  const calls = [];
+  const screen = await open(t, {
+    catalogs: [alpha, zulu],
+    onRefresh: (id) => calls.push(id),
+    onRefreshAll: () => (calls.push('all'), {}),
+  });
+  await screen.send('f', ...typed('zulu'), enter, 'r', 'R');
+  assert.deepEqual(calls, ['all']);
+});
+
+test('the selection, search and sort stay while other pages are visited', async (t) => {
+  const Screen = createCatalogManagementScreen();
+  const first = await open(t, { catalogs: [alpha, zulu] }, Screen);
+  await first.send(down, 'd');
+  first.close();
+  const second = await open(t, { catalogs: [alpha, zulu] }, Screen);
+  assert.match(second.frame(), /› Zulu/);
+  assert.doesNotMatch(second.frame(), /REPOSITORY/);
 });

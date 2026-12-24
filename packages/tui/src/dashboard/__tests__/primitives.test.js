@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 
-import { render, useFocusManager, useInput } from 'ink';
+import { Box as InkBox, render, useFocusManager, useInput } from 'ink';
 import { createElement as h, useState } from 'react';
 
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import { Action, Box, Dialog, Enabled, Field, Heading, Select, Text } from '../primitives.js';
+import { DetailsPane, TableColumns, TablePane, Workspace } from '../workspace.js';
 
 function terminal() {
   const stdin = new PassThrough();
@@ -19,8 +20,8 @@ function terminal() {
       callback();
     },
   });
-  stdout.columns = 100;
-  stdout.rows = 30;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
@@ -52,6 +53,44 @@ function FocusController() {
 function mount(io, node) {
   return render(node, { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false });
 }
+
+test('a details pane in a dialog narrower than the terminal leaves the table its columns', async () => {
+  const io = terminal();
+  io.stdout.columns = 140;
+  io.stdout.rows = 50;
+  const cells = [{ value: 'RESOURCE' }, { value: 'KIND', width: '20%' }, { value: 'STATUS', width: '25%' }];
+  const instance = mount(
+    io,
+    h(
+      InkBox,
+      { width: 82, flexDirection: 'column' },
+      h(
+        Workspace,
+        { inventory: true },
+        h(TablePane, { title: 'PLUGINS', count: 1 }, h(TableColumns, { heading: true, cells })),
+        h(DetailsPane, { inventory: true }, h(Text, null, 'Selected plugin')),
+      ),
+    ),
+  );
+  try {
+    await waitForChange(io, /RESOURCE +KIND +STATUS/, 0);
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('table rows that do not fit are cut at the end rather than dropped from the middle', async () => {
+  const io = terminal();
+  const names = Array.from({ length: 8 }, (_, index) => `row-${index + 1}`);
+  const rows = names.map((name) => h(TableColumns, { key: name, cells: [{ value: name }] }));
+  const instance = mount(io, h(InkBox, { flexDirection: 'column', height: 4, overflow: 'hidden' }, rows));
+  try {
+    await waitForChange(io, /row-1/, 0);
+    assert.deepEqual([...new Set(io.output().match(/row-\d/g))], names.slice(0, 4));
+  } finally {
+    instance.unmount();
+  }
+});
 
 test('dashboard primitives sanitize terminal text and keep disabled actions inactive', async () => {
   const io = terminal();
@@ -101,33 +140,39 @@ test('dashboard Select handles direct scope shortcuts and wraps arrow and Enter 
   const io = terminal();
   function ScopeSelect() {
     const [scope, setScope] = useState('user');
-    return h(Select, {
-      label: 'Scope',
-      options: [
-        { value: 'user', label: 'User' },
-        { value: 'project', label: 'Project' },
-      ],
-      value: scope,
-      onChange: setScope,
-      shortcuts: ['1', '2'],
-    });
+    // The chosen scope is only highlighted, so it is written out for the assertions.
+    return h(
+      Box,
+      null,
+      h(Select, {
+        label: 'Scope',
+        options: [
+          { value: 'user', label: 'User' },
+          { value: 'project', label: 'Project' },
+        ],
+        value: scope,
+        onChange: setScope,
+        shortcuts: ['1', '2'],
+      }),
+      h(Text, null, `Chosen ${scope}`),
+    );
   }
   const instance = mount(io, h(Box, null, h(FocusController), h(ScopeSelect)));
   try {
-    await waitForOutput(io, /Scope: User/);
+    await waitForOutput(io, /User +Project[\s\S]*Chosen user/);
     io.stdin.write('2');
-    await waitForChange(io, /Scope: Project/);
+    await waitForChange(io, /Chosen project/);
     io.stdin.write('!');
     await new Promise((resolve) => setImmediate(resolve));
     let transition = io.output().length;
     io.stdin.write('\x1B[C');
-    await waitForChange(io, /Scope: User/, transition);
+    await waitForChange(io, /Chosen user/, transition);
     transition = io.output().length;
     io.stdin.write('\x1B[D');
-    await waitForChange(io, /Scope: Project/, transition);
+    await waitForChange(io, /Chosen project/, transition);
     transition = io.output().length;
     io.stdin.write(String.fromCharCode(13));
-    await waitForChange(io, /Scope: User/, transition);
+    await waitForChange(io, /Chosen user/, transition);
   } finally {
     instance.unmount();
   }

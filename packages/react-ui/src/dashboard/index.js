@@ -1,7 +1,7 @@
 import { createElement as h, Fragment, useEffect, useMemo, useState } from 'react';
 
 import { createGettingStartedGuide } from '../onboarding/index.js';
-import { createInstalledDashboardView } from './inventory.js';
+import { createInstalledDashboardView, initialInventoryView } from './inventory.js';
 import { applyReview, beginReview, createInstallOptions, createReviewDialog } from './operations.js';
 import { useDashboardResource } from './state.js';
 
@@ -64,9 +64,25 @@ function catalogCountNotice(scopes = []) {
   return `Installation counts are ${status}: could not read the ${labels} installation inventory.`;
 }
 
+// A terminal shows its installation tallies above the catalogs.
+function scopedInventories(scope, current, other) {
+  const [project, user] = scope === 'project' ? [current, other] : [other, current];
+  return { project: project?.resources, user: user?.resources };
+}
+
+const noListing = () => undefined;
+
+// A terminal lists the catalogs at once, then shows what checking their repositories found.
+function useCatalogs(actions, revision, terminalLayout) {
+  const checked = useDashboardResource(actions.catalogs, revision, { keepValue: true });
+  const listed = useDashboardResource((terminalLayout && actions.listedCatalogs) || noListing, revision);
+  const early = checked.loading ? listed.value : undefined;
+  return { error: checked.error, loading: checked.loading && !early, value: early ?? checked.value };
+}
+
 function createCatalogsPage({ Box, Text, Busy = Text, CatalogManager, Enabled, terminalLayout }) {
-  return function CatalogsPage({ actions, revision, refresh, active, go }) {
-    const result = useDashboardResource(actions.catalogs, revision, { keepValue: true });
+  return function CatalogsPage({ actions, revision, refresh, active, go, scope, current, other }) {
+    const result = useCatalogs(actions, revision, terminalLayout);
     const callbacks = useMemo(() => makeCatalogActions(actions, refresh), [actions, refresh]);
     const interactive = active && !result.loading;
     if (result.error) return h(Text, { role: 'alert' }, result.error.message);
@@ -85,6 +101,7 @@ function createCatalogsPage({ Box, Text, Busy = Text, CatalogManager, Enabled, t
               ...callbacks,
               active: interactive,
               onBack: terminalLayout ? () => go('inventory') : undefined,
+              inventory: terminalLayout ? scopedInventories(scope, current, other) : undefined,
             }),
           )
         : null,
@@ -244,8 +261,16 @@ function createInspection({ Inspection, Dialog, InspectionFrame = Dialog, Text, 
   };
 }
 
+// A response only replaces the dialog that asked for it: closing it or opening another one drops the result.
+function openPending(setDialog, request) {
+  const pending = { ...request, loading: true };
+  setDialog(pending);
+  return (result) =>
+    setDialog((current) => (current === pending ? { ...pending, ...result, loading: false } : current));
+}
+
 async function openInspection(actions, dialog, setDialog) {
-  setDialog({ ...dialog, mode: dialog.mode, inspection: undefined, loading: true });
+  const settle = openPending(setDialog, { ...dialog, inspection: undefined });
   try {
     const local = dialog.mode === 'local';
     const id = local ? dialog.resource.key : sourceIdentity(dialog.resource);
@@ -253,17 +278,14 @@ async function openInspection(actions, dialog, setDialog) {
       local ? actions.localInspection({ id, scope: dialog.scope }) : actions.sourceInspection({ id, ref: dialog.ref }),
       dialog.mode === 'history' ? actions.history({ id }) : undefined,
     ]);
-    setDialog((current) => (current ? { ...dialog, inspection, revisions, loading: false } : current));
+    settle({ inspection, revisions });
   } catch (error) {
-    setDialog((current) => (current ? { ...dialog, error, loading: false } : current));
+    settle({ error });
   }
 }
 
 async function openRevisions(actions, resource, setDialog) {
-  const pending = { mode: 'revisions', resource, loading: true };
-  setDialog(pending);
-  const settle = (result) =>
-    setDialog((current) => (current === pending ? { ...pending, ...result, loading: false } : current));
+  const settle = openPending(setDialog, { mode: 'revisions', resource });
   try {
     settle({ revisions: await actions.history({ id: sourceIdentity(resource) }) });
   } catch (error) {
@@ -328,6 +350,7 @@ function createModal(primitives) {
       case 'review':
         return h(Review, {
           state: dialog,
+          roots,
           onContinue: () => applyReview(actions, dialog, setDialog, refresh),
           onClose: close,
         });
@@ -407,6 +430,13 @@ function workspacePage(pages, page, props) {
   return h(Page, props);
 }
 
+// A terminal reports an unreadable installation inventory once, in the inventory itself and for the chosen scope.
+function pageErrors(terminalInventory, current, other, migrations) {
+  if (!terminalInventory) return { current: current.error, migrations };
+  const reported = current.error || other.error;
+  return { migrations: reported ? { ...migrations, error: undefined } : migrations };
+}
+
 export function createDashboard(primitives) {
   const {
     Box,
@@ -438,6 +468,7 @@ export function createDashboard(primitives) {
     const [guide, setGuide] = useState(null);
     const [dialog, setDialog] = useState(null);
     const [maintenanceError, setMaintenanceError] = useState(null);
+    const inventoryView = useState(initialInventoryView);
     const { current, other, session } = useDashboardReads(actions, scope, revision);
     const migrations = useDashboardResource(actions.migrations);
     const refresh = () => advance((value) => value + 1);
@@ -455,6 +486,7 @@ export function createDashboard(primitives) {
     const visibleNotice = modalNotice(showingGuide, dialog, notice);
     const visiblePage = guidePage(terminalLayout, guide, page);
     const active = !(showingGuide || dialog || visibleNotice);
+    const errors = pageErrors(terminalLayout && visiblePage === 'inventory', current, other, migrations);
     const requestUpdate = async () => {
       try {
         await actions.requestUpdate();
@@ -470,7 +502,7 @@ export function createDashboard(primitives) {
       { overlay: !active, page: visiblePage },
       h(
         Enabled,
-        { active, navigation: true },
+        { active },
         navigation(primitives, {
           version: session.value?.version,
           page: visiblePage,
@@ -485,8 +517,8 @@ export function createDashboard(primitives) {
           onExit,
         }),
       ),
-      migrationNotice(Text, migrations),
-      [session.error, current.error, maintenanceError]
+      migrationNotice(Text, errors.migrations),
+      [session.error, errors.current, maintenanceError]
         .filter(Boolean)
         .map((error) => h(Text, { key: error.message, role: 'alert' }, error.message)),
       h(
@@ -500,6 +532,9 @@ export function createDashboard(primitives) {
           refresh,
           current: current.value,
           other: other.value,
+          error: current.error,
+          otherError: other.error,
+          view: inventoryView,
           loading: current.loading,
           active,
           go,

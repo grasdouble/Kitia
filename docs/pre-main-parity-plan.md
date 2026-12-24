@@ -1,7 +1,7 @@
 # Pre-main parity recovery plan
 
 **Status:** P1 audit evidence recorded; TUI-first scope approved. TUI acceptance is pending.  
-**Integration branch:** `refactor-code-with-rules`.  
+**Working branch:** `refactor-code-with-rules-pro` (started from `refactor-code-with-rules` at `1693413`). All remaining commits land there, and it is the branch proposed to `main`.  
 **Execution:** [Parity tracker](pre-main-parity-tracker.md). The completed [I0–I9 migration tracker](refactor-code-with-rules-tracker.md) remains historical evidence, not proof of experience parity.
 
 ## Acceptance references
@@ -23,11 +23,11 @@ Record reproducible discrepancies before changing product code: fixture, dimensi
 
 ## Minimum TUI size
 
-Treat **80 columns × 24 rows** as the first candidate, not a supported minimum until the audit establishes it. Choose one global minimum from observed results for essential screens and dialogs, independent of responsive breakpoints. At or above it, compact layout can reflow or scroll but must keep essential information and actions reachable. Below either axis, show a dedicated **Terminal too small** screen with current and required dimensions and a quit hint when space permits. When available space is extremely limited, prioritize the warning. Suppress inputs to the hidden screen and discard them; on resize back, restore the screen, filters, selection and any open dialog without replaying input. Test starting below the minimum, each axis just below and at the boundary, and shrinking and restoring an active workflow, including attempts at hidden keyboard and pointer actions. Document the confirmed dimensions.
+The minimum TUI size is **140 columns × 50 rows**, decided by the user in place of the earlier 80 × 24 candidate. It is one global minimum. At or above it, content can scroll but essential information and actions must stay reachable. Below either axis, show a dedicated **Terminal too small** screen with current and required dimensions and a quit hint when space permits. When available space is extremely limited, prioritize the warning. Suppress inputs to the hidden screen and discard them; on resize back, restore the screen, filters, selection and any open dialog without replaying input. Test starting below the minimum, each axis just below and at the boundary, and shrinking and restoring an active workflow, including attempts at hidden keyboard and pointer actions.
 
 ## Iterations and merge gate
 
-Use the [Orca iteration rules](ai-agent-rules.md#orca-iteration-isolation): one child worktree at a time, created from the current integration branch, with Advisor verified in `omp` and recorded in the tracker before the brief; integrate the iteration before starting the next. The audit is a separate iteration with no product fixes. Use its evidence to assign any additional correction iterations before final acceptance.
+Use the [iteration workflow](ai-agent-rules.md#iteration-workflow): run iterations sequentially, one at a time, in vibe mode (a director session driving persistent worker sessions) in this worktree on `refactor-code-with-rules-pro`, with no child worktrees or iteration branches and no merges between iterations. Advisor applies to the implementation worker: the `good` vibe worker (the `task` agent) requires `task.agentAdvisor` set to `on` for `task`, confirmed via `cfg://task/agentAdvisor` before its brief and at runtime before its edits are accepted. The director session may run with Advisor enabled. Record the starting SHA, the verified setting, and the implementation worker session name in the tracker; finish and record each iteration before starting the next. The audit is a separate iteration with no product fixes. Use its evidence to assign any additional correction iterations before final acceptance.
 
 Close this plan only when the TUI's required scenarios have been exercised and its gaps have been verified fixed or explicitly accepted, including visual review and minimum-size evidence. Record the accepted TUI revision and workflow evidence as the starting reference for the separate Web alignment plan. Keep the CLI contract under verification and resolve confirmed regressions before `main` without reopening approved changes.
 

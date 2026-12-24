@@ -10,6 +10,66 @@ function count(catalog, keys) {
   return 0;
 }
 
+// The mappings a catalog's forms and details show: a path, or several, for each kind. The registry lists them as
+// entries.
+export function catalogMappings({ entries, mappings = {} }) {
+  if (!entries) return mappings;
+  const paths = {};
+  for (const { kind, path } of entries) paths[kind] = kind in paths ? [paths[kind], path].flat() : path;
+  return paths;
+}
+
+const nameKey = (name) =>
+  String(name ?? '')
+    .trim()
+    .toLocaleLowerCase();
+const repositoryKey = (url) =>
+  String(url ?? '')
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/\/+$/u, '')
+    .replace(/\.git$/u, '');
+
+// A catalog configuration is the version-1 registry: sources with a name, a repository and their mappings.
+export function parseCatalogConfiguration(text) {
+  const document = JSON.parse(text);
+  if (document?.catalog_version !== 1 || !Array.isArray(document.sources) || !document.sources.length) {
+    throw new Error('Configuration must include catalog_version 1 and a non-empty sources array.');
+  }
+  return document;
+}
+
+export function catalogImportConflict(source, catalogs) {
+  return catalogs.some(
+    (catalog) =>
+      nameKey(catalog.name) === nameKey(source?.name) ||
+      repositoryKey(catalog.url) === repositoryKey(source?.repository),
+  );
+}
+
+// The chosen entries, and the already configured ones so that the result lists them as ignored.
+export function catalogImportSelection(document, isChosen, catalogs) {
+  const sources = document.sources.filter(
+    (source, index) => isChosen(index) || catalogImportConflict(source, catalogs),
+  );
+  return { ...document, sources };
+}
+
+const listed = (names) => names.join(', ') || 'none';
+
+// The lines that tell what an import did: its counts, then each added, ignored and unreadable catalog.
+export function catalogImportSummary({ added = [], ignored = [], refreshed = [], refreshFailures = [] } = {}) {
+  return [
+    `Imported ${added.length}, ignored ${ignored.length}, refreshed ${refreshed.length}, refresh failed ${refreshFailures.length}.`,
+    `Added (${added.length}): ${listed(added)}`,
+    `Ignored (${ignored.length}):`,
+    ...ignored.map(({ name, reason }) => `${name}: ${reason}`),
+    `Refreshed (${refreshed.length}): ${listed(refreshed.map(({ name, count }) => `${name} · ${count}`))}`,
+    `Refresh failed (${refreshFailures.length}):`,
+    ...refreshFailures.map(({ name, message }) => `${name}: ${message}`),
+  ];
+}
+
 export const CATALOG_SORT_OPTIONS = Object.freeze(['name', 'url', 'freshness', 'resources', 'installed']);
 
 const resourceCount = (catalog) => count(catalog, ['resourceCount', 'resources']);
@@ -43,8 +103,7 @@ function compareCatalogs(sort, a, b) {
 function label(catalog) {
   const resources = resourceCount(catalog);
   const installed = installedLabel(catalog, true);
-  const mappings = catalog.customMappings ?? catalog.mappings ?? {};
-  const mappingCount = Array.isArray(mappings) ? mappings.length : Object.keys(mappings).length;
+  const mappingCount = Object.values(catalogMappings(catalog)).flat().filter(Boolean).length;
   return `${catalog.name} · ${catalog.url} · ${freshness(catalog)} · ${resources} resources · ${installed} · ${mappingCount} custom mappings`;
 }
 
@@ -71,7 +130,6 @@ function renderCatalogOptions(Option, catalogs, selectedId, props, setActiveId) 
 
 function renderSelectedDetails(Details, Detail, selected) {
   if (!selected) return null;
-  const mappings = selected.customMappings ?? selected.mappings;
   return createElement(
     Details,
     { title: 'Details' },
@@ -80,7 +138,7 @@ function renderSelectedDetails(Details, Detail, selected) {
     createElement(Detail, { label: 'Freshness', value: freshness(selected) }),
     createElement(Detail, { label: 'Resources', value: resourceCount(selected) }),
     createElement(Detail, { label: 'Installed', value: installedLabel(selected) }),
-    createElement(Detail, { label: 'Custom mappings', value: JSON.stringify(mappings ?? {}, null, 2) }),
+    createElement(Detail, { label: 'Custom mappings', value: JSON.stringify(catalogMappings(selected), null, 2) }),
   );
 }
 
@@ -131,7 +189,7 @@ export function createCatalogManager(primitives) {
     const sourceCatalogs = props.catalogs ?? [];
     const catalogs = [...sourceCatalogs]
       .filter((catalog) =>
-        `${catalog.id} ${catalog.name} ${catalog.url}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+        `${catalog.name} ${catalog.url}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
       )
       .sort((a, b) => compareCatalogs(sort, a, b));
     const selected = chooseCatalog(sourceCatalogs, catalogs, props.selectedId, activeId, props.selectFirst);

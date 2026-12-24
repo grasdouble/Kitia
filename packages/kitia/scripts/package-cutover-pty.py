@@ -49,6 +49,19 @@ def screen_until(master, pattern, without=None, table_row=None):
     raise AssertionError(f'Expected terminal text {pattern!r}; latest frame:\n{frame[-9500:]}')
 
 
+def page_until(master, screen, required):
+    # Pages through the details, as a user would, until the text is on screen.
+    for _ in range(12):
+        raw = b''
+        while select.select([master], [], [], 0.3)[0]:
+            raw += os.read(master, 65536)
+        screen += re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode(errors='replace')
+        if all(item in latest_frame(screen) for item in required):
+            return screen
+        os.write(master, b'\x1b[6~')
+    raise AssertionError(f'No details page shows {required!r}:\n{latest_frame(screen)[-9500:]}')
+
+
 def wait_for_exit(master, pid):
     deadline = time.monotonic() + 6
     tail = b''
@@ -99,7 +112,8 @@ def click(master, screen, target):
     raise AssertionError(f'No visible mouse target {target.pattern!r}: {screen!r}')
 
 
-def drive(executable, actions, cwd, rows=24, columns=124):
+# The default size is the smallest the dashboard accepts.
+def drive(executable, actions, cwd, rows=50, columns=140):
     pid, master = pty.fork()
     if pid == 0:
         os.chdir(cwd)
@@ -121,6 +135,8 @@ def drive(executable, actions, cwd, rows=24, columns=124):
                     screen = screen_until(master, action['wait'], action.get('without'), table_row)
                 except AssertionError as error:
                     raise AssertionError(f'{error}\nPrevious terminal frame: {screen[-2000:]!r}') from None
+            if 'paged' in action:
+                screen = page_until(master, screen, action['paged'])
             if 'layout' in action:
                 frame = latest_frame(screen)
                 for pattern in action['layout']:

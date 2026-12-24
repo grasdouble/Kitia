@@ -43,8 +43,8 @@ test('mounted terminal input edits the filter and activates the selected option'
       callback();
     },
   });
-  stdout.columns = 80;
-  stdout.rows = 24;
+  stdout.columns = 140;
+  stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {

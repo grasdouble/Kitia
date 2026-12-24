@@ -83,6 +83,65 @@ test('refuses an exact checkout whose origin differs from the configured reposit
   }
 });
 
+function setConfig(file, key, value) {
+  execFileSync('git', ['config', '--file', file, key, value]);
+}
+
+async function commitFile(directory, file) {
+  execFileSync('git', ['init', '-q', '-b', 'main', directory]);
+  await writeFile(join(directory, file), `${file}\n`);
+  git(directory, 'add', '.');
+  git(directory, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--no-gpg-sign', '-qm', file);
+}
+
+// Git fetches the first URL configured for a remote: system, global, then the checkout, with their included files.
+const earlierOriginUrls = {
+  'the checkout': ({ checkout, configured, unrelated }) => {
+    git(checkout, 'config', '--replace-all', 'remote.origin.url', unrelated);
+    git(checkout, 'config', '--add', 'remote.origin.url', configured);
+  },
+  'the global configuration': ({ globalConfig, unrelated }) => {
+    setConfig(globalConfig, 'remote.origin.url', unrelated);
+  },
+  'a file the global configuration includes': ({ directory, globalConfig, unrelated }) => {
+    const included = join(directory, 'included');
+    setConfig(included, 'remote.origin.url', unrelated);
+    setConfig(globalConfig, 'include.path', included);
+  },
+};
+
+for (const [source, addEarlierUrl] of Object.entries(earlierOriginUrls)) {
+  test(`refuses a checkout that ${source} makes fetch from another origin URL`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), 'kitia-several-origins-'));
+    const configured = join(directory, 'configured');
+    const unrelated = join(directory, 'unrelated');
+    const checkout = join(directory, 'repositories', 'team');
+    const globalConfig = join(directory, 'gitconfig');
+    const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = globalConfig;
+    t.after(async () => {
+      if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+      await rm(directory, { recursive: true, force: true });
+    });
+    await writeFile(globalConfig, '');
+    await commitFile(configured, 'catalog.txt');
+    await commitFile(unrelated, 'base.txt');
+    execFileSync('git', ['clone', '--quiet', configured, checkout]);
+    const originalHead = git(checkout, 'rev-parse', 'HEAD');
+    addEarlierUrl({ directory, checkout, configured, unrelated, globalConfig });
+    const refresh = createCatalogIndexRefresher({
+      indexDirectory: join(directory, 'indexes'),
+      repositoryDirectory: dirname(checkout),
+    });
+    await assert.rejects(
+      refresh({ id: 'team', name: 'Team', url: configured, setup: 'basic' }),
+      /origin does not match/,
+    );
+    assert.equal(git(checkout, 'rev-parse', 'HEAD'), originalHead);
+  });
+}
+
 test('refuses a child directory of an unrelated worktree without resetting its parent', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'kitia-nested-worktree-'));
   const parent = join(directory, 'parent');

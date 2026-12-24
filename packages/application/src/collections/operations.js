@@ -1,3 +1,4 @@
+import { catalogEntries } from '@grasdouble/kitia-domain/catalog-management';
 import { canonicalizeCollection, validateCollection } from '@grasdouble/kitia-domain/collections';
 
 function normalizedRepository(value) {
@@ -7,16 +8,6 @@ function normalizedRepository(value) {
     .replace(/\.git$/i, '')
     .slice(1)
     .toLocaleLowerCase();
-}
-
-function mappingsToEntries(mappings = {}) {
-  return Object.entries(mappings)
-    .filter(([, path]) => typeof path === 'string')
-    .map(([kind, path]) => ({ kind, path }));
-}
-
-function collectionEntries(definition) {
-  return definition.entries ?? mappingsToEntries(definition.mappings);
 }
 
 function resourceReference(resource) {
@@ -80,7 +71,7 @@ function exportCatalog({ definition, index, resources }) {
     name: definition.name,
     repository: definition.url,
     mode,
-    ...(mode === 'custom' ? { entries: collectionEntries(definition) } : {}),
+    ...(mode === 'custom' ? { entries: catalogEntries(definition) } : {}),
     source_ref: index.source_ref.toLowerCase(),
     resources,
   };
@@ -130,7 +121,7 @@ function hasCatalogConfigurationConflict(existing, catalog) {
   if (currentMode !== suppliedMode) return true;
   return (
     suppliedMode === 'custom' &&
-    canonicalizeCollection(collectionEntries(existing)) !== canonicalizeCollection(catalog.entries ?? [])
+    canonicalizeCollection(catalogEntries(existing)) !== canonicalizeCollection(catalog.entries ?? [])
   );
 }
 

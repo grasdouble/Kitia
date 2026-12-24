@@ -1,7 +1,7 @@
 import { Text, useFocusManager, useInput } from 'ink';
 import { createElement as h, Fragment, useState } from 'react';
 
-import { ShortcutPanel, useSpaciousDashboard } from '../dashboard/chrome.js';
+import { ShortcutPanel } from '../dashboard/chrome.js';
 import {
   Action,
   Box,
@@ -11,8 +11,9 @@ import {
   safeText,
   useDashboardActive,
   useNavigationBlocked,
+  useSearching,
 } from '../dashboard/primitives.js';
-import { TableColumns, TablePane } from '../dashboard/workspace.js';
+import { clampedIndex, TableColumns, TablePane, TableRows, useListWheel } from '../dashboard/workspace.js';
 
 const clientLabels = { claude: 'Claude', copilot: 'Copilot', omp: 'Oh My Pi' };
 
@@ -36,7 +37,7 @@ export function MarketplaceIssues({ issues }) {
   );
 }
 
-function offerRow(row, selected, shortcut, label, onSelect, spacious) {
+function offerRow(row, selected, shortcut, label, onSelect) {
   const props = {
     key: row.key,
     selected,
@@ -45,7 +46,6 @@ function offerRow(row, selected, shortcut, label, onSelect, spacious) {
     label: label(row),
     onActivate: () => onSelect(row.key),
   };
-  if (!spacious) return h(Action, props);
   const clients = [...new Set(row.offers.map(({ plugin }) => clientLabels[plugin.client] ?? plugin.client))];
   return h(Action, props, () =>
     h(TableColumns, {
@@ -56,24 +56,32 @@ function offerRow(row, selected, shortcut, label, onSelect, spacious) {
 }
 
 export function OfferTable({ rows, selected, label, onSelect, loading }) {
-  const spacious = useSpaciousDashboard();
   const active = useDashboardActive();
   const { activeId } = useFocusManager();
   const blocked = useNavigationBlocked();
+  const searching = useSearching();
+  const wheel = useListWheel(rows.indexOf(selected), rows.length, (index) => onSelect(rows[index].key));
   useInput(
     (_input, key) => {
-      if (activeId || blocked() || key.shift || (!key.upArrow && !key.downArrow)) return;
-      const index = rows.indexOf(selected) + (key.downArrow ? 1 : -1);
-      if (rows[index]) onSelect(rows[index].key);
+      const taken = !searching() && (activeId || blocked());
+      if (taken || key.shift || (!key.upArrow && !key.downArrow)) return;
+      onSelect(rows[clampedIndex(rows.indexOf(selected), key.downArrow ? 1 : -1, rows.length)].key);
     },
     { isActive: active && rows.length > 1 },
   );
   return h(
     TablePane,
-    { title: 'MARKETPLACE OFFERS', count: rows.length },
+    { title: 'MARKETPLACE OFFERS', count: rows.length, pointer: wheel },
     h(TableColumns, { heading: true, cells: [{ value: '  PLUGIN' }, clientsColumn('CLIENTS')] }),
-    ...rows.map((row, index) => offerRow(row, selected === row, String(index + 1), label, onSelect, spacious)),
-    !rows.length && !loading ? h(Text, null, 'No offers match the current filters.') : null,
+    h(
+      TableRows,
+      {
+        selected: rows.indexOf(selected),
+        rows: rows.map((row, index) => offerRow(row, selected === row, String(index + 1), label, onSelect)),
+        onPage: (index) => onSelect(rows[index].key),
+      },
+      !rows.length && !loading ? h(Text, null, 'No offers match the current filters.') : null,
+    ),
   );
 }
 
@@ -88,8 +96,7 @@ const pluginSort = [
 ];
 
 export function MarketplaceFilterRow({ children }) {
-  const spacious = useSpaciousDashboard();
-  return h(Box, { row: true, maxWidth: spacious ? '75%' : undefined }, children);
+  return h(Box, { row: true, maxWidth: '75%' }, children);
 }
 
 export function InstalledPluginToolbar({
