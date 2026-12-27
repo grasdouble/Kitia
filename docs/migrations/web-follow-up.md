@@ -4,7 +4,7 @@
 
 **Accepted TUI comparison baseline:** Recorded on 2026-12-27, when the user closed the TUI and CLI scope. No visual review by the user is recorded.
 
-- **Revision:** not committed. It is the working tree on top of `f4834f625471f97904cab8bf8c8b54f7758424e8`, identified by the SHA-256 of its packed `@grasdouble/kitia` 5.3.3 tarball: `40ba3b55eb87f146142244cd8790dc683adf3f940c7b4d369ebec4f578730177`. Add the commit SHA here when the user commits.
+  - **Revision:** commit `18744bd9c7c358c46976342c3b9140874d37a747`. The SHA-256 of its packed `@grasdouble/kitia` 5.3.3 tarball is `40ba3b55eb87f146142244cd8790dc683adf3f940c7b4d369ebec4f578730177`.
 - **Build:** `pnpm --filter @grasdouble/kitia run build` passed. `KITIA_BROWSER_CHANNEL=chrome pnpm --filter @grasdouble/kitia run test:cutover` passed 75/75, 0 skipped, from the installed tarball, on macOS with fake native clients.
 - **Validated TUI workflows:** Add, with keyboard and mouse, for skills and agents in Project and User and instructions in Project; update, rollback, bulk update, uninstall and unmanaged removal; Manage Catalog; standalone and plugin contributions to a local repository; marketplace registration and removal, and plugin actions; preview and audit; self-update through npm and pnpm; behavior below the minimum size.
 - **Accepted differences from legacy:** the minimum terminal size is 140 columns × 50 rows; in Manage Catalog, `↑` selects the last visible catalog when search hides the selected one; Tag, Status and Sort stay in Add.
@@ -37,7 +37,7 @@ Evidence came from a real browser session against the local executable, using se
 
 ## Deferred acceptance work
 
-1. Add the commit SHA to the accepted TUI baseline at the top of this document, and fill in the local Web baseline, including revision and build evidence.
+1. Fill in the local Web baseline at the top of this document, including revision and build evidence.
 2. Re-run W01–W10 where applicable in the current local Web interface. Record browser dimensions and interaction method; distinguish runtime evidence from source-only findings.
 3. Exercise registry import/export and clipboard failure, installed revision replacement, contribution review, successful native installed/offer rows and client/scope mutations, and focus containment/return across dialog types.
 4. Check applicability across skills, agents, instructions and native plugin cases. Update all applicable implementation paths and regression coverage; document intentional Web-specific adaptations.

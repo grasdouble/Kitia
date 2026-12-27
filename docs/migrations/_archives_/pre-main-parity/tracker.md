@@ -1,7 +1,7 @@
 # Pre-main parity recovery tracker
 
 **Archived on 2026-12-27.** Historical record of iterations P1 to P4 and of the [closing pass (P5)](#closing-pass-p5), which corrects some of their claims.  
-**Status:** TUI and CLI scope closed on 2026-12-27 at the user's request, on the uncommitted [accepted revision](#accepted-revision). Local Web is deferred by the user's decision. This is not a clearance for a PR to `main`, and no visual review by the user is recorded. This tracker records TUI parity and CLI contract evidence. Web observations and deferred acceptance work live in the [local Web alignment plan](../../web-follow-up.md); neither TUI/CLI closure nor the prior tarball smoke alone clears the `main` gate.  
+**Status:** TUI and CLI scope closed on 2026-12-27 at the user's request, on the [accepted revision](#accepted-revision). Local Web is deferred by the user's decision. This is not a clearance for a PR to `main`, and no visual review by the user is recorded. This tracker records TUI parity and CLI contract evidence. Web observations and deferred acceptance work live in the [local Web alignment plan](../../web-follow-up.md); neither TUI/CLI closure nor the prior tarball smoke alone clears the `main` gate.  
 **Source of truth:** [Recovery plan](plan.md), [feature matrix](../../../feature-matrix.md), and [CLI contract](../../../cli-contract.md).
 
 ## Closing pass (P5)
@@ -19,7 +19,7 @@ The user decided that local Web alignment is deferred and does not block closing
 
 ### Accepted revision
 
-- **Not committed.** The accepted revision is the working tree on top of `f4834f625471f97904cab8bf8c8b54f7758424e8`. The commit SHA must be added here when the user commits.
+- **Commit:** `18744bd9c7c358c46976342c3b9140874d37a747`, on top of `f4834f625471f97904cab8bf8c8b54f7758424e8`.
 - **Identifier:** SHA-256 of the packed `@grasdouble/kitia` 5.3.3 tarball (416,403 bytes, 48 entries): `40ba3b55eb87f146142244cd8790dc683adf3f940c7b4d369ebec4f578730177`.
 - **Accepted differences from legacy:** minimum size 140 × 50; in Manage Catalog, `↑` selects the last visible catalog when search hides the selection; Tag, Status and Sort stay in Add.
 
@@ -156,7 +156,7 @@ P5 row, added at closure:
 
 | ID | Branch | Status | Worktree / base / session | Acceptance |
 | --- | --- | --- | --- | --- |
-| P5 | `refactor-code-with-rules-pro` | Done | This worktree (vibe mode); base `f4834f6`; workers `TuiClosure`, `CliGates`, `CliErrorCodes`, `Ownership`, `InstalledJourneys`, `ArchiveDocs` | TUI and CLI scope closed at the user's request on an uncommitted tree. See [Results](#results) and [Accepted revision](#accepted-revision). Local Web, real native clients, live contribution and other platforms remain open. |
+| P5 | `refactor-code-with-rules-pro` | Done | This worktree (vibe mode); base `f4834f6`; workers `TuiClosure`, `CliGates`, `CliErrorCodes`, `Ownership`, `InstalledJourneys`, `ArchiveDocs` | TUI and CLI scope closed at the user's request on the accepted revision. See [Results](#results) and [Accepted revision](#accepted-revision). Local Web, real native clients, live contribution and other platforms remain open. |
 
 Split correction work into additional sequential iterations if P1 shows independently reviewable workflows; assign them before P4 and do not defer a known gap to the final smoke check.
 
@@ -581,7 +581,7 @@ Tests: `catalog-management.test.js` and `catalog-management-navigation.integrati
 
 ## PR readiness
 
-- [x] TUI code/test audit and development scenarios are complete; the validated TUI revision and evidence are recorded for the third plan. **P5:** scenarios ran with fake native clients. The revision is an uncommitted tree identified by its tarball checksum, recorded in `docs/migrations/web-follow-up.md`; the commit SHA must be added.
+- [x] TUI code/test audit and development scenarios are complete; the validated TUI revision and evidence are recorded for the third plan. **P5:** scenarios ran with fake native clients. The revision is commit `18744bd`, recorded in `docs/migrations/web-follow-up.md`.
 - [ ] The separate local Web alignment against the accepted TUI is complete, and the CLI documented contract is verified; no required case remains `Not verified`. **P5:** done: the CLI contract was corrected and tested with fake clients (contract suite 11/11). Remains: Web alignment W01 to W10, real native clients, live contribution, Linux and Windows.
 - [ ] Every observed gap is verified fixed or explicitly accepted; comparative evidence has been reviewed. **P5:** done: the TUI and CLI gaps found are fixed or accepted, within the known limits in [Results](#results). Remains: the Web gaps, real native clients, live contribution, other platforms. No visual review by the user is recorded.
 - [x] The supported minimum TUI dimensions and below-minimum behavior have passed the resize and input cases. **P5:** 140 × 50. P2 PTY runs started at 139 × 50, 140 × 49 and 12 × 3; the installed journey shrinks an open review to 139 × 50 and 140 × 49 and sends keys, clicks and wheel.

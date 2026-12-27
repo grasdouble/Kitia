@@ -9,7 +9,7 @@
 | [Other platforms](#other-platforms) | Not done |
 | [Known gaps in automated coverage](#known-gaps-in-automated-coverage) | Not done |
 
-The first three need something the automated tests do not have: a real client, a real remote repository, or another operating system. The last one lists missing or unreliable tests, and one follow-up after the commit. Each section keeps its own status and results. The document is done only when all four are.
+The first three need something the automated tests do not have: a real client, a real remote repository, or another operating system. The last one lists missing or unreliable tests. Each section keeps its own status and results. The document is done only when all four are.
 
 ## Native clients
 
@@ -109,4 +109,3 @@ Before a release, confirm Linux and Windows from CI on the pull request.
 - **Skill with several files from the TUI:** in the same file, extend the "installed Ink installs a … skill from below the first Add rows with the …" journeys with a skill that has companion files, and check every installed file and the lock entry.
 - **Ambiguous `--ref` prefix in the CLI:** in `packages/cli/src/command-line/__tests__/error-codes.integration.test.js`, use a prefix that matches two listed revisions and check for `AMBIGUOUS_RESOURCE`, exit 1, and unchanged files. The code is in `packages/cli/src/installations/command.js`.
 - **Possibly flaky facet menu test:** run "Add at 140x50 opens a facet menu under its control and applies the clicked option" in `packages/tui/src/catalogs/__tests__/catalog-input.integration.test.js` repeatedly under CPU load. It failed once in a full run. If it fails again, find the cause before changing the test.
-- **Commit SHA of the accepted baseline:** once the work is committed, enter the SHA in two places: "Accepted TUI comparison baseline" in [the local Web plan](web-follow-up.md), and "Accepted revision" in the archived parity tracker, `tracker.md` in the `pre-main-parity` archive folder. This is the one update allowed in the archive.
