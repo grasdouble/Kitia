@@ -144,6 +144,7 @@ test('preset setup, custom mappings, freshness, and versioned configuration pres
     ['community', 'existing'],
   );
   assert.equal(statuses.catalogs[0].name, 'Community');
+  assert.equal(statuses.catalogs[0].freshness, 'stale');
   assert.equal(refreshes, 0);
   const exported = await management.exportCatalogConfiguration({}, { catalogDefinitions });
   assert.equal(exported.catalog_version, 1);

@@ -89,12 +89,62 @@ export function Modal({ title, tone, body, buttons = [], hint, press }) {
 }
 
 // A change can clone repositories: the dialog waits for it, and nothing repeats or leaves it meanwhile.
-export function commit(set, working, change, done, failed) {
+export function commit(set, working, change, done, failed, onSuccess) {
   set(working);
   Promise.resolve()
     .then(change)
     .then(
-      (result) => set(done(result)),
+      (result) => {
+        if (onSuccess) {
+          Promise.resolve(onSuccess(result)).catch(() => {
+            /* Refresh failure is non-fatal; the result dialog remains visible. */
+          });
+        }
+        set(done(result));
+      },
       (error) => set(failed(error instanceof Error ? error.message : String(error))),
     );
+}
+
+// Blocking process modal: appears when an async operation blocks the UI.
+const sleepingCatDreams = [
+  ['        .---.'],
+  ['       / .---. \\'],
+  ['      /  /===\\  \\'],
+  [`     |   \`---'   |`],
+  ['      \\   /   /  /'],
+  ['       \\_______/'],
+  ['         `---`'],
+  ['        ____]___]'],
+  ['      ===\\__|__|__\\'],
+  ['        ~~ ~~~ ~~ '],
+];
+
+const MODAL_BACKGROUND = '#111827';
+const MODAL_FOREGROUND = '#f9fafb';
+
+export function loadingModal({ message, frame, columns, maxRows }) {
+  const catFrame = sleepingCatDreams[frame % sleepingCatDreams.length] || sleepingCatDreams[0];
+  const dialogWidth = Math.max(20, Math.min(columns - 4, 64));
+  const lineCount = 2 + catFrame.length + 1; // title + cat + message
+  const bodyRows = Math.max(1, (maxRows ?? 24) - lineCount);
+  return h(
+    Box,
+    {
+      flexDirection: 'column',
+      backgroundColor: MODAL_BACKGROUND,
+      paddingX: 1,
+      width: dialogWidth,
+      borderColor: semantic.primary,
+      borderStyle: 'single',
+    },
+    h(Text, { bold: true, color: semantic.primary }, 'PROCESSING'),
+    h(
+      Box,
+      { flexDirection: 'column', alignItems: 'center' },
+      ...catFrame.map((line, i) => h(Text, { key: i, color: semantic.primary }, line)),
+    ),
+    h(Text, { color: MODAL_FOREGROUND }, safeText(message || 'Please wait…')),
+    h(Box, { flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: 'hidden' }),
+  );
 }

@@ -1,19 +1,18 @@
-import { browseRegisteredMarketplaceOffers, readNativePluginInventory } from '@grasdouble/kitia-application/plugins';
+import {
+  browseRegisteredMarketplaceOffers,
+  readNativePluginInventory,
+  refreshNativeMarketplace,
+  registerNativeMarketplace,
+  removeNativeMarketplace,
+} from '@grasdouble/kitia-application/plugins';
 import { previewPluginOffer } from '@grasdouble/kitia-application/source-inspection';
 import { createDashboardMarketplace } from '@grasdouble/kitia-node-adapters/dashboard';
 import { createMarketplaceDashboard } from '@grasdouble/kitia-react-ui/dashboard';
 import { createElement as h } from 'react';
 
 import { createTuiContributionActions, renderTuiContributionSelection } from '../contributions/index.js';
-import {
-  listNativeMarketplaces,
-  refreshNativeMarketplaceCommand,
-  registerNativeMarketplaceCommand,
-  removeNativeMarketplaceCommand,
-  renderCatalogPluginTargets,
-  renderNativeMarketplaces,
-  renderNativePluginInventory,
-} from '../plugins/index.js';
+import { listNativeMarketplaces, renderNativeMarketplaces, renderNativePluginInventory } from '../plugins/index.js';
+import { CatalogPluginInstall } from '../plugins/install.js';
 import { MarketplaceBack, MarketplaceIssues, MarketplacePanel, OfferTable } from '../plugins/workspace.js';
 import { launchDashboard } from './index.js';
 import * as primitives from './primitives.js';
@@ -31,9 +30,9 @@ function createViews(context) {
     confirmMutations: true,
     load: marketplaces,
     browse: (_source, registrations) => browseRegisteredMarketplaceOffers(registrations, ports),
-    register: (source, clients) => registerNativeMarketplaceCommand(source, clients, ports),
-    refresh: (client, id) => refreshNativeMarketplaceCommand(client, id, ports),
-    remove: (client, id) => removeNativeMarketplaceCommand(client, id, ports),
+    register: (source, clients) => registerNativeMarketplace(source, clients, ports),
+    refresh: (client, id) => refreshNativeMarketplace(client, id, ports),
+    remove: (client, id) => removeNativeMarketplace(client, id, ports),
   };
   const actions = createTuiContributionActions({ composition: context });
   const Contribution = ({ resource, scope, onBack }) =>
@@ -53,13 +52,7 @@ function createViews(context) {
       active,
       inspect: () => previewPluginOffer(offer, ports),
     });
-  const NativeInstall = ({ resource, onBack }) =>
-    h(
-      primitives.Box,
-      null,
-      renderCatalogPluginTargets({ group: resource, ...ports }),
-      h(primitives.Action, { label: 'Back', onActivate: onBack }),
-    );
+  const NativeInstall = ({ resource, onBack }) => h(CatalogPluginInstall, { ...ports, group: resource, onBack });
   const Marketplace = createMarketplaceDashboard(
     {
       ...primitives,

@@ -72,8 +72,8 @@ test('statuses, the selected row, actions and dialogs are colored by meaning', a
   painted(screen.frame(), 33, '  late');
   painted(screen.frame(), 90, '  gone');
   painted(screen.frame(), 44, '\x1b[97m› first');
-  painted(screen.frame(), 36, '[Add catalog]');
-  painted(screen.frame(), 91, '[Remove]');
+  painted(screen.frame(), 36, 'Add catalog');
+  painted(screen.frame(), 91, 'Remove');
   await screen.send('\x1b[3~');
   painted(screen.frame(), 33, 'REMOVE CATALOG');
 });

@@ -1,10 +1,10 @@
-# AI Agent Rules for Architecture Iterations
+# AI Agent Rules for `packages/*`
 
-These rules apply to every agent task in the `refactor-code-with-rules` migration. Read `AGENTS.md`, [development rules](development-rules.md), [change-safety rules](change-safety.md), the [migration plan](refactor-code-with-rules-plan.md), and the [tracker](refactor-code-with-rules-tracker.md) before changing code.
+These rules apply to every agent task in `packages/*`. Before changing code, read `AGENTS.md`, [development rules](development-rules.md), [change-safety rules](change-safety.md), and the document that owns the work under `docs/migrations/`, if there is one. Files in `docs/migrations/_archives_/` are a historical record: do not update them and do not use them as current instructions.
 
 ## Task contract
 
-Every assigned iteration must state:
+Every assigned task must state:
 
 - the package and capability being changed;
 - allowed source paths and directly related test paths;
@@ -13,29 +13,27 @@ Every assigned iteration must state:
 - acceptance scenarios and edge cases;
 - scoped verification commands;
 - the functional assertion and command expected to produce RED;
-- dependencies on previous tracker iterations.
+- dependencies on earlier tasks or iterations.
 
 Do not silently expand the task. If another package, interface, rule, threshold, exclusion, or unrelated production file must change, stop and request an explicit scope update before editing it. Directly related tests and callers are in scope when required to preserve the agreed behavior.
 
 ## Iteration workflow
 
-Run each remaining migration iteration (P2 to P4) in vibe mode: a director session drives persistent worker sessions, all in the current worktree on branch `refactor-code-with-rules-pro`. Do not create Orca child worktrees or intermediate iteration branches, and do not merge branches between iterations. Run iterations sequentially, one at a time. Each iteration records its starting SHA and acceptance evidence in the iteration tracker.
-
-Advisor applies to the implementation worker, not the director session. Product code and tests are written only by the `good` vibe worker (the `task` agent), which must be advised: the omp setting `task.agentAdvisor` has `task` set to `on`, enabled via the `/agents` hub (task, advisor on). Before spawning the implementation worker of an iteration, the director confirms `cfg://task/agentAdvisor` reports `on` for `task`; if not, it does not send the implementation brief and reports the blocker. After spawning the implementation worker and before accepting any of its edits, the director confirms it has a live advisor: an `__advisor*.jsonl` transcript under the worker's directory in the director session's artifacts, with at least one review turn (Agent Hub lists it under the worker). If it is missing, the director does not accept the edits and reports the blocker; the fix is `advisor.enabled: true` plus `task.agentAdvisor` `task: on` then the check is redone. The director session may run with Advisor enabled. `fast` workers are limited to read-only reconnaissance, running checks, and process documentation. Record the starting SHA, the verified `task.agentAdvisor` value, the runtime advisor confirmation, and the implementation worker session name in the iteration tracker. See the [official omp Advisor documentation](https://omp.sh/docs/advisor).
+When work is split into iterations, run them sequentially, one at a time, and record each one before starting the next. For each iteration, record its starting SHA, the implementation worker session name, and acceptance evidence in the document that owns the work under `docs/migrations/`. When no document owns the work, put them in the final report.
 
 ## Legacy is a read-only reference
 
-During package construction, do not modify implementation files in `app/` or the public website in `web/`, and do not import or re-export their source from `packages/*`. This includes relative and aliased imports, type-only imports, dynamic imports, and re-exports. Read `app/` code/tests only to discover CLI, TUI, and packaged local-Web behavior; the public website is outside migration scope and is not a behavior reference.
+Do not modify implementation files in `app/` or the public website in `web/`, and do not import or re-export their source from `packages/*`. This includes relative and aliased imports, type-only imports, dynamic imports, and re-exports. Read `app/` code/tests only to discover CLI, TUI, and packaged local-Web behavior; the public website is out of scope for `packages/*` work and is not a behavior reference.
 
 Keep the Node/browser boundary explicit: shared Node I/O belongs in `node-adapters`, and the CLI, TUI, and Web server composition roots assemble those adapters. `domain`, `application`, `react-ui`, and `web/client` may not import `node-adapters` or Node built-ins. Web server and browser client tests must be checked as separate module graphs. CI fixtures must prove these forbidden imports fail for ordinary, type-only, dynamic, and re-export forms.
 
 Do not solve a task by copying a legacy module into a new package. Extract the target behavior as an explicit scenario, write the test first, and implement it using the agreed package and capability boundaries. Duplication reports are review signals; they do not replace behavioral reasoning.
 
-Only an explicitly assigned final cutover task may change legacy package metadata, build wiring, or dispatch entry points. It must leave the legacy implementation files intact and meet packed-artifact acceptance criteria.
+Only a task explicitly scoped to that change may touch legacy package metadata, build wiring, or dispatch entry points. It must leave the legacy implementation files intact and meet packed-artifact acceptance criteria.
 
 ## TDD and verification
 
-For behavior changes, follow RED/GREEN and record both in the tracker:
+For behavior changes, follow RED/GREEN and record both in the document that owns the work under `docs/migrations/`, or in the final report when there is none:
 
 - **RED:** exact scoped command plus the functional assertion that fails before implementation.
 - **GREEN:** the same command and scenario passing after implementation.
@@ -53,4 +51,4 @@ Keep new functions within the agreed complexity and nesting limits. Do not split
 
 ## Completion report
 
-For each iteration, update the tracker with the branch, starting SHA, files/packages changed, acceptance scenarios, RED and GREEN evidence, relevant gate results, and any intentional behavior differences. If a gate is blocked or fails, report the exact command and observed result; do not mark the iteration complete.
+For each task or iteration, record the branch, starting SHA, files/packages changed, acceptance scenarios, RED and GREEN evidence, relevant gate results, and any intentional behavior differences. Record them in the document that owns the work under `docs/migrations/`, or in the final report when there is none. If a gate is blocked or fails, report the exact command and observed result; do not mark the work complete.

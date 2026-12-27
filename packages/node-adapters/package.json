@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-domain": "workspace:*",
     "yaml": "2.9.1"
   }
 }

@@ -89,6 +89,55 @@ test('Web marketplace screen uses shared grouped rows and keeps reload and regis
   assert.match(html, /Oh My Pi has no registered marketplaces/);
 });
 
+test('Web warns what removing a marketplace does before consent, and offers no removal of a built-in one', async () => {
+  const registrations = [
+    { client: 'claude', registrationId: 'team', recognizedId: 'github:acme/team', name: 'team' },
+    { client: 'copilot', registrationId: 'core', recognizedId: 'github:github/core', name: 'core', builtIn: true },
+  ];
+  const data = { registrations, discovered: [], unavailable: [], empty: [] };
+  const labels = [];
+  const removed = [];
+  let consent = false;
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { createRoot } = await import('react-dom/client');
+  const root = createRoot(dom.window.document.querySelector('#root'));
+  try {
+    const page = renderNativeMarketplaces({
+      data,
+      clients: ['claude', 'copilot'],
+      load: async () => data,
+      async confirm(label) {
+        labels.push(label);
+        return consent;
+      },
+      remove: async (...args) => removed.push(args),
+    });
+    await act(async () => root.render(page));
+    const buttons = [...dom.window.document.querySelectorAll('button')].filter(({ textContent }) =>
+      textContent.startsWith('Remove'),
+    );
+    assert.deepEqual(
+      buttons.map(({ textContent }) => textContent),
+      ['Remove Claude'],
+    );
+    await act(async () => buttons[0].click());
+    assert.match(labels[0], /Claude can uninstall plugins and delete their saved data\.\s+Remove team \(claude\)$/);
+    assert.deepEqual(removed, []);
+    consent = true;
+    await act(async () => buttons[0].click());
+    assert.deepEqual(removed, [['claude', 'team']]);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
 test('Web marketplace selects multiple clients once and renders every registration outcome', async () => {
   const calls = [];
   const browseCalls = [];

@@ -6,6 +6,7 @@ import {
 
 import { parseOptions, invalidArgument } from '../command-line/options.js';
 import { writeJson } from '../command-line/output.js';
+import { unavailableCatalog } from '../command-line/resources.js';
 
 const standaloneKinds = new Set(['skill', 'agent', 'instruction']);
 const pluginClients = new Set(['claude', 'copilot', 'omp']);
@@ -57,7 +58,7 @@ async function selectedSnapshot(ctx, catalog) {
   const snapshot = await ctx.catalogIndex.read(catalog);
   if (catalog) {
     const unavailable = snapshot.unavailable.find((entry) => nameKey(entry.catalog) === nameKey(catalog));
-    if (unavailable) throw new Error(`Catalog ${catalog} is unavailable: ${unavailable.error.message}`);
+    if (unavailable) throw unavailableCatalog(catalog, unavailable.error);
     if (!snapshot.resources.length && !snapshot.empty.length) throw invalidArgument(`Unknown catalog: ${catalog}`);
   }
   writeWarnings(snapshot, ctx.stderr);

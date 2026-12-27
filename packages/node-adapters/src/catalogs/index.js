@@ -26,9 +26,19 @@ function requiredRecord(value, label) {
   return value;
 }
 
+function unsupportedFormat(message, code) {
+  return Object.assign(new Error(message), { code });
+}
+
 function validateIndexIdentity(index, definition) {
-  if (index.catalog_version !== 1 || index.catalog_name !== definition.name)
-    throw new Error('Catalog index identity mismatch');
+  const { catalog_version: version, catalog_name: name } = index;
+  if (Number.isSafeInteger(version) && version > 1) {
+    throw unsupportedFormat(
+      `Catalog index version ${version} is not supported by this CLI (supported: 1)`,
+      'UNSUPPORTED_CATALOG_VERSION',
+    );
+  }
+  if (version !== 1 || name !== definition.name) throw new Error('Catalog index identity mismatch');
 }
 
 function validateIndexPin(index) {
@@ -59,7 +69,8 @@ function applyToValue(value) {
 function resourceIdentity(resource) {
   const value = requiredRecord(resource, 'resource entry');
   const id = safeRelativePath(value.id, 'resource id');
-  if (!RESOURCE_KINDS.has(value.kind)) throw new Error('Invalid resource kind');
+  if (typeof value.kind !== 'string') throw new Error('Invalid resource kind');
+  if (!RESOURCE_KINDS.has(value.kind)) throw unsupportedFormat('Invalid resource kind', 'UNSUPPORTED_RESOURCE_KIND');
   return { value, id };
 }
 

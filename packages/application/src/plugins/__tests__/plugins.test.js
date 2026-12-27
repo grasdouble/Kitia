@@ -14,6 +14,10 @@ import {
   prepareCatalogPluginSelections,
 } from '../index.js';
 
+const listing = (...names) => ({
+  listMarketplaces: async () => names.map((name) => ({ registrationId: name, name, source: 'acme/plugins' })),
+});
+
 test('native marketplace discovery reports empty and unavailable client inventories separately', async () => {
   const clients = {
     claude: {
@@ -157,6 +161,7 @@ test('refresh and remove address a single exact client registration', async () =
   const calls = [];
   const marketplaceClients = {
     claude: {
+      ...listing('reg-17'),
       async refresh(registrationId) {
         calls.push(['refresh', 'claude', registrationId]);
         return 'updated';
@@ -189,6 +194,7 @@ test('catalog plugin lifecycle requires a current review and separate consent wi
   const calls = [];
   const marketplaceClients = {
     claude: {
+      ...listing('team'),
       async installPlugin(id, scope) {
         calls.push(['install', id, scope]);
         return 'installed';
@@ -328,6 +334,7 @@ test('catalog plugin lifecycle reports per-target failures without stopping late
   const calls = [];
   const marketplaceClients = {
     omp: {
+      ...listing('team'),
       async installPlugin(id, scope) {
         calls.push([id, scope]);
         if (scope === 'project') throw new Error('native policy denied');
@@ -373,12 +380,14 @@ test('catalog plugin batch reports native failures independently across supporte
   const calls = [];
   const marketplaceClients = {
     claude: {
+      ...listing('claude'),
       async installPlugin(id, scope) {
         calls.push(['claude', id, scope]);
         throw new Error('approval denied');
       },
     },
     copilot: {
+      ...listing('copilot'),
       async installPlugin(id, scope) {
         calls.push(['copilot', id, scope]);
         return 'installed';

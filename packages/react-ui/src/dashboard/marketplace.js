@@ -369,7 +369,7 @@ function offerPreview({ Box, Heading, Text, preview }) {
 
 function createOfferSelection({ Text, OfferInstall, inventory }) {
   return function SelectedOffer({ offer, scope, active }) {
-    const { plugin } = offer;
+    const { plugin, market } = offer;
     const load = useMemo(
       () => async () => {
         const { plugins, clients } = await inventory(scope);
@@ -377,13 +377,13 @@ function createOfferSelection({ Text, OfferInstall, inventory }) {
           (item) => item.id === plugin.id && item.client === plugin.client && item.scope === scope,
         );
         const selectedClient = clients?.find(({ client }) => client === plugin.client);
-        const available = { ...plugin, sourceRepository: plugin.provenance, scope };
+        const available = { ...plugin, sourceRepository: market.source, scope };
         if (selectedClient?.issues.some((issue) => issue.startsWith('Installed plugins unavailable'))) {
           available.operations = [];
         }
         return { plugins: [exact ?? available], clients: selectedClient ? [selectedClient] : [] };
       },
-      [plugin, scope],
+      [plugin, market, scope],
     );
     const result = useDashboardResource(load);
     if (result.loading) return h(Text, { role: 'status' }, 'Loading selected plugin…');

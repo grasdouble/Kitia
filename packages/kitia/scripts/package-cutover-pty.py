@@ -13,53 +13,123 @@ import time
 
 
 FRAME_HEADER = re.compile(r'(?: */\\_/\\ +██[^\r\n]*|^Kitia \S+)\r?$', re.MULTILINE)
+# Ink wraps every repaint in a synchronized update, which tells a whole frame from one still being written.
+REPAINT = re.compile(rb'\x1b\[\?2026h(.*?)\x1b\[\?2026l', re.DOTALL)
+CONTROL = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
+BRAND_ROWS = 6
 
 
-def screen_until(master, pattern, without=None, table_row=None):
-    deadline = time.monotonic() + 8
-    raw = b''
-    text = ''
-    screen = None
-    while time.monotonic() < deadline:
-        remaining = max(0, deadline - time.monotonic())
-        # A visible frame precedes Ink's passive input subscriptions. Let the
-        # repaint settle before acting on it, without resending consent keys.
-        ready, _, _ = select.select([master], [], [], min(0.08, remaining) if screen else remaining)
-        if not ready:
-            if screen:
-                return screen
-            break
-        try:
-            raw += os.read(master, 65536)
-        except OSError as error:
-            if error.errno != errno.EIO:
-                raise
-            break
-        text = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode(errors='replace')
-        if isinstance(pattern, list) or without is not None or table_row is not None:
-            headers = list(FRAME_HEADER.finditer(text))
-            frame = text[headers[-1].start():] if headers else text
-            required = pattern if isinstance(pattern, list) else [pattern]
-            visible = all(item in frame for item in required) and (without is None or without not in frame)
-            screen = text if visible and (table_row is None or table_row.search(frame)) else None
-        elif pattern in text:
-            screen = text
-    headers = list(FRAME_HEADER.finditer(text))
-    frame = text[headers[-1].start():] if headers else text
-    raise AssertionError(f'Expected terminal text {pattern!r}; latest frame:\n{frame[-9500:]}')
+def body(frame):
+    # The mascot moves on its own, so its rows never tell whether the screen answered an input.
+    return frame.split('\n', BRAND_ROWS)[-1] if FRAME_HEADER.match(frame) else frame
 
 
-def page_until(master, screen, required):
-    # Pages through the details, as a user would, until the text is on screen.
-    for _ in range(12):
-        raw = b''
-        while select.select([master], [], [], 0.3)[0]:
-            raw += os.read(master, 65536)
-        screen += re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw).decode(errors='replace')
-        if all(item in latest_frame(screen) for item in required):
-            return screen
-        os.write(master, b'\x1b[6~')
-    raise AssertionError(f'No details page shows {required!r}:\n{latest_frame(screen)[-9500:]}')
+class Terminal:
+    def __init__(self, master):
+        self.master = master
+        self.pending = b''
+        self.frame = ''
+        self.answered = None
+
+    def write(self, text):
+        self.answered = body(self.frame)
+        os.write(self.master, text.encode())
+
+    def resize(self, columns, rows):
+        self.answered = body(self.frame)
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+
+    def read(self, seconds):
+        # Reads all that is available, so that a repaint is parsed once and not once per kilobyte.
+        while select.select([self.master], [], [], seconds)[0]:
+            try:
+                chunk = os.read(self.master, 65536)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                return False
+            if not chunk:
+                return False
+            self.pending += chunk
+            seconds = 0
+        end = 0
+        for repaint in REPAINT.finditer(self.pending):
+            end = repaint.end()
+            text = CONTROL.sub(b'', repaint[1]).decode(errors='replace')
+            header = FRAME_HEADER.search(text)
+            if text.strip():
+                self.frame = text[header.start():] if header else text
+        self.pending = self.pending[end:]
+        return True
+
+    def rest(self, seconds):
+        # Gives the dashboard time to act on an input that must change nothing.
+        until = time.monotonic() + seconds
+        while time.monotonic() < until and self.read(max(0, until - time.monotonic())):
+            pass
+
+    def settle(self, accept, quiet=0.08, unchanged=False):
+        # A visible frame precedes Ink's passive input subscriptions: act on it only once its text holds still. The
+        # wordmark repaints for its colors alone, so silence is not the signal. After an input, a frame that still
+        # shows the previous text is not the answer. Only a step that expects no change accepts it, after two seconds.
+        started = held = time.monotonic()
+        previous, self.answered = self.answered, None
+        while time.monotonic() < started + 8:
+            shown = body(self.frame)
+            opened = self.read(quiet)
+            now = time.monotonic()
+            if body(self.frame) != shown:
+                held = now
+            fresh = previous is None or body(self.frame) != previous or (unchanged and now > started + 2)
+            if fresh and now >= held + quiet and accept(self.frame):
+                return True
+            if not opened:
+                return False
+        return False
+
+    def wait(self, pattern, without=None, *rows, unchanged=False):
+        required = pattern if isinstance(pattern, list) else [pattern]
+
+        def visible(frame):
+            return (
+                all(item in frame for item in required)
+                and (without is None or without not in frame)
+                and all(row.search(frame) for row in rows)
+            )
+
+        if not self.settle(visible, unchanged=unchanged):
+            excluded = '' if without is None else f' without {without!r}'
+            listed = ''.join(f' and row {row.pattern!r}' for row in rows)
+            raise AssertionError(f'Expected terminal text {pattern!r}{listed}{excluded}; latest frame:\n{self.frame}')
+
+    def page_until(self, required):
+        # Pages through the details, as a user would, until the text is on screen.
+        for _ in range(12):
+            self.settle(lambda _frame: True, quiet=0.3, unchanged=True)
+            if all(item in self.frame for item in required):
+                return
+            self.write('\x1b[6~')
+        raise AssertionError(f'No details page shows {required!r}:\n{self.frame}')
+
+    def report(self, target, *gestures, frame=None):
+        for row, line in enumerate((frame or self.frame).split('\n'), 1):
+            match = target.search(line)
+            if not match:
+                continue
+            column = match.start(target.groups) + 1
+            for button, end in gestures:
+                # SGR input can arrive in more than one read.
+                self.write('\x1b[<')
+                self.write(f'{button};{column};{row}{end}')
+            return
+        raise AssertionError(f'No visible mouse target {target.pattern!r}:\n{frame or self.frame}')
+
+    def click(self, target, frame=None):
+        self.report(target, (0, 'm'), frame=frame)
+
+    def wheel(self, label, notches):
+        button = 65 if notches > 0 else 64
+        self.report(re.compile(re.escape(label)), *[(button, 'M')] * abs(notches))
 
 
 def wait_for_exit(master, pid):
@@ -88,83 +158,101 @@ def wait_for_exit(master, pid):
     signal.setitimer(signal.ITIMER_REAL, remaining)
     try:
         _, status = os.waitpid(pid, 0)
-        assert os.waitstatus_to_exitcode(status) == 0, status
+        return os.waitstatus_to_exitcode(status), tail.decode(errors='replace')
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
 
 
-def latest_frame(screen):
-    headers = list(FRAME_HEADER.finditer(screen))
-    assert headers, screen
-    return screen[headers[-1].start():]
+def numbered(frame, action):
+    label = re.escape(action)
+    match = re.search(rf'(?<![\d.])([1-9])\. {label}[ \t]*(?=│|\r?$)', frame, re.MULTILINE)
+    assert match, f'No numbered action {action!r}:\n{frame}'
+    return match[1]
 
 
-def click(master, screen, target):
-    for row, line in enumerate(latest_frame(screen).split('\n'), 1):
-        match = target.search(line)
-        if not match:
-            continue
-        column = match.start(target.groups)
-        # SGR input can arrive in more than one read.
-        os.write(master, b'\x1b[<')
-        os.write(master, f'0;{column + 1};{row}m'.encode())
+def clickable(label):
+    # A leading border tells a button from the same words elsewhere; the click lands on the button itself.
+    border = '│ ' if label.startswith('│ ') else ''
+    return re.compile(f'{border}({re.escape(label[len(border):])})')
+
+
+def check_files(action):
+    if 'present' in action:
+        assert os.path.isfile(action['present']), action
+    if 'absent' in action:
+        assert not os.path.exists(action['absent']), action
+    if 'contents' in action:
+        path, expected = action['contents']
+        with open(path, encoding='utf-8') as file:
+            actual = file.read()
+            assert actual == expected, f'{path}: expected {expected!r}, received {actual!r}'
+
+
+def perform(terminal, action, remembered):
+    if 'current' in action and all(item in terminal.frame for item in action['wait']):
+        terminal.write(action['then'])
         return
-    raise AssertionError(f'No visible mouse target {target.pattern!r}: {screen!r}')
+    if 'resize' in action:
+        terminal.resize(*action['resize'])
+    if 'send' in action:
+        terminal.write(action['send'])
+    table_row = None
+    if 'tableRow' in action:
+        table_row = re.compile(r'^│ [› ] (' + re.escape(action['tableRow']) + r') +', re.MULTILINE)
+    if 'wait' in action:
+        previous = terminal.frame
+        rows = [re.compile(row) for row in action.get('rows', [])] + ([table_row] if table_row else [])
+        try:
+            terminal.wait(action['wait'], action.get('without'), *rows, unchanged=action.get('unchanged', False))
+        except AssertionError as error:
+            raise AssertionError(f'{error}\nPrevious terminal frame:\n{previous}') from None
+    if 'paged' in action:
+        terminal.page_until(action['paged'])
+    if 'layout' in action:
+        for pattern in action['layout']:
+            assert re.search(pattern, terminal.frame), f'Expected rendered layout {pattern!r}:\n{terminal.frame}'
+        if action.get('capture'):
+            print(terminal.frame)
+    if 'remember' in action:
+        remembered[action['remember']] = terminal.frame
+    if 'same' in action:
+        expected = body(remembered[action['same']])
+        assert body(terminal.frame) == expected, f'Expected the same screen:\n{expected}\nReceived:\n{terminal.frame}'
+    if table_row:
+        terminal.click(table_row)
+    elif 'click' in action:
+        terminal.click(clickable(action['click']), remembered.get(action.get('clickIn')))
+    if 'wheel' in action:
+        terminal.wheel(*action['wheel'])
+    if 'select' in action:
+        terminal.write(numbered(terminal.frame, action['select']))
+    check_files(action)
+    if 'write' in action:
+        path, contents = action['write']
+        with open(path, 'w', encoding='utf-8') as file:
+            file.write(contents)
+    if 'then' in action:
+        terminal.write(action['then'])
+    if 'pause' in action:
+        terminal.rest(action['pause'])
 
 
 # The default size is the smallest the dashboard accepts.
-def drive(executable, actions, cwd, rows=50, columns=140):
+def drive(executable, actions, cwd, rows=50, columns=140, status=0):
     pid, master = pty.fork()
     if pid == 0:
         os.chdir(cwd)
         os.execv(executable, [executable, 'dashboard'])
     try:
+        terminal = Terminal(master)
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
-        screen = ''
+        remembered = {}
         for action in actions:
-            if 'current' in action and all(item in latest_frame(screen) for item in action['wait']):
-                os.write(master, action['then'].encode())
-                continue
-            if 'send' in action:
-                os.write(master, action['send'].encode())
-            table_row = None
-            if 'tableRow' in action:
-                table_row = re.compile(r'^│ [› ] (' + re.escape(action['tableRow']) + r') +', re.MULTILINE)
-            if 'wait' in action:
-                try:
-                    screen = screen_until(master, action['wait'], action.get('without'), table_row)
-                except AssertionError as error:
-                    raise AssertionError(f'{error}\nPrevious terminal frame: {screen[-2000:]!r}') from None
-            if 'paged' in action:
-                screen = page_until(master, screen, action['paged'])
-            if 'layout' in action:
-                frame = latest_frame(screen)
-                for pattern in action['layout']:
-                    assert re.search(pattern, frame), f'Expected rendered layout {pattern!r}:\n{frame}'
-                if action.get('capture'):
-                    print(frame)
-            if table_row:
-                click(master, screen, table_row)
-            elif 'click' in action:
-                click(master, screen, re.compile(re.escape(action['click'])))
-            if 'select' in action:
-                label = re.escape(action['select'])
-                frame = latest_frame(screen)
-                match = re.search(rf'(?<![\d.])([1-9])\. {label}[ \t]*(?=│|\r?$)', frame, re.MULTILINE)
-                assert match, f'No numbered action {action["select"]!r}:\n{frame}'
-                os.write(master, match[1].encode())
-            if 'present' in action:
-                assert os.path.isfile(action['present']), action
-            if 'absent' in action:
-                assert not os.path.exists(action['absent']), action
-            if 'contents' in action:
-                path, expected = action['contents']
-                with open(path, encoding='utf-8') as file:
-                    actual = file.read()
-                    assert actual == expected, f'{path}: expected {expected!r}, received {actual!r}'
-            if 'then' in action:
-                os.write(master, action['then'].encode())
-        wait_for_exit(master, pid)
+            perform(terminal, action, remembered)
+        exited, tail = wait_for_exit(master, pid)
+        assert exited == status, f'Dashboard exited with {exited}, expected {status}: {tail}'
+        if status:
+            print(tail)
     finally:
         os.close(master)
         try:

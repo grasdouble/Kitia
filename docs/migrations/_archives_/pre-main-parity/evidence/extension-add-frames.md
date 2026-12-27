@@ -1,6 +1,6 @@
 # P1 extension: comparative Add input frames
 
-Built dashboard entry points, 120 × 42, independent 52-row fixtures. These are the visible PTY frames after the named input, with color omitted. See the [extension cases](../pre-main-parity-tracker.md#p1-code-and-test-audit-extension) for scripts, expectations, and effects.
+Built dashboard entry points, 120 × 42, independent 52-row fixtures. These are the visible PTY frames after the named input, with color omitted. See the [extension cases](../tracker.md#p1-code-and-test-audit-extension) for scripts, expectations, and effects.
 
 ## E02: Escape while editing an already-applied query
 

@@ -1,6 +1,6 @@
 # Change Safety Rules
 
-In this migration, change safety means preventing functional regressions while replacing the legacy architecture. It is distinct from adding new application security features. Existing security guarantees in the legacy implementation remain part of the target behavior and must not be weakened during migration.
+For work in `packages/*`, change safety means preventing functional regressions, including regressions from the legacy behavior these packages replaced. It is distinct from adding new application security features. Existing security guarantees in the legacy implementation remain part of the target behavior and must not be weakened.
 
 ## Target contract and legacy reference
 
@@ -8,7 +8,7 @@ The target contract is authoritative. Use the current TUI as the experience refe
 
 Use legacy behavior as evidence for scenarios and existing guarantees, not as an implementation dependency or an automatic specification. Record intentional behavior changes and interface-specific exceptions in the relevant scenario and in `docs/feature-matrix.md` when they affect capability availability.
 
-The public website and its simulated terminal demo are outside this migration. “Web” in migration acceptance means the packaged local Web interface in Kitia, not the root `web/` site.
+The public website and its simulated terminal demo are out of scope for these rules. “Web” in acceptance criteria means the packaged local Web interface in Kitia, not the root `web/` site.
 
 ## Test strategy
 
@@ -20,7 +20,7 @@ Use three complementary test levels:
 
 Share scenario definitions for behavior that must match, while testing browser and terminal interactions through their respective renderers. Tests for Web/TUI parity must assert not only the same data and actions but also the same functional screen and relative placement of information, filters, and actions. Pixel-identical snapshots across browser and terminal are not required.
 
-Before cutover, cover every capability in the current feature matrix that remains in scope: CLI, TUI, and local Web, including applicable artifact types and native plugin workflows. The CLI contract may change, but each change must be a reviewed target decision with tests and release documentation.
+Cover every capability in the current feature matrix that remains in scope: CLI, TUI, and local Web, including applicable artifact types and native plugin workflows. The CLI contract may change, but each change must be a reviewed target decision with tests and release documentation.
 
 ## TDD evidence
 
@@ -31,7 +31,7 @@ For behavior changes, use RED/GREEN:
 3. Implement the smallest change that satisfies the target contract.
 4. Run the same command and record the passing assertion as GREEN, then run relevant callers and package gates.
 
-A compile error, missing dependency, test discovery error, or setup failure is not a valid RED. The tracker must preserve the command and assertion for both RED and GREEN. If a change cannot reasonably have a behavioral RED/GREEN test, document why and record an appropriate verification instead.
+A compile error, missing dependency, test discovery error, or setup failure is not a valid RED. Preserve the command and assertion for both RED and GREEN in the document that owns the work under `docs/migrations/`, or in the final report when there is none. If a change cannot reasonably have a behavioral RED/GREEN test, document why and record an appropriate verification instead.
 
 Tests for CI guardrails are themselves required. For example, an import-boundary checker must have fixtures proving that each forbidden import form is rejected. Fixtures must separately prove that `react-ui` and `web/client` cannot import `node-adapters` or Node built-ins. A task may not weaken a guardrail and use that changed guardrail as the sole proof of its own correctness.
 
@@ -55,7 +55,7 @@ Coverage is evidence of exercised code, not proof of correct assertions. Do not 
 
 At minimum, preserve a regression scenario for a reviewed local file changing before a retry: the update must refuse to overwrite the new content and the test must assert that the changed content remains on disk. A test that only asserts that a confirmation dialog opens is insufficient.
 
-Exercise the packed artifact outside the workspace before cutover. Run the packaged CLI, TUI, and local Web paths and verify the actual behavior; a successful source build alone is insufficient.
+Exercise the packed artifact outside the workspace before a release. Run the packaged CLI, TUI, and local Web paths and verify the actual behavior; a successful source build alone is insufficient.
 
 ## Security scanning scope
 

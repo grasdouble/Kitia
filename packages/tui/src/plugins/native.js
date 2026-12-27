@@ -1,4 +1,4 @@
-import { createNativePluginActions as createApplicationNativePluginActions } from '@grasdouble/kitia-application/plugins';
+import { createNativePluginActions } from '@grasdouble/kitia-application/plugins';
 import { createCatalogPluginTargets, createNativePluginInspection } from '@grasdouble/kitia-react-ui/plugins';
 import { Box, Text, useInput } from 'ink';
 import { createElement, useRef, useState } from 'react';
@@ -16,6 +16,7 @@ import {
   useSearching,
 } from '../dashboard/primitives.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
+import { DASHBOARD_THEME } from '../dashboard/theme.js';
 import {
   DetailsPane,
   TableColumns,
@@ -25,15 +26,14 @@ import {
   Workspace,
   wrappedIndex,
 } from '../dashboard/workspace.js';
+import { OperationStatus, useNativeOperation } from './operation.js';
 import { InstalledPluginToolbar } from './workspace.js';
+
+const { semantic } = DASHBOARD_THEME;
 
 function NumberedAction({ number, label, onActivate, active }) {
   const hit = usePointer(active, onActivate);
   return createElement(Box, { ref: hit, alignSelf: 'flex-start' }, createElement(Text, null, `${number}. ${label}`));
-}
-
-export function createNativePluginActions(ports) {
-  return createApplicationNativePluginActions(ports);
 }
 
 function pluginKey(plugin) {
@@ -303,9 +303,10 @@ async function invokePluginAction(props, nativeActions, operation, plugin) {
 // Rows the page keeps around the command of an approval, so that the title and the digest prompt stay in view.
 const approvalChrome = 38;
 
-function NativeConsent({ request }) {
+// What a native operation waits for: its open prompt, or its command.
+function NativeConsent({ request, running }) {
   const { rows } = useTerminalSize();
-  if (!request) return null;
+  if (!request) return createElement(OperationStatus, { label: running });
   const { prompt, value } = request;
   const { approval } = prompt;
   return createElement(
@@ -313,6 +314,7 @@ function NativeConsent({ request }) {
     { flexDirection: 'column', borderStyle: 'round', paddingX: 1 },
     createElement(Text, { bold: true }, approval ? 'Approve exact native command' : 'Confirm native plugin action'),
     createElement(Text, null, `${prompt.operation} ${prompt.id} ${prompt.scope ?? ''}`),
+    prompt.notice && createElement(Text, null, safeText(prompt.notice)),
     approval
       ? createElement(
           Box,
@@ -329,14 +331,57 @@ function NativeConsent({ request }) {
   );
 }
 
+function outcomeStatus({ cancelled, error }) {
+  if (cancelled) return { color: semantic.muted, status: 'Cancelled' };
+  if (error) return { color: semantic.danger, status: safeText(error.message) };
+  return { color: semantic.success, status: 'Complete' };
+}
+
+function OutcomeLine({ label, outcome, note }) {
+  const { color, status } = outcomeStatus(outcome);
+  return createElement(Text, { color }, `${label}: ${status}${note ? ` · ${note}` : ''}`);
+}
+
+// What the client said about a change: Claude in its structured result, the others in their output, if any.
+function reportedText({ message, stdout }) {
+  return safeText(message ?? stdout ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// A catalog installation returns one outcome per target; other actions return what the client reported.
+function NativeResult({ label, result }) {
+  if (!Array.isArray(result)) {
+    const outcome = result ?? {};
+    return createElement(OutcomeLine, { label, outcome, note: reportedText(outcome) });
+  }
+  return result.map((outcome) => {
+    const { client, scope, registeredMarketplace } = outcome;
+    return createElement(OutcomeLine, {
+      key: JSON.stringify([client, scope]),
+      label: `${pluginClientNames[client] ?? client} · ${scope}`,
+      outcome,
+      note: registeredMarketplace && `marketplace ${registeredMarketplace} registered`,
+    });
+  });
+}
+
 function renderNativeFeedback({ inspection, inspectionError, actionResult, actionError }) {
   return [
     inspection && createElement(PluginInspection, { key: 'preview', result: inspection }),
     inspectionError &&
-      createElement(Text, { key: 'preview-error', color: 'red' }, `Inspection failed: ${inspectionError.message}`),
-    actionResult && createElement(Text, { key: 'result' }, JSON.stringify(actionResult)),
+      createElement(
+        Text,
+        { key: 'preview-error', color: semantic.danger },
+        `Inspection failed: ${inspectionError.message}`,
+      ),
+    actionResult && createElement(NativeResult, { key: 'result', ...actionResult }),
     actionError &&
-      createElement(Text, { key: 'action-error', color: 'red' }, `Plugin action failed: ${actionError.message}`),
+      createElement(
+        Text,
+        { key: 'action-error', color: semantic.danger },
+        `Plugin action failed: ${actionError.message}`,
+      ),
   ];
 }
 
@@ -384,8 +429,7 @@ function nativePanels({
 }
 
 function bindNativeActions({ marketplaceClients, sourceInspection }, confirm) {
-  if (marketplaceClients)
-    return createApplicationNativePluginActions({ marketplaceClients, sourceInspection, confirm });
+  if (marketplaceClients) return createNativePluginActions({ marketplaceClients, sourceInspection, confirm });
 }
 
 function nativeViewport(fill) {
@@ -422,8 +466,9 @@ function NativePluginScreen(props) {
   const [consentRequest, setConsentRequest] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [actionResult, setActionResult] = useState(null);
+  const { running, run } = useNativeOperation();
   const active = props.active ?? true;
-  const inventoryActive = active && !consentRequest;
+  const inventoryActive = active && !consentRequest && !running;
   const selection = {
     actions,
     active: inventoryActive,
@@ -453,7 +498,7 @@ function NativePluginScreen(props) {
   useInput(
     (input, key) => {
       if (consentRequest) return handleConsentInput(consentRequest, input, key, setConsentRequest);
-      if (!blocked()) activateNumberedAction(input, actions);
+      if (!running && !blocked()) activateNumberedAction(input, actions);
     },
     { isActive: active },
   );
@@ -464,7 +509,9 @@ function NativePluginScreen(props) {
     setActionError(null);
     setActionResult(null);
     try {
-      setActionResult(await invokePluginAction(props, nativeActions, operation, plugin));
+      const label = `${operation} ${plugin.id}`;
+      const invoke = () => invokePluginAction(props, nativeActions, operation, plugin);
+      setActionResult({ label, result: await run(`Applying native plugin action: ${label}`, invoke) });
       await reloadInventory?.();
     } catch (error) {
       setActionError(error);
@@ -490,8 +537,8 @@ function NativePluginScreen(props) {
           return { cancelled: true };
         return nativeActions.applyCatalogTargets(operation, group, targets);
       };
-      const result = await invoke();
-      setActionResult(result);
+      const label = `${operation} ${group.name}`;
+      setActionResult({ label, result: await run(`Applying native plugin action: ${label}`, invoke) });
       await reloadInventory?.();
     } catch (error) {
       setActionError(error);
@@ -521,7 +568,7 @@ function NativePluginScreen(props) {
     DashboardBox,
     { inventory: Boolean(viewport) },
     presentation.toolbar,
-    createElement(NativeConsent, { request: consentRequest }),
+    createElement(NativeConsent, { request: consentRequest, running }),
     nativePanels({
       selection,
       Targets,

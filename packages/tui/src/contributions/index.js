@@ -2,16 +2,8 @@ import { prepareContributionProposal, submitContributionProposal } from '@grasdo
 import { createContributionAdapter, createContributionResolver } from '@grasdouble/kitia-node-adapters/contributions';
 export { renderTuiContributionReview, renderTuiContributionSelection } from './screen.js';
 
-export function reviewContribution(request, ports, options = {}) {
-  return prepareContributionProposal(request, ports, options);
-}
-
 export function previewContribution(proposal) {
   return proposal.review;
-}
-
-export function submitContribution(proposal, ports, confirmed = false) {
-  return submitContributionProposal(proposal, ports, { confirmed });
 }
 
 export function createTuiContributionActions(adapterOptions) {
@@ -43,9 +35,9 @@ export function createTuiContributionActions(adapterOptions) {
     select,
     async review(request, options) {
       const selection = await select(request);
-      return reviewContribution(selection.request, ports, options);
+      return prepareContributionProposal(selection.request, ports, options);
     },
     preview: (proposal) => previewContribution(proposal),
-    submit: (proposal, confirmed) => submitContribution(proposal, ports, confirmed),
+    submit: (proposal, confirmed) => submitContributionProposal(proposal, ports, { confirmed }),
   };
 }

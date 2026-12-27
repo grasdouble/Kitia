@@ -20,10 +20,12 @@ test('proposal preview reviews exact changes and submission refuses unsafe conte
   };
   const proposal = await prepareContributionProposal(request, ports);
   assert.deepEqual(proposal.review.files, [{ path: 'SKILL.md', change: 'add', text: 'review' }]);
-  assert.deepEqual(await submitContributionProposal(proposal, ports, { confirmed: false }), {
-    submitted: false,
-    reason: 'confirmation-required',
-  });
+  for (const options of [undefined, {}, { confirmed: false }]) {
+    assert.deepEqual(await submitContributionProposal(proposal, ports, options), {
+      submitted: false,
+      reason: 'confirmation-required',
+    });
+  }
   assert.equal(calls.length, 0);
   assert.deepEqual(await submitContributionProposal(proposal, ports, { confirmed: true }), {
     submitted: true,

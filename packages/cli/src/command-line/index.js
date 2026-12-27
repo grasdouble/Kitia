@@ -4,7 +4,7 @@ import { inspectInstalledCommand, installedHelp, terminalLine } from '../source-
 import { createCommandContext } from './context.js';
 import { cliHelp } from './help.js';
 import { invalidArgument } from './options.js';
-import { createReport, writeJson } from './output.js';
+import { createReport, errorDiagnostic, writeJson } from './output.js';
 import { runRetainedCommand } from './retained.js';
 
 function isHelp(args) {
@@ -46,7 +46,7 @@ function reportError(command, args, ctx, error) {
   const target = scope === 'user' ? ctx.home : resolve(ctx.cwd, argumentValue(args, '--target') ?? '.');
   const report = createReport(command, { dryRun: args.includes('--dry-run'), scope, target });
   report.status = 'error';
-  report.errors.push({ code: error.code ?? 'CATALOG_ERROR', message: error.message });
+  report.errors.push(errorDiagnostic(error));
   writeJson(ctx.stdout, report);
   return 1;
 }

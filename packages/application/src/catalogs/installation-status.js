@@ -1,3 +1,5 @@
+import { unavailableCatalogCode } from '@grasdouble/kitia-domain/catalogs';
+
 import { catalogUpdateStatus } from './freshness.js';
 
 export { catalogUpdateStatus };
@@ -87,7 +89,7 @@ export function assessCatalogSnapshot(resources, snapshot, catalog) {
   const warnings = snapshot.unavailable
     .filter((entry) => !catalog || catalogMatches(entry.catalog, catalog))
     .map(({ catalog: name, error }) => ({
-      code: 'CATALOG_UNAVAILABLE',
+      code: unavailableCatalogCode(error),
       message: `Catalog ${name} is unavailable: ${error.message}`,
       catalog: name,
     }));

@@ -12,6 +12,8 @@ const Clip = createContext(null);
 const prefix = '\x1b[<';
 const report = /^\x1b\[<(\d{1,5});(\d{1,5});(\d{1,5})([Mm])/;
 const partialReport = /^\x1b\[<\d{0,5}(?:;\d{0,5}){0,2}$/;
+// The keys in a text: an escape sequence, a key with Alt, an erase, or a run of plain text, which a paste keeps whole.
+const keyPresses = /\x1b\[\[[A-E]|\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[ -~]|\x1b[^\x1b[O]|[\x7f\b]|\x1b?[^\x1b\x7f\b]+|\x1b/gu;
 
 export const PointerProvider = Pointer.Provider;
 export const PointerClip = Clip.Provider;
@@ -40,22 +42,49 @@ function dispatch(regions, button, column, row, end) {
 }
 
 function scanMouse(input, emit, onReport) {
+  let start = 0;
   let cursor = 0;
   for (let marker = input.indexOf('\x1b'); marker !== -1; marker = input.indexOf('\x1b', cursor)) {
-    if (marker > cursor) emit(input.slice(cursor, marker));
     const remainder = input.slice(marker);
     const match = report.exec(remainder);
     if (match) {
+      emit(input.slice(start, marker));
       onReport(Number(match[1]), Number(match[2]) - 1, Number(match[3]) - 1, match[4]);
-      cursor = marker + match[0].length;
+      start = marker + match[0].length;
+      cursor = start;
       continue;
     }
-    if (prefix.startsWith(remainder) || partialReport.test(remainder)) return remainder;
-    emit('\x1b');
+    if (prefix.startsWith(remainder) || partialReport.test(remainder)) {
+      emit(input.slice(start, marker));
+      return remainder;
+    }
     cursor = marker + 1;
   }
-  if (cursor < input.length) emit(input.slice(cursor));
+  emit(input.slice(start));
   return '';
+}
+
+// A held key or a slow link delivers several keys at once. Each must act on the screen the previous one left: React
+// renders before the next turn of the event loop, and what it adds listens one turn later.
+function createTurns() {
+  const actions = [];
+  let busy = false;
+  const next = () => {
+    const action = actions.shift();
+    busy = Boolean(action);
+    if (!busy) return;
+    action();
+    setImmediate(() => setImmediate(next));
+  };
+  return {
+    add(action) {
+      actions.push(action);
+      if (!busy) next();
+    },
+    clear() {
+      actions.length = 0;
+    },
+  };
 }
 
 // While the dashboard is hidden its input is dropped, never queued; only quitting gets through, as Ctrl+C.
@@ -66,6 +95,7 @@ function keysFor(text, hidden) {
 
 function inputDecoder(onReport, hidden) {
   const decoder = new StringDecoder('utf8');
+  const turns = createTurns();
   let pending = '';
   let timer;
   const reset = () => clearTimeout(timer);
@@ -73,10 +103,10 @@ function inputDecoder(onReport, hidden) {
     transform(chunk, _encoding, done) {
       reset();
       const emit = (text) => {
-        const keys = keysFor(text, hidden());
-        if (keys) this.push(keys);
+        for (const key of keysFor(text, hidden()).match(keyPresses) ?? []) turns.add(() => this.push(key));
       };
-      pending = scanMouse(pending + decoder.write(chunk), emit, onReport);
+      const point = (...gesture) => turns.add(() => onReport(...gesture));
+      pending = scanMouse(pending + decoder.write(chunk), emit, point);
       if (pending)
         timer = setTimeout(() => {
           if (!pending.startsWith(prefix)) emit(pending);
@@ -84,8 +114,12 @@ function inputDecoder(onReport, hidden) {
         }, 25);
       done();
     },
+    flush(done) {
+      turns.add(done);
+    },
     destroy(error, done) {
       reset();
+      turns.clear();
       done(error);
     },
   });
@@ -129,6 +163,14 @@ function pointedAt(element, clip, column, row) {
   return within(measureElement(element), column, row + (clip?.offset ?? 0));
 }
 
+// A click ends what owns the keyboard, unless that is a running operation.
+function releaseKeyboard(owners) {
+  const held = [...(owners ?? [])];
+  if (held.some(({ blocksClicks }) => blocksClicks)) return false;
+  for (const { close } of held) close?.();
+  return true;
+}
+
 export function usePointer(active, action, scroll = false) {
   const element = useRef(null);
   const regions = useContext(Pointer);
@@ -139,7 +181,7 @@ export function usePointer(active, action, scroll = false) {
     const hit = (column, row, wheel) => {
       if (!element.current || scroll !== Boolean(wheel)) return false;
       if (!pointedAt(element.current, clip, column, row)) return false;
-      if (!wheel) for (const { close } of owners ?? []) close?.();
+      if (!wheel && !releaseKeyboard(owners)) return true;
       action(wheel);
       return true;
     };

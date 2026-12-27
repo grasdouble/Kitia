@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
+import { assertSupportedInventory } from '@grasdouble/kitia-domain/inventory';
 import { createCatalogIndexReader } from '@grasdouble/kitia-node-adapters/catalogs';
 
 import { resolveInventoryRoot } from '../inventory/index.js';
@@ -118,15 +119,8 @@ function invalidLockStructure() {
 }
 
 function validateLockStructure(lock) {
-  if (
-    !lock ||
-    typeof lock !== 'object' ||
-    Array.isArray(lock) ||
-    lock.lock_version !== 1 ||
-    !lock.sources ||
-    typeof lock.sources !== 'object'
-  )
-    invalidLockStructure();
+  assertSupportedInventory(validatedObject(lock));
+  if (lock.lock_version !== 1 || !lock.sources || typeof lock.sources !== 'object') invalidLockStructure();
 }
 
 async function readInstallationLockFile(lockPath) {
@@ -308,7 +302,6 @@ const installationKinds = new Map([
 async function collectCatalogResources(root, catalog, collections, resources) {
   for (const [collection, value] of Object.entries(validatedObject(collections))) {
     const kind = installationKinds.get(collection);
-    if (!kind) invalidLockStructure();
     for (const [id, record] of Object.entries(validatedObject(value))) {
       resources.push(await managedResource(root, { catalog, kind, id }, record));
     }
@@ -355,7 +348,7 @@ function installationScopeError(currentScope, error) {
   return {
     id: `${currentScope}:installations`,
     status: 'error',
-    code: 'INSTALLATION_LOCK_INVALID',
+    code: error.code ?? 'INSTALLATION_LOCK_INVALID',
     message: `${currentScope} installation diagnostics failed: ${error.message}`,
   };
 }

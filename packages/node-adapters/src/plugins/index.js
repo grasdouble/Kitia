@@ -1,12 +1,17 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { access, constants, lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-function nativeExecutionError(error) {
+function nativeExecutionError(error, command, timeout) {
+  if (error.killed && error.code === null)
+    return new Error(
+      `${command} did not finish within ${timeout / 1000} seconds and was stopped. Check its state before trying again.`,
+    );
   if (typeof error.code !== 'number') return error;
   const output = [error.stderr, error.stdout].filter(Boolean).join('\n').trim();
   return Object.assign(new Error(output || error.message), {
@@ -16,19 +21,77 @@ function nativeExecutionError(error) {
   });
 }
 
-async function runNative(command, args, { cwd, env, signal }) {
+async function execute(file, args, { cwd, env = process.env, signal, timeout }) {
+  const running = execFileAsync(file, args, {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout,
+    signal,
+    maxBuffer: 8 * 1024 * 1024,
+    env: { ...env, NO_COLOR: '1', FORCE_COLOR: '0' },
+  });
+  // Nobody can answer a question asked on this input.
+  running.child.stdin?.end();
+  // The timeout only asks the client to stop, which it can ignore.
+  const force = setTimeout(() => running.child.kill('SIGKILL'), timeout + Math.min(timeout, 5_000));
   try {
-    return await execFileAsync(command, args, {
-      cwd,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 45_000,
-      signal,
-      maxBuffer: 8 * 1024 * 1024,
-      ...(env ? { env } : {}),
-    });
+    return await running;
   } catch (error) {
-    throw nativeExecutionError(error);
+    throw nativeExecutionError(error, basename(file), timeout);
+  } finally {
+    clearTimeout(force);
+  }
+}
+
+// The shim of a version manager that has no version of the client: it stopped before running anything.
+function isUnresolvedShim({ code, stdout, stderr }, command) {
+  if (typeof code !== 'number' || stdout.trim()) return false;
+  return stderr.trimStart().startsWith(`No version is set for command ${command}\n`);
+}
+
+function noFile(error) {
+  if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) return false;
+  throw error;
+}
+
+async function isExecutable(file) {
+  const entry = await access(file, constants.X_OK).then(() => stat(file), noFile);
+  return Boolean(entry) && entry.isFile();
+}
+
+function searchPath(env) {
+  const search = (env.PATH ?? '/usr/bin:/bin').split(delimiter);
+  if (process.platform === 'darwin') search.push(process.arch === 'arm64' ? '/opt/homebrew/bin' : '/usr/local/bin');
+  return search;
+}
+
+// The next client on PATH, when what PATH finds first is an asdf shim.
+async function clientBehindShim(command, { cwd, env = process.env }) {
+  if (process.platform === 'win32') return undefined;
+  const shims = resolve(cwd, env.ASDF_DATA_DIR || join(homedir(), '.asdf'), 'shims');
+  const found = [];
+  for (const entry of searchPath(env)) {
+    const directory = resolve(cwd, entry);
+    if (await isExecutable(join(directory, command))) found.push({ entry, directory });
+  }
+  if (found[0]?.directory !== shims) return undefined;
+  const next = found.find(({ entry, directory }) => isAbsolute(entry) && directory !== shims);
+  return next && join(next.directory, command);
+}
+
+async function executeBehindShim(error, command, args, options) {
+  const file = isUnresolvedShim(error, command) ? await clientBehindShim(command, options) : undefined;
+  if (!file) throw error;
+  return execute(file, args, options);
+}
+
+// Runs a command once: only a shim that ran nothing yields to the client behind it.
+async function runNative(command, args, options) {
+  try {
+    return await execute(command, args, options);
+  } catch (error) {
+    return executeBehindShim(error, command, args, options);
   }
 }
 
@@ -302,7 +365,8 @@ function isGitHubRepositoryUrl(url, parts) {
 }
 
 function shorthandMarketplaceRepository(sourceRepository) {
-  const shorthand = sourceRepository?.replace(/^github\//i, '').replace(/\.git$/i, '');
+  // `github/owner/name` names its host; in `github/name`, GitHub is the owner.
+  const shorthand = sourceRepository?.replace(/^github\/(?=[^/]+\/)/i, '').replace(/\.git$/i, '');
   if (/^[\w.-]+\/[\w.-]+$/.test(shorthand ?? '')) return shorthand;
   throw new Error('Copilot Project activation requires a GitHub catalog repository.');
 }
@@ -318,7 +382,7 @@ function marketplaceRepository(sourceRepository) {
   if (!isGitHubRepositoryUrl(url, parts)) {
     throw new Error('Copilot Project activation requires a GitHub catalog repository.');
   }
-  return parts.join('/');
+  return parts.join('/').replace(/\.git$/i, '');
 }
 
 function missingPath(error) {
@@ -707,8 +771,30 @@ function createClient({
     return parseOffers(text, market);
   }
 
-  async function mutate(args) {
-    return invoke(args);
+  // Each Claude command is asked once per session which options it has.
+  const claudeOptions = new Map();
+  function readClaudeOptions(words) {
+    const key = words.join(' ');
+    if (!claudeOptions.has(key)) {
+      const help = invoke([...words, '--help']).then(outputText);
+      claudeOptions.set(key, help);
+      help.catch(() => claudeOptions.delete(key));
+    }
+    return claudeOptions.get(key);
+  }
+
+  // Without a structured result, a refusal or a needed approval would look like a success.
+  async function requireClaudeOptions(args) {
+    const help = await readClaudeOptions(args.slice(0, args[0] === 'marketplace' ? 2 : 1));
+    if (!help.includes('--json') || (args.includes('--scope') && !help.includes('--scope')))
+      throw new Error('This Claude Code version does not expose the required structured result or scope.');
+  }
+
+  async function mutateMarketplace(args) {
+    if (client !== 'claude') return invoke(args);
+    const result = await invokeClaudeMutation(args.slice(0, 2).join('-'), args);
+    if (!result.ok) throw new Error(result.message || 'Native marketplace operation failed.');
+    return result;
   }
 
   function validatePluginId(id) {
@@ -751,6 +837,7 @@ function createClient({
   }
 
   async function invokeClaudeMutation(operation, args) {
+    await requireClaudeOptions(args);
     try {
       const result = await invoke(args);
       return claudeMutationResult(operation, outputText(result), result?.stderr ?? '', true);
@@ -770,7 +857,7 @@ function createClient({
 
   async function mutateRegistration(registrationId, argsFor) {
     const registration = resolveRegistration(await listMarketplaces(), registrationId);
-    return mutate(argsFor(registration.name));
+    return mutateMarketplace(argsFor(registration.name));
   }
 
   return {
@@ -783,7 +870,7 @@ function createClient({
       if (typeof value !== 'string' || !value) {
         return Promise.reject(new TypeError('Marketplace source must be a non-empty string'));
       }
-      return mutate(addArgs(value));
+      return mutateMarketplace(addArgs(value));
     },
     refresh(registrationId) {
       return mutateRegistration(registrationId, updateArgs);
@@ -809,8 +896,17 @@ function createClient({
   };
 }
 
-export function createNativeMarketplaceClients({ cwd = process.cwd(), env, signal, run = runNative } = {}) {
-  const invoke = signal ? (command, args, options) => run(command, args, { ...options, signal }) : run;
+export function createNativeMarketplaceClients({
+  cwd = process.cwd(),
+  env,
+  signal,
+  timeout = 45_000,
+  run = (command, args, options) => runNative(command, args, { ...options, timeout }),
+} = {}) {
+  // The only way to a client. Outside `plugin`, the same words act on the client itself: `claude install` and
+  // `claude update` replace Claude Code. The commands below therefore never name it.
+  const invoke = (command, args, options) =>
+    run(command, ['plugin', ...args], signal ? { ...options, signal } : options);
   return {
     claude: createClient({
       client: 'claude',
@@ -818,13 +914,13 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), env, signa
       cwd,
       env,
       run: invoke,
-      listArgs: ['plugin', 'marketplace', 'list', '--json'],
-      listPluginArgs: ['plugin', 'list', '--json'],
-      addArgs: (source) => ['plugin', 'marketplace', 'add', source, '--scope', 'user'],
-      updateArgs: (name) => ['plugin', 'marketplace', 'update', name],
-      removeArgs: (name) => ['plugin', 'marketplace', 'remove', name, '--scope', 'user'],
+      listArgs: ['marketplace', 'list', '--json'],
+      listPluginArgs: ['list', '--json'],
+      addArgs: (source) => ['marketplace', 'add', source, '--scope', 'user', '--json'],
+      updateArgs: (name) => ['marketplace', 'update', name, '--json'],
+      removeArgs: (name) => ['marketplace', 'remove', name, '--scope', 'user', '--json'],
       parse: (text) => parseJsonMarketplaces(text, 'claude'),
-      browseArgs: () => ['plugin', 'list', '--available', '--json'],
+      browseArgs: () => ['list', '--available', '--json'],
       parseOffers: parseJsonOffers,
     }),
     copilot: createClient({
@@ -833,13 +929,13 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), env, signa
       cwd,
       env,
       run: invoke,
-      listArgs: ['plugin', 'marketplace', 'list', '--json'],
-      listPluginArgs: ['plugin', 'list', '--json'],
-      addArgs: (source) => ['plugin', 'marketplace', 'add', source],
-      updateArgs: (name) => ['plugin', 'marketplace', 'update', name],
-      removeArgs: (name) => ['plugin', 'marketplace', 'remove', name],
+      listArgs: ['marketplace', 'list', '--json'],
+      listPluginArgs: ['list', '--json'],
+      addArgs: (source) => ['marketplace', 'add', source],
+      updateArgs: (name) => ['marketplace', 'update', name],
+      removeArgs: (name) => ['marketplace', 'remove', name],
       parse: (text) => parseJsonMarketplaces(text, 'copilot'),
-      browseArgs: (name) => ['plugin', 'marketplace', 'browse', name, '--json'],
+      browseArgs: (name) => ['marketplace', 'browse', name, '--json'],
       parseOffers: parseJsonOffers,
     }),
     omp: createClient({
@@ -848,13 +944,13 @@ export function createNativeMarketplaceClients({ cwd = process.cwd(), env, signa
       cwd,
       env,
       run: invoke,
-      listArgs: ['plugin', 'marketplace', 'list'],
-      listPluginArgs: ['plugin', 'list', '--json'],
-      addArgs: (source) => ['plugin', 'marketplace', 'add', source],
-      updateArgs: (name) => ['plugin', 'marketplace', 'update', name],
-      removeArgs: (name) => ['plugin', 'marketplace', 'remove', name],
+      listArgs: ['marketplace', 'list'],
+      listPluginArgs: ['list', '--json'],
+      addArgs: (source) => ['marketplace', 'add', source],
+      updateArgs: (name) => ['marketplace', 'update', name],
+      removeArgs: (name) => ['marketplace', 'remove', name],
       parse: parseOmpMarketplaces,
-      browseArgs: (name) => ['plugin', 'discover', name],
+      browseArgs: (name) => ['discover', name],
       parseOffers: parseOmpOffers,
     }),
   };

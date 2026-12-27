@@ -1,4 +1,3 @@
-import { groupPluginOffers } from '@grasdouble/kitia-application/catalogs';
 import {
   browseRegisteredMarketplaceOffers,
   installCatalogPlugins,
@@ -6,9 +5,11 @@ import {
   prepareCatalogPluginSelections,
   readNativePluginInventory,
   removeCatalogPlugins,
+  reviewCatalogRegistrations,
   updateCatalogPlugins,
 } from '@grasdouble/kitia-application/plugins';
 import { previewPluginOffer } from '@grasdouble/kitia-application/source-inspection';
+import { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
 
 const routePath = '/api/plugins/native';
 const catalogOperations = {
@@ -52,51 +53,69 @@ async function resolveCatalogGroup(group, workspace) {
   return matches[0];
 }
 
+function registrationAnswer(body, { client, marketplace, source }) {
+  return body.registrations?.find(
+    (answer) => answer.client === client && answer.marketplace === marketplace && answer.source === source,
+  );
+}
+
+function isApproved(body, { approval }) {
+  return body.approval?.digest === approval.digest && body.approval.command === approval.command;
+}
+
+// Answers the prompts from the request. `pending` lists the targets whose native command still needs an approval.
 function operationConfirmation(body) {
+  const pending = [];
   let approvalRequired;
   const confirm = async (prompt) => {
+    if (prompt.operation === 'marketplace-add') return registrationAnswer(body, prompt)?.approved === true;
     if (!prompt.approval) return body.consent === true;
-    if (!body.approval) {
-      approvalRequired = prompt.approval;
-      return false;
-    }
-    return body.approval.digest === prompt.approval.digest && body.approval.command === prompt.approval.command;
+    if (isApproved(body, prompt)) return true;
+    approvalRequired ??= prompt.approval;
+    pending.push({ client: prompt.client, id: prompt.id, scope: prompt.scope });
+    return false;
   };
-  return { confirm, approvalRequired: () => approvalRequired };
+  return { confirm, pending, approvalRequired: () => approvalRequired };
 }
 
-async function applyNativeMutation(body, ports, confirm) {
-  return mutateNativePlugin(body.request ?? body, {
-    marketplaceClients: ports.marketplaceClients,
-    confirm,
-  });
+function isPending(pending, { client, scope }) {
+  return pending.some((target) => target.client === client && target.scope === scope);
 }
 
-async function applyCatalogMutation(body, ports, confirm) {
+async function nativeMutationResponse(body, { marketplaceClients }) {
+  const { confirm, approvalRequired } = operationConfirmation(body);
+  const result = await mutateNativePlugin(body.request ?? body, { marketplaceClients, confirm });
+  if (approvalRequired()) return Response.json({ approvalRequired: approvalRequired() }, { status: 409 });
+  return Response.json({ result });
+}
+
+// The registrations an installation needs that the request does not answer yet. Nothing changes before they are.
+async function unansweredRegistrations(body, selections, { marketplaceClients }) {
+  if (body.operation !== 'install') return [];
+  const { required } = await reviewCatalogRegistrations(selections, { marketplaceClients });
+  return required.filter((registration) => !registrationAnswer(body, registration));
+}
+
+async function catalogMutationResponse(body, ports) {
   const group = await resolveCatalogGroup(body.group, ports.workspace);
   const selections = await prepareCatalogPluginSelections(group, body.targets, {
     sourceInspection: ports.sourceInspection,
   });
   const apply = catalogOperations[body.operation];
   if (!apply) throw new Error('Unsupported catalog plugin operation.');
-  const outcomes = await apply(selections, {
-    marketplaceClients: ports.marketplaceClients,
-    consent: true,
-    confirm,
-  });
-  return serializeOutcomes(outcomes);
+  const registrationsRequired = await unansweredRegistrations(body, selections, ports);
+  if (registrationsRequired.length) return Response.json({ registrationsRequired }, { status: 409 });
+  const { confirm, pending, approvalRequired } = operationConfirmation(body);
+  const { marketplaceClients } = ports;
+  const result = serializeOutcomes(await apply(selections, { marketplaceClients, consent: true, confirm }));
+  if (!approvalRequired()) return Response.json({ result });
+  const outcomes = result.filter((outcome) => !isPending(pending, outcome));
+  return Response.json({ approvalRequired: approvalRequired(), pending, outcomes }, { status: 409 });
 }
 
-async function responseForMutation(body, ports, operation) {
+function responseForMutation(body, ports) {
   if (body.consent !== true) return jsonError(new Error('Explicit plugin lifecycle consent is required.'));
-  const confirmation = operationConfirmation(body);
-  const result =
-    operation === 'native'
-      ? await applyNativeMutation(body, ports, confirmation.confirm)
-      : await applyCatalogMutation(body, ports, confirmation.confirm);
-  const approvalRequired = confirmation.approvalRequired();
-  if (approvalRequired) return Response.json({ approvalRequired }, { status: 409 });
-  return Response.json({ result });
+  return body.action === 'catalog' ? catalogMutationResponse(body, ports) : nativeMutationResponse(body, ports);
 }
 
 async function handlePost(request, ports) {
@@ -106,8 +125,7 @@ async function handlePost(request, ports) {
       const result = await previewPluginOffer(body.offer, { sourceInspection: ports.sourceInspection });
       return Response.json(result);
     }
-    if (body.action === 'catalog') return responseForMutation(body, ports, 'catalog');
-    return responseForMutation(body, ports, 'native');
+    return await responseForMutation(body, ports);
   } catch (error) {
     return jsonError(error);
   }

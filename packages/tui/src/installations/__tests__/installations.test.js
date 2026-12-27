@@ -55,7 +55,7 @@ async function waitForFreshReady(ui) {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const output = ui.output();
     const reviewStart = output.lastIndexOf('Preparing review');
-    if (reviewStart >= 0 && output.indexOf('[Install]', reviewStart) > reviewStart) return;
+    if (reviewStart >= 0 && output.indexOf('Install', reviewStart) > reviewStart) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.fail('Fresh installation review did not become ready.');
@@ -220,6 +220,7 @@ test('TUI native retry reviews and reapplies only failed client scopes', async (
     },
     marketplaceClients: {
       claude: {
+        listMarketplaces: async () => [{ name: 'team', source: 'acme/plugins' }],
         async installPlugin(_id, scope) {
           calls.push(scope);
           if (scope === 'project' && projectAttempts++ === 0) throw new Error('client policy denied');
@@ -322,6 +323,7 @@ test('mounted native catalog action reviews, confirms, and installs through the 
   };
   const marketplaceClients = {
     claude: {
+      listMarketplaces: async () => [{ name: 'team', source: 'acme/plugins' }],
       async installPlugin(id, scope, repository) {
         calls.push([id, scope, repository]);
         return 'installed';

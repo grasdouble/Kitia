@@ -223,7 +223,7 @@ function actionStyle(fullWidth, framed, focused, tone) {
 }
 
 function actionLabel(label, shortcut) {
-  return `[${safeText(label)}${shortcut ? ` (${shortcut})` : ''}]`;
+  return `${safeText(label)}${shortcut ? ` (${shortcut})` : ''}`;
 }
 
 export function Action({ label, onActivate, shortcut, disabled = false, selected = false, fullWidth, tone, children }) {
@@ -386,8 +386,8 @@ export function Select({ label, options, value, onChange, shortcuts }) {
   const hit = usePointer(active, () => focus(id));
   useInput(
     (input, key) => {
-      if (!active) return;
-      const direct = owners?.size ? -1 : shortcuts?.indexOf(input);
+      if (!active || owners?.size) return;
+      const direct = shortcuts?.indexOf(input);
       if (direct >= 0) return onChange(options[direct].value);
       if (!isFocused) return;
       if (key.leftArrow) onChange(nextOption(options, value, -1).value);

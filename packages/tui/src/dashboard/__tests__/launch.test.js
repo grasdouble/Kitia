@@ -139,7 +139,7 @@ test('real dashboard scopes removal review to Project and rejects a changed targ
     assert.match(io.output(), /Scope: project/);
     const returnToInventory = io.output().length;
     await sendKey(io, '\x1b');
-    await waitForChange(io, /\[Remove\]/, returnToInventory);
+    await waitForChange(io, /Remove/, returnToInventory);
     await sendKey(io, '\x1b[3~');
     await waitForOutput(io, /Continue to final confirmation/);
     assert.match(io.output(), /reviewer · project/);

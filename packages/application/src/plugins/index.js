@@ -1,6 +1,7 @@
 import { validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
 
 import { inspectSource, previewPluginOffer } from '../source-inspection/index.js';
+import { createCatalogRegistrations, readablePluginError, reviewRegistrations } from './registrations.js';
 
 function validatePluginResource(resource) {
   if (
@@ -83,55 +84,82 @@ async function confirmNativeApproval(confirm, operation, resource, scope, approv
   return confirm({ operation, client: resource.client, id: resource.id, scope, approval });
 }
 
-async function handlePluginOperationResult(operation, resource, adapter, scope, confirm, result) {
+async function handlePluginOperationResult(operation, resource, adapter, scope, confirm, verify, result) {
   if (result?.approval) {
     if (!(await confirmNativeApproval(confirm, operation, resource, scope, result.approval)))
       return { cancelled: true };
-    return applyPluginOperation(operation, resource, adapter, scope, confirm, result.approval.digest);
+    return applyPluginOperation(operation, resource, adapter, scope, confirm, verify, result.approval.digest);
   }
   if (result?.ok === false) throw new Error(result.message || 'Native plugin operation failed.');
   return result;
 }
 
-async function applyPluginOperation(operation, resource, adapter, scope, confirm, approval) {
+// `verify` runs before every native command, since a consent can stay open for long. It is false after a refusal.
+async function applyPluginOperation(operation, resource, adapter, scope, confirm, verify, approval) {
+  if (verify && !(await verify())) return { cancelled: true };
   const result = await invokePluginOperation(operation, resource, adapter, scope, approval);
-  return handlePluginOperationResult(operation, resource, adapter, scope, confirm, result);
+  return handlePluginOperationResult(operation, resource, adapter, scope, confirm, verify, result);
 }
 
-async function applyPluginTarget(operation, resource, target, marketplaceClients, confirm) {
-  const { client, scope } = target;
+async function pluginTargetProblem({ resource, review, target }, registrations) {
   try {
-    if (client !== resource.client) throw new Error('Plugin target client does not match the catalog resource.');
-    validateInstallationTarget({ kind: 'plugin', client, scope });
-    const result = await applyPluginOperation(
-      operation,
-      resource,
-      clientFor(marketplaceClients, client),
-      scope,
-      confirm,
-    );
-    const effectiveScope = client === 'copilot' && operation === 'update' ? 'client-wide' : scope;
-    if (result?.cancelled) return { client, scope, effectiveScope, cancelled: true };
-    return { client, scope, effectiveScope, ok: true, result };
+    validatePluginReview(resource, review);
+    if (target.client !== resource.client) throw new Error('Plugin target client does not match the catalog resource.');
+    validateInstallationTarget({ kind: 'plugin', client: target.client, scope: target.scope });
+    await registrations?.request(resource, target);
+    return undefined;
   } catch (error) {
-    const effectiveScope = client === 'copilot' && operation === 'update' ? 'client-wide' : scope;
-    return { client, scope, effectiveScope, ok: false, error };
+    return error;
   }
 }
 
-async function applyCatalogPlugin(
-  operation,
-  resource,
-  review,
-  targets,
-  { marketplaceClients, consent = false, confirm },
-) {
+async function pluginTargetResult(operation, { resource, target }, registrations, adapter, confirm) {
+  const verify = registrations && (() => registrations.ensure(resource, target));
+  try {
+    const result = await applyPluginOperation(operation, resource, adapter, target.scope, confirm, verify);
+    return result?.cancelled ? { cancelled: true } : { ok: true, result };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+async function applyPluginTarget(operation, entry, registrations, adapter, confirm) {
+  const { resource, target, problem } = entry;
+  const { client, scope } = target;
+  const effectiveScope = client === 'copilot' && operation === 'update' ? 'client-wide' : scope;
+  if (problem) return { client, scope, effectiveScope, ok: false, error: problem };
+  const result = await pluginTargetResult(operation, entry, registrations, adapter, confirm);
+  const registeredMarketplace = registrations?.added(resource, target);
+  return { client, scope, effectiveScope, ...(registeredMarketplace && { registeredMarketplace }), ...result };
+}
+
+function catalogEntries(selections) {
+  return selections.flatMap(({ resource, review, targets }) => targets.map((target) => ({ resource, review, target })));
+}
+
+// Every target is checked, and every registration consent asked, before the first native command that changes anything.
+async function applyCatalogPlugins(operation, selections, { marketplaceClients, consent = false, confirm }) {
   if (!consent) throw new Error('Explicit plugin lifecycle consent is required.');
-  validatePluginReview(resource, review);
+  const adapterFor = (client) => clientFor(marketplaceClients, client);
+  const registrations = operation === 'install' ? createCatalogRegistrations(adapterFor, confirm) : undefined;
+  const entries = [];
+  for (const entry of catalogEntries(selections))
+    entries.push({ ...entry, problem: await pluginTargetProblem(entry, registrations) });
   const outcomes = [];
-  for (const target of targets)
-    outcomes.push(await applyPluginTarget(operation, resource, target, marketplaceClients, confirm));
+  for (const entry of entries)
+    outcomes.push(await applyPluginTarget(operation, entry, registrations, adapterFor(entry.target.client), confirm));
   return outcomes;
+}
+
+async function applyCatalogPlugin(operation, resource, review, targets, dependencies) {
+  if (!dependencies.consent) throw new Error('Explicit plugin lifecycle consent is required.');
+  validatePluginReview(resource, review);
+  return applyCatalogPlugins(operation, [{ resource, review, targets }], dependencies);
+}
+
+// The marketplaces an installation needs registered, and the targets it refuses. Only reads.
+export function reviewCatalogRegistrations(selections, { marketplaceClients }) {
+  return reviewRegistrations(catalogEntries(selections), (client) => clientFor(marketplaceClients, client));
 }
 
 export function installCatalogPlugin(resource, review, targets, dependencies) {
@@ -144,26 +172,6 @@ export function updateCatalogPlugin(resource, review, targets, dependencies) {
 
 export function removeCatalogPlugin(resource, review, targets, dependencies) {
   return applyCatalogPlugin('remove', resource, review, targets, dependencies);
-}
-async function applyCatalogSelection(operation, selection, marketplaceClients, outcomes, confirm) {
-  const { resource, review, targets } = selection;
-  try {
-    validatePluginReview(resource, review);
-    for (const target of targets) {
-      outcomes.push(await applyPluginTarget(operation, resource, target, marketplaceClients, confirm));
-    }
-  } catch (error) {
-    outcomes.push({ client: resource.client, ok: false, error });
-  }
-}
-
-async function applyCatalogPlugins(operation, selections, { marketplaceClients, consent = false, confirm }) {
-  if (!consent) throw new Error('Explicit plugin lifecycle consent is required.');
-  const outcomes = [];
-  for (const selection of selections) {
-    await applyCatalogSelection(operation, selection, marketplaceClients, outcomes, confirm);
-  }
-  return outcomes;
 }
 
 export function installCatalogPlugins(selections, dependencies) {
@@ -246,11 +254,6 @@ export async function prepareCatalogPluginSelections(group, targets, { sourceIns
     });
   }
   return selections;
-}
-
-function readablePluginError(error) {
-  const message = error instanceof Error ? error.message : 'Native plugin command failed.';
-  return message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim();
 }
 
 function isMarketplacePlugin(plugin) {
@@ -458,6 +461,14 @@ export function refreshNativeMarketplace(client, registrationId, { marketplaceCl
   return clientFor(marketplaceClients, client).refresh(registrationId);
 }
 
-export function removeNativeMarketplace(client, registrationId, { marketplaceClients }) {
+// Refuses before a consent is asked. A client that cannot list its marketplaces refuses too.
+export async function requireRemovableMarketplace(client, registrationId, { marketplaceClients }) {
+  const registrations = await clientFor(marketplaceClients, client).listMarketplaces();
+  if (registrations.some((registration) => registration.registrationId === registrationId && registration.builtIn))
+    throw new Error(`The built-in marketplace ${registrationId} cannot be removed.`);
+}
+
+export async function removeNativeMarketplace(client, registrationId, { marketplaceClients }) {
+  await requireRemovableMarketplace(client, registrationId, { marketplaceClients });
   return clientFor(marketplaceClients, client).remove(registrationId);
 }

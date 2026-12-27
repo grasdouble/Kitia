@@ -50,6 +50,13 @@ export function filterCatalogResources(resources, { kind, query = '', tag, statu
   );
 }
 
+const unsupportedFormats = new Set(['UNSUPPORTED_CATALOG_VERSION', 'UNSUPPORTED_RESOURCE_KIND']);
+
+/** The code reported for a catalog that could not be read: only an unsupported format is told apart. */
+export function unavailableCatalogCode({ code }) {
+  return unsupportedFormats.has(code) ? code : 'CATALOG_UNAVAILABLE';
+}
+
 function packageKey(offer) {
   if (!offer.packagePath || !offer.ref) return null;
   return JSON.stringify([offer.catalog, offer.packagePath, offer.ref, offer.name]);

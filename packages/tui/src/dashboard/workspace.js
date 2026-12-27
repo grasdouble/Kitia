@@ -1,5 +1,5 @@
 import { Box, Text, useBoxMetrics, useFocusManager, useInput } from 'ink';
-import { createContext, createElement as h, memo, useContext, useRef } from 'react';
+import { createContext, createElement as h, memo, useContext, useRef, useState, useEffect } from 'react';
 
 import { useMascot } from './mascot.js';
 import { useKeyboardOwners } from './ownership.js';
@@ -32,16 +32,26 @@ const WorkspaceWidth = createContext(0);
 // Whether the details pane of the workspace has pages to scroll, which gives it the page keys.
 const DetailsPaged = createContext(null);
 
-const BrandLine = memo(function BrandLine({ line }) {
+// Progressive color animation: 96 phases cycling through titleGradientStops (hex strings).
+const hexToRgb = (hex) => {
+  const h = hex.replace('#', '');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+};
+const rgbToHex = (rgb) => rgb.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('');
+const gradientStopsRgb = titleGradientStops.map(hexToRgb);
+const titleColors = Array.from({ length: 96 }, (_, index) => {
+  const segment = Math.floor(index / 32);
+  const start = gradientStopsRgb[segment];
+  const end = gradientStopsRgb[(segment + 1) % gradientStopsRgb.length];
+  return `#${rgbToHex(start.map((c, i) => c + ((end[i] - c) * (index % 32)) / 32))}`;
+});
+
+const AnimatedBrandLine = memo(function AnimatedBrandLine({ line, phase }) {
   return h(
     Text,
     null,
     [...line].map((character, column) =>
-      h(
-        Text,
-        { key: column, color: titleGradientStops[Math.floor((column * titleGradientStops.length) / line.length)] },
-        character,
-      ),
+      h(Text, { key: column, color: titleColors[(phase + column * 2) % titleColors.length] }, character),
     ),
   );
 });
@@ -53,24 +63,25 @@ function Mascot() {
   return h(
     Box,
     { width: 13, flexDirection: 'column' },
-    lines.map((line, index) => h(BrandLine, { key: index, line })),
+    lines.map((line, index) => h(AnimatedBrandLine, { key: index, line, phase: 0 })),
   );
 }
 
 export function Brand({ label }) {
+  const [phase, setPhase] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setPhase((value) => (value + 1) % titleColors.length), 60);
+    return () => clearInterval(timer);
+  }, []);
   return h(
     Box,
-    { flexDirection: 'column' },
+    { flexDirection: 'row', gap: 2, paddingLeft: 6 },
+    h(Mascot),
     h(
       Box,
-      { gap: 2, paddingLeft: 6 },
-      h(Mascot),
-      h(
-        Box,
-        { flexDirection: 'column' },
-        wordmark.map((line) => h(BrandLine, { key: line, line })),
-        h(Text, { color: semantic.primary }, label.replace('Kitia ', 'Version ')),
-      ),
+      { flexDirection: 'column' },
+      ...wordmark.map((line) => h(AnimatedBrandLine, { key: line, line, phase })),
+      h(Text, { color: semantic.primary }, label.replace('Kitia ', 'Version ')),
     ),
   );
 }
@@ -332,17 +343,23 @@ export function TableRows({ selected, rows, onPage, children }) {
   );
 }
 
-export function TableColumns({ cells, selected = false, pointer, heading = false, tone }) {
-  const color = selected ? semantic.selectedForeground : tone;
+function rowColors(selected, focused, tone) {
+  if (focused) return { background: semantic.primary, foreground: semantic.modal.background };
+  if (selected) return { background: semantic.selected, foreground: semantic.selectedForeground };
+  return { foreground: tone };
+}
+
+export function TableColumns({ cells, selected = false, focused = false, pointer, heading = false, tone }) {
+  const { background, foreground } = rowColors(selected, focused, tone);
   return h(
     Box,
     // A row that does not fit is cut at the end: shrunk, it would vanish from the middle of the table.
-    { ref: pointer, width: '100%', flexShrink: 0, gap: 1, backgroundColor: selected ? semantic.selected : undefined },
+    { ref: pointer, width: '100%', flexShrink: 0, gap: 1, backgroundColor: background },
     cells.map(({ value, width }, index) =>
       h(
         Box,
         { key: index, ...(width ? { width } : { flexGrow: 1, flexBasis: 0 }), minWidth: 0 },
-        h(Text, { wrap: 'truncate-end', color, dimColor: heading, bold: selected }, safeText(value)),
+        h(Text, { wrap: 'truncate-end', color: foreground, dimColor: heading, bold: selected }, safeText(value)),
       ),
     ),
   );

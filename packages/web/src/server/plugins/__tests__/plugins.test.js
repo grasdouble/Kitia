@@ -53,6 +53,7 @@ test('Web marketplace mutations keep partial registration outcomes and exact-cli
           calls.push(['refresh', client, id]);
           return 'refreshed';
         },
+        listMarketplaces: async () => [{ registrationId: 'core', name: 'core', builtIn: true }],
         async remove(id) {
           calls.push(['remove', client, id]);
           return 'removed';
@@ -100,6 +101,14 @@ test('Web marketplace mutations keep partial registration outcomes and exact-cli
     ['refresh', 'omp', 'omp-1'],
     ['remove', 'claude', 'claude-1'],
   ]);
+  const builtIn = await route(
+    new Request('http://kitia.local/api/plugins/marketplaces', {
+      method: 'DELETE',
+      body: JSON.stringify({ consent: true, client: 'copilot', registrationId: 'core' }),
+    }),
+  );
+  assert.deepEqual(await builtIn.json(), { error: 'The built-in marketplace core cannot be removed.' });
+  assert.deepEqual(calls.at(-1), ['remove', 'claude', 'claude-1']);
 });
 
 test('Web marketplace Browse requests offers for each registered native client without lifecycle operations', async () => {

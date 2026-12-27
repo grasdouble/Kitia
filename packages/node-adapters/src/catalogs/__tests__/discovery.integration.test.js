@@ -5,43 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { createCatalogIndexReader, createCatalogIndexRefresher } from '@grasdouble/kitia-node-adapters/catalogs';
+import { discoverCatalogResources } from '@grasdouble/kitia-application/catalogs';
 
-import { runCatalogListCommand } from '../../catalogs/index.js';
+import { createCatalogIndexReader, createCatalogIndexRefresher } from '../index.js';
 
-test('CLI catalog listing covers each standalone kind and returns one native result per client offer', async () => {
-  const resources = [
-    { id: 'skill-a', kind: 'skill', name: 'Skill', licenseStatus: 'approved', licenseSpdx: 'MIT OR Apache-2.0' },
-    { id: 'agent-a', kind: 'agent', name: 'Agent' },
-    { id: 'instruction-a', kind: 'instruction', name: 'Instruction' },
-    { id: 'plugin@claude', kind: 'plugin', name: 'Plugin', client: 'claude', packagePath: 'plugins/x', ref: 'a1' },
-    { id: 'plugin@copilot', kind: 'plugin', name: 'Plugin', client: 'copilot', packagePath: 'plugins/x', ref: 'a1' },
-    { id: 'plugin@omp', kind: 'plugin', name: 'Plugin', client: 'omp', packagePath: 'plugins/x', ref: 'a1' },
-  ];
-  const catalogIndex = {
-    async read() {
-      return { resources, unavailable: [], empty: [] };
-    },
-  };
-
-  for (const kind of ['skill', 'agent', 'instruction']) {
-    const result = await runCatalogListCommand({ kind }, { catalogIndex });
-    assert.deepEqual(
-      result.resources.map(({ id }) => id),
-      [`${kind}-a`],
-    );
-  }
-  const licensed = await runCatalogListCommand({ license: 'Apache-2.0' }, { catalogIndex });
-  assert.deepEqual(
-    licensed.resources.map(({ id }) => id),
-    ['skill-a'],
-  );
-  const plugins = await runCatalogListCommand({ kind: 'plugin' }, { catalogIndex });
-  assert.deepEqual(
-    plugins.resources.map(({ client }) => client),
-    ['claude', 'copilot', 'omp'],
-  );
-});
 test('refresh, read, and filter preserve validated metadata for all kinds and native clients', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'kitia-metadata-filter-'));
   const repository = join(directory, 'repo');
@@ -82,7 +49,7 @@ test('refresh, read, and filter preserve validated metadata for all kinds and na
       catalogDefinitions: { list: async () => [definition] },
       indexDirectory,
     });
-    const result = await runCatalogListCommand({ tag: 'release', status: 'stable' }, { catalogIndex });
+    const result = await discoverCatalogResources({ tag: 'release', status: 'stable' }, { catalogIndex });
 
     assert.deepEqual(
       result.resources.map(({ kind, client }) => `${kind}:${client ?? ''}`),

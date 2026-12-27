@@ -42,6 +42,7 @@ test('real CLI reads native marketplace registrations through the executable on 
       [['claude', 'team-tools', 'acme/team-tools']],
     );
     assert.deepEqual(report.clients, [{ client: 'claude', issues: [] }]);
+    assert.equal(Object.hasOwn(report, 'groups'), false, 'discovered groups are listed only on request');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -64,7 +65,8 @@ test('real host confirmation uses terminal streams and cancellation prevents nat
   const env = await nativeFixtureEnvironment(
     bin,
     ['claude'],
-    `require('node:fs').appendFileSync(process.env.KITIA_PLUGIN_CALLS, process.argv.slice(2).join(' ') + '\\n');`,
+    `require('node:fs').appendFileSync(process.env.KITIA_PLUGIN_CALLS, process.argv.slice(2).join(' ') + '\\n');
+process.exit(64);`,
   );
   stdin.end('n\n');
   try {

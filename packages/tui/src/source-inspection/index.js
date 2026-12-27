@@ -135,12 +135,47 @@ function AuditReport({ children, focused }) {
   );
 }
 
-function SourceFile({ path, contents, page, pageCount, focused }) {
+// wrapSource wraps source lines and optionally adds a line-number gutter.
+function wrapSource(content, width, numbered = false) {
+  const lines = [];
+  const digits = String(content.length).length;
+  const gutter = numbered && width > digits + 3 ? { digits, numbers: [] } : undefined;
+  const textWidth = gutter ? width - digits - 3 : width;
+  for (let index = 0; index < content.length; index += 1) {
+    const row = Array.from(content[index]);
+    let offset = 0;
+    while (offset < row.length) {
+      const end = Math.min(offset + textWidth, row.length);
+      const chunk = row.slice(offset, end).join('');
+      lines.push(chunk);
+      gutter?.numbers.push(offset === 0 ? index + 1 : undefined);
+      offset = end;
+    }
+  }
+  return { lines, gutter };
+}
+
+function SourceFile({ path, contents, page, pageCount, focused, sourcePath }) {
+  const rows = contents ? contents.split('\n') : [];
+  const numbered = page > 0;
+  const { lines, gutter } = wrapSource(rows, 60, numbered);
+  const gutterDigits = gutter ? gutter.digits : 0;
+  const gutterColumn = `│ `.padStart(gutterDigits).slice(0, gutterDigits);
+  const fileHeader = `FILE ${path}${sourcePath ? `  ·  ${sourcePath}` : ''}`;
   return createElement(
     Panel,
     { tone: focused ? 'primary' : 'panel', flexGrow: 1, flexBasis: 0, flexShrink: 1 },
     createElement(PanelTitle, { focused }, `SOURCE · PAGE ${page}/${pageCount}`),
-    createElement(SafeText, null, `FILE ${path}\n${'─'.repeat(48)}\n${contents}`),
+    createElement(SafeText, null, fileHeader),
+    createElement(SafeText, null, `─`.repeat(48)),
+    lines.slice(0, 15).map((line, index) => {
+      const number = gutter
+        ? gutter.numbers[index] !== undefined
+          ? String(gutter.numbers[index]).padStart(gutterDigits)
+          : ''
+        : '';
+      return createElement(SafeText, { key: index }, gutter ? `${number}${gutterColumn}${line}` : line);
+    }),
   );
 }
 
@@ -270,6 +305,7 @@ function InspectionScreen(props) {
       sourcePage,
       sourcePageSize,
       focusedPane: pane,
+      onRevisionSelect: props.onRevisionSelect,
       onFileSelect: (path) => {
         setSelectedFile(path);
         setSourcePage(0);

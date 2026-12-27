@@ -8,6 +8,8 @@ import {
   refreshNativeMarketplace,
   registerNativeMarketplace,
   removeNativeMarketplace,
+  requireRemovableMarketplace,
+  reviewCatalogRegistrations,
 } from '@grasdouble/kitia-application/plugins';
 import { groupNativeMarketplaces } from '@grasdouble/kitia-domain/plugins';
 import { createNativeMarketplaceClients } from '@grasdouble/kitia-node-adapters/plugins';
@@ -315,17 +317,18 @@ async function addNativeMarketplace(positionals, options, ctx, marketplaceClient
   return outcomes.every(({ ok }) => ok) ? 0 : 1;
 }
 
-function nativeMarketplaceRemovalNotice(action, client) {
-  if (action === 'remove' && client === 'claude')
-    return 'Removing a Claude marketplace may uninstall its plugins and delete their saved data.';
-  return undefined;
-}
+const marketplaceRemovalNotices = {
+  claude: 'Removing a Claude marketplace may uninstall its plugins and delete their saved data.',
+  copilot: 'Copilot can refuse to remove a marketplace while plugins from it are installed.',
+  omp: 'Oh My Pi keeps the plugins installed from it.',
+};
 
 async function changeNativeMarketplace(action, positionals, options, ctx, marketplaceClients) {
   if (positionals.length !== 1 || !options.client) throw invalidArgument(marketplaceUsage);
   const client = checkClient(options.client);
   const name = positionals[0];
-  const notice = nativeMarketplaceRemovalNotice(action, client);
+  if (action === 'remove') await requireRemovableMarketplace(client, name, { marketplaceClients });
+  const notice = action === 'remove' ? marketplaceRemovalNotices[client] : undefined;
   if (!(await confirm(ctx, { operation: `marketplace-${action}`, client, name, notice }))) return 0;
   if (action === 'update') await refreshNativeMarketplace(client, name, { marketplaceClients });
   else await removeNativeMarketplace(client, name, { marketplaceClients });
@@ -447,14 +450,13 @@ async function runNativePluginMutation(operation, id, client, scopeOption, ctx, 
   return 0;
 }
 
-async function verifyCatalogMarketplace(resource, client, scope, marketplaceClients) {
-  if (client === 'copilot' && scope === 'project') return;
-  const registrations = await marketplaceClients[client].listMarketplaces();
-  if (!registrations.some(({ name }) => name === resource.marketplace)) {
-    throw new Error(
-      `Marketplace ${resource.marketplace} is not registered for ${clientName(client)}; register it separately first.`,
-    );
-  }
+// Refuses before any consent. The offers of a marketplace can be read only once it is registered.
+async function verifyCatalogMarketplace(selections, marketplaceClients) {
+  const { required, refused } = await reviewCatalogRegistrations(selections, { marketplaceClients });
+  if (refused.length) throw refused[0].error;
+  const [{ resource, targets }] = selections;
+  const [{ client, scope }] = targets;
+  if (required.length || (client === 'copilot' && scope === 'project')) return;
   const offers = await browseNativeMarketplaceOffers(client, resource.marketplace, { marketplaceClients });
   if (!offers.some(({ plugin }) => plugin.id === resource.id)) {
     throw new Error(`Catalog plugin ${resource.id} is not currently available from its registered marketplace.`);
@@ -465,7 +467,6 @@ async function runCatalogInstall(id, client, catalog, scopeOption, ctx, marketpl
   if (!catalog) throw invalidArgument('Catalog plugin installation requires --catalog.');
   const resource = await findCatalogResource(ctx.catalogIndex, { kind: 'plugin', id, catalog, client });
   const scope = validateRequestedScope(client, 'install', scopeOption);
-  await verifyCatalogMarketplace(resource, client, scope, marketplaceClients);
   const selections = [
     {
       resource,
@@ -473,11 +474,15 @@ async function runCatalogInstall(id, client, catalog, scopeOption, ctx, marketpl
       targets: [{ client, scope }],
     },
   ];
+  await verifyCatalogMarketplace(selections, marketplaceClients);
   const result = await runNativePluginLifecycleCommand(
     { operation: 'install', selections },
     { marketplaceClients, confirm: (prompt) => confirm(ctx, prompt) },
   );
-  if (result?.cancelled || result.some(({ cancelled }) => cancelled)) return 0;
+  if (result?.cancelled) return 0;
+  for (const { registeredMarketplace } of result.filter((outcome) => outcome.registeredMarketplace))
+    ctx.stdout.write(`Marketplace registered for ${clientName(client)}: ${safeText(registeredMarketplace)}\n`);
+  if (result.some(({ cancelled }) => cancelled)) return 0;
   const failures = result.filter(({ ok }) => !ok);
   for (const failure of failures)
     ctx.stderr.write(`${clientName(failure.client)} plugin install failed: ${safeText(failure.error?.message)}\n`);

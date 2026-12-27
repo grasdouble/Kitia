@@ -2,7 +2,6 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 
 import {
-  CATALOG_PRESETS,
   addIndexedCatalog,
   addIndexedPreset,
   editIndexedCatalog,
@@ -14,6 +13,7 @@ import {
   removeIndexedCatalog,
 } from '@grasdouble/kitia-application/catalog-management';
 import { prepareFirstRunGuide } from '@grasdouble/kitia-application/onboarding';
+import { CATALOG_PRESETS } from '@grasdouble/kitia-domain/catalog-management';
 
 import { createCatalogSourceResolver, createCatalogWorkspace } from '../catalog-management/index.js';
 import { createInstallationResourceInspector } from '../diagnostics/index.js';
@@ -123,6 +123,7 @@ export function createDashboardWorkspace({
   const maintenance = createDashboardMaintenance({ ...roots, env, entry, version, fetch });
   const onboarding = createOnboardingAdapter({ env: { ...env, KITIA_CONFIG_DIR: configDir }, home: roots.user });
   let firstRun;
+  const listCatalogs = async () => listedCatalogs();
   return {
     context: {
       ...workspace,
@@ -135,6 +136,7 @@ export function createDashboardWorkspace({
       installed,
       indexed,
       signal: controller.signal,
+      listCatalogs,
     },
     close: () => controller.abort(),
     takeUpdate: maintenance.takeUpdate,

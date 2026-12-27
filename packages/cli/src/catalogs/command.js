@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-import { filterCatalogResources } from '@grasdouble/kitia-domain/catalogs';
+import { filterCatalogResources, unavailableCatalogCode } from '@grasdouble/kitia-domain/catalogs';
 
 import { parseOptions, invalidArgument } from '../command-line/options.js';
 import { writeJson } from '../command-line/output.js';
@@ -75,7 +75,7 @@ function validateOptions(command, args) {
 function warnUnavailable(snapshot, { json }, stderr) {
   for (const { catalog, error } of snapshot.unavailable) {
     const message = `Catalog ${catalog} is unavailable: ${error.message}`;
-    if (json) stderr.write(`${JSON.stringify({ code: error.code ?? 'CATALOG_UNAVAILABLE', catalog, message })}\n`);
+    if (json) stderr.write(`${JSON.stringify({ code: unavailableCatalogCode(error), catalog, message })}\n`);
     else stderr.write(`Warning: ${terminalText(message)}\n`);
   }
 }

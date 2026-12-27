@@ -20,6 +20,8 @@ function confirmNative(prompt) {
     const { command, digest } = prompt.approval;
     return window.prompt(`Approve exact native command:\n${command}\n\nType this SHA-256 digest: ${digest}`) === digest;
   }
+  if (prompt.operation === 'marketplace-add')
+    return window.confirm(`${prompt.notice}\nSource: ${prompt.source}\n\nRegister this marketplace?`);
   const target = prompt.targets
     ? prompt.targets.map(({ client, scope }) => `${client}: ${scope}`).join(', ')
     : `${prompt.client}: ${prompt.scope ?? 'client-wide'}`;

@@ -2,16 +2,16 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import {
-  CATALOG_PRESETS,
   addIndexedCatalog,
   catalogDefinition,
-  catalogRepositoryId,
+  exportCatalogConfiguration,
   importIndexedCatalogs,
+  listCatalogs,
   removeIndexedCatalog,
 } from '@grasdouble/kitia-application/catalog-management';
+import { CATALOG_PRESETS, catalogRepositoryId } from '@grasdouble/kitia-domain/catalog-management';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
-import { exportConfiguredCatalogs, listConfiguredCatalogs } from './index.js';
 
 const usage = `Usage: kitia catalog <list|add|remove|refresh|import|export>\n`;
 const key = (name) => name.toUpperCase();
@@ -29,7 +29,7 @@ async function selectCatalog(name, ctx) {
 
 async function list(args, ctx) {
   ensureCount(args, 0);
-  const { catalogs } = await listConfiguredCatalogs({}, ctx);
+  const { catalogs } = await listCatalogs({}, ctx);
   for (const { name, url } of catalogs) ctx.stdout.write(`${name}\t${url}\n`);
   return 0;
 }
@@ -88,7 +88,7 @@ async function refresh(args, ctx) {
 
 async function exportConfig(args, ctx) {
   ensureCount(args, 1);
-  const document = await exportConfiguredCatalogs({}, ctx);
+  const document = await exportCatalogConfiguration({}, ctx);
   await writeFile(resolve(ctx.cwd, args[0]), `${JSON.stringify(document, null, 2)}\n`);
   ctx.stdout.write(`Exported catalog configuration to ${args[0]}.\n`);
   return 0;

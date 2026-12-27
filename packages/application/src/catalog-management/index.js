@@ -12,9 +12,6 @@ import {
   sortCatalogs,
 } from '@grasdouble/kitia-domain/catalog-management';
 
-export { CATALOG_PRESETS };
-export { catalogRepositoryId, readRegistryDocument } from '@grasdouble/kitia-domain/catalog-management';
-
 // The version-1 registry format, which is also what catalog configurations are exchanged in.
 export function registryDocument(definitions) {
   return { catalog_version: 1, sources: definitions.map(catalogSource) };

@@ -82,10 +82,88 @@ function visitNode(node, values) {
   for (const value of Object.values(node)) visitValue(value, values);
 }
 
-function importSpecifiers(source) {
+function importSpecifiers(program) {
   const values = [];
-  visitNode(parse(source, { jsx: true, loc: false, range: false }), values);
+  visitNode(program, values);
   return values;
+}
+
+function namespaceMember(binding) {
+  return binding?.namespace ? { source: binding.source, namespace: false } : undefined;
+}
+
+// The foreign binding a value merely forwards: an imported name, or a member of a namespace import.
+function forwardedBinding(node, bindings) {
+  if (node?.type === 'Identifier') return bindings.get(node.name);
+  if (node?.type !== 'MemberExpression' || node.object.type !== 'Identifier') return undefined;
+  return namespaceMember(bindings.get(node.object.name));
+}
+
+function variableDeclarations(statement) {
+  const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+  return declaration?.type === 'VariableDeclaration' ? declaration.declarations : [];
+}
+
+function destructuredName(property) {
+  const value = property.type === 'RestElement' ? property.argument : property.value;
+  return value.type === 'AssignmentPattern' ? value.left.name : value.name;
+}
+
+// The names a declaration gives to foreign bindings, by plain alias or by destructuring a namespace.
+function forwardedNames({ id, init }, bindings) {
+  const binding = forwardedBinding(init, bindings);
+  if (!binding) return [];
+  if (id.type === 'Identifier') return [{ name: id.name, binding }];
+  const member = namespaceMember(binding);
+  if (!member || id.type !== 'ObjectPattern') return [];
+  return id.properties
+    .map(destructuredName)
+    .filter(Boolean)
+    .map((name) => ({ name, binding: member }));
+}
+
+// Module-level names that stand for another package's export, whether imported or aliased by a variable.
+function foreignBindings(program, isForeign) {
+  const bindings = new Map();
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration' || !isForeign(statement.source.value)) continue;
+    for (const { type, local } of statement.specifiers) {
+      bindings.set(local.name, { source: statement.source.value, namespace: type === 'ImportNamespaceSpecifier' });
+    }
+  }
+  for (const declaration of program.body.flatMap(variableDeclarations)) {
+    for (const { name, binding } of forwardedNames(declaration, bindings)) bindings.set(name, binding);
+  }
+  return bindings;
+}
+
+function exportedName(node) {
+  return node.name ?? node.value;
+}
+
+// Every export of a statement, with the package it forwards from when it forwards one.
+function statementExports(statement, bindings) {
+  if (statement.type === 'ExportAllDeclaration') return [{ name: '*', source: statement.source.value }];
+  if (statement.type === 'ExportDefaultDeclaration') {
+    return [{ name: 'default', source: forwardedBinding(statement.declaration, bindings)?.source }];
+  }
+  if (statement.type !== 'ExportNamedDeclaration') return [];
+  return [
+    ...statement.specifiers.map(({ local, exported }) => ({
+      name: exportedName(exported),
+      source: statement.source ? statement.source.value : forwardedBinding(local, bindings)?.source,
+    })),
+    ...variableDeclarations(statement)
+      .flatMap((declaration) => forwardedNames(declaration, bindings))
+      .map(({ name, binding }) => ({ name, source: binding.source })),
+  ];
+}
+
+function crossPackageReexports(program, isForeign) {
+  const bindings = foreignBindings(program, isForeign);
+  return program.body
+    .flatMap((statement) => statementExports(statement, bindings))
+    .filter(({ source }) => source && isForeign(source));
 }
 
 function packageTarget(specifier, file) {
@@ -127,6 +205,17 @@ function isAllowedDependency(packageName, parts, target, specifier) {
   return allowed[packageName]?.has(target) ?? false;
 }
 
+function reexportViolations(program, file, packageName) {
+  const isForeign = (specifier) => {
+    const target = packageTarget(specifier, file);
+    return target !== packageName && (specifier.startsWith('@grasdouble/') || packages.has(target));
+  };
+  return crossPackageReexports(program, isForeign).map(
+    ({ name, source }) =>
+      `${file}: re-export of '${name}' from '${source}' is forbidden; import it from the package that defines it`,
+  );
+}
+
 export function violationsFor(source, file) {
   const normalized = file.replaceAll('\\', '/');
   const parts = normalized.split('/');
@@ -135,8 +224,9 @@ export function violationsFor(source, file) {
   const inBrowserSafeGraph =
     !parts.includes('__tests__') &&
     (browserBoundaries.has(packageName) || (packageName === 'web' && webGraph(parts) === 'client'));
-  const violations = [];
-  for (const specifier of importSpecifiers(source)) {
+  const program = parse(source, { jsx: true, loc: false, range: false });
+  const violations = parts.includes('__tests__') ? [] : reexportViolations(program, normalized, packageName);
+  for (const specifier of importSpecifiers(program)) {
     const builtinName = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
     if (nodeBuiltins.has(builtinName)) {
       if (inBrowserSafeGraph) violations.push(`${file}: Node built-in import '${specifier}' is forbidden`);

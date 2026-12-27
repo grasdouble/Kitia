@@ -1,4 +1,4 @@
-import { CATALOG_PRESETS } from '@grasdouble/kitia-application/catalog-management';
+import { CATALOG_PRESETS } from '@grasdouble/kitia-domain/catalog-management';
 import { createElement as h } from 'react';
 
 import { accept, back, cancel, close, commit, DialogScroll, line, Modal, Option } from './modal.js';
@@ -185,7 +185,13 @@ function presetsFor({ presets }) {
 }
 
 function addPreset(preset, { props, set }) {
-  save(addWizard(), preset.catalogName ?? preset.name, () => props.onAddPreset?.(preset.id), set);
+  save(
+    addWizard(),
+    preset.catalogName ?? preset.name,
+    () => props.onAddPreset?.(preset.id),
+    set,
+    props.onRefreshCatalogs,
+  );
 }
 
 const preset = {

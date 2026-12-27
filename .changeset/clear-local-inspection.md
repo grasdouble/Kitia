@@ -10,7 +10,7 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Find installed-copy inspection and inventory migration in top-level help; use `preview` to inspect pinned catalog source.
     - Skill lifecycle dry runs now report concrete file actions instead of delegated GitHub CLI commands. Scripts matching `delegate_install`, `delegate_update`, or GitHub CLI errors must use the reviewed-file results instead. The version-1 JSON envelope is unchanged.
     - Standalone checks use saved catalog content, so unrelated repository commits do not appear as available updates.
-    - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and native plugin consent is unchanged.
+    - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and the option does not apply to native plugins.
     - Review local catalog and marketplace changes from the terminal dashboard or the loopback-only browser interface. Unmanaged file removal requires two confirmations.
     - Adding or editing a catalog in either dashboard indexes its repository before saving it, so its resources are listed at once; a repository that cannot be read leaves your catalogs unchanged.
     - Removing a catalog, from the CLI or either dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
@@ -27,6 +27,9 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Follow the guide through inventory, Add, and catalog management. Search and sort installed native plugins, and use filters and actions above joined result tables and detail panes in Add and Marketplace. In Add, choose a standalone revision before selecting its installation scope. Previews show the source tree and audit next to the numbered source.
     - Marketplace search in the terminal distinguishes no matching plugins from an empty installation scope and keeps native client errors visible.
     - Inspect verified native marketplace packages without executing them, including on Windows, and choose the client and scope before installing a grouped offer.
+    - Installing a catalog plugin whose marketplace is not registered now asks you to confirm the installation first, then the registration. Canceling either one leaves that client untouched; previously, canceling the installation left the marketplace registered.
+    - A Claude Code, GitHub Copilot CLI, or Oh My Pi command stopped after 45 seconds now says so and asks you to check the client's state before trying again.
+    - JSON install previews report `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN` when a new destination would use a different revision from the tracked copies.
     - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review.
     - Managed skill proposals honor the skill's own ignore rules, keep new hidden files local, and can remove a shipped ignore file from an older installation when its source is verified.
   - **Technical**

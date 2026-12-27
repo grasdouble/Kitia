@@ -9,37 +9,15 @@ import { createElement as h } from 'react';
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 import * as primitives from '../../dashboard/primitives.js';
 import { DetailsPane, Workspace } from '../../dashboard/workspace.js';
-import {
-  listNativeMarketplaces,
-  registerNativeMarketplaceCommand,
-  refreshNativeMarketplaceCommand,
-  removeNativeMarketplaceCommand,
-  renderNativeMarketplaces,
-  renderNativePluginPage,
-} from '../index.js';
+import { listNativeMarketplaces, renderNativeMarketplaces, renderNativePluginPage } from '../index.js';
 
-test('TUI marketplace operations use loaded registrations, report partial outcomes, and mutate one exact client', async () => {
-  const calls = [];
+test('TUI marketplace listing adds the sources discovered in catalogs to the loaded registrations', async () => {
   const marketplaceClients = Object.fromEntries(
     ['claude', 'copilot', 'omp'].map((client) => [
       client,
       {
         async listMarketplaces() {
-          calls.push(['list', client]);
           return client === 'copilot' ? [] : [{ client, name: `${client} source`, registrationId: `${client}-1` }];
-        },
-        async register(source) {
-          calls.push(['register', client, source.id]);
-          if (client === 'omp') throw Error('offline');
-          return { registrationId: `${client}-new` };
-        },
-        async refresh(id) {
-          calls.push(['refresh', client, id]);
-          return 'refreshed';
-        },
-        async remove(id) {
-          calls.push(['remove', client, id]);
-          return 'removed';
         },
       },
     ]),
@@ -56,19 +34,6 @@ test('TUI marketplace operations use loaded registrations, report partial outcom
     listed.registrations.map(({ client }) => client),
     ['claude', 'omp'],
   );
-  const results = await registerNativeMarketplaceCommand({ id: 'vendor:tools' }, ['claude', 'omp'], {
-    marketplaceClients,
-  });
-  assert.deepEqual(
-    results.map(({ ok }) => ok),
-    [true, false],
-  );
-  await refreshNativeMarketplaceCommand('omp', 'omp-1', { marketplaceClients });
-  await removeNativeMarketplaceCommand('claude', 'claude-1', { marketplaceClients });
-  assert.deepEqual(calls.slice(-2), [
-    ['refresh', 'omp', 'omp-1'],
-    ['remove', 'claude', 'claude-1'],
-  ]);
 });
 
 test('TUI marketplace screen shows the same grouped source states and action placement as Web', async () => {

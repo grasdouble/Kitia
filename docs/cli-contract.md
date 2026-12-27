@@ -247,17 +247,18 @@ the working directory at launch, and the user scope is the user's home
 directory. Press `Ctrl+C` to stop. The browser inventory supports search,
 kind/catalog/license filters, installation details, and read-only preview and
 audit of installed skills, agents, and instructions. Unmanaged resources are
-hidden by default in both scopes. Select **Show unmanaged resources** to include
-them in the list and search results without changing inventory totals.
+shown by default in both scopes. Select **Hide unmanaged** to remove them from
+the list and search results, and **Show unmanaged** to restore them, without
+changing inventory totals.
 **Browse resources**
 searches the configured catalog indexes and opens the pinned source files,
 their entry-file audit, and the GitHub commit history. Catalog previews require
-access to the configured source; skill previews and revision history use the
-GitHub CLI. Browser installation uses the catalog pin by default; choose a
+access to the configured source; previews and revision history read a local Git
+clone of it. Browser installation uses the catalog pin by default; choose a
 commit from **Revisions** to install another revision. Skills and agents default
 to user scope; instructions only support project scope. **Inventory** also
-supports ordinary skill updates using the upstream version selected by
-`gh skill update`, independently of the catalog pin; agents and instructions
+supports ordinary skill updates to
+the upstream revision, independently of the catalog pin; agents and instructions
 update to the catalog pin. **Revisions** lets you select a commit for an
 explicit replacement. Changing a tracked revision preserves that scope's
 destinations. Review the scope, paths, and revision
@@ -265,8 +266,7 @@ before confirming. Removing unmanaged files requires a second confirmation.
 Install and inventory operations show their progress and refresh the inventory
 after partial results. Retrying a local update conflict requires separate
 consent for the listed files; changed files or mismatched provenance block
-the retry. A GitHub CLI overwrite requires separate consent for the reported
-destination. The **Catalogs** section supports presets and Basic/Custom
+the retry. The **Catalogs** section supports presets and Basic/Custom
 discovery, editing and removing definitions, checking and refreshing indexes,
 and importing or exporting version 1 catalog JSON. Review and select imports
 before writing; duplicates are reported and failed index refreshes leave the
@@ -333,12 +333,16 @@ configuration and code to review; binary or oversized files, symlinks, and
 submodules can limit coverage. This report does not certify safety or attest
 to the version a native client will install.
 
-In the terminal dashboard, **Install** from **Add** opens the
-standard **Install Options** dialog. Use `Tab` to move between controls and
-`Enter` or `Space` to activate them. Select one client and, where available,
-a native scope. **Validate** opens a review without making changes. If the
-marketplace is not registered, confirm registration before reviewing and
-confirming installation separately.
+In the terminal dashboard, **Install resource** from **Add** lists the clients
+that offer the plugin. Each action has a number: press it to select a client,
+change its scope, inspect its source, or choose **Install selected targets**.
+You can select several clients. **Back** or `Esc` closes the list; while a
+confirmation is open, `Esc` only cancels that confirmation. Nothing changes until
+you confirm the installation. If a marketplace is not registered, a separate
+confirmation for each client then shows its name and source. While a native
+operation is running, the dashboard says so and ignores every key and click until
+it ends or asks for a confirmation; `Ctrl+C` still quits. Kitia stops a client
+command that does not finish within 45 seconds and reports it as an error.
 
 Kitia catalogs discover supported native marketplace manifests alongside
 standalone skills, agents, and instructions. Catalog add and refresh only
@@ -357,11 +361,14 @@ kitia check --kind plugin --client claude
 ```
 
 For a native installation, if the selected client has not registered the
-marketplace, Kitia first asks to register its GitHub repository, then separately
-reviews the selected package installation. Canceling the second step leaves
-the confirmed registration in place. Copilot Project activation uses
+marketplace, Kitia asks to confirm the installation, then separately to register
+its GitHub repository. Both confirmations come before any change: canceling
+either one leaves that client untouched. A confirmed registration stays in place
+if the installation then fails, or if you decline a command that Claude asks to
+approve. Copilot Project activation uses
 [repository settings](#copilot-repository-activation) instead. Kitia refuses
-to reuse a same-named marketplace pointing elsewhere. The index describes
+to reuse a same-named marketplace pointing elsewhere, and to install when it
+cannot read the client's registrations. The index describes
 the catalog revision; the native client selects and installs the package
 version.
 
@@ -473,6 +480,8 @@ confirmation. Kitia does not bypass policy refusals. Removing the last
 Claude marketplace declaration can uninstall its plugins and delete their
 saved data; removing an Oh My Pi marketplace retains installed plugins.
 Copilot CLI can refuse removal while plugins from that marketplace remain.
+Kitia shows the consequence for the selected client before confirmation, and
+refuses to remove a marketplace that the client reports as built in.
 Native sessions may need a reload or restart to apply changes.
 
 ### Contribute a plugin to a marketplace
@@ -618,9 +627,8 @@ coverage limits.
 generic commands with `--catalog <source-name>`.
 Omitting scope preserves project defaults. User scope supports skills and
 agents, resolves the target with Node.js `os.homedir()`, and rejects `--target`.
-Skill delegation specifies `--dir` explicitly at both scopes so upstream
-defaults cannot change managed locations. Existing `.agents/skills/` installs
-are recognized as Standard without moving files or rewriting their inventory.
+Existing `.agents/skills/` installs are recognized as Standard without moving
+files or rewriting their inventory.
 Inventories and operation locks are target-local, so the two scopes are
 managed independently. Inventory format upgrades are explicit; see
 the [inventory migration guide](inventory-migrations.md).
@@ -1080,8 +1088,8 @@ unchanged. The next inventory reads those fingerprints locally. Bulk refresh con
 individual failures and exits nonzero if any source failed.
 
 Discovery reads user indexes locally. Source resources resolve to the pinned
-upstream commit: skills delegate to `gh skill`, while agents and instructions
-are fetched and installed through Kitia's managed-file inventory. Multi-file
+upstream commit: skills, agents, and instructions are fetched and installed
+through Kitia's reviewed managed-file inventory. Multi-file
 installs and updates stage all replacements before publication and roll back on
 a write failure.
 
@@ -1102,7 +1110,7 @@ version in `schema_version`.
 Reports and discovery keep their version-1 envelopes and arrays. Source-backed
 resource identities include their configured catalog. External-resource
 previews include source identity; unknown inventory versions and resource kinds
-fail before any delegation.
+fail before any file operation.
 
 `list --json` and `search --json` emit a single JSON array on stdout, including
 an empty array when there are no results. Aggregate discovery entries include
@@ -1131,7 +1139,7 @@ emit one object with these required fields:
 | Field | Meaning |
 |---|---|
 | `schema_version` | `1` |
-| `command` | Requested operation; a delegated source plan uses `install` or `uninstall` |
+| `command` | Requested operation; a source plan uses `install` or `uninstall` |
 | `dry_run` | Whether this is an operation preview |
 | `status` | `ok`, `attention`, or `error` |
 | `resources` | Identities (`kind`, `id`, and `catalog` when source-backed), with `current`, `attention`, or `planned` status |
@@ -1141,9 +1149,9 @@ emit one object with these required fields:
 | `errors` | Diagnostics containing a `code` and human-readable `message` |
 
 Check resource records include `issues` with `code` and affected `paths`.
-Current issue codes are `LEGACY_INSTALLATION`, `MISSING_FILES`,
+Current issue codes are `MISSING_FILES`,
 `LOCAL_MODIFICATIONS`, `REMOVED_FROM_CATALOG`, `DEPRECATED`,
-`UNSUPPORTED_RUNTIME`, `UPDATE_STATUS_UNKNOWN` and `UPDATE_AVAILABLE`.
+`UPDATE_STATUS_UNKNOWN` and `UPDATE_AVAILABLE`.
 Doctor reports additionally include `checks` with `id`, `status`
 (`ok`, `warning`, `error`, `skipped`) and `message`.
 Reports for an explicit `--scope` additionally include `scope` and the absolute
@@ -1174,28 +1182,43 @@ so its ownership, conflict and path checks remain in force.
 | JSON `check` and `doctor` | `0` | `2` | `1` |
 | JSON lifecycle preview | `0` | N/A | `1` |
 | Discovery | `0` | `1` for incomplete sources | `1` |
-| Other commands | `0` | N/A | Nonzero; other delegated `gh` failures may retain its exit code |
+| Other commands | `0` | N/A | Nonzero |
 
-For source-skill installation, a nonzero GitHub CLI result is reported as
-`GH_INSTALL_FAILED` and exits with status `1`; it does not reuse the delegated
-process status as the Kitia command's exit code. A failure to launch `gh` is
-reported as `GH_SPAWN_FAILED` and also exits with status `1`. The source-skill
-`preview` command may retain the delegated process status.
-If GitHub CLI refuses an install because the destination already exists,
-Kitia reports the conflict without automatically overwriting the folder.
+If an install finds its destination already occupied, Kitia reports the conflict
+without automatically overwriting the folder.
 
 A doctor finding such as an unavailable executable is a diagnostic result
 requiring attention, not necessarily a failure to execute doctor itself.
 
 Defined codes include `INVALID_ARGUMENT`, `RESOURCE_NOT_FOUND`,
-`AMBIGUOUS_RESOURCE`, `LOCAL_CONFLICT`, `UNSUPPORTED_RUNTIME`,
-`CATALOG_UNAVAILABLE`, `OPERATION_LOCKED`, `STALE_OPERATION_LOCK`,
-`OPERATION_LOCK_CHANGED`, `UNSUPPORTED_INVENTORY_VERSION`,
-`INVENTORY_MIGRATION_REQUIRED`, `UNSUPPORTED_CATALOG_VERSION` and
+`AMBIGUOUS_RESOURCE`, `LOCAL_CONFLICT`, `CATALOG_UNAVAILABLE`,
+`OPERATION_LOCKED`, `STALE_OPERATION_LOCK`, `OPERATION_LOCK_CHANGED`,
+`UNSUPPORTED_INVENTORY_VERSION`, `UNSUPPORTED_CATALOG_VERSION` and
 `UNSUPPORTED_RESOURCE_KIND`.
 Other catalog failures use `CATALOG_ERROR`; system failures can retain their
 system code. Consumers must handle unknown error codes as errors, without
 depending on the wording of `message`.
+
+Commands that write files have no JSON mode, so a refused or interrupted
+operation reports its lock failure as text and exits with `1`. `doctor --json`
+reports a lock left on the target as an `OPERATION_LOCKED` warning, or
+`STALE_OPERATION_LOCK` when the process that created it has exited.
+`OPERATION_LOCK_CHANGED` means that the lock was replaced while an operation
+ran: its files are written, and it appears only as a text error.
+
+A targeted lifecycle preview fails when the catalog it needs cannot be read.
+`check`, discovery and bulk updates warn with the same code instead:
+`CATALOG_UNAVAILABLE`, `UNSUPPORTED_CATALOG_VERSION` or
+`UNSUPPORTED_RESOURCE_KIND`. Lifecycle previews
+can also warn with `AUDIT_BLOCKED` (an audited install would be refused),
+`LOCAL_MODIFICATIONS` (`--force` would replace or remove local changes) and
+`CATALOG_RESOURCE_MISSING` (a bulk update skips a resource that left its
+catalog).
+
+`doctor --json` repeats its failed checks in `warnings` and `errors`. Their
+codes include `NODE_UNSUPPORTED`, `GH_UNAVAILABLE`, `MISSING_FILES`,
+`LOCAL_MODIFICATIONS`, `INSTALLATION_LOCK_INVALID` for an unreadable inventory,
+and the unsupported inventory codes above.
 
 ## Compatibility rules
 
@@ -1223,7 +1246,7 @@ implementation. Pin a full Git commit when callers need a reproducible CLI versi
 Inventory schema and migration details are documented in the
 [inventory migration guide](inventory-migrations.md). This contract only
 defines the CLI-visible behavior: unsupported inventory versions require
-explicit migration; unsupported resource kinds fail before delegation.
+explicit migration; unsupported resource kinds fail before any file operation.
 Unsupported catalog versions are reported explicitly.
 Discovery can preserve other available sources with a nonzero exit status;
 operations requiring an unsupported source fail. Use a compatible CLI instead

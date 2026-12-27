@@ -40,13 +40,13 @@ test('Installed inventory fits 140 × 50 with its filters, actions, selection an
   const controls = [
     'Search resources…',
     'All licenses ▾',
-    '[Refresh inventory (r)]',
-    '[Manage Catalog (g)]',
+    'Refresh inventory (r)',
+    'Manage Catalog (g)',
     '› User',
     'Project',
-    '[Preview / audit (p)]',
-    '[Remove]',
-    '[Contribute]',
+    'Preview / audit (p)',
+    'Remove',
+    'Contribute',
     'Q quit',
   ];
   assertFits(io, ...controls, '› local-01', 'Local local-01.');
@@ -66,11 +66,11 @@ test('the details of an installed resource stay readable above all its actions a
     'Offered by the catalog.',
     'CATALOG',
     'Fixture',
-    '[Preview / audit (p)]',
-    '[Revisions (v)]',
-    '[Update resource (u)]',
-    '[Uninstall]',
-    '[Propose local changes]',
+    'Preview / audit (p)',
+    'Revisions (v)',
+    'Update resource (u)',
+    'Uninstall',
+    'Propose local changes',
     'Q quit',
   );
 });
@@ -104,7 +104,7 @@ test('installed plugins fit 140 × 50 and arrows keep the selection in view', as
   await send(io, 'm');
   // The first frame with the rows is drawn before Ink has measured the panes: it shows one row and no details.
   await waitFor(io, /CLIENT/);
-  const toolbar = ['Search resources…', '[Refresh inventory (r)]', '[Add (a)]', '[Manage Marketplace (g)]'];
+  const toolbar = ['Search resources…', 'Refresh inventory (r)', 'Add (a)', 'Manage Marketplace (g)'];
   assertFits(io, ...toolbar, '› plugin-01@acme', 'CLIENT', 'Claude Code', ...pluginActions, 'Q quit');
   await press(io, down, 39);
   assertFits(io, ...toolbar, '› plugin-40@acme', ...pluginActions, 'Q quit');
@@ -172,16 +172,16 @@ test('Manage Catalog fits 140 × 50 with unreachable catalogs and keeps the sele
   const controls = [
     'Search resources…',
     'Sort by',
-    '[Back to Catalog]',
-    '[Add catalog]',
-    '[Presets]',
-    '[Refresh all]',
-    '[Import]',
-    '[Export]',
+    'Back to Catalog',
+    'Add catalog',
+    'Presets',
+    'Refresh all',
+    'Import',
+    'Export',
     'CONNECTED CATALOGS 41',
-    '[Edit]',
-    '[Refresh]',
-    '[Remove]',
+    'Edit',
+    'Refresh',
+    'Remove',
     'Q quit',
   ];
   assertFits(io, ...controls, '› Fixture', 'REPOSITORY', 'https://github.com/fixture/team');
@@ -240,16 +240,16 @@ test('Add shows every filter value in full at 140 × 50', async (t) => {
     'All statuses ▾',
     'Default',
     '› skill-01',
-    '[Install resource]',
-    '[Preview / audit (p)]',
-    '[Revisions (v)]',
+    'Install resource',
+    'Preview / audit (p)',
+    'Revisions (v)',
   );
 });
 
 test('the contribution form fits 140 × 50 with every field and its actions', async (t) => {
   const io = await open(t, { userSkills: ids('local', 2) });
   await waitFor(io, /› local-01/);
-  await click(io, '[Contribute]');
+  await click(io, 'Contribute');
   await waitFor(io, /Choose what to publish/);
   const fields = [
     '1 / 3 Choose what to publish',
@@ -276,7 +276,7 @@ test('marketplace management fits 140 × 50, with its actions and the selected r
   await waitFor(io, /No installed native/);
   await send(io, 'g');
   await waitFor(io, /› market-01/);
-  const toolbar = ['[Back to Marketplace]', '[Register marketplace]', '[Reload list]'];
+  const toolbar = ['Back to Marketplace', 'Register marketplace', 'Reload list'];
   const actions = ['1. Refresh Claude', '2. Remove Claude', '3. [ ] Copilot', '4. [ ] Oh My Pi'];
   assertFits(io, ...toolbar, ...actions, '› market-01', 'acme/market-01', '5. Register selected clients');
   await press(io, down, 39);
@@ -296,8 +296,8 @@ test('marketplace offers fit 140 × 50 and keep the selected offer in view', asy
   await waitFor(io, /No installed native/);
   await send(io, 'a');
   await waitFor(io, /Offer offer-01@acme/);
-  const toolbar = ['[Back to Marketplace]', '[Reload list (r)]'];
-  const actions = ['[Install plugin (n)]', '[Preview / audit (p)]'];
+  const toolbar = ['Back to Marketplace', 'Reload list (r)'];
+  const actions = ['Install plugin (n)', 'Preview / audit (p)'];
   assertFits(io, ...toolbar, '› offer-01', ...actions);
   await press(io, down, 39);
   assertFits(io, ...toolbar, '› offer-40', 'Offer offer-40@acme.', ...actions, 'Q quit');
@@ -347,7 +347,7 @@ test('plugin install options show their details and actions in full at 140 × 50
   await send(io, 'n');
   await waitFor(io, /Inspect plugin/);
   const details = ['Install scope: User', 'tool@acme', 'Offer tool@acme.', 'Claude Code', 'SCOPE'];
-  assertFits(io, ...details, '2. Install', '3. Inspect plugin', '[Cancel (q)]');
+  assertFits(io, ...details, '2. Install', '3. Inspect plugin', 'Cancel (q)');
   await send(io, '2');
   assertFits(io, 'Confirm native plugin action', 'install tool@acme user', 'Press Y or Enter to approve');
 });

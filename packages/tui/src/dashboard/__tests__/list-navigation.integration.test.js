@@ -41,6 +41,17 @@ test('Installed inventory arrows wrap around the rows, also while searching', as
   assert.match(lastFrame(io), /│ local▏ +│/);
 });
 
+test('Installed inventory moves one row per arrow and erases one character per Backspace received together', async (t) => {
+  const io = await openInventory(t);
+  await send(io, down + down);
+  assert.equal(selected(io), 'local-03');
+
+  await send(io, 'f');
+  await send(io, 'local-0x');
+  await send(io, '\x7f\x7f\x7f');
+  assert.match(lastFrame(io), /│ local▏ +│/);
+});
+
 test('Installed inventory lists its rows as one Tab stop, after the actions of the details', async (t) => {
   const shiftTab = '\x1b[Z';
   const io = await openDashboard(t, 140, 50, { userSkills: ids('local', 40) });

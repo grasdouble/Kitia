@@ -129,7 +129,8 @@ function MarketplaceScreen(props) {
           props.register(source, clients),
         ),
       onRefresh: (client, id) => runAndReload(`Refresh ${id} (${client})`, () => props.refresh(client, id)),
-      onRemove: (client, id) => runAndReload(`Remove ${id} (${client})`, () => props.remove(client, id)),
+      onRemove: (client, id, notice) =>
+        runAndReload(`${notice}\n\nRemove ${id} (${client})`, () => props.remove(client, id)),
       onBrowse: browse,
     }),
     actionError ? createElement('p', { role: 'alert' }, actionError.message) : null,

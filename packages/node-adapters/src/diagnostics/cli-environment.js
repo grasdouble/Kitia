@@ -3,8 +3,9 @@ import { constants } from 'node:fs';
 import { access, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { catalogRepositoryId } from '@grasdouble/kitia-application/catalog-management';
+import { catalogRepositoryId } from '@grasdouble/kitia-domain/catalog-management';
 
+import { OPERATION_LOCK, operationLockCode } from '../installations/operation-lock.js';
 import { createEnvironmentInspector } from './index.js';
 
 function probe(program, args, env) {
@@ -96,11 +97,13 @@ function noOperationLock(error) {
 }
 
 async function inspectOperationLock(root) {
+  const path = join(root, OPERATION_LOCK);
   try {
-    await lstat(join(root, '.kitia-operation.lock'));
+    await lstat(path);
     return {
       id: 'operation-lock',
       status: 'warning',
+      code: await operationLockCode(path),
       message: 'An operation lock exists; do not remove it while an operation may be running',
     };
   } catch (error) {

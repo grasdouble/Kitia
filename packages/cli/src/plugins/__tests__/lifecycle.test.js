@@ -24,6 +24,7 @@ test('CLI native lifecycle obtains consent before the shared application operati
     {
       marketplaceClients: {
         copilot: {
+          listMarketplaces: async () => [{ name: 'copilot', source: 'acme/plugins' }],
           async installPlugin(id, scope) {
             calls.push(['install', id, scope]);
             return 'installed';

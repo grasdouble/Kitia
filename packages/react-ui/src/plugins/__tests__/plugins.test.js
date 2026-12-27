@@ -112,6 +112,58 @@ test('shared marketplace UI groups source rows and orders search/sort ahead of a
   assert.match(html, /Oh My Pi has no registered marketplaces/);
 });
 
+test('marketplace removal carries what the client does with its plugins, and is not offered for a built-in one', () => {
+  const actions = [];
+  const removed = [];
+  const List = createNativeMarketplaceList({
+    Section: 'section',
+    Heading: 'h2',
+    Filter: () => null,
+    Sort: () => null,
+    Choice: () => null,
+    List: 'ul',
+    Row: ({ name, actions }) => createElement('li', null, name, actions),
+    Action: ({ label, onActivate }) => {
+      actions.push({ label, onActivate });
+      return null;
+    },
+    State: 'p',
+  });
+  const registrations = [
+    { client: 'claude', registrationId: 'team', recognizedId: 'github:acme/team', name: 'team' },
+    { client: 'copilot', registrationId: 'team', recognizedId: 'github:acme/team', name: 'team' },
+    { client: 'omp', registrationId: 'team', recognizedId: 'github:acme/team', name: 'team' },
+    { client: 'copilot', registrationId: 'core', recognizedId: 'github:github/core', name: 'core', builtIn: true },
+  ];
+  renderToStaticMarkup(
+    createElement(List, { ...props, registrations, discovered: [], onRemove: (...args) => removed.push(args) }),
+  );
+  assert.deepEqual(
+    actions.map(({ label }) => label).filter((label) => /^(Refresh|Remove)/.test(label)),
+    [
+      'Refresh Copilot',
+      'Refresh Claude',
+      'Remove Claude',
+      'Refresh Copilot',
+      'Remove Copilot',
+      'Refresh Oh My Pi',
+      'Remove Oh My Pi',
+    ],
+  );
+  for (const { label, onActivate } of actions) if (label.startsWith('Remove')) onActivate();
+  assert.deepEqual(
+    removed.map(([client, id]) => [client, id]),
+    [
+      ['claude', 'team'],
+      ['copilot', 'team'],
+      ['omp', 'team'],
+    ],
+  );
+  assert.match(removed[0][2], /Claude can uninstall plugins and delete their saved data\./);
+  assert.match(removed[1][2], /Copilot can refuse removal while plugins from this marketplace are installed\./);
+  assert.match(removed[2][2], /Installed plugins are retained\./);
+});
+
 test('native plugin inventory separates installations by client and scope with independent actions', () => {
   const html = renderToStaticMarkup(
     createElement(NativePluginInventory, {

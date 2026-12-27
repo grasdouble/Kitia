@@ -242,3 +242,115 @@ test('CommonJS require calls cannot import across package boundaries', () => {
     );
   }
 });
+
+const crossPackageReexports = [
+  ['named re-export', 'export { groupPluginOffers } from "@grasdouble/kitia-domain/catalogs";'],
+  ['renamed re-export', 'export { groupPluginOffers as group } from "@grasdouble/kitia-domain/catalogs";'],
+  ['type-only re-export', 'export type { Catalog } from "@grasdouble/kitia-domain/catalogs";'],
+  ['star re-export', 'export * from "@grasdouble/kitia-domain/catalogs";'],
+  ['namespace re-export', 'export * as catalogs from "@grasdouble/kitia-domain/catalogs";'],
+  ['relative re-export', 'export { groupPluginOffers } from "../../../domain/src/catalogs/index.js";'],
+  [
+    'import then export',
+    'import { groupPluginOffers } from "@grasdouble/kitia-domain/catalogs"; export { groupPluginOffers };',
+  ],
+  [
+    'export before a renamed import',
+    'export { group as offers }; import { groupPluginOffers as group } from "@grasdouble/kitia-domain/catalogs";',
+  ],
+  ['default import then export', 'import catalogs from "@grasdouble/kitia-domain/catalogs"; export { catalogs };'],
+  [
+    'namespace import then export',
+    'import * as catalogs from "@grasdouble/kitia-domain/catalogs"; export { catalogs };',
+  ],
+  [
+    'import then constant alias',
+    'import { listCatalogs } from "@grasdouble/kitia-domain/catalogs"; export const listConfigured = listCatalogs;',
+  ],
+  [
+    'namespace member alias',
+    'import * as catalogs from "@grasdouble/kitia-domain/catalogs"; export const list = catalogs.listCatalogs;',
+  ],
+  [
+    'constant alias exported later',
+    'import { listCatalogs } from "@grasdouble/kitia-domain/catalogs"; const list = listCatalogs; export { list };',
+  ],
+  [
+    'member of an aliased namespace',
+    'import * as catalogs from "@grasdouble/kitia-domain/catalogs"; const domain = catalogs; export const list = domain.listCatalogs;',
+  ],
+  [
+    'names destructured from a namespace and exported later',
+    'import * as catalogs from "@grasdouble/kitia-domain/catalogs"; const { listCatalogs: list } = catalogs; export { list };',
+  ],
+  [
+    'exported names destructured from a namespace',
+    'import * as catalogs from "@grasdouble/kitia-domain/catalogs"; export const { listCatalogs: list } = catalogs;',
+  ],
+  [
+    'import then default export',
+    'import { listCatalogs } from "@grasdouble/kitia-domain/catalogs"; export default listCatalogs;',
+  ],
+];
+
+function reexportViolations(source, file) {
+  return violationsFor(source, file).filter((violation) => violation.includes('re-export of'));
+}
+
+test('production modules cannot re-export what another package defines', () => {
+  for (const [label, source] of crossPackageReexports) {
+    for (const file of ['packages/application/src/catalogs/index.ts', 'packages/cli/src/catalogs/index.ts']) {
+      assert.equal(reexportViolations(source, file).length, 1, `${file} must reject ${label}`);
+    }
+  }
+  assert.match(
+    reexportViolations(
+      'export { runCli } from "@grasdouble/kitia-cli/command-line";',
+      'packages/kitia/src/entry.mjs',
+    )[0],
+    /re-export of 'runCli' from '@grasdouble\/kitia-cli\/command-line' is forbidden/,
+  );
+});
+
+test('a destructured re-export names every forwarded binding', () => {
+  const source = `import * as catalogs from "@grasdouble/kitia-domain/catalogs";
+    export const { listCatalogs: list, presets = [], ...rest } = catalogs;`;
+  assert.deepEqual(
+    reexportViolations(source, 'packages/application/src/catalogs/index.js').map(
+      (violation) => violation.match(/re-export of '([^']+)'/)[1],
+    ),
+    ['list', 'presets', 'rest'],
+  );
+});
+
+test('test modules may re-export what another package defines', () => {
+  for (const [label, source] of crossPackageReexports) {
+    assert.deepEqual(reexportViolations(source, 'packages/application/src/catalogs/__tests__/ports.ts'), [], label);
+  }
+});
+
+test('package entry points and functions that add behaviour are not cross-package re-exports', () => {
+  const accepted = [
+    'export { assessCatalogSnapshot } from "./installation-status.js";',
+    'export * from "../inventory/index.js";',
+    'export { runCatalogs } from "@grasdouble/kitia-application/catalogs";',
+    'import { assess } from "./installation-status.js"; export { assess }; export const status = assess;',
+    `import { filterCatalogResources } from "@grasdouble/kitia-domain/catalogs";
+     export async function discover(query, { catalogIndex }) {
+       const snapshot = await catalogIndex.read();
+       return { resources: filterCatalogResources(snapshot.resources, query), empty: snapshot.empty };
+     }`,
+    `import { CATALOG_PRESETS } from "@grasdouble/kitia-domain/catalog-management";
+     export const presetIds = CATALOG_PRESETS.map(({ id }) => id);`,
+    `import { CATALOG_PRESETS } from "@grasdouble/kitia-domain/catalog-management";
+     export const presetCount = CATALOG_PRESETS.length;`,
+    `import { CATALOG_PRESETS } from "@grasdouble/kitia-domain/catalog-management";
+     export const { length } = CATALOG_PRESETS;`,
+    `import { createReview } from "@grasdouble/kitia-domain/contributions";
+     const Review = createReview({ Text: "p" });
+     export { Review };`,
+  ];
+  for (const source of accepted) {
+    assert.deepEqual(violationsFor(source, 'packages/application/src/catalogs/index.js'), [], source);
+  }
+});

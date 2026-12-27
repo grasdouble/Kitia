@@ -4,7 +4,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+
+import { canonicalizeCollection } from '@grasdouble/kitia-domain/collections';
+import { createCatalogWorkspace } from '@grasdouble/kitia-node-adapters/catalog-management';
+import { createCollectionAdapter } from '@grasdouble/kitia-node-adapters/collections';
 
 import { runCli } from '../index.js';
 
@@ -386,4 +391,94 @@ test('collection argv exports by catalog name and imports pinned references with
   assert.match(imported.out, /1 resource/);
   const validated = await invoke(['validate', '--catalog', 'Team Tools'], target);
   assert.equal(validated.code, 0);
+});
+
+test('collection argv requires the explicitly trusted key for signed imports and leaves rejected targets unchanged', async (t) => {
+  const options = await fixture(t);
+  await jsonFile(join(options.configDir, 'catalogSources.json'), { catalog_version: 1, sources: [source] });
+  await jsonFile(join(options.configDir, 'source-catalogs', 'Team Tools.json'), {
+    catalog_version: 1,
+    catalog_name: source.name,
+    source_repository: 'acme/tools',
+    source_ref: pin,
+    resources: [
+      { kind: 'skill', id: 'review', source_path: 'skills/review', description: 'Review', license_status: 'MIT' },
+    ],
+  });
+  await invoke(['collection', 'export', 'selection.json', 'Team Tools:skill:review'], options);
+
+  const exported = JSON.parse(await readFile(join(options.cwd, 'selection.json'), 'utf8'));
+  const adapter = createCollectionAdapter({
+    catalogDefinitionsFile: join(options.cwd, 'unused-catalogs.json'),
+    indexDirectory: join(options.cwd, 'unused-indexes'),
+  });
+  const signing = adapter.signature;
+  const trusted = signing.generateKeyPair();
+  const unrelated = signing.generateKeyPair();
+  exported.signature = signing.sign(canonicalizeCollection(exported), trusted.privateKey);
+  await jsonFile(join(options.cwd, 'signed.json'), exported);
+  await writeFile(join(options.cwd, 'trusted.pem'), trusted.publicKey.export({ type: 'spki', format: 'pem' }));
+  await writeFile(join(options.cwd, 'unrelated.pem'), unrelated.publicKey.export({ type: 'spki', format: 'pem' }));
+
+  const target = { ...options, configDir: join(options.cwd, 'other-config') };
+  const withoutTrust = await invoke(['collection', 'import', 'signed.json'], target);
+  assert.equal(withoutTrust.code, 1);
+  assert.match(withoutTrust.err, /requires a public key explicitly approved out of band/);
+  await assert.rejects(readFile(join(target.configDir, 'catalogSources.json')), { code: 'ENOENT' });
+
+  const withWrongKey = await invoke(['collection', 'import', 'signed.json', '--trusted-key', 'unrelated.pem'], target);
+  assert.equal(withWrongKey.code, 1);
+  assert.match(withWrongKey.err, /signature verification failed/);
+  await assert.rejects(readFile(join(target.configDir, 'catalogSources.json')), { code: 'ENOENT' });
+
+  const withTrustedKey = await invoke(['collection', 'import', 'signed.json', '--trusted-key', 'trusted.pem'], target);
+  assert.equal(withTrustedKey.code, 0, withTrustedKey.err);
+  assert.match(withTrustedKey.out, /1 resource/);
+  const registry = JSON.parse(await readFile(join(target.configDir, 'catalogSources.json'), 'utf8'));
+  assert.equal(registry.sources[0].name, 'Team Tools');
+});
+
+test('catalog preset argv adds and indexes its normalized preset through an isolated Git fixture', async (t) => {
+  const options = await fixture(t);
+  const repository = join(options.cwd, 'preset-repository');
+  await mkdir(join(repository, 'skills', 'fixture-skill'), { recursive: true });
+  await writeFile(
+    join(repository, 'skills', 'fixture-skill', 'SKILL.md'),
+    '---\nname: Fixture Skill\ndescription: A local fixture skill.\n---\n# Fixture\n',
+  );
+  await exec('git', ['-C', repository, 'init', '--initial-branch=main']);
+  await exec('git', ['-C', repository, 'config', 'user.name', 'Kitia Test']);
+  await exec('git', ['-C', repository, 'config', 'user.email', 'kitia-test@example.invalid']);
+  await exec('git', ['-C', repository, 'add', '.']);
+  await exec('git', ['-C', repository, 'commit', '-m', 'Fixture catalog']);
+
+  // The Git adapter spawns git with the inherited process.env, not the runCli env, so the rewrite must live there.
+  const previous = {
+    GIT_CONFIG_COUNT: process.env.GIT_CONFIG_COUNT,
+    GIT_CONFIG_KEY_0: process.env.GIT_CONFIG_KEY_0,
+    GIT_CONFIG_VALUE_0: process.env.GIT_CONFIG_VALUE_0,
+    GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(repository).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/anthropics/skills',
+    GIT_TERMINAL_PROMPT: '0',
+  });
+  const result = await invoke(['catalog', 'add', 'anthropics'], options);
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.out, /Added catalog Anthropics/);
+  const registry = JSON.parse(await readFile(join(options.configDir, 'catalogSources.json'), 'utf8'));
+  assert.equal(registry.sources[0].name, 'Anthropics');
+  assert.equal(registry.sources[0].repository, 'https://github.com/anthropics/skills');
+  const workspace = createCatalogWorkspace(options.configDir);
+  const index = JSON.parse(await readFile(workspace.indexFileFor(registry.sources[0]), 'utf8'));
+  assert.equal(index.source_repository, 'anthropics/skills');
+  assert.equal(index.resources[0].id, 'fixture-skill');
 });

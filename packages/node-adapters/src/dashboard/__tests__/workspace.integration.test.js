@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { createDashboardWorkspace } from '../index.js';
 
@@ -180,3 +182,85 @@ test('dashboard lifecycle apply requires confirmation and maintenance actions us
   assert.equal(takeUpdate(), undefined);
   assert.equal(fetchCalls, 1);
 });
+
+const posix = { skip: process.platform === 'win32' };
+
+test('a dashboard update runs the package manager from home, whatever the project sets up', posix, async (t) => {
+  const { create, root, user } = await fixture(t);
+  const entry = join(root, 'global', '@grasdouble', 'kitia', 'dist', 'kitia.js');
+  await put(dirname(entry), 'kitia.js', '');
+  const log = join(root, 'npm.log');
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  const npm = `#!/bin/sh\necho "$PWD $*" >> "${log}"\necho "${join(root, 'global')}"\n`;
+  await writeFile(join(bin, 'npm'), npm, { mode: 0o755 });
+  const { actions, takeUpdate } = create({
+    entry,
+    env: { PATH: `${bin}:/bin`, KITIA_CONFIG_DIR: join(root, 'config') },
+    fetch: async () => ({ ok: true, json: async () => ({ version: '5.4.0' }) }),
+  });
+  assert.equal((await actions.checkVersion()).manager, 'npm');
+  await actions.requestUpdate();
+  assert.equal(await takeUpdate()(), await realpath(entry));
+  const home = await realpath(user);
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), [
+    `${home} root --global`,
+    `${home} root --global`,
+    `${home} install --global @grasdouble/kitia@latest`,
+  ]);
+});
+
+async function untilFile(file) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const contents = await readFile(file, 'utf8').catch(() => '');
+    if (contents) return contents;
+    await delay(20);
+  }
+  assert.fail(`${file} was never written`);
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  test(
+    `${signal} sent to an updated Kitia stops the dashboard it restarted, then ends with its exit code`,
+    posix,
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'kitia-restart-'));
+      t.after(() => rm(root, { force: true, recursive: true }));
+      const [entry, started, stopped] = ['kitia.mjs', 'started', 'stopped'].map((name) => join(root, name));
+      await writeFile(
+        entry,
+        `import { writeFileSync } from 'node:fs';
+      process.on('${signal}', () => {
+        writeFileSync(${JSON.stringify(stopped)}, '${signal}');
+        process.exit(7);
+      });
+      setInterval(() => {}, 1000);
+      writeFileSync(${JSON.stringify(started)}, process.pid + ' ' + process.argv.slice(2).join(' '));`,
+      );
+      const launcher = `
+      const { restartDashboardCommand } = await import(${JSON.stringify(new URL('../index.js', import.meta.url).href)});
+      const code = await restartDashboardCommand(${JSON.stringify(entry)}, ['dashboard']);
+      console.log(JSON.stringify({ code, left: process.listenerCount('SIGINT') + process.listenerCount('SIGTERM') }));`;
+      const parent = spawn(process.execPath, ['--input-type=module', '-e', launcher], {
+        stdio: ['ignore', 'pipe', 'inherit'],
+      });
+      const output = [];
+      parent.stdout.on('data', (chunk) => output.push(chunk));
+      const ended = once(parent, 'exit');
+      const [pid, ...args] = (await untilFile(started)).split(' ');
+      t.after(() => {
+        try {
+          process.kill(Number(pid), 'SIGKILL');
+        } catch (error) {
+          assert.equal(error.code, 'ESRCH');
+        }
+      });
+      assert.deepEqual(args, ['dashboard']);
+      parent.kill(signal);
+      assert.deepEqual(await ended, [0, null]);
+      assert.equal(await readFile(stopped, 'utf8'), signal);
+      assert.deepEqual(JSON.parse(Buffer.concat(output)), { code: 7, left: 0 });
+    },
+  );
+}

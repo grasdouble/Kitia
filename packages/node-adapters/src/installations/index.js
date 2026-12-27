@@ -6,9 +6,11 @@ import {
   applyReviewedCatalogResourceLifecycle,
   reviewCatalogResourceLifecycle,
 } from '@grasdouble/kitia-application/installations';
+import { localConflict } from '@grasdouble/kitia-domain/installations';
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { prepareInstruction } from './instructions.js';
+import { OPERATION_LOCK, withOperationLock } from './operation-lock.js';
 
 function safeRemovalPath(path) {
   return (
@@ -317,15 +319,16 @@ async function captureTargetBackup(root, path, expected, expectedExecutable) {
   const target = await targetPath(root, path);
   const stat = await readStat(target);
   if (!stat) {
-    if (expected[path] !== null) throw new Error(`Installation target changed since review: ${path}`);
+    if (expected[path] !== null) throw localConflict(`Installation target changed since review: ${path}`);
     return { exists: false };
   }
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe installation target: ${path}`);
   const contents = await readFile(target);
   const mode = stat.mode & 0o7777;
-  if (fingerprint(contents) !== expected[path]) throw new Error(`Installation target changed since review: ${path}`);
+  if (fingerprint(contents) !== expected[path])
+    throw localConflict(`Installation target changed since review: ${path}`);
   if (expectedExecutable[path] !== undefined && Boolean(mode & 0o111) !== expectedExecutable[path]) {
-    throw new Error(`Installation permissions changed since review: ${path}`);
+    throw localConflict(`Installation permissions changed since review: ${path}`);
   }
   return { exists: true, contents, mode };
 }
@@ -529,40 +532,8 @@ function createFileTransaction(root) {
   };
 }
 
-async function releaseOperationLock(path, contents) {
-  const stat = await readStat(path);
-  if (!stat || !stat.isFile() || stat.isSymbolicLink()) return;
-  if ((await readFile(path, 'utf8')) === contents) await rm(path);
-}
-
-function operationLockError(error) {
-  if (error.code === 'EEXIST') {
-    return new Error('An installation operation lock exists; verify the operation stopped before removing it.');
-  }
-  return error;
-}
-
-async function createOperationLock(path, contents) {
-  try {
-    await writeFile(path, contents, { flag: 'wx', mode: 0o600 });
-  } catch (error) {
-    throw operationLockError(error);
-  }
-}
-
-async function runWithOperationLock(path, contents, apply) {
-  try {
-    return await apply();
-  } finally {
-    await releaseOperationLock(path, contents);
-  }
-}
-
 async function withInstallationOperationLock(root, operation, apply) {
-  const path = await targetPath(root, '.kitia-operation.lock');
-  const contents = `${JSON.stringify({ token: randomUUID(), pid: process.pid, operation, started_at: new Date().toISOString() })}\n`;
-  await createOperationLock(path, contents);
-  return runWithOperationLock(path, contents, apply);
+  return withOperationLock(await targetPath(root, OPERATION_LOCK), operation, apply);
 }
 
 async function applyLifecycle(request, operation, ports, withTransaction) {
@@ -670,7 +641,8 @@ async function verifyExpectedTargets(root, expected, expectedExecutable) {
   for (const [relativePath, reviewedFingerprint] of Object.entries(expected)) {
     const target = await targetPath(root, relativePath);
     const actual = await currentFingerprint(target);
-    if (actual !== reviewedFingerprint) throw new Error(`Installation target changed since review: ${relativePath}`);
+    if (actual !== reviewedFingerprint)
+      throw localConflict(`Installation target changed since review: ${relativePath}`);
     await verifyExecutable(target, relativePath, expectedExecutable);
   }
 }
@@ -679,7 +651,7 @@ async function verifyExecutable(target, relativePath, expectedExecutable) {
   if (expectedExecutable[relativePath] === undefined) return;
   const executable = await currentExecutable(target);
   if (executable !== expectedExecutable[relativePath])
-    throw new Error(`Installation permissions changed since review: ${relativePath}`);
+    throw localConflict(`Installation permissions changed since review: ${relativePath}`);
 }
 
 async function writeReplacementEntries(root, entries) {

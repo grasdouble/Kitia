@@ -1,6 +1,5 @@
 import { filterCatalogResources } from '@grasdouble/kitia-domain/catalogs';
 
-export { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
 export { assessCatalogSnapshot, catalogUpdateStatus, matchInstalledResource } from './installation-status.js';
 
 export async function discoverCatalogResources(query, { catalogIndex }) {

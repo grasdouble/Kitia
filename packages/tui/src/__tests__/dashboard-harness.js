@@ -14,6 +14,7 @@ if (previousCi !== undefined) process.env.CI = previousCi;
 const escapes = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 export const up = '\x1b[A';
 export const down = '\x1b[B';
+export const right = '\x1b[C';
 export const enter = '\r';
 export const escape = '\x1b';
 export const tab = '\t';
@@ -77,8 +78,8 @@ export async function settle(io) {
     // Ink reads the input on the next tick. Its timers must start first, or a slow machine can fire this one before a
     // pending Escape is flushed, and the next key press would then be read as Alt+key.
     await yieldToInput();
-    // Longer than Ink's render throttle.
-    await delay(60);
+    // Ink draws up to 34 ms after a change, and starts that wait again when the animated title changes meanwhile.
+    await delay(80);
   }
 }
 
@@ -92,6 +93,8 @@ export async function waitFor(io, pattern) {
 
 export async function send(io, input) {
   io.stdin.write(input);
+  // The pointer transport, then Ink, each hold a lone Escape in case it starts a longer sequence.
+  if (input.endsWith(escape)) for (const hold of [25, 20]) await delay(hold + 5);
   await settle(io);
 }
 

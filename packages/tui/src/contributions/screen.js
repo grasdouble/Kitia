@@ -1,15 +1,15 @@
-import { selectedRequest, selectionDefaults } from '@grasdouble/kitia-react-ui/contributions';
+import { createContributionReview, selectedRequest, selectionDefaults } from '@grasdouble/kitia-react-ui/contributions';
 import { Box, Text, useInput } from 'ink';
-import { createElement, useState } from 'react';
+import { createElement, useRef, useState } from 'react';
 
+import { usePointer } from '../dashboard/pointer.js';
 import { ScrollContent, useBlockNavigation } from '../dashboard/primitives.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
-import { createTuiContributionReview } from './panel.js';
 
 const { semantic } = DASHBOARD_THEME;
 
-const Review = createTuiContributionReview({
+const Review = createContributionReview({
   Section: ({ children }) =>
     createElement(
       Box,
@@ -97,42 +97,69 @@ function handleEditInput(input, key, field, setProposal, setEditField, setState)
   if (input && !key.ctrl) appendText(setProposal, field, input);
 }
 
-function showSubmitResult(result, setState) {
-  setState(
-    result.submitted ? `Pull request created: ${result.pullRequest?.url ?? ''}` : `Not submitted: ${result.reason}`,
-  );
+function submissionMessage(result) {
+  return result.submitted
+    ? `Pull request created: ${result.pullRequest?.url ?? ''}`
+    : `Not submitted: ${result.reason}`;
 }
 
-function submitProposal(actions, proposal, setState) {
-  setState('Submitting pull request…');
-  Promise.resolve(actions.submit(proposal, true))
-    .then((result) => showSubmitResult(result, setState))
-    .catch((error) => setState(`Contribution failed: ${error.message}`));
+// The phase is 'reviewing', 'sending' or 'submitted'. Only a contribution under review can be sent, so one that failed
+// or was not submitted can be sent again. The phase is a ref because keys can arrive before the next render.
+function useSubmission(actions, setState) {
+  const phase = useRef('reviewing');
+  const finish = (next, message) => {
+    phase.current = next;
+    setState(message);
+  };
+  const submit = async (proposal) => {
+    if (phase.current !== 'reviewing') return;
+    finish('sending', 'Submitting pull request…');
+    try {
+      const result = await actions.submit(proposal, true);
+      finish(result.submitted ? 'submitted' : 'reviewing', submissionMessage(result));
+    } catch (error) {
+      finish('reviewing', `Contribution failed: ${error.message}`);
+    }
+  };
+  return { phase, submit };
 }
 
-function handleReviewInput(input, key, state, actions, proposal, setProposal, onBack) {
-  if (state.editField) {
-    handleEditInput(input, key, state.editField, setProposal, state.setEditField, state.setState);
+function startEdit(setProposal, field, state, hint) {
+  updateProposalText(setProposal, field, () => '');
+  state.setEditField(field);
+  state.setState(hint);
+}
+
+function handleReviewShortcut(lower, state, submit, actions, proposal) {
+  if (lower === 't') {
+    startEdit(state.setProposal, 'title', state, 'Editing title · Enter to finish');
     return;
   }
-  if (key.escape) return onBack();
-  if (input.toLowerCase() === 't') {
-    updateProposalText(setProposal, 'title', () => '');
-    state.setEditField('title');
-    state.setState('Editing title · Enter to finish');
+  if (lower === 'b') {
+    startEdit(state.setProposal, 'body', state, 'Editing body · Esc to finish');
     return;
   }
-  if (input.toLowerCase() === 'b') {
-    updateProposalText(setProposal, 'body', () => '');
-    state.setEditField('body');
-    state.setState('Editing body · Esc to finish');
-    return;
-  }
-  if (input.toLowerCase() === 'p') {
+  if (lower === 'p') {
     actions.preview(proposal);
     state.setState('Preview only · no remote changes');
   }
-  if (input.toLowerCase() === 's') submitProposal(actions, proposal, state.setState);
+  if (lower === 'v' && actions.browseHistory) {
+    actions.browseHistory(proposal);
+  }
+  if (lower === 's') submit(proposal);
+}
+
+function handleReviewInput(input, key, state, { phase, submit }, actions, proposal, onBack) {
+  // As in the legacy TUI, nothing acts while the contribution is sent; once it is submitted, it can only be left.
+  if (phase.current === 'sending') return;
+  if (phase.current === 'submitted') return key.escape ? onBack() : undefined;
+  if (state.editField) {
+    handleEditInput(input, key, state.editField, state.setProposal, state.setEditField, state.setState);
+    return;
+  }
+  if (key.escape) return onBack();
+  const lower = input.toLowerCase();
+  handleReviewShortcut(lower, state, submit, actions, proposal);
 }
 
 function TuiContributionReview({ proposal: initialProposal, actions, onBack }) {
@@ -140,19 +167,17 @@ function TuiContributionReview({ proposal: initialProposal, actions, onBack }) {
   const [proposal, setProposal] = useState(initialProposal);
   const [editField, setEditField] = useState(null);
   const [state, setState] = useState('Awaiting review');
-  const handlers = { editField, setEditField, setState };
-  const publishing =
-    state === 'Submitting pull request…' ||
-    state.startsWith('Pull request created:') ||
-    state.startsWith('Not submitted:');
-  useInput((input, key) => handleReviewInput(input, key, handlers, actions, proposal, setProposal, onBack));
+  const handlers = { editField, setEditField, setState, setProposal };
+  const submission = useSubmission(actions, setState);
+  const phase = submission.phase.current;
+  useInput((input, key) => handleReviewInput(input, key, handlers, submission, actions, proposal, onBack));
   return createElement(
     Box,
     { flexDirection: 'column' },
     createElement(
       Text,
       { bold: true, color: semantic.primary },
-      publishing ? '3 / 3 Publish contribution' : '2 / 3 Review files',
+      phase === 'reviewing' ? '2 / 3 Review files' : '3 / 3 Publish contribution',
     ),
     createElement(
       ScrollContent,
@@ -160,8 +185,8 @@ function TuiContributionReview({ proposal: initialProposal, actions, onBack }) {
       createElement(Review, {
         proposal,
         onPreview: () => actions.preview(proposal),
-        onSubmit: () => submitProposal(actions, proposal, setState),
-        submitting: state === 'Submitting pull request…',
+        onSubmit: () => submission.submit(proposal),
+        submitting: phase === 'sending',
       }),
     ),
     createElement(Text, null, state),
@@ -268,10 +293,17 @@ function handleSelectionInput(input, key, fields, active, setValues, setActive, 
   return handleReviewSelection(input, key, create, () => setActive(fields.length));
 }
 
-function renderSelectionAction(label, active) {
+function SelectionAction({ label, active, onPress }) {
+  const hit = usePointer(true, onPress);
   return createElement(
     Box,
-    { borderStyle: 'round', borderColor: active ? semantic.primary : semantic.muted, paddingX: 1, marginRight: 1 },
+    {
+      borderStyle: 'round',
+      borderColor: active ? semantic.primary : semantic.muted,
+      paddingX: 1,
+      marginRight: 1,
+      ref: hit,
+    },
     createElement(Text, { bold: active }, `${active ? '› ' : ''}${label}`),
   );
 }
@@ -295,11 +327,21 @@ function renderSelectionField(field, value, active) {
   );
 }
 
-function renderSelectionForm(values, fields, active, error) {
+function renderSelectionForm(values, fields, active, error, onCancel, onReviewFiles) {
   const context = [values.scope?.toUpperCase(), values.kind, values.id].filter(Boolean).join(' · ');
   const actions = [
-    renderSelectionAction('CANCEL', active === fields.length),
-    renderSelectionAction('REVIEW FILES', active === fields.length + 1),
+    createElement(SelectionAction, {
+      key: 'cancel',
+      label: 'CANCEL',
+      active: active === fields.length,
+      onPress: onCancel,
+    }),
+    createElement(SelectionAction, {
+      key: 'review',
+      label: 'REVIEW FILES',
+      active: active === fields.length + 1,
+      onPress: onReviewFiles,
+    }),
   ];
   return createElement(
     Box,
@@ -340,8 +382,11 @@ function TuiContributionSelection({ actions, source = '', request = {}, onBack =
   useInput((input, key) => {
     if (!proposal) handleSelectionInput(input, key, fields, active, setValues, setActive, create, onBack);
   });
+  const reviewFiles = () => {
+    createSelectionProposal(actions, values, setProposal, setError);
+  };
   if (proposal) return renderTuiContributionReview({ proposal, actions, onBack: () => setProposal(null) });
-  return renderSelectionForm(values, fields, active, error);
+  return renderSelectionForm(values, fields, active, error, onBack, reviewFiles);
 }
 
 export function renderTuiContributionSelection({ actions, source = '', request = {}, onBack = () => {} }) {

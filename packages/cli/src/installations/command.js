@@ -8,13 +8,14 @@ import {
   standaloneDestinations,
 } from '@grasdouble/kitia-application/installations';
 import { scanInstalledInventory } from '@grasdouble/kitia-application/inventory';
+import { unavailableCatalogCode } from '@grasdouble/kitia-domain/catalogs';
 import { validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
 import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { createInstalledInventoryReader, resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
-import { createReport, writeJson } from '../command-line/output.js';
-import { findCatalogResource, standaloneKinds } from '../command-line/resources.js';
+import { createReport, errorDiagnostic, writeJson } from '../command-line/output.js';
+import { failure, findCatalogResource, standaloneKinds } from '../command-line/resources.js';
 import { terminalLine } from '../source-inspection/installed.js';
 
 const optionSpec = {
@@ -42,7 +43,7 @@ const usage = `Usage:
 
 function lifecycleError(report, error) {
   report.status = 'error';
-  report.errors.push({ code: error.code ?? 'LIFECYCLE_FAILED', message: error.message });
+  report.errors.push(errorDiagnostic(error));
 }
 
 function validateOutputOptions(options) {
@@ -123,7 +124,7 @@ function reportIdentity(resource) {
 function reportWarnings(report, unavailable = []) {
   for (const { catalog, error } of unavailable) {
     report.warnings.push({
-      code: 'CATALOG_UNAVAILABLE',
+      code: unavailableCatalogCode(error),
       message: `Catalog ${catalog} is unavailable: ${error.message}`,
     });
   }
@@ -225,12 +226,8 @@ function findInstalled(resources, { kind, id, catalog }) {
       (resource.id === id || resource.name === id) &&
       (!catalog || catalogMatches(resource.catalog, catalog)),
   );
-  if (matches.length === 0)
-    throw Object.assign(new Error(`Resource is not installed: ${id}`), { code: 'RESOURCE_NOT_INSTALLED' });
-  if (matches.length > 1)
-    throw Object.assign(new Error(`Ambiguous installed resource: ${id}; specify --catalog`), {
-      code: 'AMBIGUOUS_RESOURCE',
-    });
+  if (matches.length === 0) throw failure(`Resource is not installed: ${id}`, 'RESOURCE_NOT_FOUND');
+  if (matches.length > 1) throw failure(`Ambiguous installed resource: ${id}; specify --catalog`, 'AMBIGUOUS_RESOURCE');
   return matches[0];
 }
 
@@ -245,8 +242,8 @@ async function selectedRef(resource, source, requestedRef) {
   if (requestedRef.length === 40) return requestedRef.toLowerCase();
   const revisions = await source.listStandalone(resource, 500);
   const matches = revisions.filter(({ sha }) => sha.toLowerCase().startsWith(requestedRef.toLowerCase()));
-  if (!matches.length) throw invalidArgument(`Unknown revision: ${requestedRef}`);
-  if (matches.length > 1) throw invalidArgument(`Ambiguous revision: ${requestedRef}`);
+  if (!matches.length) throw failure(`Unknown revision: ${requestedRef}`, 'RESOURCE_NOT_FOUND');
+  if (matches.length > 1) throw failure(`Ambiguous revision: ${requestedRef}`, 'AMBIGUOUS_RESOURCE');
   return matches[0].sha;
 }
 
@@ -385,8 +382,9 @@ async function validateUnambiguousTrackedScope(installed, scope, root, ctx) {
   const otherRoot = scope === 'user' ? ctx.cwd : ctx.home;
   const [selected, other] = await Promise.all([realpath(root), realpath(otherRoot)]);
   if (selected === other) {
-    throw invalidArgument(
+    throw failure(
       'Cannot replace a tracked resource because Project and User roots resolve to the same directory.',
+      'AMBIGUOUS_RESOURCE',
     );
   }
 }
@@ -462,14 +460,14 @@ function wantsBulkUpdate(resource, availableOnly, snapshot) {
 
 function addBulkSelectionWarning(report, error) {
   report.warnings.push({
-    code: error.code === 'CATALOG_UNAVAILABLE' ? 'CATALOG_UNAVAILABLE' : 'CATALOG_RESOURCE_MISSING',
+    code: error.code === 'RESOURCE_NOT_FOUND' ? 'CATALOG_RESOURCE_MISSING' : error.code,
     message: error.message,
   });
   report.status = 'attention';
 }
 
 function isBulkCatalogMiss(error) {
-  return error.code === 'RESOURCE_NOT_FOUND' || error.code === 'CATALOG_UNAVAILABLE';
+  return error.code === 'RESOURCE_NOT_FOUND' || error.code === unavailableCatalogCode(error);
 }
 
 async function selectBulkResource(command, installed, ctx, report) {
@@ -540,9 +538,17 @@ async function reviewResource(operation, resource, installed, options, root, sco
   return { operation, resource, review, installations, unchanged };
 }
 
+// Uninstall reads the installed inventory, which can name catalogs that are no longer registered.
+function requireRegisteredCatalog(command, catalog, { resources, unavailable, empty }) {
+  if (!catalog || command === 'uninstall') return;
+  const registered = [...resources, ...unavailable].map((entry) => entry.catalog).concat(empty);
+  if (!registered.some((name) => catalogMatches(name, catalog))) throw invalidArgument(`Unknown catalog: ${catalog}`);
+}
+
 async function prepareReviews(command, positionals, options, ctx, root, scope, report) {
   const inventory = command === 'install' && !options.ref ? { resources: [] } : await readInstalled(scope, root);
   const snapshot = await ctx.catalogIndex.read();
+  requireRegisteredCatalog(command, options.catalog, snapshot);
   reportWarnings(report, snapshot.unavailable);
   const resources = await selectionFor(command, positionals, options, ctx, inventory, snapshot, report, scope, root);
   if (command === 'update' && positionals.length === 0 && resources.length === 0) {

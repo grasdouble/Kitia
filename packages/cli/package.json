@@ -4,9 +4,6 @@
   "type": "module",
   "exports": {
     "./command-line": "./src/command-line/index.js",
-    "./catalogs": "./src/catalogs/index.js",
-    "./catalog-management": "./src/catalog-management/index.js",
-    "./plugins": "./src/plugins/index.js",
     "./source-inspection": "./src/source-inspection/index.js",
     "./diagnostics": "./src/diagnostics/index.js",
     "./collections": "./src/collections/index.js",

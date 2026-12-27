@@ -14,6 +14,11 @@ function unsupported(message) {
   throw new Error(`Unsupported installation target: ${message}`);
 }
 
+/** A refusal to replace or remove files whose content or origin is not the tracked one. */
+export function localConflict(message, details) {
+  return Object.assign(new Error(message), { code: 'LOCAL_CONFLICT', ...details });
+}
+
 export function validateInstallationTarget({ kind, scope, client }) {
   if (kind === 'plugin') {
     if (!nativeScopes[client]?.includes(scope)) unsupported(`${client} plugin scope ${scope}`);

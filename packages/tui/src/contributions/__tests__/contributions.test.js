@@ -44,7 +44,8 @@ test('standalone contribution keeps supplied fields framed and advances through 
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
   let output = '';
-  const ui = { output: () => output };
+  let stderrText = '';
+  const ui = { output: () => output + stderrText };
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
       output += chunk.toString();
@@ -55,7 +56,8 @@ test('standalone contribution keeps supplied fields framed and advances through 
   stdout.rows = 50;
   stdout.isTTY = true;
   const stderr = new Writable({
-    write(_chunk, _encoding, callback) {
+    write(chunk, _encoding, callback) {
+      stderrText += chunk.toString();
       callback();
     },
   });
@@ -109,12 +111,33 @@ test('standalone contribution keeps supplied fields framed and advances through 
       assert.match(output, new RegExp(label));
     }
     assert.ok(output.indexOf('CANCEL') < output.indexOf('REVIEW FILES'));
-    for (let index = 0; index < 9; index += 1) {
+    const focusRegexes = [
+      /› Mode:/,
+      /› Scope:/,
+      /› Identifier:/,
+      /› Catalog:/,
+      /› Local source copy/,
+      /› Project target:/,
+      /› Repository destination:/,
+      /› CANCEL/,
+      /› REVIEW FILES/,
+    ];
+    for (const regex of focusRegexes) {
+      const previousLength = output.length;
       stdin.write('\t');
-      await waitForOutput();
+      await waitForMatch({ output: () => output.slice(previousLength) }, regex);
     }
     stdin.write('\r');
-    await waitForMatch(ui, /2 \/ 3 Review files/);
+    await waitForOutput();
+    assert.ok(reviewedRequest, 'actions.review should have been called for the review transition');
+    try {
+      await waitForMatch(ui, /2 \/ 3 Review files/);
+    } catch (error) {
+      const tail = output.slice(-800);
+      assert.fail(
+        `Review header never appeared after actions.review.\nSTDERR (first 400 chars): ${stderrText.slice(0, 400)}\nOutput tail: ${tail}`,
+      );
+    }
     assert.equal(reviewedRequest.id, 'supplied-skill');
     assert.equal(reviewedRequest.catalog, 'DemoTools');
     assert.equal(reviewedRequest.copy, '.skills/supplied-skill');

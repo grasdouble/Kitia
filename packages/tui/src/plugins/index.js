@@ -1,10 +1,4 @@
-import {
-  discoverNativeMarketplaces,
-  registerNativeMarketplace,
-  browseNativeMarketplaceOffers,
-  refreshNativeMarketplace,
-  removeNativeMarketplace,
-} from '@grasdouble/kitia-application/plugins';
+import { discoverNativeMarketplaces } from '@grasdouble/kitia-application/plugins';
 import { createNativeMarketplaceList, createNativeMarketplaceOfferResult } from '@grasdouble/kitia-react-ui/plugins';
 import { Box, Text, useInput } from 'ink';
 import { Children, cloneElement, createElement, useMemo, useRef, useState } from 'react';
@@ -23,6 +17,7 @@ import {
   useNavigationBlocked,
   useSearching,
 } from '../dashboard/primitives.js';
+import { DASHBOARD_THEME } from '../dashboard/theme.js';
 import {
   clampedIndex,
   DetailsPane,
@@ -32,27 +27,13 @@ import {
   useListWheel,
   Workspace,
 } from '../dashboard/workspace.js';
+import { OperationStatus, useNativeOperation } from './operation.js';
 import { clientsColumn, MarketplaceBack, MarketplaceFilterRow, MarketplaceIssues } from './workspace.js';
 
 export async function listNativeMarketplaces(clients, ports) {
   const inventory = await discoverNativeMarketplaces(clients, ports);
   const discovered = ports.discoverSources ? await ports.discoverSources() : [];
   return { ...inventory, discovered };
-}
-
-export function registerNativeMarketplaceCommand(source, clients, ports) {
-  return registerNativeMarketplace(source, clients, ports);
-}
-export function browseNativeMarketplaceOffersCommand(client, name, ports) {
-  return browseNativeMarketplaceOffers(client, name, ports);
-}
-
-export function refreshNativeMarketplaceCommand(client, registrationId, ports) {
-  return refreshNativeMarketplace(client, registrationId, ports);
-}
-
-export function removeNativeMarketplaceCommand(client, registrationId, ports) {
-  return removeNativeMarketplace(client, registrationId, ports);
 }
 
 function handleFilterInput(input, key, setFilter, setEditing) {
@@ -260,6 +241,7 @@ function marketplaceDialogs({
           subtitle: pending.label,
           onClose: () => confirmMarketplaceInput('n', {}, pending, setPending),
         },
+        pending.notice && createElement(Text, { color: DASHBOARD_THEME.semantic.warning }, pending.notice),
         createElement(DashboardAction, {
           label: 'Confirm',
           onActivate: () => confirmMarketplaceInput('y', {}, pending, setPending),
@@ -342,6 +324,7 @@ function MarketplaceScreen(props) {
   const [editingRegistrationSource, setEditingRegistrationSource] = useState(true);
   const [source, setSource] = useState('');
   const [registerClients, setRegisterClients] = useState([]);
+  const { running, run } = useNativeOperation();
   useBlockNavigation(registering || Boolean(pending));
   useKeyboardOwner(editing, { close: () => setEditing(false), passesArrows: true });
   useKeyboardOwner(registering && editingRegistrationSource, { close: () => setEditingRegistrationSource(false) });
@@ -356,10 +339,11 @@ function MarketplaceScreen(props) {
       return [];
     }
   };
-  const mutate = (label, action) =>
+  const mutate = (label, action, notice) =>
     activate(async () => {
-      if (props.confirmMutations && !(await new Promise((resolve) => setPending({ label, resolve })))) return [];
-      const result = await action();
+      if (props.confirmMutations && !(await new Promise((resolve) => setPending({ label, notice, resolve }))))
+        return [];
+      const result = await run(`Applying marketplace action: ${label}`, action);
       await reload();
       return result;
     });
@@ -376,6 +360,7 @@ function MarketplaceScreen(props) {
   };
   useInput(
     (input, key) => {
+      if (running) return;
       if (props.onBack && !pending && !registering && (input === 'f' || blocked())) return;
       handleMarketplaceScreenInput(input, key, {
         pending,
@@ -466,7 +451,7 @@ function MarketplaceScreen(props) {
     { flexDirection: 'column', flexGrow: 1 },
     createElement(
       Enabled,
-      { active: !registering && !pending },
+      { active: !registering && !pending && !running },
       createElement(
         DashboardBox,
         { inventory: true },
@@ -491,8 +476,9 @@ function MarketplaceScreen(props) {
               props.register(source, clients),
             ),
           onRefresh: (client, id) => mutate(`Refresh ${id} (${client})`, () => props.refresh(client, id)),
-          onRemove: (client, id) => mutate(`Remove ${id} (${client})`, () => props.remove(client, id)),
+          onRemove: (client, id, notice) => mutate(`Remove ${id} (${client})`, () => props.remove(client, id), notice),
         }),
+        createElement(OperationStatus, { label: running }),
         marketplaceOutput(Text, actionError),
         marketplaceOfferResult(OfferResult, offerResult, offerLoading, offerError, filter),
       ),
@@ -519,9 +505,4 @@ export function renderNativeMarketplaces(props) {
   return createElement(MarketplaceScreen, props);
 }
 
-export {
-  createNativePluginActions,
-  renderCatalogPluginTargets,
-  renderNativePluginInventory,
-  renderNativePluginPage,
-} from './native.js';
+export { renderCatalogPluginTargets, renderNativePluginInventory, renderNativePluginPage } from './native.js';

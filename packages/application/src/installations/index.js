@@ -1,4 +1,9 @@
-import { standaloneInstallPaths, validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
+import {
+  localConflict,
+  standaloneInstallPaths,
+  validateInstallationTarget,
+} from '@grasdouble/kitia-domain/installations';
+import { assertSupportedInventory } from '@grasdouble/kitia-domain/inventory';
 
 export async function reviewUpdate({ root, paths, kind, scope, client }, { files }) {
   const target = validateInstallationTarget({ kind, scope, client });
@@ -11,7 +16,7 @@ export async function applyReviewedUpdate({ root, review, replacements }, { file
 }
 
 export async function installReviewedFiles({ root, review, replacements }, { files }) {
-  if (Object.values(review.expected).some(Boolean)) throw new Error('Installation destination already exists.');
+  if (Object.values(review.expected).some(Boolean)) throw localConflict('Installation destination already exists.');
   await files.replace(root, review.expected, replacements);
   return { installed: Object.keys(replacements) };
 }
@@ -53,6 +58,12 @@ function ensureLockShape(lock) {
   lock.lock_version ??= 1;
   if (lock.catalog == null || lock.catalog === 'kitia') lock.catalog = 'grasdouble/Kitia';
   lock.sources ??= {};
+  return lock;
+}
+
+async function readSupportedLock(root, files) {
+  const lock = ensureLockShape((await files.readLock(root)) ?? {});
+  assertSupportedInventory(lock);
   return lock;
 }
 
@@ -186,7 +197,7 @@ function verifyOwnedFiles(expected, expectedExecutable, previous) {
       fingerprint !== previous.files?.[path]?.sha256 ||
       (expectedExecutable[path] !== undefined && expectedExecutable[path] !== previous.files?.[path]?.executable)
     ) {
-      throw Object.assign(new Error(`Installed file was modified: ${path}`), { reviewConflict: true });
+      throw localConflict(`Installed file was modified: ${path}`, { reviewConflict: true });
     }
   }
 }
@@ -239,12 +250,12 @@ async function uninstallResource(request, files, lock, paths, expected, expected
 
 function validateDestinations(operation, previous, replacements, expected) {
   if (operation === 'install' && Object.values(expected).some(Boolean)) {
-    throw new Error('Installation destination already exists.');
+    throw localConflict('Installation destination already exists.');
   }
   if (operation !== 'update') return;
   for (const path of Object.keys(replacements)) {
     if (!Object.hasOwn(previous.files, path) && expected[path] !== null) {
-      throw new Error(`Installation destination already exists: ${path}`);
+      throw localConflict(`Installation destination already exists: ${path}`);
     }
   }
 }
@@ -296,7 +307,7 @@ function validateOperation(operation) {
 }
 
 async function readResourceLock(request, files) {
-  const lock = ensureLockShape((await files.readLock(request.root)) ?? {});
+  const lock = await readSupportedLock(request.root, files);
   return { lock, previous: lockResource(lock, request.resource) };
 }
 
@@ -304,7 +315,7 @@ function validateAdditionalInstall(previous, resource) {
   if (!previous) return;
   if (!resource.destinations) throw new Error('Resource is already installed.');
   if (!provenanceMatches(previous, resource)) {
-    throw new Error('Resource is already installed from different source provenance.');
+    throw localConflict('Resource is already installed from different source provenance.');
   }
 }
 
@@ -320,7 +331,7 @@ function validateResourceOwnership(operation, previous, resource) {
     return;
   }
   if (!provenanceMatches(previous, resource)) {
-    throw new Error('Installed resource provenance does not match the catalog resource.');
+    throw localConflict('Installed resource provenance does not match the catalog resource.');
   }
 }
 
@@ -387,7 +398,7 @@ function checkedTreeMetadata(operation, request, payload) {
 export async function applyReviewedCatalogResourceLifecycle(review, { files }) {
   if (review.auditBlocked) throw new Error('Standalone resource audit blocks this installation.');
   const { operation, request, previous, paths, expected, expectedExecutable, replacements } = review;
-  const lock = ensureLockShape((await files.readLock(request.root)) ?? {});
+  const lock = await readSupportedLock(request.root, files);
   if (JSON.stringify(lock) !== review.lockSnapshot) throw new Error('Installation lock changed since review.');
   return applyLifecycle(
     operation,

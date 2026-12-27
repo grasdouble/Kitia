@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 
 import { mountDashboard } from '../mount.js';
 import { createSessionFetch, workspaceActions } from '../transport.js';
@@ -287,6 +288,54 @@ test('packaged dashboard keeps inventory and catalog rows selectable with detail
     assert.match(document.querySelector('.dashboard-resource-details').textContent, /Release plugin · plugin/);
     assert.match(document.querySelector('.dashboard-resource-details').textContent, /Grouped plugin details/);
   } finally {
+    restore();
+  }
+});
+
+test('catalog plugin install names the marketplace, client and source it asks to register', async () => {
+  const requests = [];
+  const registration = {
+    client: 'claude',
+    marketplace: 'acme',
+    source: 'https://github.com/acme/plugins',
+    id: 'acme from https://github.com/acme/plugins',
+    notice: 'Registers marketplace acme in Claude Code, to install tool@acme from it.',
+  };
+  const fetcher = async (_url, options) => {
+    if (options.method === 'GET') return Response.json({ plugins: [], clients: [] });
+    const body = JSON.parse(options.body);
+    requests.push(body.registrations);
+    if (!body.registrations) return Response.json({ registrationsRequired: [registration] }, { status: 409 });
+    return Response.json({ result: [{ client: 'claude', scope: 'user', cancelled: true }] });
+  };
+  const dom = new JSDOM('<main id="root"></main>');
+  const restore = installBrowserGlobals(dom, fetcher);
+  const prompts = [];
+  dom.window.confirm = (text) => {
+    prompts.push(text);
+    return prompts.length === 1;
+  };
+  const root = createRoot(dom.window.document.getElementById('root'));
+  try {
+    const { NativeInstall } = createViews(fetcher);
+    const resource = { id: 'tool@acme', name: 'tool', offers: [{ id: 'tool@acme', name: 'tool', client: 'claude' }] };
+    await act(async () => root.render(NativeInstall({ resource, onBack() {} })));
+    await act(async () => dom.window.document.querySelector('input[type="checkbox"]').click());
+    const install = [...dom.window.document.querySelectorAll('button')].find(
+      ({ textContent }) => textContent === 'Install selected targets',
+    );
+    await act(async () => {
+      install.click();
+      await flushReact();
+    });
+    assert.deepEqual(prompts, [
+      'Confirm install tool for claude: user?',
+      'Registers marketplace acme in Claude Code, to install tool@acme from it.\nSource: https://github.com/acme/plugins\n\nRegister this marketplace?',
+    ]);
+    const { client, marketplace, source } = registration;
+    assert.deepEqual(requests, [undefined, [{ client, marketplace, source, approved: false }]]);
+  } finally {
+    await act(async () => root.unmount());
     restore();
   }
 });

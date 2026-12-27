@@ -47,9 +47,10 @@ function offerRow(row, selected, shortcut, label, onSelect) {
     onActivate: () => onSelect(row.key),
   };
   const clients = [...new Set(row.offers.map(({ plugin }) => clientLabels[plugin.client] ?? plugin.client))];
-  return h(Action, props, () =>
+  return h(Action, props, (focused) =>
     h(TableColumns, {
       selected,
+      focused,
       cells: [{ value: `${selected ? '›' : ' '} ${row.name}` }, clientsColumn(clients.join(' / '))],
     }),
   );

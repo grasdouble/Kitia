@@ -1,3 +1,4 @@
+import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 import { catalogFacetOptions, catalogSortChoices, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
 import { Box, useBoxMetrics, useFocusManager, useInput } from 'ink';
@@ -26,7 +27,7 @@ import {
   Workspace,
   wrappedIndex,
 } from '../dashboard/workspace.js';
-import { createCatalogInstallationAction, renderCatalogInstallationAction } from '../installations/index.js';
+import { renderCatalogInstallationAction } from '../installations/index.js';
 import { FacetControl, handleMenuInput, useFacetMenu } from './facet-menu.js';
 
 // In menu order. `values` names the option list and, in the plural, the facet.
@@ -438,7 +439,7 @@ function CatalogScreen(props) {
   const [memory] = useState(() => props.memory ?? {});
   const [installationRequest, setInstallationRequest] = useState();
   const fallbackLifecycle = useMemo(
-    () => (props.source ? createCatalogInstallationAction({ source: props.source }) : undefined),
+    () => (props.source ? createStandaloneInstallations({ source: props.source }) : undefined),
     [props.source],
   );
   const installationLifecycle = props.installationLifecycle ?? fallbackLifecycle;

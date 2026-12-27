@@ -5,8 +5,17 @@ import { createInventoryMigrationAdapter, createSelfUpdateAdapter } from '../mai
 
 export async function restartDashboardCommand(entry, args) {
   const child = spawn(process.execPath, [entry, ...args], { stdio: 'inherit', windowsHide: true });
-  const [code] = await once(child, 'close');
-  return code ?? 1;
+  // Ending first would leave the restarted dashboard alone in the terminal.
+  const forward = (signal) => child.kill(signal);
+  process.on('SIGINT', forward);
+  process.on('SIGTERM', forward);
+  try {
+    const [code] = await once(child, 'close');
+    return code ?? 1;
+  } finally {
+    process.off('SIGINT', forward);
+    process.off('SIGTERM', forward);
+  }
 }
 
 const registry = 'https://registry.npmjs.org/@grasdouble%2Fkitia/latest';
@@ -39,7 +48,8 @@ async function resolveVersion(version, updater, entry, fetch) {
 }
 
 export function createDashboardMaintenance({ project, user, version, env, entry, fetch = globalThis.fetch }) {
-  const updater = createSelfUpdateAdapter({ cwd: project, home: user, env });
+  // Run from home: a project can select another version or setup of the package manager.
+  const updater = createSelfUpdateAdapter({ home: user, env });
   const migration = createInventoryMigrationAdapter();
   let check;
   let pending;

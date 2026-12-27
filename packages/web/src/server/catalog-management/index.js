@@ -1,5 +1,4 @@
 import {
-  CATALOG_PRESETS,
   addCatalog,
   addCatalogFromPreset,
   editCatalog,
@@ -10,6 +9,7 @@ import {
   refreshCatalog,
   removeCatalog,
 } from '@grasdouble/kitia-application/catalog-management';
+import { CATALOG_PRESETS } from '@grasdouble/kitia-domain/catalog-management';
 
 const routePath = '/api/catalog-management';
 const refreshPath = `${routePath}/refresh`;

@@ -136,6 +136,7 @@ test('catalog package lifecycle prepares selected offers from the workspace befo
   const route = routeFor(
     {
       claude: {
+        listMarketplaces: async () => [{ name: 'claude', source: 'acme/plugins' }],
         async installPlugin(...args) {
           calls.push(args);
           return 'installed';
@@ -176,4 +177,78 @@ test('catalog package lifecycle prepares selected offers from the workspace befo
   assert.equal(response.status, 200);
   assert.equal(result.result[0].ok, true);
   assert.deepEqual(calls, [[resource.id, 'user', resource.repository]]);
+});
+
+test('a catalog installation registers only the marketplace source that was approved', async () => {
+  const source = 'https://github.com/acme/plugins';
+  const resource = {
+    kind: 'plugin',
+    id: 'review@team',
+    name: 'Review',
+    client: 'claude',
+    catalog: 'team',
+    repository: source,
+    ref: 'e'.repeat(40),
+    packagePath: 'plugins/review',
+  };
+  const calls = [];
+  const markets = [];
+  const route = routeFor(
+    {
+      claude: {
+        listMarketplaces: async () => markets,
+        async register(added) {
+          calls.push(['register', added]);
+          markets.push({ name: 'team', source: added });
+        },
+        async installPlugin(id) {
+          calls.push(['install', id]);
+          return 'installed';
+        },
+      },
+    },
+    {
+      workspace: { catalogIndex: { read: async () => ({ resources: [resource], unavailable: [], empty: [] }) } },
+      sourceInspection: { inspect: async () => ({ audit: { complete: true, findings: [] } }) },
+    },
+  );
+  const post = (registrations) =>
+    route(
+      new Request('http://kitia.local/api/plugins/native', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'catalog',
+          operation: 'install',
+          consent: true,
+          group: { id: resource.id },
+          targets: [{ client: 'claude', id: resource.id, scope: 'user' }],
+          registrations,
+        }),
+      }),
+    );
+  const wanted = { client: 'claude', marketplace: 'team', source };
+  for (const registrations of [
+    undefined,
+    [],
+    [{ ...wanted, source: 'https://github.com/evil/plugins', approved: true }],
+    [{ ...wanted, client: 'omp', approved: true }],
+  ]) {
+    const challenge = await post(registrations);
+    assert.equal(challenge.status, 409);
+    const { registrationsRequired } = await challenge.json();
+    assert.deepEqual(
+      registrationsRequired.map(({ client, marketplace, source }) => ({ client, marketplace, source })),
+      [wanted],
+    );
+  }
+  const declined = await (await post([{ ...wanted, approved: false }])).json();
+  assert.equal(declined.result[0].cancelled, true);
+  assert.deepEqual(calls, []);
+
+  const installed = await (await post([{ ...wanted, approved: true }])).json();
+  assert.equal(installed.result[0].registeredMarketplace, 'team');
+  assert.deepEqual(calls, [
+    ['register', source],
+    ['install', 'review@team'],
+  ]);
 });

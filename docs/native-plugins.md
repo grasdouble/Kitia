@@ -48,8 +48,8 @@ In dashboard **Marketplace** and local Web **Inventory**, `profile` identifies C
 
 Kitia reads installed plugins from the native clients, including plugins installed outside Kitia. `.agents/kitia-lock.json` tracks standalone artifact files managed by Kitia; installing or displaying a native plugin does not add a lockfile entry. An unavailable client inventory is reported separately from an empty inventory.
 
-In dashboard **Add** or local Web **Browse resources**, choose **Install**,
-then select one client and an applicable scope. In the terminal, the standard **Install Options** dialog uses `Tab` to move, `Enter` or `Space` to activate, and `Esc` to go back. Preview does not require the client selection used by installation.
+In dashboard **Add**, choose **Install resource**; in local Web **Browse resources**, choose **Install**.
+Then select one or more clients, an applicable scope for each, and **Install selected targets**. In the terminal, press the number shown before an action to use it; **Back** or `Esc` closes the list. While a confirmation is open, `Esc` only cancels that confirmation. While a native operation is running, the dashboard says so and ignores every key and click until it ends or asks for a confirmation; `Ctrl+C` still quits. Kitia stops a client command that does not finish within 45 seconds and reports it as an error. Kitia reports a result for each client and scope. Preview does not require the client selection used by installation.
 
 | Client | Install and activation scopes |
 | --- | --- |
@@ -57,7 +57,7 @@ then select one client and an applicable scope. In the terminal, the standard **
 | GitHub Copilot CLI | **User** calls the native installer and enables the plugin for the user. **Project** declares repository activation instead of issuing a global install. |
 | Oh My Pi | **User** or **Project** for marketplace plugins. There is no separate Claude-style **Local** scope. |
 
-If a native installation needs first-time marketplace registration, Kitia reviews and confirms registration separately from installation. Canceling installation leaves the confirmed registration in place. Kitia refuses to reuse a same-named marketplace pointing elsewhere or to bypass native policy. For example, a Claude command approval must be confirmed for that exact command, not accepted automatically.
+If a native installation needs first-time marketplace registration, Kitia asks to confirm the installation, then the registration separately, once for each client. Both confirmations come before any change, so canceling either one leaves that client untouched; other selected clients continue if you only decline a registration. A confirmed registration stays in place if the installation then fails or if you decline a command that Claude asks to approve. Kitia refuses to reuse a same-named marketplace pointing elsewhere, to install when it cannot read the client's registrations, or to bypass native policy. For example, a Claude command approval must be confirmed for that exact command, not accepted automatically.
 
 For **Copilot Project**, Kitia reviews the target Git repository's `.github/copilot/settings.json` and adds an `enabledPlugins` entry, declaring the GitHub marketplace there if needed. Copilot processes the declaration on the next session. Kitia does not modify user activation or another project's settings. If a plugin is already active globally, adding a project declaration does not turn off that global activation. If it is only active in project A and you declare it in B, both projects can use it without activating it elsewhere. The same Copilot profile shares one installation and version for that plugin; the project scope controls where it is active, not where its files are stored. Remove the repository's declaration to remove that activation; a native uninstall affects the shared installation instead.
 

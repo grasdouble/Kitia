@@ -3,8 +3,9 @@ import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { readRegistryDocument, registryDocument } from '@grasdouble/kitia-application/catalog-management';
-import { groupPluginOffers } from '@grasdouble/kitia-application/catalogs';
+import { registryDocument } from '@grasdouble/kitia-application/catalog-management';
+import { readRegistryDocument } from '@grasdouble/kitia-domain/catalog-management';
+import { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
 
 import {
   createCatalogIndexReader,

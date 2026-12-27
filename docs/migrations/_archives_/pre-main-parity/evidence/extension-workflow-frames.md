@@ -1,6 +1,6 @@
 # P1 extension: inventory and catalog workflow frames
 
-Built dashboard entry points at 120 × 42, independent temporary fixtures; color omitted. See the [extension cases](../pre-main-parity-tracker.md#p1-code-and-test-audit-extension) for input sequences and disk observations.
+Built dashboard entry points at 120 × 42, independent temporary fixtures; color omitted. See the [extension cases](../tracker.md#p1-code-and-test-audit-extension) for input sequences and disk observations.
 
 ## E06 — Stale unmanaged removal
 

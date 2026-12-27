@@ -284,6 +284,17 @@ test('Add facet menus are operated from the keyboard', async (t) => {
   assert.deepEqual(labels(io), ['All catalogs', 'Fixture']);
 });
 
+test('Keys received together each act on the Add facet menu the previous one left', async (t) => {
+  const io = await openAdd(t, 140, 50);
+  await send(io, tab);
+  await openWith(io, enter);
+  await send(io, down + down);
+  assert.equal(activeOption(io), 'instruction');
+  await send(io, down + enter);
+  assert.deepEqual(menu(io), []);
+  assert.equal(filters(io).kind, 'skill');
+});
+
 test('An Add facet menu closes on an outside click, and the control under the pointer still acts', async (t) => {
   const io = await openAdd(t, 140, 50);
   await openFacet(io, 'License');

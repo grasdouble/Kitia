@@ -188,6 +188,7 @@ test('native route resolves the server catalog pin, preserves supported scopes, 
     ['claude', 'copilot', 'omp'].map((client) => [
       client,
       {
+        listMarketplaces: async () => [{ name: 'team', source: 'example/team' }],
         async installPlugin(id, scope, source) {
           calls.push([client, id, scope, source]);
           if (client === 'copilot' && scope === 'project') throw new Error('native operation denied');

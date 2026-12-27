@@ -237,6 +237,15 @@ function sortGroups(groups, sort) {
   });
 }
 
+// What each client does with the plugins of a marketplace it removes.
+const removalNotices = {
+  claude:
+    'Only the user declaration is removed. If it is the last declaration, Claude can uninstall plugins and delete their saved data.',
+  copilot:
+    'Copilot can refuse removal while plugins from this marketplace are installed. Kitia does not force removal.',
+  omp: 'Installed plugins are retained.',
+};
+
 function registrationActions(group, Action, props) {
   return group.registrations.flatMap((registration) => {
     const client = clientNames[registration.client] ?? registration.client;
@@ -246,12 +255,15 @@ function registrationActions(group, Action, props) {
         label: `Refresh ${client}`,
         onActivate: () => props.onRefresh(registration.client, registration.registrationId),
       }),
-      createElement(Action, {
-        key: `remove:${registration.client}:${registration.registrationId}`,
-        label: `Remove ${client}`,
-        onActivate: () => props.onRemove(registration.client, registration.registrationId),
-      }),
-    ];
+      registration.builtIn
+        ? null
+        : createElement(Action, {
+            key: `remove:${registration.client}:${registration.registrationId}`,
+            label: `Remove ${client}`,
+            onActivate: () =>
+              props.onRemove(registration.client, registration.registrationId, removalNotices[registration.client]),
+          }),
+    ].filter(Boolean);
   });
 }
 

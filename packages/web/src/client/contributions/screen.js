@@ -1,9 +1,7 @@
-import { createContributionSelection } from '@grasdouble/kitia-react-ui/contributions';
+import { createContributionReview, createContributionSelection } from '@grasdouble/kitia-react-ui/contributions';
 import { createElement, useState } from 'react';
 
-import { createWebContributionReview } from './panel.js';
-
-const Review = createWebContributionReview({
+const Review = createContributionReview({
   Section: ({ children }) => createElement('section', null, children),
   Heading: ({ children }) => createElement('h2', null, children),
   Text: ({ children }) => createElement('p', null, children),

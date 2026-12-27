@@ -1,4 +1,4 @@
-import { catalogRepositoryId } from '@grasdouble/kitia-application/catalog-management';
+import { catalogRepositoryId } from '@grasdouble/kitia-domain/catalog-management';
 import { createElement as h } from 'react';
 
 import { accept, cancel, choices, close, commit, DialogScroll, field, line, Option, warning } from './modal.js';
@@ -44,7 +44,7 @@ function savedText(verb, name, result) {
   return `Catalog ${verb}: ${result?.catalog ?? name}${indexed}.`;
 }
 
-export function save(dialog, name, change, set) {
+export function save(dialog, name, change, set, refresh) {
   const { present, past } = verbs[dialog.intent];
   commit(
     set,
@@ -52,6 +52,7 @@ export function save(dialog, name, change, set) {
     change,
     (result) => ({ ...dialog, step: 'result', saved: true, message: savedText(past, name, result) }),
     (detail) => ({ ...dialog, step: 'result', message: `Catalog ${dialog.intent} failed: ${detail}` }),
+    refresh,
   );
 }
 
@@ -64,7 +65,7 @@ function submit(dialog, { props, set }) {
     entries: setup === 'custom' ? dialog.entries : [],
   };
   const change = () => (intent === 'edit' ? props.onEdit?.(id, definition) : props.onAdd?.(definition));
-  save(dialog, definition.name, change, set);
+  save(dialog, definition.name, change, set, props.onRefreshCatalogs);
 }
 
 function typed(value, input, key) {

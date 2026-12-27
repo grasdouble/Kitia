@@ -311,6 +311,29 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   assert.equal(marketplaceReads, 1);
 });
 
+test('an offer installs from its marketplace, not from the external source of its package', async (t) => {
+  const market = { name: 'team', registrationId: 'team', client: 'copilot', source: 'github/awesome-copilot' };
+  const plugin = {
+    id: 'review@team',
+    client: 'copilot',
+    marketplace: 'team',
+    provenance: 'https://github.com/other/review',
+  };
+  const Marketplace = createMarketplaceDashboard(
+    { ...components, terminalLayout: true, NativeInventory: () => null },
+    {
+      marketplaces: async () => ({ registrations: [market] }),
+      inventory: async () => ({ plugins: [] }),
+      offers: async () => ({ offers: [{ market, plugin }] }),
+      OfferInstall: ({ plugins }) => h('p', null, `Marketplace of the offer: ${plugins[0].sourceRepository}`),
+    },
+  );
+  const { text, click } = await host(t, Marketplace, { scope: 'project', switchScope: () => {}, active: true });
+  await click('Add');
+  await click('Install plugin');
+  assert.match(text(), /Marketplace of the offer: github\/awesome-copilot/);
+});
+
 test('inventory search matches every term, in any order, against the metadata of a resource', async (t) => {
   const { actions } = workspaceFixture();
   const issues = [{ code: 'UPDATE_AVAILABLE', paths: ['.agents/skills/review/SKILL.md'] }];

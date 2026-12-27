@@ -1,6 +1,5 @@
 import { installCatalogPlugin, removeCatalogPlugin, updateCatalogPlugin } from '@grasdouble/kitia-application/plugins';
 import { inspectSource } from '@grasdouble/kitia-application/source-inspection';
-import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { createInstallationReview } from '@grasdouble/kitia-react-ui/installations';
 import { Box, Text, useInput } from 'ink';
 import { createElement, useEffect, useState } from 'react';
@@ -115,10 +114,6 @@ async function applyInstallation(lifecycle, review, setState) {
 
 export function renderCatalogInstallationAction({ lifecycle, request, onClose }) {
   return createElement(CatalogInstallationAction, { lifecycle, request, onClose });
-}
-
-export function createCatalogInstallationAction({ source }) {
-  return createStandaloneInstallations({ source });
 }
 
 const pluginOperations = {

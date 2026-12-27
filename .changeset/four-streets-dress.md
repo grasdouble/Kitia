@@ -2,4 +2,4 @@
 {}
 ---
 
-Document session-level Advisor requirements for migration iterations
+Remove mandatory Advisor requirements from migration guidance.

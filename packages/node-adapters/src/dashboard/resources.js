@@ -1,8 +1,4 @@
-import {
-  assessCatalogSnapshot,
-  groupPluginOffers,
-  matchInstalledResource,
-} from '@grasdouble/kitia-application/catalogs';
+import { assessCatalogSnapshot, matchInstalledResource } from '@grasdouble/kitia-application/catalogs';
 import { scanInstalledInventory } from '@grasdouble/kitia-application/inventory';
 import {
   inspectInstalledResource,
@@ -10,6 +6,7 @@ import {
   listPluginSourceRevisions,
   listSourceRevisions,
 } from '@grasdouble/kitia-application/source-inspection';
+import { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { createSourceInspection } from '../source-inspection/index.js';

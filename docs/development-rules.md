@@ -1,10 +1,10 @@
-# Development Rules for the New Package Architecture
+# Development Rules for the Package Architecture
 
-These rules apply to code under `packages/*`. Until the final cutover, the existing implementation in `app/` and the public website in root `web/` are read-only; only `app/` is a behavior reference for the CLI, TUI, and packaged local Web interface. The public website is outside migration scope. The final cutover may change package metadata, build wiring, and dispatch entry points, but must not rewrite or delete legacy implementation files.
+These rules apply to code under `packages/*`. The legacy implementation in `app/` and the public website in root `web/` are read-only; only `app/` is a behavior reference for the CLI, TUI, and packaged local Web interface. The public website is out of scope for these rules. Only a task explicitly scoped to that change may touch package metadata, build wiring, or dispatch entry points, and it must not rewrite or delete legacy implementation files.
 
 ## Package boundaries
 
-The initial package graph is:
+The package graph is:
 
 ```mermaid
 flowchart TD
@@ -18,22 +18,27 @@ flowchart TD
   WebClient["web/client in browser"]
   Application --> Domain
   NodeAdapters --> Application
+  NodeAdapters --> Domain
   CLI --> Application
   CLI --> Domain
   CLI --> NodeAdapters
   TUI --> Application
+  TUI --> Domain
   TUI --> NodeAdapters
   TUI --> ReactUI
   WebServer --> Application
+  WebServer --> Domain
   WebServer --> NodeAdapters
   WebClient --> ReactUI
 ```
 
 This graph shows permitted internal dependencies. `domain`, `application`, and `react-ui` have no direct Node built-in dependencies; `application` owns use cases and port contracts and depends on domain. `node-adapters` implements each shared Node I/O port once. CLI, TUI, and the Web server composition root assemble those implementations; interface-specific terminal and browser interaction remains local. The `web` package has separate Node server and browser client entry graphs. `domain`, `application`, `react-ui`, and `web/client` must not import `node-adapters` or Node built-ins. Shared React component source receives renderer primitives from the TUI and Web client. CLI, TUI, and Web must not depend on one another.
 
-All new packages are private workspace packages. Only the user-facing Kitia package is published. At cutover, its distributable must include the code from private packages; it must not rely on private runtime dependencies that are unavailable from npm.
+Only the user-facing Kitia package is published. All other packages under `packages/*` are private workspace packages. The published distributable must include the code from private packages; it must not rely on private runtime dependencies that are unavailable from npm.
 
 Imports crossing package boundaries MUST use the dependency's exported package-name subpath (for example, `@grasdouble/kitia-domain/catalogs`), never a relative path into another package's `src/`. Declare every cross-package import as a workspace dependency in the importing package's manifest. Relative imports are reserved for modules within the same package.
+
+Import every value from the package that defines it. A production module MUST NOT re-export another package's export, whether directly, after importing it, or through a constant alias, and MUST NOT wrap it in a function that only forwards its arguments. A function around an imported one is justified when it adds behavior, such as validation, defaults, formatting, or dependency wiring. A capability's `index.js` may export its own package's modules: it is that package's entry point.
 
 ## Organizing code
 
@@ -49,7 +54,7 @@ Unit tests MUST live in a `__tests__/` directory adjacent to the source module u
 
 Architecture import restrictions apply to production modules. Files under `__tests__/` may import Node built-ins required by the test runner, but cross-package imports in tests must still use package names and obey the dependency graph.
 
-Documentation validation tests remain in `docs/test/` because they validate repository documentation as a whole rather than one source module. Legacy `app/test/` and public `web/test/` remain unchanged under the migration's read-only and out-of-scope boundaries; they are not covered by the new package rule.
+Documentation validation tests remain in `docs/test/` because they validate repository documentation as a whole rather than one source module. Legacy `app/test/` and public `web/test/` remain unchanged because `app/` and `web/` are read-only; they are not covered by the package test rule above.
 
 ## Functional design
 
@@ -66,16 +71,16 @@ The CLI keeps its own interaction contract and may add, change, or remove comman
 
 ## Automated architecture gates
 
-The first infrastructure iteration must add `packages/*` to `pnpm-workspace.yaml` and the root Oxfmt `format` glob. It must not change `app/` or `web/` implementation code.
+`pnpm-workspace.yaml` and the root Oxfmt `format` glob must include `packages/*`. A change to this configuration must not change `app/` or `web/` implementation code.
 
-CI must enforce the package dependency graph and forbidden legacy/interface imports. Tests of the architecture checker must include negative fixtures for ordinary imports, `import type`, dynamic imports, and re-exports. They must prove that `domain`, `application`, `react-ui`, and `web/client` cannot import `node-adapters` or Node built-ins. Test the guardrail itself; a rule with no failing fixture is not considered verified. Any change to a rule, threshold, exclusion, or guardrail contract test needs an explicit rationale and independent review.
+CI must enforce the package dependency graph and forbidden legacy/interface imports. In production files, the same checker rejects these forms of re-exporting another `@grasdouble` package: `export … from` and `export * from`; exporting an imported name, including as the default export; and exporting a constant that is an imported name, a member of a namespace import, or a name destructured from one. It does not detect functions that only forward their arguments, objects that group imported values, or constants that read a member of an imported object: check these in review. Tests of the architecture checker must include negative fixtures for ordinary imports, `import type`, dynamic imports, and re-exports. They must prove that `domain`, `application`, `react-ui`, and `web/client` cannot import `node-adapters` or Node built-ins. Test the guardrail itself; a rule with no failing fixture is not considered verified. Any change to a rule, threshold, exclusion, or guardrail contract test needs an explicit rationale and independent review.
 
-Coverage instrumentation must include every production source file in a package, including files not imported by tests. The accepted line/branch thresholds are 90%/85% for `domain` and `application`, and 80%/70% for `node-adapters`, `react-ui`, `cli`, `tui`, and `web`. The infrastructure iteration must make these thresholds enforceable in CI.
+Coverage instrumentation must include every production source file in a package, including files not imported by tests. The accepted line/branch thresholds are 90%/85% for `domain` and `application`, and 80%/70% for `node-adapters`, `react-ui`, `cli`, `tui`, and `web`. CI must enforce these thresholds.
 
-The first infrastructure iteration must also add CI checks for newly introduced secrets and vulnerable dependencies. New findings block the change; findings already present in untouched legacy code are tracked separately and do not silently become blockers for this migration. Complexity and nesting gates apply to new production code.
+CI must also check for newly introduced secrets and vulnerable dependencies. New findings block the change; findings already present in untouched legacy code are tracked separately and do not silently become blockers for work in `packages/*`. Complexity and nesting gates apply to new production code.
 
 ## Formatting and package acceptance
 
 The root format script must include all supported source files under `packages/*`; run the formatter on only modified supported files. Keep package boundaries independent of the public website in `web/`.
 
-Before cutover, create the public Kitia package tarball with `pnpm pack`, install it outside the workspace, and exercise the CLI, TUI, and local Web packaged paths. Workspace-only success is not package acceptance.
+Before a release, create the public Kitia package tarball with `pnpm pack`, install it outside the workspace, and exercise the CLI, TUI, and local Web packaged paths. Workspace-only success is not package acceptance.

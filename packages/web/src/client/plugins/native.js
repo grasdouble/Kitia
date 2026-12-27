@@ -53,15 +53,48 @@ async function submitConfirmedMutation(body, prompt, confirm, fetcher) {
   try {
     return await request(fetcher, route, 'POST', { ...body, consent: true });
   } catch (error) {
-    return retryApprovedMutation(error, body, prompt, confirm, fetcher);
+    return answerChallenge(error, body, prompt, confirm, fetcher);
   }
 }
 
-async function retryApprovedMutation(error, body, prompt, confirm, fetcher) {
-  const approval = error.status === 409 ? error.result?.approvalRequired : undefined;
-  if (!approval) throw error;
-  if (!(await confirm({ ...prompt, approval, exactApproval: true }))) return { cancelled: true };
-  return request(fetcher, route, 'POST', { ...body, consent: true, approval });
+async function answerChallenge(error, body, prompt, confirm, fetcher) {
+  const challenge = error.status === 409 ? error.result : undefined;
+  if (challenge?.registrationsRequired)
+    return answerRegistrations(challenge.registrationsRequired, body, prompt, confirm, fetcher);
+  if (challenge?.approvalRequired) return answerApproval(challenge, body, prompt, confirm, fetcher);
+  throw error;
+}
+
+// Nothing has changed yet: every registration is answered on its own, then the same request is sent with the answers.
+async function answerRegistrations(required, body, prompt, confirm, fetcher) {
+  const registrations = [...(body.registrations ?? [])];
+  for (const registration of required) {
+    const approved = Boolean(await confirm({ ...registration, operation: 'marketplace-add' }));
+    const { client, marketplace, source } = registration;
+    registrations.push({ client, marketplace, source, approved });
+  }
+  return submitConfirmedMutation({ ...body, registrations }, prompt, confirm, fetcher);
+}
+
+async function answerApproval(challenge, body, prompt, confirm, fetcher) {
+  const { approvalRequired: approval, pending, outcomes } = challenge;
+  const approved = await confirm({ ...prompt, approval, exactApproval: true });
+  if (!pending) {
+    return approved ? submitConfirmedMutation({ ...body, approval }, prompt, confirm, fetcher) : { cancelled: true };
+  }
+  const remaining = approved
+    ? await submitPendingTargets({ ...body, approval, targets: pending }, prompt, confirm, fetcher)
+    : pending.map(({ client, scope }) => ({ client, scope, cancelled: true }));
+  return { result: [...outcomes, ...remaining] };
+}
+
+// The other targets are settled: they are not sent again, and their outcomes survive a failure here.
+async function submitPendingTargets(body, prompt, confirm, fetcher) {
+  try {
+    return (await submitConfirmedMutation(body, prompt, confirm, fetcher)).result;
+  } catch (error) {
+    return body.targets.map(({ client, scope }) => ({ client, scope, ok: false, error: error.message }));
+  }
 }
 
 async function confirmedRequest(body, confirm, fetcher) {

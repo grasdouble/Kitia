@@ -1,7 +1,13 @@
+import { unavailableCatalogCode } from '@grasdouble/kitia-domain/catalogs';
+
 export const standaloneKinds = new Set(['skill', 'agent', 'instruction']);
 
 const catalogKey = (name) => name.toUpperCase();
-const failure = (message, code) => Object.assign(new Error(message), { code });
+export const failure = (message, code) => Object.assign(new Error(message), { code });
+
+export function unavailableCatalog(catalog, error) {
+  return failure(`Catalog ${catalog} is unavailable: ${error.message}`, unavailableCatalogCode(error));
+}
 
 function matchesIdentity(resource, { kind, id, catalog }) {
   if (kind ? resource.kind !== kind : !standaloneKinds.has(resource.kind)) return false;
@@ -23,8 +29,7 @@ export async function findCatalogResource(catalogIndex, query) {
   const { id, catalog } = query;
   const unavailable =
     catalog && snapshot.unavailable.find((entry) => catalogKey(entry.catalog) === catalogKey(catalog));
-  if (unavailable)
-    throw failure(`Catalog ${catalog} is unavailable: ${unavailable.error.message}`, 'CATALOG_UNAVAILABLE');
+  if (unavailable) throw unavailableCatalog(catalog, unavailable.error);
   const candidates = snapshot.resources.filter((resource) => matches(resource, query));
   if (candidates.length === 0) throw failure(`Resource not found: ${id}`, 'RESOURCE_NOT_FOUND');
   if (candidates.length !== 1)

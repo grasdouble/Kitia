@@ -24,7 +24,7 @@ const shown = (io) => screen(io).join('\n');
 const forwardDelete = '\x1b[3~';
 
 async function open(t, options) {
-  return openDashboard(t, 140, 50, { resources: [offered], ...options });
+  return openDashboard(t, 140, 55, { resources: [offered], ...options });
 }
 
 test('the tallies count both scopes, and unmanaged copies lead the default order', async (t) => {
@@ -36,11 +36,11 @@ test('the tallies count both scopes, and unmanaged copies lead the default order
 
   // Two updates across the scopes, one of them in the listed scope.
   assert.match(shown(io), /0 current · 0 warning\(s\) +2 │/);
-  assert.match(shown(io), /\[Update all \(1\) \(U\)\]/);
+  assert.match(shown(io), /Update all \(1\) \(U\)/);
   assert.match(shown(io), /1 managed · 1 unmanaged +2 │/);
   assert.match(shown(io), /› zz-local +skill +Unmanaged[^\n]*\n[^\n]* skill-01 +skill +Update available/);
   assert.doesNotMatch(shown(io), /^ *Inventory *$|Clear filters/m);
-  assert.match(shown(io), /› User +Project[^\n]*\[Hide unmanaged \(h\)\]/);
+  assert.match(shown(io), /› User +Project[^\n]*Hide unmanaged \(h\)/);
 });
 
 test('the details page through the recorded source, with the legacy actions below', async (t) => {
@@ -86,7 +86,7 @@ test('an undescribed unmanaged copy shows its path and client without paging, be
   await send(io, 'r');
   await waitFor(io, /› user-review/);
   assert.match(shown(io), /\.claude\/agents\/user-review\.md[\s\S]*INSTALLED FOR[\s\S]*Claude Code/);
-  assert.match(shown(io), /\[Remove\] +\[Preview \/ audit \(p\)\]/);
+  assert.match(shown(io), /Remove +Preview \/ audit \(p\)/);
 });
 
 test('D hides the details, C K L cycle the filters and Delete starts the removal', async (t) => {
@@ -146,7 +146,7 @@ test('Tab goes through the tab bar, the scope and the controls in the legacy ord
 
   await press(io, tab, 3);
   await send(io, enter);
-  assert.match(shown(io), /\[Show unmanaged \(h\)\]/);
+  assert.match(shown(io), /Show unmanaged \(h\)/);
   await send(io, enter);
   for (const control of ['› Search', '› Kind', '› Catalog', '› License', '› Sort by']) {
     await send(io, tab);
@@ -174,7 +174,7 @@ test('switching scope starts from no filter or selection, as in legacy, and keep
 
   await send(io, 'h');
   await send(io, '2');
-  assert.match(shown(io), /\[Show unmanaged \(h\)\]/);
+  assert.match(shown(io), /Show unmanaged \(h\)/);
 });
 
 test('Delete and Backspace never start a removal while the search is focused', async (t) => {
@@ -202,7 +202,7 @@ test('the selection and Hide unmanaged survive a visit to Manage Catalog', async
   await send(io, 'g');
   await waitFor(io, /CONNECTED CATALOGS/);
   await send(io, escape);
-  await waitFor(io, /\[Show unmanaged \(h\)\]/);
+  await waitFor(io, /Show unmanaged \(h\)/);
   assert.doesNotMatch(shown(io), /local-0\d +skill/);
 });
 
@@ -234,7 +234,7 @@ test('an unreadable installation record is reported once above an empty table', 
   await send(io, 'r');
   await waitFor(io, /USER · /);
   assert.equal(shown(io).match(/USER · /g).length, 1);
-  assert.ok(shown(io).indexOf('USER · ') > shown(io).indexOf('[Hide unmanaged'), shown(io));
+  assert.ok(shown(io).indexOf('USER · ') > shown(io).indexOf('Hide unmanaged'), shown(io));
   assert.match(shown(io), /No matching resources\./);
   assert.match(shown(io), /No resource selected; see scan/);
 });

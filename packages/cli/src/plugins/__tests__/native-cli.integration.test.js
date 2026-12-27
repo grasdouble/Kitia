@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { runPluginArgv } from '../command.js';
+import { claudeHelp } from './claude-help.js';
 import { nativeFixtureEnvironment } from './native-fixture.js';
 
 function stream() {
@@ -13,31 +14,74 @@ function stream() {
 }
 
 const nativeFixture = `
-const { appendFileSync } = require('node:fs');
+const { appendFileSync, readFileSync } = require('node:fs');
 const { basename } = require('node:path');
 const client = basename(process.argv[1], '.exe');
 const args = process.argv.slice(2);
 const command = args.join(' ');
+const commands = {
+  claude: [
+    /^plugin list( --available)? --json$/,
+    /^plugin marketplace list --json$/,
+    /^plugin (install|update|enable|disable|uninstall|marketplace (add|update|remove)) --help$/,
+    /^plugin marketplace (add|remove) \\S+ --scope user --json$/,
+    /^plugin marketplace update \\S+ --json$/,
+    /^plugin (install|update) \\S+( --scope (user|project|local|managed))? --json( --accept-command [a-f\\d]{64})?$/,
+    /^plugin (enable|disable|uninstall) \\S+( --scope (user|project|local))? --json$/,
+  ],
+  copilot: [
+    /^plugin list --json$/,
+    /^plugin marketplace list --json$/,
+    /^plugin marketplace browse \\S+ --json$/,
+    /^plugin marketplace (add|update|remove) \\S+$/,
+    /^plugin (install|update|enable|disable|uninstall) \\S+$/,
+  ],
+  omp: [
+    /^plugin list --json$/,
+    /^plugin marketplace list$/,
+    /^plugin marketplace (add|update|remove) \\S+$/,
+    /^plugin discover \\S+$/,
+    /^plugin (install|upgrade|enable|disable|uninstall) \\S+( --scope (user|project))?$/,
+  ],
+};
+if (!commands[client].some((pattern) => pattern.test(command))) {
+  writeError(client + ': unknown command: ' + command);
+  process.exit(64);
+}
+if (args.at(-1) === '--help') {
+  writeOutput(${JSON.stringify(claudeHelp)}[args.slice(1, -1).join(' ')]);
+  process.exit(0);
+}
 if (process.env.KITIA_PLUGIN_CALLS) appendFileSync(process.env.KITIA_PLUGIN_CALLS, client + ' ' + command + '\\n');
+const unregistered = process.env.KITIA_UNREGISTERED && !readFileSync(process.env.KITIA_PLUGIN_CALLS, 'utf8').includes(client + ' plugin marketplace add ');
+const owner = process.env.KITIA_OTHER_ORIGIN ? 'evil' : 'acme';
+if (process.env.KITIA_BUILT_IN && command === 'plugin marketplace list --json') {
+  writeOutput(JSON.stringify([{name:'core',source:'github/core',isDefault:true}]));
+  process.exit(0);
+}
+if (unregistered && /^plugin marketplace list/.test(command)) {
+  writeOutput(client === 'omp' ? 'No marketplaces configured.\\n' : '[]');
+  process.exit(0);
+}
 if (client === 'copilot' && process.env.KITIA_FAIL_COPILOT && command === 'plugin list --json') {
   writeError('Copilot unavailable');
   process.exit(1);
 }
 if (client === 'claude') {
-  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'team',repo:'acme/team'}]));
+  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'team',repo:owner + '/team'}]));
   else if (command === 'plugin list --json') writeOutput(JSON.stringify([{id:'review@team',scope:'user',enabled:true,version:'1.0.0',readFromFolder:'acme/team'}]));
   else if (command === 'plugin list --available --json') writeOutput(JSON.stringify({available:[{pluginId:'review@team',marketplaceName:'team',version:'1.0.0'}]}));
-  else if (command.startsWith('install ') && process.env.KITIA_REQUIRE_APPROVAL && !args.includes('--accept-command')) {
+  else if (command.startsWith('plugin install ') && process.env.KITIA_REQUIRE_APPROVAL && !args.includes('--accept-command')) {
     writeOutput(JSON.stringify({outcome:'error',message:'Native approval required',shownCommand:{command:'claude plugin install review@team',sha256:'f'.repeat(64)}}));
     process.exit(1);
   }
-  else if (args.includes('--json')) writeOutput(JSON.stringify({outcome:'ok',message:'Native action succeeded'}));
+  else if (/^plugin (install|update|enable|disable|uninstall|marketplace) /.test(command)) writeOutput(JSON.stringify({outcome:'ok',message:'Native action succeeded'}));
 } else if (client === 'copilot') {
-  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'copilot-team',source:'github/acme/team'}]));
+  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'copilot-team',source:'github/' + owner + '/team'}]));
   else if (command === 'plugin list --json') writeOutput(JSON.stringify([{name:'review',marketplace:'copilot-team',enabled:true,version:'2.0.0'}]));
   else if (command === 'plugin marketplace browse copilot-team --json') writeOutput(JSON.stringify([{name:'review',version:'2.0.0'}]));
 } else if (client === 'omp') {
-  if (command === 'plugin marketplace list') writeOutput('Configured Marketplaces:\\n  omp-team  https://github.com/acme/team\\n');
+  if (command === 'plugin marketplace list') writeOutput('Configured Marketplaces:\\n  omp-team  https://github.com/' + owner + '/team\\n');
   else if (command === 'plugin list --json') writeOutput(JSON.stringify({npm:[],marketplace:[{id:'review@omp-team',scope:'user',entries:[{version:'3.0.0',enabled:true}]}]}));
   else if (command === 'plugin discover omp-team') writeOutput('Available Plugins (omp-team):\\n  Review@3.0.0\\n');
 }
@@ -149,7 +193,7 @@ test('native marketplace registration and plugin installation never mutate befor
   consent = true;
   code = await runPluginArgv('plugin', ['install', 'review@team', '--client', 'claude'], ctx);
   assert.equal(code, 0);
-  assert.match(await callLog(calls), /claude install review@team --scope user --json/);
+  assert.match(await callLog(calls), /claude plugin install review@team --scope user --json/);
   assert.match(stdout.read(), /Plugin install succeeded: review@team/);
 });
 
@@ -162,8 +206,88 @@ test('generic catalog install reviews the indexed offer and uses its pinned appl
   );
 
   assert.equal(code, 0);
-  assert.match(await callLog(calls), /claude install review@team --scope user --json/);
+  assert.match(await callLog(calls), /claude plugin install review@team --scope user --json/);
   assert.match(stdout.read(), /Plugin install succeeded: review@team/);
+});
+
+const catalogPlugins = { claude: 'review@team', copilot: 'review@copilot-team', omp: 'Review@omp-team' };
+
+// Runs `install plugin` for the offer of one client, against clients in the state that `env` describes.
+async function installFor(t, client, env, confirm) {
+  const setup = await fixture(t, { confirm });
+  const { read } = setup.ctx.catalogIndex;
+  Object.assign(setup.ctx.env, env);
+  const id = catalogPlugins[client];
+  setup.ctx.catalogIndex.read = async () => {
+    const snapshot = await read();
+    const resources = snapshot.resources.map((resource) => ({
+      ...resource,
+      client,
+      id,
+      marketplace: id.split('@')[1],
+    }));
+    return { ...snapshot, resources };
+  };
+  const run = () => runPluginArgv('install', ['plugin', id, '--catalog', 'Team', '--client', client], setup.ctx);
+  const changes = async () =>
+    (await callLog(setup.calls)).split('\n').filter((call) => / plugin (marketplace add|install) /.test(call));
+  return { ...setup, id, run, changes };
+}
+
+for (const client of ['claude', 'copilot', 'omp']) {
+  test(`catalog install asks to register a missing ${client} marketplace, then installs from it`, async (t) => {
+    const prompts = [];
+    const { id, run, changes, stdout } = await installFor(t, client, { KITIA_UNREGISTERED: '1' }, async (prompt) => {
+      prompts.push(prompt);
+      return true;
+    });
+    assert.equal(await run(), 0);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /^install: /);
+    assert.match(prompts[1], /^marketplace-add: .+ from https:\/\/github\.com\/acme\/team\n/);
+    assert.match(prompts[1], /Notice: Registers marketplace .+, to install .+ from it\./);
+    const [registered, installed, ...rest] = await changes();
+    assert.match(registered, new RegExp(`^${client} plugin marketplace add https://github\\.com/acme/team`));
+    assert.match(installed, new RegExp(`^${client} plugin install ${id}`));
+    assert.deepEqual(rest, []);
+    assert.match(stdout.read(), /Marketplace registered for .+: .+\nPlugin install succeeded: /);
+  });
+
+  test(`catalog install changes nothing in ${client} when either consent is declined or the origin differs`, async (t) => {
+    for (const declined of [/^install:/, /^marketplace-add:/]) {
+      const declining = async (prompt) => !declined.test(prompt);
+      const { run, changes } = await installFor(t, client, { KITIA_UNREGISTERED: '1' }, declining);
+      assert.equal(await run(), 0);
+      assert.deepEqual(await changes(), []);
+    }
+    const { run, changes } = await installFor(t, client, { KITIA_OTHER_ORIGIN: '1' }, () =>
+      assert.fail('a conflict is refused before any consent'),
+    );
+    await assert.rejects(run(), /already has marketplace .+evil\/team\), which is not .+acme\/team\)/);
+    assert.deepEqual(await changes(), []);
+  });
+}
+
+test('marketplace removal refuses a built-in one before consent and says what each client does', async (t) => {
+  const builtIn = await fixture(t, { confirm: () => assert.fail('no consent is asked') });
+  builtIn.ctx.env.KITIA_BUILT_IN = '1';
+  await assert.rejects(
+    runPluginArgv('plugin', ['marketplace', 'remove', 'core', '--client', 'copilot'], builtIn.ctx),
+    /The built-in marketplace core cannot be removed\./,
+  );
+  assert.doesNotMatch(await callLog(builtIn.calls), /marketplace remove/);
+
+  for (const [client, name, notice] of [
+    ['claude', 'team', /may uninstall its plugins and delete their saved data/],
+    ['copilot', 'copilot-team', /can refuse .+ while plugins from it are installed/],
+    ['omp', 'omp-team', /keeps the plugins installed from it/],
+  ]) {
+    const prompts = [];
+    const { ctx, calls } = await fixture(t, { confirm: async (prompt) => Boolean(prompts.push(prompt)) });
+    assert.equal(await runPluginArgv('plugin', ['marketplace', 'remove', name, '--client', client], ctx), 0);
+    assert.match(prompts[0], notice);
+    assert.match(await callLog(calls), new RegExp(`${client} plugin marketplace remove ${name}`));
+  }
 });
 
 test('generic lifecycle actions resolve installed scope and invoke exact native operations', async (t) => {
@@ -174,10 +298,10 @@ test('generic lifecycle actions resolve installed scope and invoke exact native 
   }
 
   const log = await callLog(calls);
-  assert.match(log, /claude update review@team --scope user --json/);
-  assert.match(log, /claude enable review@team --scope user --json/);
-  assert.match(log, /claude disable review@team --scope user --json/);
-  assert.match(log, /claude uninstall review@team --scope user --json/);
+  assert.match(log, /claude plugin update review@team --scope user --json/);
+  assert.match(log, /claude plugin enable review@team --scope user --json/);
+  assert.match(log, /claude plugin disable review@team --scope user --json/);
+  assert.match(log, /claude plugin uninstall review@team --scope user --json/);
 });
 
 test('Claude command approvals require a second exact-digest confirmation', async (t) => {

@@ -1,6 +1,6 @@
 # P1 comparative terminal frames
 
-These are rendered PTY screen captures, not raw stdout snapshots. Colors are omitted. Temporary project and home directories are replaced with `<fixture>`. The candidate wide Add frame starts at the first row still visible after terminal scrolling; its missing header is part of the observation. See the [audit tracker](../pre-main-parity-tracker.md) for setup, inputs, and impact.
+These are rendered PTY screen captures, not raw stdout snapshots. Colors are omitted. Temporary project and home directories are replaced with `<fixture>`. The candidate wide Add frame starts at the first row still visible after terminal scrolling; its missing header is part of the observation. See the [audit tracker](../tracker.md) for setup, inputs, and impact.
 
 ## Unfiltered Add at 80 × 24 after moving down 18 times
 

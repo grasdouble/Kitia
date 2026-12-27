@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
-import { createContributionCommands, previewContributionCommand, submitContributionCommand } from '../index.js';
+import { submitContributionProposal } from '@grasdouble/kitia-application/contributions';
+
+import { createContributionCommands, previewContributionCommand } from '../index.js';
 
 const run = promisify(execFile);
 
@@ -27,7 +29,7 @@ test('CLI preview-only reviews an unmanaged artifact without publishing', async 
     { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review' },
     ports,
   );
-  assert.deepEqual(await submitContributionCommand(proposal, ports, { confirmed: true }), {
+  assert.deepEqual(await submitContributionProposal(proposal, ports, { confirmed: true }), {
     submitted: false,
     reason: 'preview-only',
   });
