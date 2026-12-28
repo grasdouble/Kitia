@@ -1,14 +1,21 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { devNull, tmpdir } from 'node:os';
 import { dirname, join, posix, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { mayContainSecret } from '@grasdouble/kitia-domain/contributions';
+
 import { restoreInstructionSource } from '../installations/instructions.js';
+import { gitEnvironment } from './git-environment.js';
+import { createGithubRunner, readableGithub } from './github.js';
+import { addMarketplaceEntry, updateMarketplaceVersion } from './marketplace-manifest.js';
+import { prepareFork } from './push-target.js';
 import { normalizeNativeSkillEntry } from './skill-entry.js';
 import { scanManagedSkill, SKILL_LIMITS } from './skill-paths.js';
 
+export { createGithubRunner } from './github.js';
 export { createContributionResolver } from './resolver.js';
 
 const exec = promisify(execFile);
@@ -17,8 +24,6 @@ const TOTAL_LIMIT = 8 * 1024 * 1024;
 const PLUGIN_FILE_LIMIT = 8 * 1024 * 1024;
 const PLUGIN_TOTAL_LIMIT = 64 * 1024 * 1024;
 const PLUGIN_ENTRY_LIMIT = 2048;
-const SECRET =
-  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\b(?:github_pat_[\w]{20,}|gh[pousr]_[\w]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{10,}|sk-(?:proj-)?[\w-]{20,}|AIza[\w]{35})\b|(?:api[_-]?key|token|secret|password|credential)["']?\s*[:=]\s*["']?[^\s"'${}<>]{12,}/i;
 const SECRET_FILENAME =
   /^(?:\.env(?:\.(?!(?:example|sample|template)$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials\.json|\.netrc|\.npmrc)$/i;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -67,10 +72,11 @@ async function collect(
 
 async function collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked, excluded) {
   const path = relativePath ? `${relativePath}/${entry.name}` : entry.name;
-  if (excluded.has(path)) return;
-  if (skipGitMetadata(entry.name, rejectIgnored) || (IGNORED.has(entry.name) && !tracked.has(path))) return;
+  if (excluded.has(path)) return total.omitted?.push(path);
+  if (skipGitMetadata(entry.name, rejectIgnored) || (IGNORED.has(entry.name) && !tracked.has(path)))
+    return total.automatic?.push(path);
   if (!safePath(path)) throw Object.assign(new Error(`Unsafe contribution path: ${path}`), { code: 'unsafe-path' });
-  if (await skipGitIgnored(root, path, rejectIgnored, tracked)) return;
+  if (await skipGitIgnored(root, path, rejectIgnored, tracked)) return total.automatic?.push(path);
   await collectPath(root, path, files, total, rejectIgnored, tracked, excluded);
 }
 
@@ -115,18 +121,27 @@ async function collectFile(absolute, path, size, files, total, rejectIgnored, re
     throw Object.assign(new Error(`Contribution exceeds file limits at ${path}`), { code: 'size-limit' });
   }
   const contents = await readFile(absolute);
+  const { mode } = await lstat(absolute);
   const bytes = restore ? restore(contents) : contents;
-  appendFile(path, bytes, files, total, fileLimit);
+  appendFile(path, bytes, files, total, fileLimit, Boolean(mode & 0o111));
 }
 
-function appendFile(path, bytes, files, total, fileLimit) {
+function appendFile(path, bytes, files, total, fileLimit, executable) {
   if (bytes.length > fileLimit) {
     throw Object.assign(new Error(`Contribution exceeds file limits at ${path}`), { code: 'size-limit' });
   }
   const digest = createHash('sha256').update(bytes).digest('hex');
   const text = contributionText(bytes);
   const secret = containsSecret(path, bytes, text);
-  files.push({ path, bytes: secret ? undefined : bytes.toString('base64'), text, secret, size: bytes.length, digest });
+  files.push({
+    path,
+    bytes: secret ? undefined : bytes.toString('base64'),
+    text,
+    secret,
+    size: bytes.length,
+    digest,
+    ...(executable ? { executable } : {}),
+  });
   total.bytes += bytes.length;
 }
 
@@ -143,10 +158,11 @@ async function collectMappedEntry(root, request, context) {
   return files;
 }
 
-async function collectManagedSkill(root, { baseline, historical, nativeEntry }) {
-  const paths = await scanManagedSkill(root, baseline ?? {}, historical);
+async function collectManagedSkill(root, request, { baseline, historical, nativeEntry }, automatic, omitted) {
+  const paths = await scanManagedSkill(root, baseline ?? {}, historical, automatic);
   const files = [];
   const total = { bytes: 0 };
+  omitted.push(...(request.exclude ?? []).filter((path) => paths.delete(path)));
   for (const [path, size] of paths) {
     // A missing historical file that cannot be proposed is not a deletion.
     if (size === null) files.push({ path, digest: baseline[path].digest });
@@ -159,14 +175,17 @@ async function collectManagedSkill(root, { baseline, historical, nativeEntry }) 
   return files;
 }
 
-function collectContribution(root, request, context) {
-  if (request.kind === 'skill' && request.mode === 'installed') return collectManagedSkill(root, context);
+// The files to propose. The paths that the rules leave out are added to `automatic`, and those that the request leaves
+// out to `omitted`.
+function collectContribution(root, request, context, automatic, omitted = []) {
+  if (request.kind === 'skill' && request.mode === 'installed')
+    return collectManagedSkill(root, request, context, automatic, omitted);
   if (context.localEntry) return collectMappedEntry(root, request, context);
   return collect(
     root,
     '',
     [],
-    { bytes: 0 },
+    { bytes: 0, automatic, omitted },
     request.kind === 'plugin',
     new Set(Object.keys(context.baseline ?? {})),
     new Set(request.exclude ?? []),
@@ -184,14 +203,22 @@ function contributionText(bytes) {
 
 function containsSecret(path, bytes, text) {
   if (SECRET_FILENAME.test(posix.basename(path))) return true;
-  if (text !== null) return SECRET.test(text);
-  return SECRET.test(bytes.toString('latin1')) || SECRET.test(bytes.toString('utf16le'));
+  if (text !== null) return mayContainSecret(text);
+  return mayContainSecret(bytes.toString('latin1')) || mayContainSecret(bytes.toString('utf16le'));
 }
 
-function reviewedFile({ change, bytes, text, size, digest, secret }, path, findings, checkLinks) {
+function reviewedFile({ change, bytes, text, size, digest, secret, executable }, path, findings, checkLinks) {
   if (secret) findings.push({ code: 'secret', path, blocking: true });
   if (checkLinks && text != null && LINK.test(text)) findings.push({ code: 'link', path, blocking: true });
-  return { path, change, bytes: secret ? undefined : bytes, text: secret ? null : text, size, digest };
+  return {
+    path,
+    change,
+    bytes: secret ? undefined : bytes,
+    text: secret ? null : text,
+    size,
+    digest,
+    ...(executable ? { executable } : {}),
+  };
 }
 
 async function command(commandName, args, options = {}) {
@@ -233,8 +260,15 @@ function appendDeletedFiles(changes, baseline, found) {
   }
 }
 
-async function runGit(args, options) {
-  return command('git', args, options);
+// What was reviewed is committed as it is: no conversion of line endings, no hook, and no signature to unlock.
+const checkoutSettings = [
+  ['core.autocrlf', 'false'],
+  ['core.hooksPath', devNull],
+  ['commit.gpgSign', 'false'],
+];
+
+async function runGit(args, identity) {
+  return command('git', args, { env: { ...gitEnvironment(process.env, checkoutSettings), ...identity } });
 }
 
 async function assertSafeDestination(root, path) {
@@ -272,11 +306,11 @@ function validateDestinationInfo(info, isParent, path) {
     });
 }
 
-async function prepareCheckout(checkout, review, branch) {
+async function prepareCheckout(checkout, review) {
   await runGit(['clone', '--no-checkout', review.repository, checkout]);
   const { stdout: base } = await runGit(['-C', checkout, 'rev-parse', `origin/${review.baseBranch}`]);
   if (base !== review.base) return base;
-  await runGit(['-C', checkout, 'checkout', '-b', branch, base]);
+  await runGit(['-C', checkout, 'checkout', '-b', 'kitia/review', base]);
   return base;
 }
 
@@ -302,30 +336,52 @@ async function stageReviewedFile(checkout, file) {
   }
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, Buffer.from(file.bytes, 'base64'));
+  // A file that the repository already has keeps its own mode.
+  if (file.change === 'add' && file.executable) await chmod(target, 0o755);
 }
 
-async function commitReviewedFiles(checkout, title) {
-  await runGit(['-C', checkout, 'add', '--all']);
-  await runGit(['-C', checkout, 'commit', '-m', title]);
+// The commit is of the GitHub account, whose public address it shows, and not of the local Git configuration.
+function commitIdentity(author) {
+  if (!author) return undefined;
+  const { name, email } = author;
+  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 }
+
+async function commitReviewedFiles(checkout, title, author) {
+  await runGit(['-C', checkout, 'add', '--all']);
+  await runGit(['-C', checkout, 'commit', '-m', title], commitIdentity(author));
+}
+
+// The repository a branch is pushed to, as GitHub names it.
+const pushName = ({ pushRepositoryName, repositoryName, repository }) =>
+  pushRepositoryName ?? repositoryName ?? repository;
 
 async function publishBranch(checkout, review, branch) {
   const pushRepository = review.pushRepository ?? review.repository;
   const pushRemote = pushRepository === review.repository ? 'origin' : 'kitia-push';
   if (pushRemote !== 'origin') await runGit(['-C', checkout, 'remote', 'add', pushRemote, pushRepository]);
   const { stdout: remoteBranch } = await runGit(['ls-remote', pushRepository, `refs/heads/${branch}`]);
-  if (remoteBranch) return assertMatchingRemoteBranch(checkout, pushRepository, branch);
-  await runGit(['-C', checkout, 'push', '-u', pushRemote, branch]);
+  if (remoteBranch) return assertMatchingRemoteBranch(checkout, { pushRepository, name: pushName(review), branch });
+  await runGit(['-C', checkout, 'push', pushRemote, `HEAD:refs/heads/${branch}`]);
 }
 
-async function assertMatchingRemoteBranch(checkout, pushRepository, branch) {
+// The changes of a commit: the path, and the mode and contents before and after of every file.
+async function committedChanges(checkout, commit) {
+  const { stdout: parents } = await runGit(['-C', checkout, 'rev-list', '--parents', '--max-count=1', commit]);
+  if (parents.split(' ').length !== 2) return undefined;
+  const options = ['-r', '--no-renames', '--full-index', '--no-ext-diff'];
+  const { stdout } = await runGit(['-C', checkout, 'diff-tree', ...options, `${commit}^`, commit]);
+  return stdout;
+}
+
+// The catalog can have moved since the branch was pushed, so its changes are compared and not its whole tree.
+async function assertMatchingRemoteBranch(checkout, { pushRepository, name, branch }) {
   await runGit(['-C', checkout, 'fetch', pushRepository, branch]);
-  const { stdout: localTree } = await runGit(['-C', checkout, 'rev-parse', 'HEAD^{tree}']);
-  const { stdout: remoteTree } = await runGit(['-C', checkout, 'rev-parse', 'FETCH_HEAD^{tree}']);
-  if (localTree !== remoteTree)
-    throw Object.assign(new Error('Proposal branch contains different files; review again'), {
-      code: 'branch-conflict',
-    });
+  if ((await committedChanges(checkout, 'FETCH_HEAD')) !== (await committedChanges(checkout, 'HEAD')))
+    throw Object.assign(
+      new Error(`The existing branch ${name}:${branch} does not match this contribution. It was not changed.`),
+      { code: 'branch-conflict' },
+    );
 }
 
 async function createPullRequest(proposal, review, branch, runGithubCommand) {
@@ -344,19 +400,21 @@ async function createPullRequest(proposal, review, branch, runGithubCommand) {
       proposal.title,
       '--body',
       proposal.body ?? '',
+      // Only the owner of a personal fork changes it.
+      ...(review.headOwner ? ['--no-maintainer-edit'] : []),
     ]);
     return { url: stdout };
   } catch (error) {
-    return recoverPullRequest(branch, review, runGithubCommand, error);
+    return recoverPullRequest(head, branch, review, runGithubCommand, error);
   }
 }
 
-async function recoverPullRequest(branch, review, runGithubCommand, error) {
+async function recoverPullRequest(head, branch, review, runGithubCommand, error) {
   try {
     const { stdout } = await runGithubCommand([
       'pr',
       'view',
-      branch,
+      head,
       '--repo',
       review.repositoryName ?? review.repository,
       '--json',
@@ -366,22 +424,69 @@ async function recoverPullRequest(branch, review, runGithubCommand, error) {
     ]);
     return { url: stdout };
   } catch {
-    throw error;
+    throw new Error(
+      `Contribution branch ${pushName(review)}:${branch} is available. The pull request could not be confirmed; retry the same proposal. ${error.message}`,
+      { cause: error },
+    );
   }
 }
-async function publishProposal(proposal, runGithubCommand, forceAdditions) {
+
+// The patch of each reviewed file against the base branch, from the same staging as the pull request.
+async function reviewPatches(review, forceAdditions) {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-'));
+  try {
+    const checkout = join(root, 'repo');
+    if ((await prepareCheckout(checkout, review)) !== review.base) throw staleReview();
+    await stageReviewedFiles(checkout, review.files, forceAdditions);
+    await runGit(['-C', checkout, 'add', '--all']);
+    const patches = new Map();
+    for (const { path } of review.files) patches.set(path, await stagedPatch(checkout, path));
+    return patches;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function staleReview() {
+  return Object.assign(new Error('Contribution review is missing or has changed; review it again'), {
+    code: 'stale-review',
+  });
+}
+
+// A patch can also show what the repository had: a secret there is not shown either.
+async function stagedPatch(checkout, path) {
+  const options = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--no-relative', '--unified=2'];
+  const args = ['-C', checkout, '--literal-pathspecs', 'diff', '--cached', ...options, '--', path];
+  const env = gitEnvironment(process.env, checkoutSettings);
+  const { stdout } = await exec('git', args, { env, maxBuffer: 8 * 1024 * 1024 });
+  return mayContainSecret(stdout) || SECRET_FILENAME.test(posix.basename(path)) ? undefined : stdout;
+}
+
+// The same proposal always has the same branch, so sending it again after a failure reuses what was already pushed. The
+// changes of an artifact stay the same proposal when the catalog moves. A plugin is reviewed against one base.
+async function proposalBranch(checkout, review, kind) {
+  const { account, repository, pushRepository, baseBranch, base } = review;
+  const target = kind === 'plugin' ? [pushRepository, base] : [repository, baseBranch];
+  const identity = JSON.stringify([account, ...target, await committedChanges(checkout, 'HEAD')]);
+  return `kitia/contribute-${createHash('sha256').update(identity).digest('hex').slice(0, 32)}`;
+}
+
+async function publishProposal(proposal, runGithubCommand, { kind, author, forceAdditions, wait }) {
   const { review } = proposal;
   if (!review.repository || !review.baseBranch || !review.base)
     throw new Error('Review is missing repository/base provenance');
   await runGithubCommand(['auth', 'status']);
   const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-'));
-  const branch = `kitia/contribute-${review.reviewId}`;
   try {
     const checkout = join(root, 'repo');
-    const base = await prepareCheckout(checkout, review, branch);
+    const base = await prepareCheckout(checkout, review);
     if (base !== review.base) return { submitted: false, reason: 'stale-review' };
     await stageReviewedFiles(checkout, review.files, forceAdditions);
-    await commitReviewedFiles(checkout, proposal.title);
+    await commitReviewedFiles(checkout, proposal.title, author);
+    const branch = await proposalBranch(checkout, review, kind);
+    // The first change outside this computer: everything that can fail locally is done.
+    if (review.headOwner) await prepareFork(runGithubCommand, review, wait);
+    if (!(await isBaseCurrent(review))) return { submitted: false, reason: 'stale-review' };
     await publishBranch(checkout, review, branch);
     return await createPullRequest(proposal, review, branch, runGithubCommand);
   } finally {
@@ -424,8 +529,12 @@ async function isSavedReviewCurrent(saved, resolveRequest) {
   if (root !== saved.root) return false;
   const current = await collectContribution(root, saved.request, context);
   if (JSON.stringify(snapshotFiles(current)) !== JSON.stringify(snapshotFiles(saved.all))) return false;
-  const { stdout } = await runGit(['ls-remote', saved.review.repository, `refs/heads/${saved.review.baseBranch}`]);
-  return stdout.trim().split(/\s+/)[0] === saved.review.base;
+  return isBaseCurrent(saved.review);
+}
+
+async function isBaseCurrent({ repository, baseBranch, base }) {
+  const { stdout } = await runGit(['ls-remote', repository, `refs/heads/${baseBranch}`]);
+  return stdout.trim().split(/\s+/)[0] === base;
 }
 
 function sameReviewContext(context, previous) {
@@ -436,8 +545,14 @@ function sameRepository(context, previous) {
   return (
     context.repository === previous.repository &&
     context.baseBranch === previous.baseBranch &&
-    (context.pushRepository ?? context.repository) === (previous.pushRepository ?? previous.repository)
+    samePushTarget(context, previous)
   );
+}
+
+function samePushTarget(context, previous) {
+  const target = ({ repository, pushRepository = repository, visibility, plannedFork = false }) =>
+    JSON.stringify([pushRepository, visibility, plannedFork]);
+  return target(context) === target(previous);
 }
 
 function sameReviewPaths(context, previous) {
@@ -472,20 +587,37 @@ function sameReviewInputs(context, previous) {
 function snapshotFiles(entries) {
   return entries.map(({ path, digest }) => [path, digest]).sort(([left], [right]) => left.localeCompare(right));
 }
+
+// A mistyped exclusion would publish the file it was meant to keep.
+function validateExclusionsFound({ exclude = [] }, { baseline = {} }, files, omitted, automatic) {
+  // A deleted file is only in the baseline.
+  const known = new Set([...files.map(({ path }) => path), ...Object.keys(baseline), ...omitted]);
+  const left = (path) => automatic.some((skipped) => path === skipped || path.startsWith(`${skipped}/`));
+  const missing = exclude.find((path) => !known.has(path) && !left(path));
+  if (missing === undefined) return;
+  throw Object.assign(new Error(`Excluded file is not in the selected artifact: ${JSON.stringify(missing)}`), {
+    code: 'invalid-exclusions',
+  });
+}
+
 async function inspectContribution(request, context) {
   const root = selectedRoot(request, context);
   validatePluginPackagePath(request, context);
-  const all = await collectContribution(root, request, context);
+  const automatic = [];
+  const omittedPaths = [];
+  const all = await collectContribution(root, request, context, automatic, omittedPaths);
+  validateExclusionsFound(request, context, all, omittedPaths, automatic);
   validateCollectedEntries(request, context, all);
   const resolvedContext = resolvePluginVersion(request, context, all);
-  const files = compareFiles(all, resolvedContext.baseline);
+  const omitted = new Set(request.exclude);
+  const files = compareFiles(all, resolvedContext.baseline).filter(({ path }) => !omitted.has(path));
   assertUnchangedUpstream(files, resolvedContext);
   const marketplaceFile = request.kind === 'plugin' ? pluginManifestChange(request, resolvedContext) : null;
   validateNonEmptyReview(request, files, marketplaceFile);
   const prefix = validateRepositoryPrefix(resolvedContext.repositoryPath);
   validateUnmanagedDestinations(request, resolvedContext, files, prefix);
   const review = createReview(resolvedContext, files, marketplaceFile, prefix);
-  return { root, all, review };
+  return { root, all, review, automatic: automatic.sort() };
 }
 
 function assertUnchangedUpstream(files, { baseline, upstream }) {
@@ -549,10 +681,17 @@ function isMarkdownPath(path) {
   return path.toLowerCase().endsWith('.md');
 }
 
+function validPluginVersion(version) {
+  if (version === undefined) return true;
+  return typeof version === 'string' && /^[a-z\d][a-z\d._+-]{0,127}$/i.test(version) && !version.includes('..');
+}
+
 function resolvePluginVersion(request, context, all) {
   if (request.kind !== 'plugin') return context;
-  const packageManifest = findPluginPackageManifest(all, context.client);
-  return { ...context, pluginVersion: context.pluginVersion ?? packageManifest.manifest.version };
+  const { path, manifest } = findPluginPackageManifest(all, context.client);
+  if (!validPluginVersion(manifest.version))
+    throw Object.assign(new Error(`Invalid plugin version in ${path}.`), { code: 'invalid-plugin-version' });
+  return { ...context, pluginVersion: manifest.version };
 }
 
 function validateNonEmptyReview(request, files, marketplaceFile) {
@@ -583,6 +722,7 @@ function createReview(context, files, marketplaceFile, prefix) {
     reviewedFile(file, prefix ? `${prefix}/${file.path}` : file.path, reviewFindings, true),
   );
   if (marketplaceFile) reviewFiles.push(reviewedFile(marketplaceFile, marketplaceFile.path, reviewFindings, false));
+  if (context.problem) reviewFindings.push({ code: 'destination', message: context.problem, blocking: true });
   return {
     reviewId: randomUUID(),
     repository: context.repository,
@@ -592,6 +732,7 @@ function createReview(context, files, marketplaceFile, prefix) {
     pushRepository: context.pushRepository ?? context.repository,
     pushRepositoryName: context.pushRepositoryName,
     headOwner: context.headOwner,
+    account: context.account,
     visibility: context.visibility,
     plannedFork: context.plannedFork ?? false,
     repositoryPath: prefix,
@@ -602,10 +743,9 @@ function createReview(context, files, marketplaceFile, prefix) {
 function pluginManifestChange(request, context) {
   const descriptor = verifiedMarketplaceDescriptor(context.marketplaceManifest);
   const name = requestedPluginName(request);
-  const manifest = structuredClone(descriptor.value);
-  const index = manifest.plugins.findIndex((entry) => entry?.name?.toLowerCase() === name.toLowerCase());
-  applyMarketplacePluginChange(request.mode, manifest, index, name, context);
-  return serializeMarketplaceChange(descriptor, manifest);
+  const index = descriptor.value.plugins.findIndex((entry) => entry?.name?.toLowerCase() === name.toLowerCase());
+  const edit = request.mode === 'add' ? addMarketplacePlugin : updateMarketplacePlugin;
+  return marketplaceChange(descriptor, edit(descriptor, index, name, context));
 }
 
 function verifiedMarketplaceDescriptor(descriptor) {
@@ -623,29 +763,22 @@ function requestedPluginName(request) {
   throw Object.assign(new Error('Plugin name is required'), { code: 'missing-plugin-name' });
 }
 
-function applyMarketplacePluginChange(mode, manifest, index, name, context) {
-  if (mode === 'add') return addMarketplacePlugin(manifest, index, name, context);
-  updateMarketplacePlugin(manifest, index, name, context);
-}
-
-function addMarketplacePlugin(manifest, index, name, context) {
+function addMarketplacePlugin(descriptor, index, name, { repositoryPath, pluginVersion }) {
   if (index >= 0)
     throw Object.assign(new Error(`Marketplace already contains plugin: ${name}`), { code: 'plugin-exists' });
-  const repositoryPath = context.repositoryPath;
   if (!safePath(repositoryPath))
     throw Object.assign(new Error('Plugin package must be in a repository-relative path'), { code: 'unsafe-path' });
-  manifest.plugins.push({
+  return addMarketplaceEntry(descriptor, {
     name,
     source: `./${repositoryPath}`,
-    ...(context.pluginDescription ? { description: context.pluginDescription } : {}),
+    ...(pluginVersion ? { version: pluginVersion } : {}),
   });
 }
 
-function updateMarketplacePlugin(manifest, index, name, context) {
+function updateMarketplacePlugin(descriptor, index, name, context) {
   if (index < 0)
     throw Object.assign(new Error(`Marketplace plugin was not found: ${name}`), { code: 'plugin-not-found' });
-  const entry = manifest.plugins[index];
-  const recordedSource = entry.source;
+  const recordedSource = descriptor.value.plugins[index].source;
   if (
     typeof recordedSource !== 'string' ||
     (recordedSource.startsWith('./') ? recordedSource.slice(2) : recordedSource) !== context.repositoryPath
@@ -654,15 +787,11 @@ function updateMarketplacePlugin(manifest, index, name, context) {
       code: 'plugin-path-mismatch',
     });
   }
-  if (typeof context.pluginVersion === 'string' && entry.version !== undefined) {
-    manifest.plugins[index] = { ...entry, version: context.pluginVersion };
-  }
+  return updateMarketplaceVersion(descriptor, index, context.pluginVersion);
 }
 
-function serializeMarketplaceChange(descriptor, manifest) {
-  const text = `${JSON.stringify(manifest, null, 2)}\n`;
-  const previous = `${JSON.stringify(descriptor.value, null, 2)}\n`;
-  if (text === previous) return null;
+function marketplaceChange(descriptor, text) {
+  if (text === descriptor.text) return null;
   const bytes = Buffer.from(text);
   const secret = containsSecret(descriptor.path, bytes, text);
   return {
@@ -676,34 +805,46 @@ function serializeMarketplaceChange(descriptor, manifest) {
   };
 }
 
-export function createContributionAdapter({ resolveRequest, ghCommand = 'gh', runGithubCommand }) {
+export function createContributionAdapter({ resolveRequest, runGithubCommand, wait }) {
   if (typeof resolveRequest !== 'function')
     throw new TypeError('resolveRequest must resolve catalog and installation provenance');
-  const runGithub = runGithubCommand ?? ((args) => command(ghCommand, args));
+  const runGithub = readableGithub(createGithubRunner({ runGithubCommand }));
   const reviewed = new Map();
+  const savedReview = (proposal) => {
+    const saved = reviewed.get(proposal.review?.reviewId);
+    return saved && JSON.stringify(saved.review) === JSON.stringify(proposal.review) ? saved : undefined;
+  };
+  const forcesAdditions = ({ request }) => request.kind === 'skill' && request.mode === 'installed';
   return {
     async inspect(request) {
       const context = await resolveRequest(request);
-      const { root, all, review } = await inspectContribution(request, context);
+      const inspected = await inspectContribution(request, context);
+      const { review } = inspected;
+      reviewed.set(review.reviewId, { request, context, ...inspected });
       if (review.findings.length) return review;
-      reviewed.set(review.reviewId, { request, context, root, all, review });
       await runGithub(['auth', 'status']);
       return review;
     },
     async isCurrent(proposal) {
-      const saved = reviewed.get(proposal.review?.reviewId);
-      if (!saved || JSON.stringify(saved.review) !== JSON.stringify(proposal.review)) return false;
+      const saved = savedReview(proposal);
+      if (!saved || saved.review.findings.length) return false;
       return isSavedReviewCurrent(saved, resolveRequest);
     },
+    // For an interface that shows changes rather than files: the patches of a review by path, and the paths that the
+    // rules left out. A review that cannot be submitted has no patches.
+    async describe(proposal) {
+      const saved = savedReview(proposal);
+      if (!saved) throw staleReview();
+      const { review, automatic } = saved;
+      const patches = review.findings.length ? new Map() : await reviewPatches(review, forcesAdditions(saved));
+      return { patches, excluded: automatic };
+    },
     publish(proposal) {
-      const saved = reviewed.get(proposal.review?.reviewId);
-      if (!saved || JSON.stringify(saved.review) !== JSON.stringify(proposal.review)) {
-        throw Object.assign(new Error('Contribution review is missing or has changed; review it again'), {
-          code: 'stale-review',
-        });
-      }
-      const forceAdditions = saved.request.kind === 'skill' && saved.request.mode === 'installed';
-      return publishProposal({ ...proposal, review: saved.review }, runGithub, forceAdditions);
+      const saved = savedReview(proposal);
+      if (!saved || saved.review.findings.length) throw staleReview();
+      const { request, context } = saved;
+      const options = { kind: request.kind, author: context.author, forceAdditions: forcesAdditions(saved), wait };
+      return publishProposal({ ...proposal, review: saved.review }, runGithub, options);
     },
   };
 }

@@ -12,10 +12,14 @@ import termios
 import time
 
 
-FRAME_HEADER = re.compile(r'(?: */\\_/\\ +██[^\r\n]*|^Kitia \S+)\r?$', re.MULTILINE)
+# The cat scratches with a paw beside its ear.
+FRAME_HEADER = re.compile(r'(?: */\\_/\\(?: \(\))? +██[^\r\n]*|^Kitia \S+)\r?$', re.MULTILINE)
 # Ink wraps every repaint in a synchronized update, which tells a whole frame from one still being written.
 REPAINT = re.compile(rb'\x1b\[\?2026h(.*?)\x1b\[\?2026l', re.DOTALL)
-CONTROL = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
+# Colors and moves, then the start and the end of a link.
+CONTROL = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)')
+# A terminal whose buffer fills up in the middle of a line break writes its carriage return again.
+REPEATED_RETURN = re.compile(rb'\r+\n')
 BRAND_ROWS = 6
 
 
@@ -55,7 +59,7 @@ class Terminal:
         end = 0
         for repaint in REPAINT.finditer(self.pending):
             end = repaint.end()
-            text = CONTROL.sub(b'', repaint[1]).decode(errors='replace')
+            text = REPEATED_RETURN.sub(b'\r\n', CONTROL.sub(b'', repaint[1])).decode(errors='replace')
             header = FRAME_HEADER.search(text)
             if text.strip():
                 self.frame = text[header.start():] if header else text
@@ -68,13 +72,13 @@ class Terminal:
         while time.monotonic() < until and self.read(max(0, until - time.monotonic())):
             pass
 
-    def settle(self, accept, quiet=0.08, unchanged=False):
+    def settle(self, accept, quiet=0.08, unchanged=False, within=8):
         # A visible frame precedes Ink's passive input subscriptions: act on it only once its text holds still. The
         # wordmark repaints for its colors alone, so silence is not the signal. After an input, a frame that still
         # shows the previous text is not the answer. Only a step that expects no change accepts it, after two seconds.
         started = held = time.monotonic()
         previous, self.answered = self.answered, None
-        while time.monotonic() < started + 8:
+        while time.monotonic() < started + within:
             shown = body(self.frame)
             opened = self.read(quiet)
             now = time.monotonic()
@@ -87,7 +91,7 @@ class Terminal:
                 return False
         return False
 
-    def wait(self, pattern, without=None, *rows, unchanged=False):
+    def wait(self, pattern, without=None, *rows, unchanged=False, within=8):
         required = pattern if isinstance(pattern, list) else [pattern]
 
         def visible(frame):
@@ -97,7 +101,7 @@ class Terminal:
                 and all(row.search(frame) for row in rows)
             )
 
-        if not self.settle(visible, unchanged=unchanged):
+        if not self.settle(visible, unchanged=unchanged, within=within):
             excluded = '' if without is None else f' without {without!r}'
             listed = ''.join(f' and row {row.pattern!r}' for row in rows)
             raise AssertionError(f'Expected terminal text {pattern!r}{listed}{excluded}; latest frame:\n{self.frame}')
@@ -198,12 +202,13 @@ def perform(terminal, action, remembered):
         terminal.write(action['send'])
     table_row = None
     if 'tableRow' in action:
-        table_row = re.compile(r'^│ [› ] (' + re.escape(action['tableRow']) + r') +', re.MULTILINE)
+        table_row = re.compile(r'^ ?│ ?[› ] +(' + re.escape(action['tableRow']) + r') +', re.MULTILINE)
     if 'wait' in action:
         previous = terminal.frame
         rows = [re.compile(row) for row in action.get('rows', [])] + ([table_row] if table_row else [])
         try:
-            terminal.wait(action['wait'], action.get('without'), *rows, unchanged=action.get('unchanged', False))
+            options = {key: action[key] for key in ('unchanged', 'within') if key in action}
+            terminal.wait(action['wait'], action.get('without'), *rows, **options)
         except AssertionError as error:
             raise AssertionError(f'{error}\nPrevious terminal frame:\n{previous}') from None
     if 'paged' in action:
@@ -247,6 +252,8 @@ def drive(executable, actions, cwd, rows=50, columns=140, status=0):
         terminal = Terminal(master)
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
         remembered = {}
+        # The page is also drawn behind LOADING, which takes no keys.
+        actions[0].setdefault('without', 'LOADING')
         for action in actions:
             perform(terminal, action, remembered)
         exited, tail = wait_for_exit(master, pid)

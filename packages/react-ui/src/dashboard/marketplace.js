@@ -6,11 +6,9 @@ function marketContribution(registration) {
   return { kind: 'plugin', mode: 'add', client: registration.client, marketplace: registration.name };
 }
 
-const scopeLabels = { user: 'User', project: 'Project', local: 'Local' };
-
-function nativeScopeChoices(client, terminalLayout) {
+function nativeScopeChoices(client) {
   const scopes = client === 'claude' ? ['user', 'project', 'local'] : ['user', 'project'];
-  return scopes.map((value) => ({ value, label: terminalLayout ? scopeLabels[value] : value }));
+  return scopes.map((value) => ({ value, label: value }));
 }
 
 function offerIdentity({ market, plugin }) {
@@ -18,9 +16,7 @@ function offerIdentity({ market, plugin }) {
 }
 
 function marketplaceIdentity(market) {
-  const match = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?( # [^\s]+)?$/i.exec(market.source ?? '');
-  if (match) return ['github', match[1].toLowerCase(), match[2]];
-  if (/^(?:Local: )?(?:\/|[a-z]:[/\\])/i.test(market.source ?? '')) return ['local', market.source];
+  if (market.recognizedId && !market.builtIn) return ['source', market.recognizedId];
   return ['registration', market.client, market.registrationId, market.source];
 }
 
@@ -116,13 +112,12 @@ function offerGroupList({ Box, Heading, Text, Action, groups, group, loading, se
 }
 
 function offerDetailsPane({ DetailsPane, Text, OfferDetails, group, active, scope }) {
+  const selected = group && h(OfferDetails, { key: `${group.key}:${scope}`, group, active, scope });
   return h(
     DetailsPane,
     { inventory: true },
     h(Text, { bold: true }, 'DETAILS'),
-    group
-      ? h(OfferDetails, { key: `${group.key}:${scope}`, group, active, scope })
-      : h(Text, null, 'Select an offer to view its details.'),
+    selected ?? h(Text, null, 'Select an offer to view its details.'),
   );
 }
 
@@ -136,8 +131,13 @@ function offerIssuePanel(Box, Heading, Text, issues) {
   );
 }
 
-function marketplaceOfferIssues(result) {
+function clientIssue({ client, error }) {
+  return `${client}: Marketplaces unavailable${error ? ` · ${error.message ?? error}` : ''}`;
+}
+
+function marketplaceOfferIssues(result, unavailableClients) {
   return [
+    ...unavailableClients.map(clientIssue),
     ...(result.value?.empty ?? []).map(({ client, name }) => `${client}: ${name ?? 'No offers found'}`),
     ...(result.value?.unavailable ?? []).map(
       ({ client, name, error }) => `${client}: ${name ?? 'Unavailable'}${error ? ` · ${error.message ?? error}` : ''}`,
@@ -145,33 +145,19 @@ function marketplaceOfferIssues(result) {
   ];
 }
 
-function offerToolbar(primitives, { allOffers, filters, setFilters, reload, onBack, issues }) {
-  const { Box, Action, terminalLayout, MarketplaceIssues, MarketplaceBack } = primitives;
-  const refresh = h(Action, {
-    label: terminalLayout ? 'Reload list' : 'Reload offers',
-    shortcut: 'r',
-    onActivate: reload,
-  });
-  const back = h(Action, { label: 'Back to Marketplace', onActivate: onBack });
-  if (!terminalLayout)
-    return h(Fragment, null, offerControls(primitives, allOffers, filters, setFilters, refresh), back);
+function offerToolbar(primitives, { allOffers, filters, setFilters, reload, onBack }) {
+  const { Action } = primitives;
+  const refresh = h(Action, { label: 'Reload offers', shortcut: 'r', onActivate: reload });
   return h(
     Fragment,
     null,
-    MarketplaceBack ? h(MarketplaceBack, { onBack }) : null,
-    offerControls(primitives, allOffers, filters, setFilters),
-    h(
-      Box,
-      { row: true, controls: 'toolbar' },
-      back,
-      refresh,
-      MarketplaceIssues ? h(MarketplaceIssues, { issues }) : null,
-    ),
+    offerControls(primitives, allOffers, filters, setFilters, refresh),
+    h(Action, { label: 'Back to Marketplace', onActivate: onBack }),
   );
 }
 
 function createOffers(primitives, services) {
-  const { Box, Text, Busy = Text, Heading, Action, Enabled = Box, OfferTable, terminalLayout } = primitives;
+  const { Box, Text, Busy = Text, Heading, Action, Enabled = Box } = primitives;
   const SelectedOffer = createOfferSelection({
     Text,
     OfferInstall: services.OfferInstall,
@@ -180,7 +166,7 @@ function createOffers(primitives, services) {
   const Workspace = primitives.Workspace ?? Box;
   const DetailsPane = primitives.DetailsPane ?? Box;
   const OfferDetails = createOfferDetails(primitives, services, SelectedOffer);
-  return function Offers({ loadOffers, onBack, active, scope }) {
+  return function Offers({ loadOffers, onBack, active, scope, unavailableClients = [] }) {
     const [revision, advance] = useState(0);
     const result = useDashboardResource(loadOffers, revision);
     const [filters, setFilters] = useState({ query: '', client: '', marketplace: '', sort: '' });
@@ -188,11 +174,11 @@ function createOffers(primitives, services) {
     const allOffers = result.value?.offers ?? [];
     const groups = groupOffers(matchingOffers(allOffers, filters));
     const group = groups.find(({ key }) => key === selected) ?? groups[0];
-    const marketplaceIssues = marketplaceOfferIssues(result);
+    const marketplaceIssues = marketplaceOfferIssues(result, unavailableClients);
     return h(
       Box,
-      { active, inventory: terminalLayout },
-      terminalLayout ? null : h(Heading, null, 'Available plugin offers'),
+      { active },
+      h(Heading, null, 'Available plugin offers'),
       h(
         Enabled,
         { active },
@@ -202,46 +188,42 @@ function createOffers(primitives, services) {
           setFilters,
           reload: () => advance(revision + 1),
           onBack,
-          issues: marketplaceIssues,
         }),
       ),
       ...offerLoadingState(Text, Busy, result),
       h(
         Workspace,
-        { inventory: true, joined: terminalLayout, bounded: terminalLayout },
+        { inventory: true },
         h(
           Enabled,
           { active },
-          OfferTable
-            ? h(OfferTable, {
-                rows: groups,
-                selected: group,
-                label: offerLabel,
-                onSelect: setSelected,
-                loading: result.loading,
-              })
-            : offerGroupList({ Box, Heading, Text, Action, groups, group, loading: result.loading, setSelected }),
+          offerGroupList({ Box, Heading, Text, Action, groups, group, loading: result.loading, setSelected }),
         ),
-        offerDetailsPane({ DetailsPane, Text, OfferDetails, group, active, scope }),
+        offerDetailsPane({
+          DetailsPane,
+          Text,
+          OfferDetails,
+          group,
+          active,
+          scope,
+        }),
       ),
-      terminalLayout ? null : offerIssuePanel(Box, Heading, Text, marketplaceIssues),
+      offerIssuePanel(Box, Heading, Text, marketplaceIssues),
     );
   };
 }
 
 function createOfferDetails(primitives, services, SelectedOffer) {
-  const { Box, Text, Heading, Action, Select, terminalLayout } = primitives;
-  const OfferInstallFrame = primitives.OfferInstallFrame ?? Box;
+  const { Box, Text, Heading, Select } = primitives;
   return function OfferDetails({ group, active, scope: initialScope }) {
     const { offers } = group;
     const [variant, setVariant] = useState();
     const [target, setTarget] = useState(initialScope ?? 'user');
-    const [installing, setInstalling] = useState(!terminalLayout);
+    const [installing, setInstalling] = useState(true);
     const [preview, setPreview] = useState(null);
     const [previewError, setPreviewError] = useState(null);
     const offer = offers.find((item) => offerIdentity(item) === variant) ?? offers[0];
-    const { plugin, market } = offer;
-    const scopeOptions = nativeScopeChoices(plugin.client, terminalLayout);
+    const scopeOptions = nativeScopeChoices(offer.plugin.client);
     const scope = scopeOptions.some(({ value }) => value === target) ? target : 'user';
     const inspect = async () => {
       setPreviewError(null);
@@ -252,6 +234,19 @@ function createOfferDetails(primitives, services, SelectedOffer) {
         setPreviewError(error);
       }
     };
+    const install = {
+      ...primitives,
+      SelectedOffer,
+      scopeOptions,
+      scope,
+      setTarget,
+      startInstall: () => setInstalling(true),
+      inspect,
+      cancelInstall: () => setInstalling(false),
+      offer,
+      active,
+    };
+    const { market, plugin } = offer;
     return h(
       Box,
       null,
@@ -265,24 +260,8 @@ function createOfferDetails(primitives, services, SelectedOffer) {
       h(Text, null, market.source),
       offerVersion(Heading, Text, plugin.version),
       offerVariant(Select, offers, offer, setVariant),
-      offerInstallControls({
-        Box,
-        OfferInstallFrame,
-        Heading,
-        Select,
-        Action,
-        SelectedOffer,
-        installing,
-        scopeOptions,
-        scope,
-        setTarget,
-        startInstall: () => setInstalling(true),
-        inspect,
-        cancelInstall: () => setInstalling(false),
-        offer,
-        active,
-      }),
-      previewError ? h(Text, { role: 'alert' }, `Inspection failed: ${previewError.message}`) : null,
+      installing ? offerInstallOptions(install) : offerActions(install),
+      previewError ? h(Text, { key: 'error', role: 'alert' }, `Inspection failed: ${previewError.message}`) : null,
       offerPreview({ Box, Heading, Text, preview }),
     );
   };
@@ -315,34 +294,34 @@ function offerVariant(Select, offers, offer, setVariant) {
   });
 }
 
-function offerInstallControls({
+// Listed because it is installed: its marketplace no longer offers it.
+function offerActions({ Box, Action, offer, startInstall, inspect }) {
+  if (offer.plugin.installed) return null;
+  return h(
+    Box,
+    { row: true, controls: 'details' },
+    h(Action, { label: 'Install plugin', shortcut: 'n', tone: 'primary', onActivate: startInstall }),
+    h(Action, { label: 'Preview / audit', shortcut: 'p', onActivate: inspect }),
+  );
+}
+
+function offerInstallOptions({
   Box,
-  OfferInstallFrame,
   Heading,
   Select,
   Action,
   SelectedOffer,
-  installing,
   scopeOptions,
   scope,
   setTarget,
-  startInstall,
-  inspect,
   cancelInstall,
   offer,
   active,
 }) {
-  if (!installing) {
-    return h(
-      Box,
-      { row: true, controls: 'details' },
-      h(Action, { label: 'Install plugin', shortcut: 'n', onActivate: startInstall }),
-      h(Action, { label: 'Preview / audit', shortcut: 'p', onActivate: inspect }),
-    );
-  }
+  if (offer.plugin.installed) return null;
   return h(
-    OfferInstallFrame,
-    { onClose: cancelInstall },
+    Box,
+    null,
     h(Heading, null, 'Install options'),
     h(Select, { label: 'Install scope', options: scopeOptions, value: scope, onChange: setTarget }),
     h(SelectedOffer, { key: `${offerIdentity(offer)}:${scope}`, offer, scope, active }),
@@ -405,26 +384,15 @@ function marketplaceLoads(load) {
   return { read: () => cached ?? refresh(), refresh };
 }
 
-function marketplaceToolbar(
-  { Action, Box, Select, terminalLayout, TerminalManager },
-  { view, setView, scope, switchScope },
-) {
-  if (TerminalManager || (terminalLayout && view !== 'inventory')) return null;
+function marketplaceToolbar({ Action, Box, Select }, { view, setView, scope, switchScope }) {
   return h(
     Fragment,
     null,
-    h(Select, {
-      label: 'Scope',
-      options: nativeScopeChoices('copilot', terminalLayout),
-      value: scope,
-      onChange: switchScope,
-    }),
+    h(Select, { label: 'Scope', options: nativeScopeChoices('copilot'), value: scope, onChange: switchScope }),
     h(
       Box,
       { row: true },
-      terminalLayout
-        ? null
-        : h(Action, { label: 'Installed plugins', shortcut: 'i', onActivate: () => setView('inventory') }),
+      h(Action, { label: 'Installed plugins', shortcut: 'i', onActivate: () => setView('inventory') }),
       h(Action, {
         label: 'Add',
         shortcut: view === 'management' ? undefined : 'a',
@@ -436,19 +404,7 @@ function marketplaceToolbar(
 }
 
 export function createMarketplaceDashboard(primitives, services) {
-  const {
-    Box,
-    Heading,
-    Text,
-    Action,
-    NativeInventory,
-    Manager,
-    Contribution,
-    MarketplacePanel = Fragment,
-    Enabled = Box,
-    terminalLayout,
-    TerminalManager = false,
-  } = primitives;
+  const { Box, Heading, Text, Action, NativeInventory, Manager, Contribution, Enabled = Box } = primitives;
   const Offers = createOffers(primitives, services);
   const { read, refresh } = marketplaceLoads(services.marketplaces);
   const manager = { ...services.manager, load: refresh };
@@ -466,77 +422,59 @@ export function createMarketplaceDashboard(primitives, services) {
       view,
       setView,
       active,
-      registrations,
       marketplaces,
       installed,
       loadOffers,
       setSelection,
-      TerminalManager,
-      inventoryControls: TerminalManager
-        ? { switchScope, add: () => setView('offers'), manage: () => setView('management') }
-        : undefined,
     };
     return h(
       Box,
-      { inventory: terminalLayout },
-      terminalLayout ? null : h(Heading, null, 'Marketplace'),
+      null,
+      h(Heading, null, 'Marketplace'),
       h(
         Enabled,
         { active: active && !selection },
         marketplaceToolbar(primitives, { view, setView, scope, switchScope }),
       ),
-      h(
-        MarketplacePanel,
-        terminalLayout ? { view, showShortcuts: !selection } : null,
-        selection
-          ? h(Contribution, { resource: selection, onBack: () => setSelection(null) })
-          : marketplacePage({ Offers, Text, NativeInventory, Manager, Action, Box }, context),
-      ),
+      selection
+        ? h(Contribution, { resource: selection, onBack: () => setSelection(null) })
+        : marketplacePage({ Offers, Text, NativeInventory, Manager, Action, Box }, context),
     );
   };
 }
 
 function marketplacePage({ Offers, Text, NativeInventory, Manager, Action, Box }, props) {
-  const { services, scope, view, setView, active, marketplaces, installed, loadOffers, inventoryControls } = props;
-  if (view === 'inventory')
-    return installedPage(Text, NativeInventory, installed, services, scope, active, inventoryControls);
+  const { services, scope, view, setView, active, marketplaces, installed, loadOffers } = props;
+  if (view === 'inventory') return installedPage(Text, NativeInventory, installed, services, scope, active);
   if (marketplaces.error) return h(Text, { role: 'alert' }, marketplaces.error.message);
   if (marketplaces.loading) return h(Text, { role: 'status' }, 'Loading marketplaces…');
-  if (view === 'offers') return h(Offers, { loadOffers, active, scope, onBack: () => setView('inventory') });
+  if (view === 'offers')
+    return h(Offers, {
+      loadOffers,
+      active,
+      scope,
+      unavailableClients: marketplaces.value.unavailable,
+      onBack: () => setView('inventory'),
+    });
   return marketplaceManagement({ Manager, Box, Action }, props);
 }
 
-function marketplaceManagement(
-  { Manager, Box, Action },
-  { manager, marketplaces, active, setView, setSelection, TerminalManager },
-) {
-  const marketplaceManager = {
-    ...manager,
-    browse: async () => setView('offers'),
-    ...(TerminalManager
-      ? {
-          onBack: () => setView('inventory'),
-          onContribute: (registration) => setSelection(marketContribution(registration)),
-        }
-      : {}),
-  };
+function marketplaceManagement({ Manager, Box, Action }, { manager, marketplaces, active, setView, setSelection }) {
   return h(
     Box,
-    { inventory: TerminalManager },
-    h(Manager, { ...marketplaceManager, data: marketplaces.value, active }),
-    TerminalManager
-      ? null
-      : marketplaces.value.registrations.map((registration) =>
-          h(Action, {
-            key: `${registration.client}:${registration.name}`,
-            label: `Contribute plugin to ${registration.name} (${registration.client})`,
-            onActivate: () => setSelection(marketContribution(registration)),
-          }),
-        ),
+    null,
+    h(Manager, { ...manager, browse: async () => setView('offers'), data: marketplaces.value, active }),
+    marketplaces.value.registrations.map((registration) =>
+      h(Action, {
+        key: `${registration.client}:${registration.name}`,
+        label: `Contribute plugin to ${registration.name} (${registration.client})`,
+        onActivate: () => setSelection(marketContribution(registration)),
+      }),
+    ),
   );
 }
 
-function installedPage(Text, NativeInventory, installed, services, scope, active, dashboardControls) {
+function installedPage(Text, NativeInventory, installed, services, scope, active) {
   if (installed.error) return h(Text, { role: 'alert' }, installed.error.message);
   if (installed.loading) return h(Text, { role: 'status' }, 'Loading installed plugins…');
   return h(NativeInventory, {
@@ -545,7 +483,6 @@ function installedPage(Text, NativeInventory, installed, services, scope, active
     key: scope,
     scope,
     active,
-    dashboardControls,
     load: async () => filterInventory(await services.inventory(scope), scope),
   });
 }

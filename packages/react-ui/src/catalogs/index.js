@@ -103,6 +103,14 @@ function orderCatalogRows(rows, sort) {
   return rows;
 }
 
+// The rows with the text of the filter in their label. A client may search and order them in its own way.
+function arrangeRows(rows, { filter, sort }) {
+  return orderCatalogRows(
+    rows.filter(({ label }) => matches(label, filter)),
+    sort,
+  );
+}
+
 function defaultLayout(Section, props, heading, controls, list) {
   return createElement(Section, props, heading, controls, list);
 }
@@ -136,6 +144,7 @@ export function createCatalogList(primitives) {
     canInstall,
     getInstalledStatus,
     selected,
+    arrange = arrangeRows,
   }) {
     const id = useId();
     const { catalogs, kinds, licenses, tags, statuses } = catalogFacetOptions(resources, pluginGroups);
@@ -153,7 +162,7 @@ export function createCatalogList(primitives) {
       ...pluginGroups
         .filter((group) => matchesOfferGroup(group, filters))
         .map((group) => ({ id: group.id, label: pluginLabel(group), resource: group })),
-    ].filter(({ label }) => matches(label, filter));
+    ];
 
     return renderLayout(
       Section,
@@ -198,7 +207,7 @@ export function createCatalogList(primitives) {
       createElement(
         List,
         null,
-        orderCatalogRows(rows, sort).map(({ id: rowId, label, resource }) =>
+        arrange(rows, { filter, sort }).map(({ id: rowId, label, resource }) =>
           createElement(Option, {
             key: JSON.stringify([resource.kind, resource.catalog, rowId]),
             id: rowId,

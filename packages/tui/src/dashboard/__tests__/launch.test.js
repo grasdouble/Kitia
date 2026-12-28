@@ -6,6 +6,7 @@ import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { quiet } from '../../__tests__/quiet.js';
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 
 const previousCi = process.env.CI;
@@ -24,9 +25,18 @@ async function waitForChange(io, pattern, start = io.output().length) {
   return output;
 }
 
+const lastFrame = (io) => io.output().slice(io.output().lastIndexOf('\x1b[?2026h'));
+
+// The terminal holds a lone Escape for a moment, so a key sent before the dialog has closed is lost.
+async function waitForClosed(io, dialog) {
+  const deadline = performance.now() + 2_000;
+  while (dialog.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
+  assert.doesNotMatch(lastFrame(io), dialog);
+}
+
 async function sendKey(io, key) {
   // Ink paints before React's passive input subscriptions settle.
-  await delay(35);
+  await quiet();
   io.stdin.write(key);
 }
 
@@ -86,26 +96,26 @@ async function dashboardFixture(t, { firstRun = false, projectAgent, userAgent }
   return { ...io, project, user, completion };
 }
 
+// Ctrl+C closes an open dialog first, then leaves.
 async function stopDashboard(io, completion) {
-  io.stdin.write('\x1B');
-  await new Promise((resolve) => setImmediate(resolve));
-  io.stdin.write('q');
-  await new Promise((resolve) => setImmediate(resolve));
-  io.stdin.write('q');
-  await completion;
+  let done = false;
+  void completion.finally(() => (done = true));
+  while (!done) {
+    io.stdin.write('\x03');
+    await delay(60);
+  }
 }
 
 test('real dashboard host guides a first run and navigates to Catalogs', async (t) => {
   const io = await dashboardFixture(t, { firstRun: true });
   try {
     await waitForOutput(io, /1\/3 · CATALOG/);
-    assert.match(io.output(), /Inspect project and user installations/);
+    assert.match(io.output(), /Your installed resources live here/);
+    await sendKey(io, '\x1b');
+    await waitForClosed(io, /1\/3 · CATALOG/);
     let transition = io.output().length;
-    await sendKey(io, 'q');
-    await waitForChange(io, /INSTALLED RESOURCES/, transition);
-    transition = io.output().length;
     await sendKey(io, 'm');
-    await waitForChange(io, /Installed native plugins/, transition);
+    await waitForChange(io, /Manage Marketplace/, transition);
     transition = io.output().length;
     await sendKey(io, 'i');
     await waitForChange(io, /INSTALLED RESOURCES/, transition);
@@ -127,32 +137,31 @@ test('real dashboard scopes removal review to Project and rejects a changed targ
   const projectFile = join(io.project, '.claude', 'agents', 'reviewer.md');
   const userFile = join(io.user, '.claude', 'agents', 'reviewer.md');
   try {
-    await waitForOutput(io, /› reviewer +agent +Unmanaged/);
+    await waitForOutput(io, /›  reviewer +agent +Unmanaged/);
     const projectScopeStart = io.output().length;
     await sendKey(io, '2');
-    await waitForChange(io, /› reviewer +agent +Unmanaged/, projectScopeStart);
-    // Shift+Tab reaches the list, then the last action of the details: Contribute.
+    await waitForChange(io, /›  reviewer +agent +Unmanaged/, projectScopeStart);
+    // Shift+Tab reaches the actions from the list, and the left arrow the last of them: Contribute.
     await sendKey(io, '\x1b[Z');
-    await sendKey(io, '\x1b[Z');
+    await sendKey(io, '\x1b[D');
     await sendKey(io, '\r');
     await waitForOutput(io, /Choose what to publish/);
-    assert.match(io.output(), /Scope: project/);
+    assert.match(io.output(), /PROJECT · agent · reviewer/);
     const returnToInventory = io.output().length;
     await sendKey(io, '\x1b');
     await waitForChange(io, /Remove/, returnToInventory);
     await sendKey(io, '\x1b[3~');
-    await waitForOutput(io, /Continue to final confirmation/);
-    assert.match(io.output(), /reviewer · project/);
-    assert.match(io.output(), /CONFIRM REMOVE/);
-    assert.match(io.output(), /\.claude\/agents\/reviewer\.md/);
+    await waitForOutput(io, /CONFIRM REMOVE/);
+    assert.match(io.output(), /Remove unmanaged agent:reviewer\?/);
     const finalConfirmationStart = io.output().length;
     await sendKey(io, 'y');
-    await waitForChange(io, /Permanently remove/, finalConfirmationStart);
+    await waitForChange(io, /CONFIRM PERMANENT REMOVAL/, finalConfirmationStart);
     const changedContents = 'Changed after review' + String.fromCharCode(10);
     await writeFile(projectFile, changedContents);
     const staleReviewStart = io.output().length;
     await sendKey(io, 'y');
     await waitForChange(io, /changed since review/i, staleReviewStart);
+    await waitForChange(io, /REMOVE-UNMANAGED FAILED/, staleReviewStart);
     assert.equal(await readFile(projectFile, 'utf8'), changedContents);
     assert.equal(await readFile(userFile, 'utf8'), 'User reviewer' + String.fromCharCode(10));
     await stopDashboard(io, io.completion);

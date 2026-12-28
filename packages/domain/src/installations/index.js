@@ -40,10 +40,9 @@ function safeResourceSegment(value) {
   );
 }
 
-function destinationBase(resource, destination, scope) {
-  const { kind, id } = resource;
+function destinationBases({ kind, id }, scope) {
   const copilot = scope === 'user' ? '.copilot' : '.github';
-  const roots = {
+  return {
     skill: {
       standard: `.agents/skills/${id}`,
       copilot: `${copilot}/skills/${id}`,
@@ -61,8 +60,31 @@ function destinationBase(resource, destination, scope) {
       claude: `.claude/rules/${id}.md`,
       legacy: `.agents/instructions/${id}`,
     },
-  };
-  const options = roots[kind];
+  }[kind];
+}
+
+const destinationLabels = {
+  standard: 'Standard',
+  copilot: 'GitHub Copilot',
+  claude: 'Claude Code',
+  mistral: 'Mistral Vibe',
+};
+
+/** The places a resource can be installed to in a scope: `{ id, label, directory, path }`, with the path of its entry. */
+export function installationDestinations(resource, scope) {
+  return Object.entries(destinationBases(resource, scope))
+    .filter(([id]) => id !== 'legacy')
+    .map(([id, base]) => ({
+      id,
+      label: destinationLabels[id],
+      directory: base.slice(0, base.lastIndexOf(`/${resource.id}`)),
+      path: resource.kind === 'skill' ? `${base}/SKILL.md` : base,
+    }));
+}
+
+function destinationBase(resource, destination, scope) {
+  const { kind } = resource;
+  const options = destinationBases(resource, scope);
   const base = options && Object.hasOwn(options, destination) ? options[destination] : undefined;
   if (!base) throw new Error(`Unsupported ${kind} installation destination: ${destination}`);
   return base;
@@ -83,7 +105,7 @@ function selectedInstallFiles(resource, files) {
   return resource.kind === 'skill' ? files : files.filter(({ path }) => path === entry);
 }
 
-function destinationBases(resource, scope) {
+function selectedBases(resource, scope) {
   const destinations = resource.destinations ?? ['legacy'];
   if (!Array.isArray(destinations) || destinations.length === 0 || new Set(destinations).size !== destinations.length) {
     throw new Error('Invalid standalone installation destinations.');
@@ -109,6 +131,6 @@ export function standaloneInstallPaths(resource, files, scope = 'project') {
   assertStandaloneResource(resource);
   const selected = selectedInstallFiles(resource, files);
   if (!selected.length) throw new Error('Catalog resource has no installable entry.');
-  const bases = destinationBases(resource, scope);
+  const bases = selectedBases(resource, scope);
   return selected.flatMap(({ path }) => bases.map((base) => [path, installTargetPath(resource, base, path)]));
 }

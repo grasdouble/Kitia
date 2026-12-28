@@ -148,6 +148,7 @@ export function createDashboardWorkspace({
         return { roots, version, firstRun: await (firstRun ??= prepareFirstRunGuide({ onboarding })) };
       },
       migrations: maintenance.migrations,
+      availableVersion: maintenance.availableVersion,
       checkVersion: maintenance.checkVersion,
       requestUpdate: maintenance.requestUpdate,
     },

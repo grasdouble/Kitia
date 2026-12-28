@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { standaloneInstallPaths, validateInstallationTarget } from '../index.js';
+import { installationDestinations, standaloneInstallPaths, validateInstallationTarget } from '../index.js';
 
 test('standalone scopes allow Project and User for skills and agents but only Project for instructions', () => {
   for (const kind of ['skill', 'agent']) {
@@ -79,6 +79,26 @@ test('native plugin scopes match the selected client and reject unsupported loca
   });
   assert.throws(() => validateInstallationTarget({ kind: 'plugin', client: 'copilot', scope: 'local' }), /Unsupported/);
   assert.throws(() => validateInstallationTarget({ kind: 'plugin', client: 'omp', scope: 'local' }), /Unsupported/);
+});
+
+test('the destinations of a resource have the directory and the entry of the scope', () => {
+  const places = (kind, scope) =>
+    installationDestinations({ kind, id: 'review' }, scope).map(({ label, directory, path }) => [
+      label,
+      directory,
+      path,
+    ]);
+  assert.deepEqual(places('skill', 'user'), [
+    ['Standard', '.agents/skills', '.agents/skills/review/SKILL.md'],
+    ['GitHub Copilot', '.copilot/skills', '.copilot/skills/review/SKILL.md'],
+    ['Claude Code', '.claude/skills', '.claude/skills/review/SKILL.md'],
+    ['Mistral Vibe', '.vibe/skills', '.vibe/skills/review/SKILL.md'],
+  ]);
+  assert.deepEqual(places('agent', 'project'), [
+    ['GitHub Copilot', '.github/agents', '.github/agents/review.agent.md'],
+    ['Claude Code', '.claude/agents', '.claude/agents/review.md'],
+  ]);
+  assert.deepEqual(places('instruction', 'project')[0][2], '.github/instructions/review.instructions.md');
 });
 
 test('unsupported resource kind and native client are rejected', () => {

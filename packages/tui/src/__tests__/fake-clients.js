@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { claudeHelp } from './claude-help.js';
 
 // Stands in for `claude`, `copilot` and `omp`: it refuses every command that Kitia is not known to run, lists what
-// `state.json` next to it declares, changes nothing and
-// records its commands in `calls.log`. A command that starts with `state.hold` ends only once `release` exists there.
+// `state.json` next to it declares, changes nothing and records its commands in `calls.log`. A command that starts with
+// `state.hold` ends only once `release` exists there. `state.origins` replaces the `acme/<name>` of a marketplace.
 // As `git`, it reaches no repository.
 const script = `#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
@@ -62,13 +62,13 @@ if (state.fail && command.startsWith(state.fail)) {
 const { markets = [], builtIn = [], plugins = [], offers = [], summary } = state[client] ?? {};
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
 const [name, market] = ['name', 'market'].map((part) => (id) => id.split('@')[part === 'name' ? 0 : 1]);
-const repository = (marketplace) => 'acme/' + marketplace;
+const repository = (marketplace) => state.origins?.[marketplace] ?? 'acme/' + marketplace;
 const answers = {
   'plugin marketplace list --json': () =>
     markets.map((entry) =>
       client === 'claude'
         ? { name: entry, repo: repository(entry) }
-        : { name: entry, source: repository(entry), isDefault: builtIn.includes(entry) },
+        : { name: entry, source: 'GitHub: ' + repository(entry), isDefault: builtIn.includes(entry) },
     ),
   'plugin marketplace list': () =>
     markets.length
@@ -100,7 +100,7 @@ export async function fakeClients(t, state) {
   const directory = await mkdtemp(join(tmpdir(), 'kitia-tui-clients-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'state.json'), JSON.stringify(state));
-  for (const client of Object.keys(state).filter((key) => !['approval', 'hold', 'fail'].includes(key))) {
+  for (const client of Object.keys(state).filter((key) => !['approval', 'hold', 'fail', 'origins'].includes(key))) {
     await writeFile(join(directory, client), script);
     await chmod(join(directory, client), 0o755);
   }

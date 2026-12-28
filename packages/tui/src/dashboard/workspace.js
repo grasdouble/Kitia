@@ -1,17 +1,21 @@
-import { Box, Text, useBoxMetrics, useFocusManager, useInput } from 'ink';
-import { createContext, createElement as h, memo, useContext, useRef, useState, useEffect } from 'react';
+import { Box, Text, useBoxMetrics, useInput } from 'ink';
+import { createContext, createElement as h, memo, useCallback, useContext, useRef, useState, useEffect } from 'react';
 
+import { DetailWidth } from './details.js';
+import { useListFocus, usePagingFocus } from './focus.js';
+import { columnWidths, paneWidths, tableLine } from './layout.js';
 import { useMascot } from './mascot.js';
-import { useKeyboardOwners } from './ownership.js';
+import { useKeyboardOwned, useKeyboardOwners } from './ownership.js';
 import { usePointer } from './pointer.js';
 import {
-  ActionFrames,
+  DetailActionsRoom,
   RowListed,
   safeText,
   ScrollContent,
   useDashboardActive,
   useDialogOpen,
   useNavigationBlocked,
+  usePanelColor,
   useSearching,
 } from './primitives.js';
 import { useTerminalSize } from './size-gate.js';
@@ -24,7 +28,7 @@ const wordmark = [
   '██▀█▄   ▄██▄    ██    ▄██▄  ██▀▀██',
   '▀▀  ▀▀  ▀▀▀▀    ▀▀    ▀▀▀▀  ▀▀  ▀▀',
 ];
-const mascot = ['  /\\_/\\', ' (=o.o=)', ' /:>^<:\\    )', '/ .| |. \\  /', '\\__|_|__/_/'];
+const mascotWidth = 18;
 const JoinedPanels = createContext(false);
 const DetailsBounds = createContext(null);
 // Columns available to the panels; zero until measured or outside a workspace.
@@ -46,28 +50,23 @@ const titleColors = Array.from({ length: 96 }, (_, index) => {
   return `#${rgbToHex(start.map((c, i) => c + ((end[i] - c) * (index % 32)) / 32))}`;
 });
 
-const AnimatedBrandLine = memo(function AnimatedBrandLine({ line, phase }) {
+// Each row starts further in the colors, so that they move diagonally.
+const AnimatedBrandLine = memo(function AnimatedBrandLine({ line, phase, bold }) {
   return h(
     Text,
-    null,
+    { bold, wrap: 'truncate-end' },
     [...line].map((character, column) =>
       h(Text, { key: column, color: titleColors[(phase + column * 2) % titleColors.length] }, character),
     ),
   );
 });
 
-function Mascot() {
-  const active = useDashboardActive();
-  const { face, paws } = useMascot(active);
-  const lines = [mascot[0], face ? ` (${face})` : mascot[1], paws || mascot[2], ...mascot.slice(3)];
-  return h(
-    Box,
-    { width: 13, flexDirection: 'column' },
-    lines.map((line, index) => h(AnimatedBrandLine, { key: index, line, phase: 0 })),
-  );
+function brandLines(lines, phase, bold) {
+  return lines.map((line, row) => h(AnimatedBrandLine, { key: row, line, bold, phase: phase + row * 3 }));
 }
 
 export function Brand({ label }) {
+  const pose = useMascot();
   const [phase, setPhase] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setPhase((value) => (value + 1) % titleColors.length), 60);
@@ -75,12 +74,12 @@ export function Brand({ label }) {
   }, []);
   return h(
     Box,
-    { flexDirection: 'row', gap: 2, paddingLeft: 6 },
-    h(Mascot),
+    { gap: 1, flexShrink: 0 },
+    h(Box, { width: mascotWidth, flexDirection: 'column' }, brandLines(pose, phase, true)),
     h(
       Box,
       { flexDirection: 'column' },
-      ...wordmark.map((line) => h(AnimatedBrandLine, { key: line, line, phase })),
+      brandLines(wordmark, phase),
       h(Text, { color: semantic.primary }, label.replace('Kitia ', 'Version ')),
     ),
   );
@@ -96,6 +95,7 @@ function workspaceSize(bounded, inventory) {
 }
 
 export function Workspace({ children, inventory, joined, bounded }) {
+  const color = usePanelColor();
   const sharedBorder = Boolean(inventory && joined);
   const workspace = useRef(null);
   const { width, height } = useBoxMetrics(workspace);
@@ -109,7 +109,7 @@ export function Workspace({ children, inventory, joined, bounded }) {
       alignItems: 'stretch',
       ...workspaceSize(bounded, inventory),
       borderStyle: sharedBorder ? 'single' : undefined,
-      borderColor: semantic.panel,
+      borderColor: color,
     },
     h(
       JoinedPanels.Provider,
@@ -128,79 +128,131 @@ export function Workspace({ children, inventory, joined, bounded }) {
   );
 }
 
-// Framed buttons take three lines each. A shorter pane would leave only a few lines to the details.
-const framedActionsHeight = 24;
-
-function framedActionsFit(paneHeight) {
-  // Zero until the pane is measured.
-  return !paneHeight || paneHeight >= framedActionsHeight;
+// The two rows above the content of a pane.
+function PaneHeader({ title, note, bold, width }) {
+  const color = usePanelColor();
+  return h(
+    Box,
+    { flexDirection: 'column', flexShrink: 0 },
+    h(
+      Box,
+      { justifyContent: 'space-between' },
+      h(Text, { bold: true, color: semantic.primary }, title),
+      h(Text, { bold, color: semantic.muted }, note),
+    ),
+    h(Text, { color }, '─'.repeat(width)),
+  );
 }
 
-// Rows of a height-bounded pane not available to its content: its borders and the scroll position line.
-function reservedRows(bounds, joined) {
-  return bounds && joined ? 1 : 3;
+// The title of the details names the page keys while they work. Behind a dialog it stays as it was.
+function usePageHint(overflows, keepPages) {
+  const active = useDashboardActive();
+  const pages = usePagingFocus();
+  const owned = useKeyboardOwned();
+  const hinted = useRef(true);
+  if (active) hinted.current = pages && !owned;
+  return overflows && (keepPages || hinted.current);
 }
 
-export function DetailsPane({ children, inventory, footer, scrollKey, hidden }) {
+// Rows of a details pane that are neither its content nor its actions: the header, and the frame where it has one.
+const headerRows = 2;
+const frameRows = 2;
+
+// The rows and columns for the text and the actions of the details.
+function useDetailsRoom(joined) {
   const { columns } = useTerminalSize();
-  const joined = useContext(JoinedPanels);
   const bounds = useContext(DetailsBounds);
-  const paged = useContext(DetailsPaged);
   const available = useContext(WorkspaceWidth);
-  const panel = useRef(null);
+  // Only a bounded workspace gives its panes a height; elsewhere they are as tall as what they show.
+  const paneHeight = bounds?.height ?? 0;
+  // The workspace can be narrower than the terminal, for example inside a dialog; until it is measured, the terminal
+  // stands in.
+  const { details } = paneWidths(available || columns - frameRows);
+  return {
+    measured: paneHeight > 0,
+    rows: Math.max(1, paneHeight - headerRows - (joined ? 0 : frameRows)),
+    width: details - 1,
+  };
+}
+
+// Whether the details overflow, and the blank rows under their footer: `footerGap` leaves one on the first page.
+function usePagePosition(footerGap) {
+  const [page, setPage] = useState({ overflows: false, moved: false });
+  const update = useCallback(
+    (overflows, position, limit) =>
+      setPage((current) => {
+        // Moved details get one more row: a single hidden one would come back, and take it away again.
+        const moved = position > 0 && (current.moved || limit > 1);
+        return current.overflows === overflows && current.moved === moved ? current : { overflows, moved };
+      }),
+    [],
+  );
+  return { overflows: page.overflows, gap: footerGap && !page.moved ? 1 : 0, update };
+}
+
+// The page keys work from the list and the actions only, unless the details `keepPages`.
+export function DetailsPane({ children, footer, footerGap, scrollKey, hidden, keepPages = false, priorityRows = 0 }) {
+  const joined = useContext(JoinedPanels);
+  const color = usePanelColor();
+  const paged = useContext(DetailsPaged);
   const footerRef = useRef(null);
-  const { height } = useBoxMetrics(panel);
+  const { measured, rows, width } = useDetailsRoom(joined);
   const { height: footerHeight } = useBoxMetrics(footerRef);
-  // A bounded workspace gives its panes their height; elsewhere the pane is measured.
-  const paneHeight = bounds?.height ?? height;
-  const maxHeight = Math.max(1, paneHeight - footerHeight - reservedRows(bounds, joined));
+  const { overflows, gap: paddingBottom, update } = usePagePosition(footerGap);
+  const hinted = usePageHint(overflows, keepPages);
   return h(
     Box,
     {
-      ref: panel,
-      // Whole columns: a fractional width wraps text one column wider than the clipped scroll viewport. The workspace
-      // can be narrower than the terminal, for example inside a dialog; until it is measured, the terminal stands in.
-      width: Math.floor(((available || columns) * 26) / 100),
-      // A hidden pane stays mounted, so that its actions keep their Tab order.
+      width: width + (joined ? frameRows : frameRows + 1),
+      flexShrink: 0,
+      // A hidden pane stays mounted, so that the keys of its actions keep working.
       display: hidden ? 'none' : 'flex',
       flexDirection: 'column',
       borderStyle: 'single',
-      borderColor: semantic.panel,
+      borderColor: color,
       ...joinedDetailBorder(joined),
-      paddingX: 1,
+      paddingLeft: 1,
     },
-    bounds || inventory ? h(ScrollContent, { key: scrollKey, maxHeight, pageKeys: true, paged }, children) : children,
-    footer &&
+    h(PaneHeader, {
+      title: 'DETAILS',
+      note: hinted ? 'PgUp/PgDn' : '',
+      bold: true,
+      width,
+    }),
+    // The rule of the list goes through the divider.
+    joined && h(Box, { position: 'absolute', top: 1, left: -1 }, h(Text, { color }, '┼')),
+    h(
+      DetailWidth.Provider,
+      { value: width },
       h(
-        ActionFrames,
-        { value: framedActionsFit(paneHeight) },
-        h(Box, { ref: footerRef, flexDirection: 'column', flexShrink: 0 }, footer),
+        ScrollContent,
+        {
+          key: scrollKey,
+          maxHeight: measured ? Math.max(1, rows - footerHeight) : undefined,
+          pageKeys: true,
+          keepPages,
+          paged,
+          onOverflow: update,
+          silent: true,
+        },
+        children,
       ),
+      footer &&
+        h(
+          DetailActionsRoom.Provider,
+          { value: { rows: measured ? rows : Infinity, width, priorityRows } },
+          h(
+            RowListed,
+            { value: !hidden },
+            h(Box, { ref: footerRef, flexDirection: 'column', flexShrink: 0, paddingBottom }, footer),
+          ),
+        ),
+    ),
   );
 }
 
 function joinedDetailBorder(joined) {
   return joined ? { borderTop: false, borderBottom: false, borderRight: false } : null;
-}
-
-// As in the legacy TUI, a row takes the color of its kind.
-function TableCells({ name, kind, status, selected, pointer }) {
-  const color = selected ? semantic.selectedForeground : semantic.kind[kind];
-  const truncate = { wrap: 'truncate-end', bold: selected, color };
-  return h(
-    Box,
-    { ref: pointer, width: '100%', gap: 1, backgroundColor: selected ? semantic.selected : undefined },
-    h(Box, { flexGrow: 1, flexBasis: 0 }, h(Text, truncate, safeText(name))),
-    h(Box, { width: '14%' }, h(Text, truncate, kind)),
-    h(Box, { width: '20%' }, h(Text, truncate, status)),
-  );
-}
-
-// A row is no Tab stop of its own: the list is one.
-export function ResourceRow({ name, kind, status, selected, onActivate }) {
-  const active = useDashboardActive();
-  const pointer = usePointer(active, onActivate);
-  return h(TableCells, { name: `${selected ? '›' : ' '} ${name}`, kind, status, selected, pointer });
 }
 
 // The window keeps its first row until the selection leaves it, and never ends with blank rows.
@@ -242,50 +294,64 @@ export function useListWheel(selected, length, select, active = true, step = cla
   return usePointer(active && length > (selected < 0 ? 0 : 1), move, true);
 }
 
-function arrowStep({ shift, upArrow, downArrow }) {
-  if (shift) return 0;
+function arrowStep({ upArrow, downArrow }) {
   if (upArrow) return -1;
   return downArrow ? 1 : 0;
 }
 
-function useResourceArrows(rows, selected, listId) {
+function useResourceArrows(rows, selected) {
   const active = useDashboardActive();
-  const { activeId } = useFocusManager();
   const owners = useKeyboardOwners();
   const searching = useSearching();
   useInput(
     (_input, key) => {
-      // Arrows move the list from no focus or its own Tab stop, and while its search field is edited.
-      const elsewhere = owners?.size || (activeId && activeId !== listId);
+      // As in the legacy TUI, the arrows move the list whichever control has the focus, except from an open menu.
       const step = arrowStep(key);
-      if (!step || (elsewhere && !searching())) return;
+      if (!step || (owners?.size && !searching())) return;
       rows[wrappedIndex(selected, step, rows.length)]?.props.onActivate();
     },
     { isActive: active && rows.length > (selected < 0 ? 0 : 1) },
   );
 }
 
-export function TablePane({ title, count, pointer, children }) {
+// The widths of the columns of the list around a row. `columns` holds one rule for each column, or gives the widths.
+const TableLayout = createContext([]);
+
+function tableWidths(width, columns) {
+  return typeof columns === 'function' ? columns(width) : columnWidths(width, columns);
+}
+
+// A list beside its details: its title, its headings, then its rows.
+export function TablePane({ title, count, columns, headings, pointer, children }) {
+  const color = usePanelColor();
+  const { columns: terminal } = useTerminalSize();
   const joined = useContext(JoinedPanels);
+  const available = useContext(WorkspaceWidth);
+  const pane = useRef(null);
+  const { width: measured } = useBoxMetrics(pane);
+  const width = Math.max(
+    1,
+    (measured || paneWidths(available || terminal - frameRows).list) - (joined ? 0 : frameRows),
+  );
+  const widths = tableWidths(width, columns);
   return h(
     Box,
     {
-      ref: pointer,
+      ref: pane,
       flexDirection: 'column',
       flexGrow: 1,
       flexBasis: 0,
       minWidth: 0,
-      borderStyle: joined ? undefined : 'round',
-      borderColor: semantic.panel,
-      paddingX: 1,
+      borderStyle: joined ? undefined : 'single',
+      borderColor: color,
     },
     h(
       Box,
-      { justifyContent: 'space-between' },
-      h(Text, { bold: true, color: semantic.primary }, title),
-      h(Text, { color: semantic.muted }, `${count} results`),
+      { ref: pointer, flexDirection: 'column', flexGrow: 1 },
+      h(PaneHeader, { title, note: typeof count === 'number' ? `${count} results` : count, width }),
+      h(Text, { bold: true, color: semantic.muted, wrap: 'truncate-end' }, tableLine(headings, widths)),
+      h(TableLayout.Provider, { value: widths }, children),
     ),
-    children,
   );
 }
 
@@ -308,13 +374,16 @@ function usePageSelection(selected, page, length, select) {
   const active = useDashboardActive();
   const blocked = useNavigationBlocked();
   const detailsPaged = useContext(DetailsPaged);
+  const focusList = useListFocus();
+  const searching = useSearching();
   useInput(
     (_input, key) => {
       const direction = Number(key.pageDown) - Number(key.pageUp);
-      if (!direction || detailsPaged?.current || blocked()) return;
-      select(clampedIndex(selected, direction * page, length));
+      if (!direction || detailsPaged?.current || blocked() || searching()) return;
+      focusList();
+      if (length) select(clampedIndex(selected, direction * page, length));
     },
-    { isActive: active && Boolean(select) && length > 1 },
+    { isActive: active && Boolean(select) },
   );
 }
 
@@ -343,84 +412,70 @@ export function TableRows({ selected, rows, onPage, children }) {
   );
 }
 
-function rowColors(selected, focused, tone) {
-  if (focused) return { background: semantic.primary, foreground: semantic.modal.background };
-  if (selected) return { background: semantic.selected, foreground: semantic.selectedForeground };
-  return { foreground: tone };
-}
-
-export function TableColumns({ cells, selected = false, focused = false, pointer, heading = false, tone }) {
-  const { background, foreground } = rowColors(selected, focused, tone);
+// One row of a list, as wide as the list. A click also gives the list the focus.
+export function TableRow({ values, selected = false, tone, onActivate }) {
+  const active = useDashboardActive();
+  const widths = useContext(TableLayout);
+  const focusList = useListFocus();
+  const pointer = usePointer(active && Boolean(onActivate), () => {
+    focusList();
+    onActivate();
+  });
   return h(
     Box,
-    // A row that does not fit is cut at the end: shrunk, it would vanish from the middle of the table.
-    { ref: pointer, width: '100%', flexShrink: 0, gap: 1, backgroundColor: background },
-    cells.map(({ value, width }, index) =>
-      h(
-        Box,
-        { key: index, ...(width ? { width } : { flexGrow: 1, flexBasis: 0 }), minWidth: 0 },
-        h(Text, { wrap: 'truncate-end', color: foreground, dimColor: heading, bold: selected }, safeText(value)),
-      ),
+    { ref: pointer, width: '100%', flexShrink: 0 },
+    h(
+      Text,
+      {
+        wrap: 'truncate-end',
+        bold: selected,
+        color: selected ? semantic.selectedForeground : tone,
+        backgroundColor: selected ? semantic.selected : undefined,
+      },
+      tableLine([selected ? '›' : '', ...values.map(safeText)], widths),
     ),
   );
 }
 
-function resourceBorder(joined) {
-  return joined ? undefined : 'single';
+export function TableNote({ children }) {
+  return h(Text, { dimColor: true }, children);
 }
 
-function listTitle(title, count) {
-  return h(
-    Box,
-    { justifyContent: 'space-between' },
-    h(Text, { bold: true, color: semantic.primary }, title),
-    h(Text, { color: semantic.muted }, count),
-  );
+// The marker column, then what every resource list shows first.
+export const markerColumn = { content: 2, max: 2, shrink: 0 };
+
+export function nameColumn(names) {
+  return { content: Math.max(12, ...names.map((name) => [...name].length)), min: 8, grow: 4 };
 }
 
-const headings = { name: '  RESOURCE', kind: 'KIND', status: 'STATUS' };
+export const resourceHeadings = ['', 'RESOURCE', 'KIND', 'STATUS'];
 
+export function resourceColumns(names) {
+  return [markerColumn, nameColumn(names), { content: 11, min: 5, grow: 1 }, { content: 17, min: 6, grow: 2 }];
+}
+
+// A list that owns the arrows and the wheel of its page.
 export function ResourceList({
   children,
-  listId,
   empty,
   title = 'INSTALLED RESOURCES',
-  count = `${children.length} results`,
-  header = h(TableCells, headings),
+  count = children.length,
+  columns,
+  headings = resourceHeadings,
   wheelStep,
 }) {
-  const joined = useContext(JoinedPanels);
-  const panel = useRef(null);
-  const { height } = useBoxMetrics(panel);
-  // Borders, title, column headings and the position line are not rows.
-  const capacity = Math.max(2, height - 5);
   // -1 while a filter hides the selected row: the arrows and the wheel then enter the list from its ends.
   const selected = children.findIndex(({ props }) => props.selected);
-  useResourceArrows(children, selected, listId);
+  useResourceArrows(children, selected);
   const select = (index) => children[index].props.onActivate();
   const wheel = useListWheel(selected, children.length, select, true, wheelStep);
-  const first = useResourceWindow(Math.max(0, selected), capacity, children.length);
   return h(
-    Box,
-    {
-      ref: panel,
-      flexGrow: 1,
-      flexBasis: 0,
-      flexDirection: 'column',
-      borderStyle: resourceBorder(joined),
-      borderColor: semantic.panel,
-      paddingX: 1,
-    },
+    TablePane,
+    { title, count, columns, headings, pointer: wheel },
     h(
-      Box,
-      { ref: wheel, flexDirection: 'column' },
-      listTitle(title, count),
-      header,
-      children.slice(first, first + capacity),
-      children.length ? null : h(Text, { color: semantic.muted }, empty),
-      children.length > capacity
-        ? h(Text, { color: semantic.muted }, `${first + 1}–${first + capacity} of ${children.length}  ↑/↓`)
-        : null,
+      TableRows,
+      { selected: Math.max(0, selected), rows: children },
+      children.length ? null : h(TableNote, null, empty),
     ),
   );
 }

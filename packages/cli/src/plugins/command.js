@@ -11,7 +11,11 @@ import {
   requireRemovableMarketplace,
   reviewCatalogRegistrations,
 } from '@grasdouble/kitia-application/plugins';
-import { groupNativeMarketplaces } from '@grasdouble/kitia-domain/plugins';
+import {
+  githubMarketplaceRepository,
+  groupNativeMarketplaces,
+  marketplaceSourceId,
+} from '@grasdouble/kitia-domain/plugins';
 import { createNativeMarketplaceClients } from '@grasdouble/kitia-node-adapters/plugins';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
@@ -32,7 +36,7 @@ const safeText = (value) =>
     .trim();
 const clientName = (client) => ({ claude: 'Claude Code', copilot: 'GitHub Copilot CLI', omp: 'Oh My Pi' })[client];
 function githubRepositoryUrl(source) {
-  const repository = githubSourceId(source)?.slice('github:'.length);
+  const repository = githubMarketplaceRepository(source);
   return repository ? `https://github.com/${repository}` : source;
 }
 
@@ -57,7 +61,7 @@ function requirePositionals(positionals, expected, usage) {
 function marketplaceReport(inventory, clients) {
   const unavailable = new Map(inventory.unavailable.map(({ client, error }) => [client, error]));
   return {
-    marketplaces: inventory.registrations.map(({ registrationId, ...registration }) => registration),
+    marketplaces: inventory.registrations.map(({ registrationId, recognizedId, ...registration }) => registration),
     clients: clients.map((client) => ({
       client,
       issues: unavailable.has(client)
@@ -67,32 +71,12 @@ function marketplaceReport(inventory, clients) {
   };
 }
 
-function githubSourceId(source) {
-  if (typeof source !== 'string') return undefined;
-  let value = source
-    .trim()
-    .split(' # ', 1)[0]
-    .replace(/^Local:\s*/i, '')
-    .replace(/^git@github\.com:/i, '');
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || !['github.com', 'www.github.com'].includes(url.hostname.toLowerCase()))
-      return undefined;
-    value = url.pathname.replace(/^\/+|\/+$/g, '');
-  } catch {
-    value = value.replace(/^github\//i, '');
-  }
-  const parts = value.replace(/\.git$/i, '').split('/');
-  if (parts.length !== 2 || parts.some((part) => !/^[\w.-]+$/.test(part))) return undefined;
-  return `github:${parts[0].toLowerCase()}/${parts[1].toLowerCase()}`;
-}
-
 async function discoveredCatalogMarketplaces(ctx) {
   const snapshot = await ctx.catalogIndex.read();
   const sources = [];
   for (const resource of snapshot.resources) {
     if (resource.kind !== 'plugin' || !resource.marketplace) continue;
-    const recognizedId = githubSourceId(resource.sourceRepository);
+    const recognizedId = marketplaceSourceId(resource.sourceRepository);
     if (recognizedId) {
       sources.push({ recognizedId, name: resource.marketplace, catalog: resource.catalog });
     }
@@ -102,11 +86,7 @@ async function discoveredCatalogMarketplaces(ctx) {
 
 async function marketplaceGroups(ctx, inventory) {
   const discovered = await discoveredCatalogMarketplaces(ctx);
-  const registrations = inventory.registrations.map((registration) => ({
-    ...registration,
-    recognizedId: githubSourceId(registration.source),
-  }));
-  return groupNativeMarketplaces({ registrations, discovered });
+  return groupNativeMarketplaces({ registrations: inventory.registrations, discovered });
 }
 
 function parsePluginListArgs(args) {
@@ -422,6 +402,13 @@ async function findMarketplaceOffer(client, id, marketplaceClients) {
   return matches[0];
 }
 
+function pluginChangeNotice(client, operation, scope) {
+  if (operation === 'uninstall' && client === 'claude') return 'Native uninstall can delete saved plugin data.';
+  if (operation === 'install' && client === 'copilot' && scope === 'project')
+    return 'Declares the plugin and its marketplace in .github/copilot/settings.json. Copilot will resolve the plugin when you open this project.';
+  return undefined;
+}
+
 async function runNativePluginMutation(operation, id, client, scopeOption, ctx, marketplaceClients) {
   let plugin;
   let sourceRepository;
@@ -439,7 +426,7 @@ async function runNativePluginMutation(operation, id, client, scopeOption, ctx, 
   const confirmDetails = {
     provenance: plugin.provenance ?? plugin.marketplace ?? 'Unknown (not reported by client)',
     components: plugin.components ?? ['Unknown'],
-    notice: 'Review only; not a security audit. Plugins can run code with your permissions.',
+    notice: pluginChangeNotice(client, operation, scope),
   };
   await mutateNativePlugin(
     { operation, id: plugin.id, client, scope, clientWide, sourceRepository },

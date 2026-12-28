@@ -59,6 +59,21 @@ function coveredResources(resources, { name, entries }) {
     .filter(({ folders }) => folders.length);
 }
 
+// What is shown only serves lists, searches and filters: what acts on a resource gets the original.
+const originals = new WeakMap();
+
+export const unlabelled = (resource) => originals.get(resource) ?? resource;
+
+export function shownAs(resource, changes) {
+  const shown = { ...resource, ...changes };
+  originals.set(shown, unlabelled(resource));
+  return shown;
+}
+
+export function relabelled(resource, catalog) {
+  return catalog === undefined || catalog === resource.catalog ? resource : shownAs(resource, { catalog });
+}
+
 // `other` is the inventory of the other scope: as in the legacy terminal, the folders installed in both scopes
 // tell two same-named ones apart.
 export function labelInventory(inventory, other) {
@@ -73,6 +88,5 @@ export function labelInventory(inventory, other) {
       labels.set(resource, `${resource.catalog}[${folderLabel(folders[0], known)}]`);
     }
   }
-  const relabelled = (resource) => (labels.has(resource) ? { ...resource, catalog: labels.get(resource) } : resource);
-  return { ...inventory, resources: inventory.resources.map(relabelled) };
+  return { ...inventory, resources: inventory.resources.map((resource) => relabelled(resource, labels.get(resource))) };
 }

@@ -132,7 +132,10 @@ async function walkAdditions(state, directory) {
     state.options,
   );
   for (const { entry, path } of candidates) {
-    if (ignored.has(path)) continue;
+    if (ignored.has(path)) {
+      state.automatic?.push(path);
+      continue;
+    }
     if (++state.count > state.entryLimit) throw new Error(`Managed skill exceeds ${state.entryLimit} entries`);
     await visitAddition(state, path, entry);
   }
@@ -181,7 +184,8 @@ async function trackedPaths(root, baseline, historical) {
   return { files, missingHistorical };
 }
 
-export async function scanManagedSkill(root, baseline, historical) {
+// The paths to propose with their size. The ones that the rules leave out are added to `automatic`.
+export async function scanManagedSkill(root, baseline, historical, automatic) {
   const { fileLimit, entryLimit } = SKILL_LIMITS;
   const scratch = await mkdtemp(join(tmpdir(), 'kitia-skill-ignore-'));
   try {
@@ -199,6 +203,7 @@ export async function scanManagedSkill(root, baseline, historical) {
       fileLimit,
       entryLimit,
       count: 0,
+      automatic,
       files,
       loaded: new Set(),
     };

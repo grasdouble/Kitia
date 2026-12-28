@@ -15,20 +15,39 @@ import {
   useState,
 } from 'react';
 
-import { InventorySummary } from '../dashboard/chrome.js';
-import { useKeyboardOwner } from '../dashboard/ownership.js';
+import { InventorySummary, PageShortcuts } from '../dashboard/chrome.js';
+import { ActionStop, ListStop, useControlFocused } from '../dashboard/focus.js';
+import { controlWidth, sortWidth } from '../dashboard/layout.js';
+import { tabsFocus } from '../dashboard/navigation.js';
+import { useKeyboardOwners } from '../dashboard/ownership.js';
 import { usePointer } from '../dashboard/pointer.js';
-import { Action, Box as DashboardBox, useBoundedPage } from '../dashboard/primitives.js';
+import {
+  Action,
+  Box as DashboardBox,
+  Field,
+  useBoundedPage,
+  usePageTopChange,
+  useSearching,
+} from '../dashboard/primitives.js';
+import { useTerminalSize } from '../dashboard/size-gate.js';
 import {
   clampedIndex,
-  TableColumns,
+  markerColumn,
+  nameColumn,
+  TableNote,
   TablePane,
+  TableRow,
   useResourceWindow,
   Workspace,
   wrappedIndex,
 } from '../dashboard/workspace.js';
 import { renderCatalogInstallationAction } from '../installations/index.js';
+import { unlabelled } from '../inventory/catalog-labels.js';
+import { CatalogDetails, kindColor, resourceActions } from './details.js';
 import { FacetControl, handleMenuInput, useFacetMenu } from './facet-menu.js';
+import { installedClients, installedScope } from './installed.js';
+import { labelCandidates } from './labels.js';
+import { arrangeRows, resourceCatalog, resourceName } from './search.js';
 
 // In menu order. `values` names the option list and, in the plural, the facet.
 const facets = [
@@ -42,26 +61,6 @@ const facetByLabel = Object.fromEntries(facets.map((facet) => [facet.label, face
 // Selects whatever row comes first, rather than the last resource chosen on the page.
 const firstRow = Symbol('first row');
 
-function editQuery(input, key, filter, search) {
-  if (!key.backspace && !input) return;
-  search(key.backspace ? filter.slice(0, -1) : filter + input);
-}
-
-function editSearch(input, key, filter, { search, clearSearch, endSearch, move }) {
-  if (key.escape) return clearSearch();
-  // Tab moves on to the next control.
-  if (key.return || key.tab) return endSearch();
-  // As in the legacy TUI, the arrows keep moving through the results.
-  if (key.upArrow || key.downArrow) return move(key.upArrow ? -1 : 1);
-  editQuery(input, key, filter, search);
-}
-
-function catalogSelectionIndex(input, key, current, length) {
-  if (key.upArrow || key.downArrow) return wrappedIndex(current, key.upArrow ? -1 : 1, length);
-  if (key.return) return current < 0 ? 0 : current;
-  return Number(input) - 1;
-}
-
 // Reads the refs so that several wheel notches received at once each move the selection.
 function moveCatalogSelection(direction, rows, selected, step) {
   const visible = rows.current;
@@ -69,19 +68,10 @@ function moveCatalogSelection(direction, rows, selected, step) {
   visible[step(current, direction, visible.length)]?.props.onSelect();
 }
 
-function selectCatalogRow(input, key, rows, selected) {
-  const visible = rows.current;
-  if (!visible.length) return;
-  const current = visible.findIndex((row) => row.key === selected.current);
-  if (input.toLocaleLowerCase() === 'i') {
-    visible[current < 0 ? 0 : current]?.props.onInstall?.();
-    return;
-  }
-
-  const row = visible[catalogSelectionIndex(input, key, current, visible.length)];
-  if (!row) return;
-  row.props.onSelect();
-  if (key.return) row.props.onInstall?.();
+function openSelected(rows, selected) {
+  const row = rows.current.find(({ key }) => key === selected.current) ?? rows.current[0];
+  row?.props.onSelect();
+  row?.props.onInstall?.();
 }
 
 function cycleFacet(input, { view, values, choose }) {
@@ -92,15 +82,17 @@ function cycleFacet(input, { view, values, choose }) {
   return true;
 }
 
-function handleCatalogInput(input, key, screen) {
-  const { editing, view, props, rows, selected, actions } = screen;
-  if (editing) return editSearch(input, key, view.filter, actions);
+const arrowStep = ({ upArrow, downArrow }) => Number(Boolean(downArrow)) - Number(Boolean(upArrow));
+
+// The keys of the page itself, while no control owns the keyboard.
+function handleCatalogInput(typed, key, screen) {
+  const input = typed.toLocaleLowerCase();
+  const { props, rows, selected, actions } = screen;
   if (key.escape) return props.onBack?.();
-  if (props.onBack && input === 'i') return;
-  if (input === 'f') return actions.startSearch();
+  if (input === 'd') return props.toggleDetails?.();
   if (input === 'o') return actions.cycleSort();
-  if (cycleFacet(input, screen)) return;
-  selectCatalogRow(input, key, rows, selected);
+  if (key.return || (input === 'i' && !props.onBack)) return openSelected(rows, selected);
+  cycleFacet(input, screen);
 }
 
 function offeredIn(groups, catalog) {
@@ -108,6 +100,13 @@ function offeredIn(groups, catalog) {
   return groups
     .map((group) => ({ ...group, offers: group.offers.filter((offer) => offer.catalog === catalog) }))
     .filter((group) => group.offers.length);
+}
+
+function matchingLicenses(resources, catalog, kind) {
+  const matching = resources.filter(
+    (resource) => (!catalog || resource.catalog === catalog) && (!kind || resource.kind === kind),
+  );
+  return catalogFacetOptions(matching, []).licenses;
 }
 
 // Each facet offers the values that can still match under the catalog and kind already chosen.
@@ -123,7 +122,8 @@ function facetValues({ resources, pluginGroups }, { catalog, kind }) {
     ...catalogFacetOptions(resources, pluginGroups),
     catalogs: matching('', kind).catalogs,
     kinds: matching(catalog, '').kinds,
-    licenses: matching(catalog, kind).licenses,
+    // As in the legacy TUI, a license lists resources only.
+    licenses: kind === 'plugin' ? [] : matchingLicenses(resources, catalog, kind),
   };
 }
 
@@ -161,24 +161,20 @@ function nextSort(sort) {
   return catalogSortChoices[(index + 1) % catalogSortChoices.length].value;
 }
 
-function resourceCatalog(resource) {
-  return resource.catalog ?? resource.offers?.[0]?.catalog ?? '';
-}
-
-function resourceName(resource) {
-  return resource.name ?? resource.id ?? '';
-}
-
 function resourceKind(resource) {
   return resource.kind ?? 'plugin';
 }
 
-function catalogColumns([name, kind, catalog, installed]) {
+const tableHeadings = ['', 'RESOURCE', 'KIND', 'CATALOG', 'INSTALLED'];
+
+function tableColumns(resources) {
+  const longest = Math.max(8, ...resources.map((resource) => resourceCatalog(resource).length));
   return [
-    { value: name },
-    { value: kind, width: '17%' },
-    { value: catalog, width: '24%' },
-    { value: installed, width: 'INSTALLED'.length },
+    markerColumn,
+    nameColumn(resources.map(resourceName)),
+    { content: 11, min: 5, grow: 1 },
+    { content: longest, min: 8, grow: 2 },
+    { content: 10, min: 6, grow: 1 },
   ];
 }
 
@@ -186,24 +182,23 @@ function catalogColumns([name, kind, catalog, installed]) {
 // components below the list keep their focus, measurements and scroll window when the screen state changes.
 const CatalogView = createContext(null);
 
-function CatalogOption({ resource, onSelect, selected, installed }) {
-  const row = usePointer(true, onSelect);
-  return createElement(TableColumns, {
-    pointer: row,
-    selected,
-    cells: catalogColumns([
-      `${selected ? '›' : ' '} ${resourceName(resource)}`,
-      resourceKind(resource),
-      resourceCatalog(resource),
-      installed ? 'yes' : 'no',
-    ]),
-  });
+function installedLabel(resource, { inventory, pluginInventory }) {
+  if (resource.offers) return installedClients(resource, pluginInventory);
+  return installedScope(resource, inventory) ?? 'no';
 }
 
-function CatalogTableHeader() {
-  return createElement(TableColumns, {
-    heading: true,
-    cells: catalogColumns(['  RESOURCE', 'KIND', 'CATALOG', 'INSTALLED']),
+function CatalogOption({ resource, onSelect, selected }) {
+  const { screen } = useContext(CatalogView);
+  return createElement(TableRow, {
+    onActivate: onSelect,
+    selected,
+    tone: kindColor(resource),
+    values: [
+      resourceName(resource),
+      resourceKind(resource),
+      resourceCatalog(resource),
+      installedLabel(resource, screen),
+    ],
   });
 }
 
@@ -233,42 +228,82 @@ function CatalogTable({ title, rows, onScroll }) {
   const wheel = usePointer(rows.length > 1, onScroll, true);
   return createElement(
     TablePane,
-    { title, count: rows.length, pointer: wheel },
-    createElement(CatalogTableHeader),
+    {
+      title,
+      count: rows.length,
+      columns: tableColumns(rows.map(({ props }) => props.resource)),
+      headings: tableHeadings,
+      pointer: wheel,
+    },
     createElement(
       Box,
       { ref: viewport, ...(bounded ? measuredRows : listedRows) },
-      rows.slice(first, first + capacity),
+      rows.length
+        ? rows.slice(first, first + capacity)
+        : createElement(TableNote, null, 'No matching catalog resources.'),
     ),
   );
 }
 
-// Details scroll back to the top when the selected resource changes.
-function catalogDetails(props, rows, resource) {
-  const details = props.renderDetails?.(resource);
-  return details && cloneElement(details, { scrollKey: rows.find(({ props }) => props.selected)?.key });
+// The actions of the details move under the filters while the details are hidden.
+function CatalogToolbar({ onBack, actions }) {
+  if (!onBack) return null;
+  const row = { row: true, controls: 'toolbar', flush: true };
+  return createElement(
+    Box,
+    { flexDirection: 'column' },
+    createElement(DashboardBox, row, createElement(Action, { label: 'Back to Catalog', onActivate: onBack })),
+    actions.length ? createElement(DashboardBox, row, actions) : null,
+  );
+}
+
+function CatalogWorkspace({ props, rows, resource, bounded, onScroll }) {
+  const detailed = props.operations && props.showDetails !== false;
+  return createElement(
+    Workspace,
+    { inventory: true, joined: true, bounded },
+    createElement(CatalogTable, { title: props.title, rows, onScroll }),
+    detailed
+      ? createElement(CatalogDetails, {
+          ...props,
+          resource,
+          // The details scroll back to the top when the selection changes.
+          scrollKey: rows.find((row) => row.props.selected)?.key,
+        })
+      : null,
+  );
+}
+
+function shortcutGroups(resource) {
+  const [install, revisions, preview] = resource
+    ? [resource.offers ? 'ENTER install plugin' : 'ENTER install', 'V revisions', 'P preview/audit']
+    : [];
+  return {
+    Actions: [install, revisions, preview],
+    Filters: ['F filter', 'C catalog', 'K kind', 'L license', 'T tag', 'S status', 'O sort'],
+    Display: ['? guide', 'D details'],
+    Navigation: ['I Catalog', 'M Marketplace', 'Esc back', '↑↓ navigate', 'Q quit'],
+  };
+}
+
+// The rows above the list, as a dialog counts them, with those of the actions while the details are hidden.
+function DashboardChrome({ resource, actions }) {
+  usePageTopChange(actions.length ? 18 : 15);
+  return createElement(PageShortcuts, { groups: shortcutGroups(resource) });
 }
 
 function catalogLayout(props, { controls, rows, resource, bounded, onScroll, menu }) {
-  const workspace = createElement(
-    Workspace,
-    { inventory: true, joined: true, bounded },
-    createElement(CatalogTable, { title: props.title, rows: rows.current, onScroll }),
-    catalogDetails(props, rows.current, resource),
-  );
+  const actions = props.showDetails === false ? resourceActions(resource, props) : [];
   return createElement(
     DashboardBox,
     { inventory: true },
     props.inventory ? addSummary(props.inventory) : null,
     controls,
-    props.onBack
-      ? createElement(
-          DashboardBox,
-          { row: true, controls: 'toolbar' },
-          createElement(Action, { label: 'Back to Catalog', onActivate: props.onBack }),
-        )
-      : null,
-    workspace,
+    createElement(CatalogToolbar, { onBack: props.onBack, actions }),
+    createElement(CatalogWorkspace, { props, rows: rows.current, resource, bounded, onScroll }),
+    createElement(ActionStop),
+    createElement(ListStop, { id: props.listId }),
+    props.operations ? createElement(DashboardChrome, { resource, actions }) : null,
     // Last, so that it is drawn over the page.
     menu,
   );
@@ -300,25 +335,21 @@ function CatalogControls({ children }) {
 }
 
 function CatalogSearch({ value }) {
-  const { editing, active, startSearch } = useContext(CatalogView);
-  return createElement(FacetControl, {
-    active,
-    label: editing ? '› Search' : 'Search',
-    value: value || 'Search resources…',
-    width: null,
-    onActivate: active ? startSearch : undefined,
-  });
+  const { search, clearSearch } = useContext(CatalogView);
+  return createElement(Field, { label: 'Search', value, onChange: search, onClear: clearSearch });
 }
 
 function CatalogFacet({ label, value }) {
   const { active, openMenu } = useContext(CatalogView);
   const focusId = useId();
   const facet = facetByLabel[label];
+  const shown = value || `All ${facet.values}`;
   return createElement(FacetControl, {
     active,
     label,
-    value: `${value || `All ${facet.values}`} ▾`,
-    width: 20,
+    value: shown,
+    arrow: true,
+    width: controlWidth(label, shown),
     focusId,
     onActivate: active ? (anchor) => openMenu(facet, anchor, focusId) : undefined,
   });
@@ -326,11 +357,15 @@ function CatalogFacet({ label, value }) {
 
 function CatalogSort({ value, options }) {
   const { active, cycleSort } = useContext(CatalogView);
+  const { columns } = useTerminalSize();
+  const focusId = useId();
+  const shown = options.find((choice) => choice.value === value)?.label ?? 'Default';
   return createElement(FacetControl, {
     active,
     label: 'Sort by',
-    value: options.find((choice) => choice.value === value)?.label ?? 'Default',
-    width: 12,
+    value: shown,
+    width: sortWidth(shown, columns, false),
+    focusId,
     onActivate: active ? cycleSort : undefined,
   });
 }
@@ -354,25 +389,48 @@ const CatalogList = createCatalogList({
 });
 
 function useSearch(props, selected, patch) {
-  const [editing, setEditing] = useState(false);
   const search = (filter) => {
     selected.current = firstRow;
     patch({ filter });
     props.onFilterChange?.(filter);
   };
-  const endSearch = () => setEditing(false);
-  useKeyboardOwner(editing, { close: endSearch });
   const clearSearch = () => {
-    endSearch();
     search('');
     patch({ license: '' });
     props.onLicenseFilterChange?.('');
   };
-  return { editing, search, endSearch, clearSearch, startSearch: () => setEditing(true) };
+  return { search, clearSearch };
+}
+
+// As in the legacy TUI, the arrows move the list whichever control has the focus, except from an open menu. A focused
+// control owns Enter, except the tabs, which have no use for it: the list must not open the selected resource as well.
+function pressCatalogKey(input, key, { owned, searching, controlFocused }, screen) {
+  const step = arrowStep(key);
+  if (step) return searching || !owned ? screen.actions.move(step) : undefined;
+  const taken = owned || key.ctrl || (key.return && controlFocused);
+  if (!taken) handleCatalogInput(input, key, screen);
+}
+
+function useCatalogKeys(props, menu, screen) {
+  const controlFocused = useControlFocused();
+  const { activeId } = useFocusManager();
+  const owners = useKeyboardOwners();
+  const searching = useSearching();
+  useInput(
+    (input, key) => {
+      if (menu.input) return handleMenuInput(input, key, menu.input);
+      const focus = {
+        owned: Boolean(owners?.size),
+        searching: searching(),
+        controlFocused: controlFocused() && activeId !== tabsFocus,
+      };
+      pressCatalogKey(input, key, focus, screen);
+    },
+    { isActive: props.active ?? true },
+  );
 }
 
 function CatalogListScreen(props) {
-  const { activeId } = useFocusManager();
   const active = props.active ?? true;
   const rows = useRef([]);
   const selected = (props.memory.selected ??= { current: undefined });
@@ -392,32 +450,23 @@ function CatalogListScreen(props) {
   const menu = useFacetMenu(view, values, choose);
   const cycleSort = () => patch({ sort: nextSort(view.sort) });
   const move = (direction) => moveCatalogSelection(direction, rows, selected, wrappedIndex);
-  const actions = { ...search, cycleSort, move };
-
-  useInput(
-    (input, key) => {
-      if (menu.input) return handleMenuInput(input, key, menu.input);
-      // A focused control owns Enter; the list must not open the selected resource as well.
-      if (key.return && activeId && !search.editing) return;
-      handleCatalogInput(input, key, { editing: search.editing, view, values, choose, props, rows, selected, actions });
-    },
-    { isActive: active },
-  );
-
+  useCatalogKeys(props, menu, { view, values, choose, props, rows, selected, actions: { cycleSort, move } });
   const screen = {
     screen: props,
-    editing: search.editing,
     active,
     rows,
     selected,
     setSelected: setSelectedResource,
-    startSearch: search.startSearch,
+    ...search,
     cycleSort,
     openMenu: menu.open,
     menu: menu.element,
   };
   const list = createElement(CatalogList, {
     ...props,
+    // As in the legacy TUI, a license hides the plugins.
+    pluginGroups: view.license ? [] : props.pluginGroups,
+    arrange: arrangeRows,
     filter: view.filter,
     onFilterChange: search.search,
     catalogFilter: view.catalog,
@@ -429,7 +478,6 @@ function CatalogListScreen(props) {
     onInstall: props.onInstall,
     canInstall: props.canInstall,
     selected: selectedResource ?? props.selected,
-    getInstalledStatus: props.getInstalledStatus,
   });
   return createElement(CatalogView.Provider, { value: screen }, list);
 }
@@ -437,12 +485,19 @@ function CatalogListScreen(props) {
 function CatalogScreen(props) {
   // Outlives the list, which a review started from this screen replaces.
   const [memory] = useState(() => props.memory ?? {});
+  const listId = useId();
   const [installationRequest, setInstallationRequest] = useState();
   const fallbackLifecycle = useMemo(
     () => (props.source ? createStandaloneInstallations({ source: props.source }) : undefined),
     [props.source],
   );
   const installationLifecycle = props.installationLifecycle ?? fallbackLifecycle;
+  const resources = useMemo(() => labelCandidates(props.resources, props.catalogs), [props.resources, props.catalogs]);
+  const operations = props.operations && {
+    ...props.operations,
+    previewSource: (resource) => props.operations.previewSource(unlabelled(resource)),
+    browseHistory: (resource) => props.operations.browseHistory(unlabelled(resource)),
+  };
 
   function installCatalogResource(resource) {
     if (props.onInstall) return props.onInstall(resource);
@@ -466,8 +521,11 @@ function CatalogScreen(props) {
 
   return createElement(CatalogListScreen, {
     ...props,
+    resources,
+    operations,
     memory,
-    onInstall: installCatalogResource,
+    listId,
+    onInstall: (resource) => installCatalogResource(unlabelled(resource)),
     canInstall: (resource) => (Array.isArray(resource.offers) ? Boolean(props.onInstall) : resource.kind !== 'plugin'),
   });
 }

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import {
   inferDestinations,
@@ -48,6 +48,18 @@ async function selectLifecycleResource(request, resources) {
   return { resource: { ...source, destinations: inferDestinations(installed) }, operation };
 }
 
+// Whether an update would leave every file as it is.
+function changesNothing({ operation, replacements, expected, expectedExecutable }) {
+  if (operation !== 'update') return false;
+  const files = Object.entries(replacements);
+  if (files.length !== Object.values(expected).filter(Boolean).length) return false;
+  return files.every(
+    ([path, { contents, executable }]) =>
+      createHash('sha256').update(contents).digest('hex') === expected[path] &&
+      [undefined, executable].includes(expectedExecutable[path]),
+  );
+}
+
 function publicReview(token, review) {
   const { resource, scope } = review.request;
   return {
@@ -58,6 +70,9 @@ function publicReview(token, review) {
     paths: review.paths,
     audit: review.audit,
     auditBlocked: review.auditBlocked,
+    // What a forced update replaces.
+    modified: review.modified,
+    unchanged: changesNothing(review),
   };
 }
 
@@ -79,15 +94,43 @@ function rememberReview(reviews, details) {
   return token;
 }
 
-async function prepareLifecycle(request, { resources, resolveRoot, sourceFor }) {
+function reportingSource(source, report) {
+  if (!report) return source;
+  return {
+    ...source,
+    inspect: (resource, ref) =>
+      source.inspect(resource, ref, report).catch((error) => {
+        // Tells a source that could not be read from the other failures of a review.
+        throw Object.assign(error, { unreadSource: true });
+      }),
+  };
+}
+
+const validatingSteps = {
+  install: 'Validating resource and installation target...',
+  update: 'Validating installed resource and local file state...',
+};
+
+async function prepareLifecycle(request, { resources, resolveRoot, sourceFor }, report) {
   const root = resolveRoot(request.scope);
+  const validating = validatingSteps[request.operation];
+  if (validating) report?.(validating);
   const selected = await selectLifecycleResource(request, resources);
-  const lifecycle = createStandaloneInstallations({ source: sourceFor(selected.resource) });
+  if (selected.operation !== 'uninstall') report?.('Retrieving the pinned resource...');
+  const source = reportingSource(sourceFor(selected.resource), report);
+  const lifecycle = createStandaloneInstallations({ source });
   const ref = request.ref;
   if (ref !== undefined && !/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Invalid catalog revision.');
   const force = request.force === true && selected.operation === 'update';
   const review = await lifecycle.review({ ...selected, root, scope: request.scope, ref, audit: true, force });
   return { lifecycle, review };
+}
+
+function applyingStep({ operation, request: { resource } }) {
+  if (operation === 'uninstall') return 'Removing tracked files...';
+  if (resource.kind !== 'skill') return 'Updating installed files...';
+  const verb = operation === 'install' ? 'Installing' : 'Updating';
+  return `${verb} ${resource.id} for ${resource.destinations.join(', ')}...`;
 }
 
 function reviewFingerprint({ sourceRef, expected, expectedExecutable, previous }) {
@@ -131,7 +174,8 @@ export function createDashboardReviews({ resources, resolveRoot, sourceFor }) {
   const installedInventory = createInstalledInventoryReader({ rootForScope: resolveRoot });
   const ports = { resources, resolveRoot, sourceFor };
   return {
-    async review(request) {
+    // `report` receives each step of a review or of an operation as it starts.
+    async review(request, report) {
       if (request.operation === 'bulk') {
         const items = await reviewBulk(request, ports);
         const token = rememberReview(reviews, { apply: () => applyReviewedBulk(items) });
@@ -142,8 +186,11 @@ export function createDashboardReviews({ resources, resolveRoot, sourceFor }) {
           paths: items.flatMap(({ review }) => review.paths),
         };
       }
-      const { lifecycle, review } = await prepareLifecycle(request, ports);
-      const token = rememberReview(reviews, { apply: () => lifecycle.applyReview(review) });
+      const { lifecycle, review } = await prepareLifecycle(request, ports, report);
+      const token = rememberReview(reviews, {
+        step: applyingStep(review),
+        apply: () => lifecycle.applyReview(review),
+      });
       return publicReview(token, review);
     },
     async reviewRemoval({ id, scope }) {
@@ -157,6 +204,7 @@ export function createDashboardReviews({ resources, resolveRoot, sourceFor }) {
       const token = rememberReview(reviews, {
         details,
         confirmRemoval: true,
+        step: 'Removing unmanaged files...',
         apply: () => applyReviewedUnmanagedArtifactRemoval(review, { unmanagedArtifacts }),
       });
       return { ...details, token };
@@ -165,12 +213,13 @@ export function createDashboardReviews({ resources, resolveRoot, sourceFor }) {
       if (confirmed !== true) throw new Error('Explicit confirmation is required.');
       const entry = takeReview(reviews, token);
       if (!entry.confirmRemoval) throw new Error('Not an unmanaged removal review.');
-      return { ...entry.details, token: rememberReview(reviews, { apply: entry.apply }) };
+      return { ...entry.details, token: rememberReview(reviews, { step: entry.step, apply: entry.apply }) };
     },
-    async apply({ token, confirmed }) {
+    async apply({ token, confirmed }, report) {
       if (confirmed !== true) throw new Error('Explicit confirmation is required.');
       const entry = takeReview(reviews, token);
       if (entry.confirmRemoval) throw new Error('Unmanaged removal requires a second confirmation.');
+      if (entry.step) report?.(entry.step);
       return entry.apply();
     },
     cancel({ token }) {

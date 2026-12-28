@@ -1,6 +1,8 @@
 export const DASHBOARD_THEME = {
   semantic: {
     primary: 'cyan',
+    neutral: 'white',
+    label: 'white',
     panel: 'blue',
     muted: 'gray',
     warning: 'yellow',
@@ -12,6 +14,21 @@ export const DASHBOARD_THEME = {
     success: 'green',
     modal: { background: '#111827', foreground: '#f9fafb' },
     kind: { skill: 'yellow', agent: 'cyan', instruction: 'green', plugin: 'magenta' },
+    syntax: {
+      comment: '#9ca3af',
+      keyword: '#c084fc',
+      string: '#86efac',
+      number: '#fbbf24',
+      function: '#67e8f9',
+      type: '#fde68a',
+      property: '#a5b4fc',
+      operator: '#f0abfc',
+      punctuation: '#9ca3af',
+      heading: '#60a5fa',
+      emphasis: '#fcd34d',
+      link: '#22d3ee',
+      code: '#6ee7b7',
+    },
   },
   titleGradientStops: ['#22d3ee', '#a78bfa', '#f472b6'],
 };

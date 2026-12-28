@@ -1,14 +1,20 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, lstat, readFile } from 'node:fs/promises';
+import { access, lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 import { scanInstalledInventory } from '@grasdouble/kitia-application/inventory';
+import { githubMarketplaceRepository } from '@grasdouble/kitia-domain/plugins';
 import { createInstalledInventoryReader } from '@grasdouble/kitia-node-adapters/inventory';
 import { createNativeMarketplaceClients } from '@grasdouble/kitia-node-adapters/plugins';
 
 import { prepareInstruction } from '../installations/instructions.js';
+import { createSourceInspection } from '../source-inspection/index.js';
+import { gitEnvironment } from './git-environment.js';
+import { createGithubRunner, isNotFound, readableGithub } from './github.js';
+import { findPushTarget, readCatalogRepository } from './push-target.js';
 import { normalizeNativeSkillEntry } from './skill-entry.js';
 import { managedSkillHasChanges, SKILL_LIMITS } from './skill-paths.js';
 
@@ -116,36 +122,9 @@ function matchesCatalogRepository(source, configuredUrl) {
   return recordedRepositoryName(source) === repoCoordinates(configuredUrl).repositoryName.toLowerCase();
 }
 
-function githubRunner(ctx) {
-  if (typeof ctx.runGithubCommand === 'function') return (args) => ctx.runGithubCommand(args);
-  return async (args) => {
-    const { stdout = '', stderr = '' } = await exec('gh', args, {
-      cwd: ctx.cwd,
-      env: ctx.env ?? process.env,
-      encoding: 'utf8',
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return { stdout: stdout.trim(), stderr: stderr.trim() };
-  };
-}
-
-function parseRepositoryMetadata(result, repositoryName) {
-  let metadata;
-  try {
-    metadata = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`GitHub did not return repository metadata for ${repositoryName}`);
-  }
-  const baseBranch = metadata.defaultBranchRef?.name;
-  if (metadata.nameWithOwner?.toLowerCase() !== repositoryName.toLowerCase() || !baseBranch) {
-    throw new Error(`GitHub repository metadata is incomplete for ${repositoryName}`);
-  }
-  return { metadata, baseBranch };
-}
-
 async function defaultBranchHead(repository, repositoryName, branch, ctx) {
   const args = ['ls-remote', '--heads', repository, `refs/heads/${branch}`];
-  const options = { cwd: ctx.cwd, env: ctx.env ?? process.env };
+  const options = { cwd: ctx.cwd, env: gitEnvironment(ctx.env) };
   const result = ctx.runGitCommand
     ? await ctx.runGitCommand(args, options)
     : await exec('git', args, { ...options, encoding: 'utf8', maxBuffer: 1024 * 1024 });
@@ -156,22 +135,15 @@ async function defaultBranchHead(repository, repositoryName, branch, ctx) {
 
 async function repositoryContext(source, ctx, runGithub) {
   const { repository, repositoryName } = repoCoordinates(source);
-  const result = await runGithub([
-    'repo',
-    'view',
-    repositoryName,
-    '--json',
-    'nameWithOwner,defaultBranchRef,isPrivate',
-  ]);
-  const { metadata, baseBranch } = parseRepositoryMetadata(result, repositoryName);
+  const { upstream, baseBranch, visibility } = await readCatalogRepository(runGithub, repositoryName);
   const base = await defaultBranchHead(repository, repositoryName, baseBranch, ctx);
-  return {
-    repository,
-    repositoryName,
-    baseBranch,
-    base,
-    visibility: metadata.isPrivate === true ? 'private' : 'public',
-  };
+  return { upstream, repo: { repository, repositoryName, baseBranch, base, visibility } };
+}
+
+// The repository of a proposal, and where its branch is pushed.
+async function contributionTarget(source, ctx, runGithub) {
+  const { upstream, repo } = await repositoryContext(source, ctx, runGithub);
+  return { ...repo, ...(await findPushTarget(runGithub, upstream)) };
 }
 
 function requireCatalogPorts(ctx) {
@@ -623,8 +595,7 @@ async function resolveInstalledSelection(request, options, ctx, scopeRoot, recor
   };
 }
 
-async function resolveUnmanagedSelection(request, options, scopeRoot, existing, records) {
-  if (existing) throw new Error('This artifact is already cataloged; use --installed to propose local changes');
+async function resolveUnmanagedSelection(request, options, scopeRoot, records) {
   const entry = await findStandaloneCopy(request.kind, request.id, request.scope, scopeRoot, options.copy);
   const entryName = mappedBasename(request.kind, request.id, entry);
   const repositoryPath = destinationFor(
@@ -677,6 +648,22 @@ async function managedUpstream({ resource }, base, ctx) {
   return file ? { [resource.entry]: sourceFileInfo(file) } : {};
 }
 
+// Why a new artifact cannot go to its destination, for a review that keeps its problems instead of failing.
+async function destinationProblem(request, selection, { repo, existing, options }, runGithub) {
+  const { kind, id, mode } = request;
+  if (mode === 'installed') return undefined;
+  const path = selectionRemotePath(request, selection);
+  if (!options.keepProblems) return assertRemotePathAbsent(runGithub, repo.repositoryName, path, repo.baseBranch);
+  if (await remotePathExists(runGithub, repo.repositoryName, path, repo.baseBranch))
+    return `The catalog already contains ${path}. Nothing can be overwritten.`;
+  return existing ? `The catalog already contains ${kind}:${id}. Contributions can only add new artifacts.` : undefined;
+}
+
+function assertNewArtifact(existing, { mode }, { keepProblems }) {
+  if (existing && mode === 'unmanaged' && !keepProblems)
+    throw new Error('This artifact is already cataloged; use --installed to propose local changes');
+}
+
 async function resolveStandalone(request, options, ctx, runGithub) {
   const scopeRoot = absoluteRoot(request.scope, options, ctx);
   const requestedCatalog = options.catalog ?? (await inferCatalogForRequest(request, ctx));
@@ -685,19 +672,13 @@ async function resolveStandalone(request, options, ctx, runGithub) {
     (resource) => resource.catalog === records.definition.name,
   );
   const existing = matchingCatalogResource(catalogResources, request);
+  assertNewArtifact(existing, request, options);
   const selection =
     request.mode === 'installed'
       ? await resolveInstalledSelection(request, options, ctx, scopeRoot, records, existing)
-      : await resolveUnmanagedSelection(request, options, scopeRoot, existing, records);
-  const repo = await repositoryContext(records.definition.url, ctx, runGithub);
-  if (request.mode === 'unmanaged') {
-    await assertRemotePathAbsent(
-      runGithub,
-      repo.repositoryName,
-      selectionRemotePath(request, selection),
-      repo.baseBranch,
-    );
-  }
+      : await resolveUnmanagedSelection(request, options, scopeRoot, records);
+  const repo = await contributionTarget(records.definition.url, ctx, runGithub);
+  const problem = await destinationProblem(request, selection, { repo, existing, options }, runGithub);
   return {
     ...repo,
     directory: dirname(selection.entry),
@@ -710,7 +691,7 @@ async function resolveStandalone(request, options, ctx, runGithub) {
     localEntry: selection.mappedPath ? selection.entry : undefined,
     instruction: selection.instruction,
     existingPaths: existingCatalogPaths(catalogResources, request.kind),
-    exclude: request.exclude ?? [],
+    problem,
     provenance: reviewProvenance(request, records, selection),
   };
 }
@@ -758,14 +739,17 @@ function validMarketplaceIdentity(value) {
 
 function parseMarketplaceManifest(file, path) {
   let value;
+  let text;
   try {
-    value = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+    // The proposal edits this text, so bytes that are not text must not be replaced.
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(file.content, 'base64'));
+    value = JSON.parse(text);
   } catch {
     throw new Error(`Marketplace manifest is invalid JSON: ${path}`);
   }
   if (!validMarketplaceIdentity(value) || !Array.isArray(value.plugins))
     throw new Error(`Marketplace manifest is invalid: ${path}`);
-  return value;
+  return { path, value, text };
 }
 
 async function remoteJson(runGithub, repositoryName, path, branch) {
@@ -773,16 +757,11 @@ async function remoteJson(runGithub, repositoryName, path, branch) {
     'api',
     `repos/${repositoryName}/contents/${path}?ref=${encodeURIComponent(branch)}`,
   ]);
-  const file = parseRemoteFile(response, path);
-  return { path, value: parseMarketplaceManifest(file, path) };
-}
-
-function isMissingRemoteFile(error) {
-  return /not found|404/i.test(`${error.message} ${error.stderr ?? ''}`);
+  return parseMarketplaceManifest(parseRemoteFile(response, path), path);
 }
 
 function ignoreMissingManifest(error) {
-  if (!isMissingRemoteFile(error)) throw error;
+  if (!isNotFound(error)) throw error;
 }
 
 async function marketplaceManifestAtPath(repository, branch, path, runGithub) {
@@ -849,17 +828,22 @@ async function localPluginName(directory, client) {
 }
 
 function ignoreMissingRemotePath(error) {
-  if (!isMissingRemoteFile(error)) throw error;
+  if (!isNotFound(error)) throw error;
 }
 
-async function assertRemotePathAbsent(runGithub, repositoryName, path, branch) {
+async function remotePathExists(runGithub, repositoryName, path, branch) {
   try {
     await runGithub(['api', `repos/${repositoryName}/contents/${path}?ref=${encodeURIComponent(branch)}`]);
   } catch (error) {
     ignoreMissingRemotePath(error);
-    return;
+    return false;
   }
-  throw new Error(`Contribution destination already exists: ${path}`);
+  return true;
+}
+
+async function assertRemotePathAbsent(runGithub, repositoryName, path, branch) {
+  if (await remotePathExists(runGithub, repositoryName, path, branch))
+    throw new Error(`Contribution destination already exists: ${path}`);
 }
 
 function safeMarketplacePackage(entry) {
@@ -906,15 +890,23 @@ function selectMarketplaceRegistration(registrations, name) {
       matches.length ? 'Marketplace registration is ambiguous' : `Marketplace is not registered: ${name}`,
     );
   const market = matches[0];
-  if (market.builtIn) throw new Error('Built-in marketplaces cannot be changed');
   if (market.source.includes('#')) throw new Error('Pinned marketplace registrations cannot be changed');
   return market;
+}
+
+function contributionRepository({ source, unsupportedContributionSource }) {
+  const repository = unsupportedContributionSource ? undefined : githubMarketplaceRepository(source);
+  if (!repository)
+    throw invalidArgument(
+      'Select one configured GitHub repository marketplace on its default branch. Local sources, catalog URLs, and pinned or ambiguous registrations are unsupported.',
+    );
+  return `https://github.com/${repository}`;
 }
 
 async function nativeMarketplaceSnapshot(options, clients, ctx, runGithub) {
   const client = selectMarketplaceClient(clients, options.client);
   const market = selectMarketplaceRegistration(await client.listMarketplaces(), options.marketplace);
-  const repo = await repositoryContext(market.source, ctx, runGithub);
+  const repo = await contributionTarget(contributionRepository(market), ctx, runGithub);
   const offers = await client.browseOffers(options.marketplace);
   const descriptor = await inspectMarketplace(
     options.client,
@@ -926,12 +918,43 @@ async function nativeMarketplaceSnapshot(options, clients, ctx, runGithub) {
   return { client, market, repo, offers, descriptor };
 }
 
+// Where the clients keep what they installed: an edit there is lost with the next update.
+function nativeCaches(env) {
+  const home = homedir();
+  const { CLAUDE_CONFIG_DIR, COPILOT_HOME, COPILOT_CACHE_HOME, XDG_CACHE_HOME, XDG_DATA_HOME, PI_CODING_AGENT_DIR } =
+    env;
+  return [
+    join(home, '.claude/plugins'),
+    CLAUDE_CONFIG_DIR && resolve(CLAUDE_CONFIG_DIR, 'plugins'),
+    join(home, '.copilot/installed-plugins'),
+    COPILOT_HOME && resolve(COPILOT_HOME, 'installed-plugins'),
+    join(home, '.cache/copilot/marketplaces'),
+    join(home, 'Library/Caches/copilot/marketplaces'),
+    COPILOT_CACHE_HOME && resolve(COPILOT_CACHE_HOME, 'marketplaces'),
+    XDG_CACHE_HOME && resolve(XDG_CACHE_HOME, 'copilot/marketplaces'),
+    XDG_DATA_HOME && resolve(XDG_DATA_HOME, 'omp'),
+    XDG_CACHE_HOME && resolve(XDG_CACHE_HOME, 'omp'),
+    PI_CODING_AGENT_DIR && resolve(PI_CODING_AGENT_DIR, 'plugins'),
+  ].filter(Boolean);
+}
+
+const ompCache = /(?:^|[\\/])\.omp[\\/](?:profiles[\\/][^\\/]+[\\/])?(?:agent[\\/])?plugins(?:[\\/]|$)/i;
+
+async function isNativeCache(directory, env) {
+  if (ompCache.test(directory)) return true;
+  const roots = await Promise.all(nativeCaches(env).map((cache) => realpath(cache).catch(() => cache)));
+  const wanted = directory.toLowerCase();
+  return roots.some((root) => wanted === root.toLowerCase() || within(root.toLowerCase(), wanted));
+}
+
 async function inspectLocalPackage(directoryArg, clientName, ctx) {
   const packageDirectory = resolve(ctx.cwd, directoryArg);
-  const packageInfo = await lstat(packageDirectory);
-  if (packageInfo.isSymbolicLink() || !packageInfo.isDirectory())
-    throw new Error('Plugin package must be a regular directory');
+  const packageInfo = await pathInfo(packageDirectory);
+  if (packageInfo?.isSymbolicLink()) throw invalidArgument('Select the real plugin directory, not a symbolic link.');
+  if (!packageInfo?.isDirectory()) throw invalidArgument('Select an existing editable plugin directory.');
   await assertNoSymlinkPath(ctx.cwd, packageDirectory);
+  if (await isNativeCache(await realpath(packageDirectory), ctx.env ?? process.env))
+    throw invalidArgument('Select an editable source checkout, not a native plugin installation or marketplace cache.');
   return { packageDirectory, localName: await localPluginName(packageDirectory, clientName) };
 }
 
@@ -965,11 +988,28 @@ function contributionPackagePath(action, entry, options) {
   return path;
 }
 
+async function inspectOverGit({ kind, url, packagePath, ref }, ctx) {
+  const repositoryRoot = await mkdtemp(join(tmpdir(), 'kitia-package-'));
+  const args = ['clone', '--quiet', '--no-checkout', url, repositoryRoot];
+  const options = { cwd: ctx.cwd, env: gitEnvironment(ctx.env) };
+  try {
+    if (ctx.runGitCommand) await ctx.runGitCommand(args, options);
+    else await exec('git', args, { ...options, timeout: 45_000 });
+    return await createSourceInspection({ repositoryRoot }).inspect({ kind, packagePath }, ref);
+  } catch (error) {
+    throw new Error('Current marketplace package source could not be read', { cause: error });
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+}
+
 async function pluginBaseline(action, resource, ctx) {
   const sourcePort = ctx.sourceFor(resource);
   if (!sourcePort?.inspect) throw new Error('Native package source inspection is unavailable');
   if (action !== 'update') return {};
-  const inspected = await sourcePort.inspect(resource, resource.ref);
+  const read = await sourcePort.inspect(resource, resource.ref);
+  // The public API of GitHub does not serve a private repository, which Git can reach.
+  const inspected = read.audit?.complete === true ? read : await inspectOverGit(resource, ctx);
   if (inspected.audit?.complete !== true) throw new Error('Current marketplace package source is incomplete');
   const baseline = sourceBaseline(resource, inspected);
   if (!Object.keys(baseline).length) throw new Error('Current marketplace package has no verifiable files');
@@ -1027,13 +1067,107 @@ async function resolvePlugin(action, directoryArg, options, ctx, runGithub, mark
   };
 }
 
+// What a new artifact can be published from: its copies that Kitia did not install, and every catalog.
+async function unmanagedOptions({ kind, id, scope }, root, ctx) {
+  const definitions = await ctx.catalogDefinitions.list();
+  const inventory = await scanInstalledInventory(
+    { scope, root },
+    { installedInventory: createInstalledInventoryReader() },
+  );
+  const found = inventory.resources.filter((item) => !item.managed && item.kind === kind && item.id === id);
+  const paths = managedEntryPaths(found, kind).map(({ path }) => path);
+  return { catalogs: definitions.map(({ name, url }) => ({ name, repository: url })), copies: [...new Set(paths)] };
+}
+
+async function hasLocalChanges({ kind }, { entry, nativeEntry, baseline, historical }) {
+  if (kind !== 'skill') return true;
+  const restore = nativeEntry && ((bytes) => normalizeNativeSkillEntry(bytes, nativeEntry));
+  return managedSkillHasChanges(dirname(entry), { baseline, historical }, restore);
+}
+
+// The copies of an installed artifact with changes to propose. One that cannot be verified does not hide the others.
+async function installedOptions(request, root, ctx) {
+  const records = await readCatalogDefinition(ctx, request.catalog ?? (await inferCatalogForRequest(request, ctx)));
+  const { name, url } = records.definition;
+  const resources = records.snapshot.resources.filter((resource) => resource.catalog === name);
+  const existing = matchingCatalogResource(resources, request);
+  assertManagedResource(existing, records.definition, request);
+  const inventory = await scanInstalledInventory(
+    { scope: request.scope, root },
+    { installedInventory: createInstalledInventoryReader({ includeUnmanaged: false }) },
+  );
+  const entries = managedEntryPaths(managedInventoryRecords(inventory.resources, request, name), request.kind);
+  const copies = [];
+  const problems = [];
+  const inspect = async ({ path }) => {
+    const copy = await resolveInstalledSelection({ ...request }, { copy: path }, ctx, root, records, existing);
+    if (await hasLocalChanges(request, copy)) copies.push(path);
+  };
+  for (const entry of entries.filter(({ record }) => request.kind === 'skill' || record.status !== 'current')) {
+    await inspect(entry).catch(({ message }) => problems.push(`${entry.path}: ${message}`));
+  }
+  const advice = copies.length ? 'Select a verified changed copy explicitly.' : 'No verified change is available.';
+  return {
+    catalogs: [{ name, repository: url }],
+    copies,
+    sourcePath: entries[0]?.record.sourcePath,
+    copyWarning: problems.length ? `Could not verify every installed copy. ${advice} ${problems.join(' ')}` : undefined,
+  };
+}
+
+// The type of every path of the default branch of a repository.
+async function repositoryTree(url, ctx) {
+  const directory = await mkdtemp(join(tmpdir(), 'kitia-catalog-'));
+  const options = { cwd: ctx.cwd, env: gitEnvironment(ctx.env), maxBuffer: 32 * 1024 * 1024, timeout: 45_000 };
+  const git = (args) => (ctx.runGitCommand ? ctx.runGitCommand(args, options) : exec('git', args, options));
+  try {
+    await git(['clone', '--quiet', '--no-checkout', '--depth=1', url, directory]);
+    const { stdout } = await git(['-C', directory, 'ls-tree', '-r', '-t', '-z', 'HEAD']);
+    const entries = stdout.split('\0').filter(Boolean);
+    return new Map(entries.map((entry) => [entry.slice(entry.indexOf('\t') + 1), entry.split(' ')[1]]));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+// A directory inside a skill is part of that skill.
+function belongsToSkill(tree, directory, root) {
+  for (let path = directory; ; path = posix.dirname(path)) {
+    if (tree.has(`${path}/SKILL.md`)) return true;
+    if (path === root || path === '.') return false;
+  }
+}
+
+async function catalogDirectories(catalog, kind, ctx, runGithub) {
+  requireCatalogPorts(ctx);
+  const {
+    url,
+    setup = 'basic',
+    mappings,
+    entries,
+  } = selectCatalogDefinition(await ctx.catalogDefinitions.list(), catalog);
+  const { repo } = await repositoryContext(url, ctx, runGithub);
+  const tree = await repositoryTree(repo.repository, ctx);
+  const [main] = ROOTS[kind];
+  const mapped = customMappings(mappings ?? entries).filter((entry) => entry.kind === kind);
+  const candidates = setup === 'basic' ? ROOTS[kind] : mapped.map(({ path }) => path);
+  const discovers = (path) => {
+    if (tree.get(path) !== 'tree') return false;
+    return kind !== 'skill' || !belongsToSkill(tree, path, setup === 'basic' ? main : path);
+  };
+  const available = candidates.filter(discovers);
+  // The usual directory of a Basic catalog can be created.
+  if (setup === 'basic' && !available.length && !tree.has(main)) return [main];
+  return [...new Set(available)].sort();
+}
+
 export function createContributionResolver(context = {}) {
   const ctx = {
     cwd: process.cwd(),
     home: process.env.HOME,
     ...context,
   };
-  const runGithub = githubRunner(ctx);
+  const runGithub = readableGithub(createGithubRunner(ctx));
   let marketplaceClients = ctx.marketplaceClients;
   const getMarketplaceClients = () =>
     (marketplaceClients ??= createNativeMarketplaceClients({ cwd: ctx.cwd, env: ctx.env }));
@@ -1046,6 +1180,7 @@ export function createContributionResolver(context = {}) {
         catalog: request.catalog,
         copy: request.copy,
         destination: request.destination,
+        keepProblems: request.keepProblems,
       },
       ctx,
       runGithub,
@@ -1089,6 +1224,16 @@ export function createContributionResolver(context = {}) {
   }
 
   return {
+    // What the user can choose for a request: `{ catalogs, copies, sourcePath, copyWarning }`.
+    async options(request) {
+      requireCatalogPorts(ctx);
+      const read = request.mode === 'installed' ? installedOptions : unmanagedOptions;
+      return read(request, absoluteRoot(request.scope, request, ctx), ctx);
+    },
+    // The directories of a catalog where it finds new artifacts of this kind.
+    directories(catalog, kind) {
+      return catalogDirectories(catalog, kind, ctx, runGithub);
+    },
     resolveStandalone(request, options = {}) {
       return resolveStandalone(request, options, ctx, runGithub);
     },

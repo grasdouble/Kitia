@@ -27,6 +27,7 @@ function within({ x, y, width, height }, column, row) {
   return column >= x && row >= y && column < x + width && row < y + height;
 }
 
+// A report with Shift, Alt or Ctrl is not here: terminals keep it for shortcuts such as the selection of text.
 const gestures = { M: { 64: -1, 65: 1 }, m: { 0: 0, 3: 0 } };
 
 function claimed(handles, column, row, wheel) {
@@ -35,7 +36,7 @@ function claimed(handles, column, row, wheel) {
 }
 
 function dispatch(regions, button, column, row, end) {
-  const wheel = gestures[end][button & ~28];
+  const wheel = gestures[end][button];
   if (wheel === undefined) return;
   // Layers are drawn over the page, so they see the pointer before the controls under them.
   if (!claimed(regions.layers, column, row, wheel)) claimed(regions.controls, column, row, wheel);
@@ -171,29 +172,35 @@ function releaseKeyboard(owners) {
   return true;
 }
 
+// The first control under the pointer takes a gesture, and a control registers before the one around it. A new `action`
+// must not register it again: it would come after.
 export function usePointer(active, action, scroll = false) {
   const element = useRef(null);
+  const latest = useRef(action);
+  latest.current = action;
+  const enabled = Boolean(active && action);
   const regions = useContext(Pointer);
   const clip = useContext(Clip);
   const owners = useKeyboardOwners();
   useLayoutEffect(() => {
-    if (!active || !action || !regions) return;
+    if (!enabled || !regions) return;
     const hit = (column, row, wheel) => {
       if (!element.current || scroll !== Boolean(wheel)) return false;
       if (!pointedAt(element.current, clip, column, row)) return false;
       if (!wheel && !releaseKeyboard(owners)) return true;
-      action(wheel);
+      latest.current(wheel);
       return true;
     };
     regions.controls.add(hit);
     return () => regions.controls.delete(hit);
-  }, [active, action, clip, owners, regions, scroll]);
+  }, [enabled, clip, owners, regions, scroll]);
   return element;
 }
 
-// A surface drawn over the page. It keeps the clicks and wheel inside it; `onClick` receives the clicked line, and
-// `onOutside` a click elsewhere, which then reaches the control under it.
-export function usePointerLayer({ onClick, onOutside }) {
+// A surface drawn over the page. It keeps the clicks and wheel inside it; `onClick` receives the clicked line, `onWheel`
+// the direction, and `onOutside` a click elsewhere, which goes no further. Without it, that click reaches the control
+// under it.
+export function usePointerLayer({ onClick, onWheel, onOutside }) {
   const element = useRef(null);
   const regions = useContext(Pointer);
   useLayoutEffect(() => {
@@ -202,13 +209,16 @@ export function usePointerLayer({ onClick, onOutside }) {
       if (!element.current) return false;
       const box = measureElement(element.current);
       const inside = within(box, column, row);
-      if (wheel) return inside;
+      if (wheel) {
+        if (inside) onWheel?.(wheel);
+        return inside;
+      }
       if (inside) onClick(row - box.y);
-      else onOutside();
-      return inside;
+      else onOutside?.();
+      return inside || Boolean(onOutside);
     };
     regions.layers.add(hit);
     return () => regions.layers.delete(hit);
-  }, [onClick, onOutside, regions]);
+  }, [onClick, onWheel, onOutside, regions]);
   return element;
 }

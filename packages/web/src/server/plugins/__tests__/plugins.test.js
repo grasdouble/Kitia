@@ -120,6 +120,7 @@ test('Web marketplace Browse requests offers for each registered native client w
       [
         'claude',
         {
+          listPlugins: async () => [],
           async browseOffers(name) {
             calls.push(name);
             return [offer];
@@ -129,6 +130,7 @@ test('Web marketplace Browse requests offers for each registered native client w
       [
         'copilot',
         {
+          listPlugins: async () => [],
           async browseOffers() {
             throw new Error('offline');
           },

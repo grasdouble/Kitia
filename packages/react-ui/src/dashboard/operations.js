@@ -16,13 +16,13 @@ function changeSelected(setDestinations, name) {
   );
 }
 
-export function createInstallOptions({ Dialog, Text, Select, Action, Box, Heading = Text, terminalLayout }) {
+export function createInstallOptions({ Dialog, Text, Select, Action, Box }) {
   return function InstallOptions({ resource, initialScope, roots, ref, onContinue, onClose }) {
     const [scope, setScope] = useState(resource.kind === 'instruction' ? 'project' : initialScope);
     const [selected, setSelected] = useState(() => destinations[resource.kind].slice(0, 1));
     return h(
       Dialog,
-      { title: terminalLayout ? 'INSTALL OPTIONS' : 'Install options', onClose },
+      { title: 'Install options', onClose },
       h(Text, null, `${resource.name} · ${resource.kind}`),
       h(Select, {
         label: 'Scope',
@@ -31,10 +31,9 @@ export function createInstallOptions({ Dialog, Text, Select, Action, Box, Headin
         onChange: setScope,
       }),
       h(Text, null, `Target: ${roots[scope]}`),
-      terminalLayout ? h(Heading, null, 'Destinations') : null,
       h(
         Box,
-        { row: true, controls: terminalLayout ? 'actions' : undefined },
+        { row: true },
         destinations[resource.kind].map((name) =>
           h(Action, {
             key: name,
@@ -44,13 +43,6 @@ export function createInstallOptions({ Dialog, Text, Select, Action, Box, Headin
           }),
         ),
       ),
-      terminalLayout
-        ? h(
-            Text,
-            null,
-            'Kitia audits the pinned source before installing. Findings or incomplete coverage block installation.',
-          )
-        : null,
       h(Action, {
         label: 'Review installation',
         shortcut: 'i',
@@ -112,31 +104,43 @@ function updateOutcomes(Text, outcomes) {
   );
 }
 
-const removalTitles = new Map([
-  ['remove-confirm', 'CONFIRM REMOVE'],
-  ['remove-final', 'CONFIRM PERMANENT REMOVAL'],
+function reviewTitle(operation) {
+  return operation === 'remove' ? 'Remove unmanaged artifact' : 'Review changes';
+}
+
+const frameTones = new Map([
+  ['loading', 'selected'],
+  ['applying', 'selected'],
+  ['complete', 'success'],
 ]);
 
-function reviewTitle(operation, phase, terminalLayout) {
-  if (operation !== 'remove') return terminalLayout ? 'REVIEW CHANGES' : 'Review changes';
-  return (terminalLayout && removalTitles.get(phase)) || 'Remove unmanaged artifact';
+// A terminal reviews only the update of every skill here.
+function reviewFrame({ phase }, action) {
+  const title = 'REVIEW CHANGES';
+  if (!action) return { title, tone: frameTones.get(phase) ?? 'danger' };
+  return { title, tone: 'warning', kind: 'confirm', actions: [{ ...action, tone: 'primary' }] };
+}
+
+function reviewProgress({ Text, Busy }, phase) {
+  const status = reviewStatus.get(phase);
+  const Status = phase === 'loading' || phase === 'applying' ? Busy : Text;
+  return status ? h(Status, { role: 'status' }, status) : null;
 }
 
 export function createReviewDialog({ Dialog, Text, Busy = Text, Action, terminalLayout }) {
   return function ReviewDialog({ state, roots, onContinue, onClose }) {
     const { phase, operation, payload, review, error, outcomes } = state;
-    const title = reviewTitle(operation, phase, terminalLayout);
     const label = confirmLabels.get(phase);
-    const status = reviewStatus.get(phase);
-    const Status = phase === 'loading' || phase === 'applying' ? Busy : Text;
+    const action = label && { label, shortcut: 'y', disabled: review?.auditBlocked, onActivate: onContinue };
+    const frame = terminalLayout ? reviewFrame(state, action) : { title: reviewTitle(operation) };
     return h(
       Dialog,
-      { title, onClose: phase === 'applying' ? undefined : onClose },
+      { ...frame, onClose: phase === 'applying' ? undefined : onClose },
       reviewDetails(Text, review, Boolean(payload.ref), roots),
       error ? h(Text, { role: 'alert' }, error.message) : null,
-      status ? h(Status, { role: 'status' }, status) : null,
+      reviewProgress({ Text, Busy }, phase),
       updateOutcomes(Text, outcomes),
-      label ? h(Action, { label, shortcut: 'y', disabled: review?.auditBlocked, onActivate: onContinue }) : null,
+      action && !terminalLayout ? h(Action, action) : null,
     );
   };
 }

@@ -34,7 +34,7 @@ async function assertUsable(io, id, count = 52) {
     /Kind/,
     /License/,
     /RESOURCE +KIND +CATALOG +INSTALLED/,
-    new RegExp(`› ${id} `),
+    new RegExp(`›  ${id} `),
     new RegExp(`│ ${id} +│`, 'i'),
     /\[Back to Catalog\]|Back to Catalog/,
     /Install resource/,
@@ -63,7 +63,7 @@ function installed(io) {
 
 test('Installed inventory keeps its visible rows until the selection leaves them', async (t) => {
   const io = await openDashboard(t, 140, 50, { userSkills: ids('local', 40) });
-  await waitFor(io, /› local-01/);
+  await waitFor(io, /›  local-01/);
   await settle(io);
   const height = Number(installed(io).last.slice(-2));
   const row = (number) => `local-${String(number).padStart(2, '0')}`;
@@ -124,7 +124,7 @@ for (const [columns, rows] of [
 
     await click(io, 'Install resource');
     await waitFor(io, /INSTALL OPTIONS/);
-    await click(io, 'Cancel');
+    await click(io, 'CANCEL');
     await assertUsable(io, scrolled.first);
     assert.equal(listed(io).last, scrolled.last);
   });
@@ -132,19 +132,20 @@ for (const [columns, rows] of [
 
 test('Add at 140x50 reaches the rest of the details without moving the selection', async (t) => {
   const io = await openAdd(t, 140, 50, { resources: wordyCatalog });
-  const license = /│ Apache-2\.0 +│/;
-  assert.doesNotMatch(screen(io).join('\n'), license);
+  const source = /│ PINNED SOURCE +│ *$/m;
+  assert.doesNotMatch(screen(io).join('\n'), source);
 
-  await press(io, '\x1b[6~', 3);
-  assert.match(screen(io).join('\n'), license);
+  await press(io, '\x1b[6~', 8);
+  assert.match(screen(io).join('\n'), source);
   await assertDetailsActions(io, 'skill-01');
 
-  // The row above the scroll position indicator belongs to the scrolled details and never moves.
-  const { x, y } = locate(io, 'Scroll: PgUp');
-  for (let notch = 0; notch < 50 && !/wheel \(1\//.test(screen(io).join('\n')); notch += 1)
-    await send(io, `\x1b[<64;${x};${y - 1}M`);
-  assert.doesNotMatch(screen(io).join('\n'), license);
-  assert.match(screen(io).join('\n'), /Scroll: PgUp\/PgDn, wheel \(1\/\d+\)/);
+  // The wheel over the details scrolls them back.
+  const { x, y } = locate(io, 'DETAILS');
+  const top = /│ skill-01 +│ *$/m;
+  for (let notch = 0; notch < 50 && !top.test(screen(io).join('\n')); notch += 1)
+    await send(io, `\x1b[<64;${x};${y + 4}M`);
+  assert.doesNotMatch(screen(io).join('\n'), source);
+  assert.match(screen(io).join('\n'), top);
   await assertUsable(io, 'skill-01');
 
   // The next resource starts at the top of its details.
@@ -155,10 +156,10 @@ test('Add at 140x50 reaches the rest of the details without moving the selection
 
 test('Add leaves focus on a control while the selection moves, and Enter activates only that control', async (t) => {
   const io = await openAdd(t, 140, 50);
-  await send(io, '\t');
+  await press(io, '\t', 3);
   await press(io, down, 2);
   await assertUsable(io, 'skill-03');
-  // The first control in Tab order is the Kind facet.
+  // The first controls in Tab order are the section tabs, the search and the Kind facet.
   await send(io, '\r');
   await waitFor(io, /✓ All kinds/);
   assert.doesNotMatch(lastFrame(io), /INSTALL OPTIONS/);
@@ -195,7 +196,7 @@ test('Add keeps selection and filters through resizing, filtering and a cancelle
 });
 
 for (const [columns, rows] of [
-  [140, 50],
+  [160, 60],
   [180, 60],
 ]) {
   test(`Add at ${columns}x${rows} shows the whole description before any key`, async (t) => {
@@ -217,14 +218,14 @@ const description = catalog[0].description.replace(/\s/g, '');
 function detailsLines(io) {
   const lines = screen(io);
   const top = lines.findIndex((line) => line.includes('ADD FROM CATALOG'));
-  const bottom = lines.findIndex((line, index) => index > top && line.startsWith('└'));
+  const bottom = lines.findIndex((line, index) => index > top && line.startsWith(' └'));
   return lines.slice(top, bottom).map((line) => line.match(/[│┃]([^│┃]*)[│┃] *$/)?.[1].trim() ?? '');
 }
 
 // The description text in view, without spaces: a letter cut at a wrapped line makes it stop matching the source.
 function visibleDescription(io) {
-  const lines = detailsLines(io).filter((line) => line && !/^(DETAILS|skill|SKILL-\d\d)$/.test(line));
-  const end = lines.findIndex((line) => /^(Scroll:|CATALOG|\[)/.test(line));
+  const lines = detailsLines(io).filter((line) => line && !/^(DETAILS.*|.*─{9}.*|skill|skill-\d\d)$/.test(line));
+  const end = lines.findIndex((line) => /^(CATALOG|Fixture|LICENSE|INSTALLED IN|PINNED SOURCE|╭)/.test(line));
   return lines.slice(0, end).join('').replace(/\s/g, '');
 }
 

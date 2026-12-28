@@ -204,7 +204,7 @@ test('native offer parsing preserves whether its source was externally declared'
   const [offer] = await clients.copilot.browseOffers('team');
 
   assert.equal(offer.plugin.reportsExternal, true);
-  assert.equal(offer.plugin.provenance, source.url);
+  assert.equal(offer.plugin.provenance, [source.url, source.path, source.sha].join(' · '));
 });
 
 test('native marketplace browsing rejects unknown or ambiguous registrations', async () => {
@@ -323,13 +323,21 @@ test('Copilot Project activation declares the GitHub repository of every reporte
     ['github/acme/plugins', 'acme/plugins'],
     ['acme/plugins', 'acme/plugins'],
     ['https://github.com/acme/plugins.git', 'acme/plugins'],
+    ['GitHub: acme/plugins', 'acme/plugins'],
   ]) {
     const root = await mkdtemp(join(tmpdir(), 'kitia-copilot-source-'));
     try {
       const clients = createNativeMarketplaceClients({ cwd: root, run: runnerFor([]).run });
-      await clients.copilot.installPlugin('review@team', 'project', source);
+      const path = join(root, '.github', 'copilot', 'settings.json');
+      const review = () => clients.copilot.reviewProjectPlugin('review@team', source);
+      assert.deepEqual(await review(), { repository, projectSettings: path, addedMarketplace: 'team' });
+      const { message } = await clients.copilot.installPlugin('review@team', 'project', source);
+      assert.match(message, /^Plugin declared in the Copilot repository settings\./);
+      assert.equal((await review()).addedMarketplace, undefined);
+      const again = await clients.copilot.installPlugin('review@team', 'project', source);
+      assert.match(again.message, /^Plugin is already declared /);
       const settings = JSON.parse(await readFile(join(root, '.github', 'copilot', 'settings.json'), 'utf8'));
-      assert.equal(settings.extraKnownMarketplaces.team.repo, repository, source);
+      assert.deepEqual(settings.extraKnownMarketplaces.team, { source: { source: 'github', repo: repository } });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -673,4 +681,21 @@ test('native commands are told not to color their output', posix, async (t) => {
   });
   const { claude } = createNativeMarketplaceClients({ cwd: root, env: { ...env, FORCE_COLOR: '3' } });
   assert.equal((await claude.listPlugins())[0].version, '1/0');
+});
+
+test('a Claude registration that Kitia cannot map to a default manifest is marked for contributions', async () => {
+  const entries = [
+    { name: 'plain', source: 'github', repo: 'acme/plain' },
+    { name: 'manifest', source: 'github', repo: 'acme/manifest', path: 'other/marketplace.json' },
+    { name: 'default', source: 'github', repo: 'acme/default', path: '.claude-plugin/marketplace.json' },
+    { name: 'sparse', source: 'git', url: 'https://github.com/acme/sparse', sparsePaths: ['plugins'] },
+    { name: 'commit', source: 'github', repo: 'acme/commit', sha: 'a'.repeat(40) },
+    { name: 'url', source: 'url', url: 'https://github.com/acme/url' },
+  ];
+  const runner = runnerFor([{ stdout: JSON.stringify(entries) }]);
+  const { claude } = createNativeMarketplaceClients({ cwd: '/repo', run: runner.run });
+  assert.deepEqual(
+    (await claude.listMarketplaces()).filter((item) => item.unsupportedContributionSource).map(({ name }) => name),
+    ['manifest', 'sparse', 'commit', 'url'],
+  );
 });

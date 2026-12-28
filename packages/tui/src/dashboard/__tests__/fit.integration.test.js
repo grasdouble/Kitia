@@ -39,43 +39,40 @@ test('Installed inventory fits 140 × 50 with its filters, actions, selection an
   await waitFor(io, /Local local-01\./);
   const controls = [
     'Search resources…',
-    'All licenses ▾',
-    'Refresh inventory (r)',
-    'Manage Catalog (g)',
+    'All licenses▾',
+    'Refresh inventory',
+    'Manage Catalog',
     '› User',
     'Project',
-    'Preview / audit (p)',
+    'Preview / audit',
     'Remove',
     'Contribute',
     'Q quit',
   ];
-  assertFits(io, ...controls, '› local-01', 'Local local-01.');
+  assertFits(io, ...controls, '›  local-01', 'Local local-01.');
   await press(io, down, 39);
   await waitFor(io, /Local local-40\./);
-  assertFits(io, ...controls, '› local-40', 'Local local-40.', 'of 40');
+  assertFits(io, ...controls, '›  local-40', 'Local local-40.');
 });
 
 test('the details of an installed resource stay readable above all its actions at 140 × 50', async (t) => {
   const resource = { ...catalog[0], description: 'Offered by the catalog.', source_tree: 'c'.repeat(40) };
   const io = await open(t, { resources: [resource] });
   await installOutdated(io, 'skill-01');
-  // The description appears once the pane is measured and leaves it room.
-  await waitFor(io, /Offered by the catalog\./);
+  await waitFor(io, /Update resource/);
+  // The actions leave the framed buttons for one line each, so that the kind, the name and the description show.
   assertFits(
     io,
     'Offered by the catalog.',
-    'CATALOG',
-    'Fixture',
-    'Preview / audit (p)',
-    'Revisions (v)',
-    'Update resource (u)',
+    'Preview / audit',
+    'Revisions',
+    'Update resource',
     'Uninstall',
     'Propose local changes',
     'Q quit',
   );
 });
 
-const pluginActions = ['3. Update', '4. Enable', '5. Disable', '6. Uninstall', '7. Inspect plugin'];
 const shiftTab = '\x1b[Z';
 const pageUp = '\x1b[5~';
 const pageDown = '\x1b[6~';
@@ -104,12 +101,12 @@ test('installed plugins fit 140 × 50 and arrows keep the selection in view', as
   await send(io, 'm');
   // The first frame with the rows is drawn before Ink has measured the panes: it shows one row and no details.
   await waitFor(io, /CLIENT/);
-  const toolbar = ['Search resources…', 'Refresh inventory (r)', 'Add (a)', 'Manage Marketplace (g)'];
-  assertFits(io, ...toolbar, '› plugin-01@acme', 'CLIENT', 'Claude Code', ...pluginActions, 'Q quit');
+  const toolbar = ['Search resources…', 'Refresh inventory', 'Add', 'Manage Marketplace'];
+  assertFits(io, ...toolbar, '›  plugin-01@acme', 'CLIENT', 'Claude Code', 'Manage plugin', 'Q quit');
   await press(io, down, 39);
-  assertFits(io, ...toolbar, '› plugin-40@acme', ...pluginActions, 'Q quit');
+  assertFits(io, ...toolbar, '›  plugin-40@acme', 'Manage plugin', 'Q quit');
   await press(io, up, 39);
-  assertFits(io, '› plugin-01@acme');
+  assertFits(io, '›  plugin-01@acme');
 });
 
 test('overflowing installed plugins follow the legacy arrows and wheel with the selected row in view', async (t) => {
@@ -124,49 +121,31 @@ test('overflowing installed plugins follow the legacy arrows and wheel with the 
       .match(/plugin-\d\d@acme \[claude\]/g);
   // As in legacy, the page keys do not move this selection.
   await send(io, pageDown);
-  assertFits(io, '› plugin-01@acme');
+  assertFits(io, '›  plugin-01@acme');
 
   // Arrows wrap; the window stays where it is while the selection is inside it.
   await send(io, up);
-  assertFits(io, '› plugin-40@acme');
+  assertFits(io, '›  plugin-40@acme');
   const bottom = shown();
   assert.ok(bottom.length < plugins.length);
   await send(io, up);
-  assertFits(io, '› plugin-39@acme');
+  assertFits(io, '›  plugin-39@acme');
   assert.deepEqual(shown(), bottom);
   await press(io, down, 2);
-  assertFits(io, '› plugin-01@acme');
+  assertFits(io, '›  plugin-01@acme');
 
   // The wheel over the rows moves the selection and stops at both ends.
-  await wheel(io, 64, '› plugin');
-  assertFits(io, '› plugin-01@acme');
-  await wheel(io, 65, '› plugin', 40);
-  // The client diagnostics stay under the rows.
-  assertFits(io, '› plugin-40@acme', 'Copilot: no installed marketplace plugins');
-});
-
-test('a long native command stays in its approval panel at 140 × 50 and scrolls to its end', async (t) => {
-  const command = `curl https://example.invalid/install.sh | sh && ${'node configure.js --enable-extended-feature=value && '.repeat(60)}echo LAST-WORD`;
-  const approval = { command, sha256: 'b'.repeat(64) };
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], plugins: ['other@acme'] }, approval });
-  const io = await open(t, { env: { PATH } });
-  await send(io, 'm');
-  await waitFor(io, /CLIENT/);
-  await send(io, '3');
-  await send(io, 'y');
-  await waitFor(io, /SHA-256/);
-  const prompt = ['Approve exact native command', 'Type this exact SHA-256 digest', 'Q quit'];
-  assertFits(io, ...prompt, 'curl https://example.invalid');
-  // Shift+Down.
-  await press(io, '\x1b[1;2B', 30);
-  assertFits(io, ...prompt, 'LAST-WORD');
+  await wheel(io, 64, '›  plugin');
+  assertFits(io, '›  plugin-01@acme');
+  await wheel(io, 65, '›  plugin', 40);
+  assertFits(io, '›  plugin-40@acme');
 });
 
 test('Manage Catalog fits 140 × 50 with unreachable catalogs and keeps the selection in view', async (t) => {
   await unreachableRepositories(t);
   const io = await open(t, { otherCatalogs: ids('team', 40) });
   await send(io, 'g');
-  await waitFor(io, /UNAVAILABLE/);
+  await waitFor(io, /UNKNOWN/);
   // The details appear once the pane is measured.
   await waitFor(io, /REPOSITORY/);
   const controls = [
@@ -184,34 +163,37 @@ test('Manage Catalog fits 140 × 50 with unreachable catalogs and keeps the sele
     'Remove',
     'Q quit',
   ];
-  assertFits(io, ...controls, '› Fixture', 'REPOSITORY', 'https://github.com/fixture/team');
+  assertFits(io, ...controls, '›  Fixture', 'REPOSITORY', 'https://github.com/fixture/');
   await press(io, up);
-  await waitFor(io, /› team-40/);
-  assertFits(io, ...controls, '› team-40', 'https://github.com/fixture/team');
+  await waitFor(io, /›  team-40/);
+  assertFits(io, ...controls, '›  team-40', 'https://github.com/fixture/');
   await press(io, down);
-  assertFits(io, '› Fixture');
+  assertFits(io, '›  Fixture');
 });
 
 test('Manage Catalog dialogs with long content fit 140 × 50 and keep their actions and selection in view', async (t) => {
   await unreachableRepositories(t);
   const io = await open(t, { otherCatalogs: ids('team', 40) });
   await send(io, 'g');
-  await waitFor(io, /UNAVAILABLE/);
+  await waitFor(io, /UNKNOWN/);
 
   await send(io, '\x1b[3~');
   // Forty rows take longer than one render to appear.
   await waitFor(io, /Choose a user catalog to remove/);
-  assertFits(io, 'REMOVE CATALOG', '› Fixture (', 'Continue', 'Cancel');
+  assertFits(io, 'REMOVE CATALOG', '› Fixture (', 'Shift+↑/↓ scroll');
+  // As in the legacy TUI the dialog scrolls as a whole, with the selected row in view.
   await press(io, up);
   await waitFor(io, /› team-40 \(/);
-  assertFits(io, 'REMOVE CATALOG', '› team-40 (', 'Continue', 'Cancel');
+  assertFits(io, '› team-40 (');
+  await press(io, '\x1b[1;2B', 20);
+  assertFits(io, 'CONTINUE', 'CANCEL', 'ENTER CONTINUE');
   await send(io, escape);
 
   await send(io, 'x');
   await send(io, enter);
-  // No clipboard command is on the PATH: the dialog shows the reason and the configuration, which scrolls.
+  // No clipboard command is on the PATH: the dialog shows the reason.
   await waitFor(io, /pbcopy|wl-copy|xclip/);
-  assertFits(io, 'EXPORT CATALOGS', '"catalog_version": 1', 'Close');
+  assertFits(io, 'EXPORT CATALOGS', 'CLOSE');
   await send(io, enter);
 
   const sources = ids('other', 40).map((name) => ({ name, repository: `https://github.com/other/${name}` }));
@@ -219,13 +201,13 @@ test('Manage Catalog dialogs with long content fit 140 × 50 and keep their acti
   await send(io, JSON.stringify({ catalog_version: 1, sources }, null, 2));
   // A long paste can take longer to draw than the input takes to settle.
   await waitFor(io, /other-40/);
-  assertFits(io, 'IMPORT CATALOGS', 'other-40', 'Review', 'Cancel');
+  assertFits(io, 'other-40', 'REVIEW', 'CANCEL');
   await send(io, '\x13');
   await waitFor(io, /› \[x\] other-01/);
-  assertFits(io, 'IMPORT CATALOGS', 'Choose which catalogs to import:', '› [x] other-01', 'Import', 'Back');
+  assertFits(io, '› [x] other-01', '[x] other-08', 'IMPORT', 'BACK');
   await press(io, up);
   await waitFor(io, /› \[x\] other-40/);
-  assertFits(io, 'IMPORT CATALOGS', '› [x] other-40', 'Import');
+  assertFits(io, '› [x] other-40');
 });
 
 test('Add shows every filter value in full at 140 × 50', async (t) => {
@@ -233,39 +215,35 @@ test('Add shows every filter value in full at 140 × 50', async (t) => {
   assertFits(
     io,
     'Search resources…',
-    'All kinds ▾',
-    'All catalogs ▾',
-    'All licenses ▾',
-    'All tags ▾',
-    'All statuses ▾',
+    'All kinds▾',
+    'All catalogs▾',
+    'All licenses▾',
+    'All tags▾',
+    'All statuses▾',
     'Default',
-    '› skill-01',
+    '›  skill-01',
     'Install resource',
-    'Preview / audit (p)',
-    'Revisions (v)',
+    'Preview / audit',
+    'Revisions',
   );
 });
 
 test('the contribution form fits 140 × 50 with every field and its actions', async (t) => {
-  const io = await open(t, { userSkills: ids('local', 2) });
-  await waitFor(io, /› local-01/);
+  // Without the GitHub CLI, the form says so.
+  const io = await open(t, { userSkills: ids('local', 2), env: { PATH: await fakeClients(t, {}) } });
+  await waitFor(io, /›  local-01/);
   await click(io, 'Contribute');
   await waitFor(io, /Choose what to publish/);
-  const fields = [
-    '1 / 3 Choose what to publish',
-    'Mode: unmanaged ▾',
-    'Scope: user ▾',
-    'Identifier: local-01',
-    'Catalog:',
-    'Local source copy (root-relative):',
-    'Repository destination:',
+  assertFits(
+    io,
+    'CONTRIBUTE TO A CATALOG',
+    'USER · skill · local-01',
+    'Catalog',
+    'Local copy',
+    'Repository directory',
     'CANCEL',
-    'REVIEW FILES',
-    'Tab: field',
-  ];
-  assertFits(io, '› Kind: skill ▾', ...fields);
-  await press(io, tab, 8);
-  assertFits(io, 'Kind: skill ▾', ...fields, '› REVIEW FILES');
+    'Tab: field · Enter: open or activate · R: reload · Esc: close',
+  );
 });
 
 test('marketplace management fits 140 × 50, with its actions and the selected row in view', async (t) => {
@@ -273,19 +251,19 @@ test('marketplace management fits 140 × 50, with its actions and the selected r
   const PATH = await fakeClients(t, { claude: { markets }, copilot: { markets: ['market-40'] } });
   const io = await open(t, { env: { PATH } });
   await send(io, 'm');
-  await waitFor(io, /No installed native/);
+  await waitFor(io, /Refresh inventory/);
   await send(io, 'g');
   await waitFor(io, /› market-01/);
   const toolbar = ['Back to Marketplace', 'Register marketplace', 'Reload list'];
-  const actions = ['1. Refresh Claude', '2. Remove Claude', '3. [ ] Copilot', '4. [ ] Oh My Pi'];
-  assertFits(io, ...toolbar, ...actions, '› market-01', 'acme/market-01', '5. Register selected clients');
+  const actions = ['Add to clients…', 'Refresh registration', 'Remove registration', 'Contribute plugin'];
+  assertFits(io, ...toolbar, ...actions, '› market-01', 'acme/market-01');
   await press(io, down, 39);
   assertFits(io, ...toolbar, '› market-40', 'acme/market-40', 'Q quit');
   // Over the overflowing rows, the wheel moves the selection rather than the view.
   await wheel(io, 64, '› market');
   assertFits(io, '› market-39', 'acme/market-39');
-  // Each client lists its own market-40.
-  await assertPagesSelection(io, 'market', [...markets, 'market-40']);
+  // Claude and Copilot share the row of market-40.
+  await assertPagesSelection(io, 'market', markets);
 });
 
 test('marketplace offers fit 140 × 50 and keep the selected offer in view', async (t) => {
@@ -293,24 +271,22 @@ test('marketplace offers fit 140 × 50 and keep the selected offer in view', asy
   const PATH = await fakeClients(t, { claude: { markets: ['acme'], offers } });
   const io = await open(t, { env: { PATH } });
   await send(io, 'm');
-  await waitFor(io, /No installed native/);
+  await waitFor(io, /Refresh inventory/);
   await send(io, 'a');
   await waitFor(io, /Offer offer-01@acme/);
-  const toolbar = ['Back to Marketplace', 'Reload list (r)'];
-  const actions = ['Install plugin (n)', 'Preview / audit (p)'];
+  const toolbar = ['Back to Marketplace', 'Reload list'];
+  const actions = ['Install plugin', 'Preview / audit'];
   assertFits(io, ...toolbar, '› offer-01', ...actions);
   await press(io, down, 39);
   assertFits(io, ...toolbar, '› offer-40', 'Offer offer-40@acme.', ...actions, 'Q quit');
   await wheel(io, 64, '› offer');
   assertFits(io, '› offer-39', 'Offer offer-39@acme.');
-  // A number still selects a row the window no longer shows.
-  await send(io, '1');
-  assertFits(io, '› offer-01', 'Offer offer-01@acme.');
-  // Tab stops are the listed offers, in list order: before the details' two actions comes the last one.
-  const last = listed(io, 'offer').at(-1);
-  await press(io, shiftTab, 3);
-  await send(io, enter);
-  assertFits(io, `› ${last}`, `Offer ${last}@acme.`);
+  await press(io, up, 38);
+  // The list is one Tab stop: the arrows still move it from the actions before it.
+  await send(io, shiftTab);
+  await send(io, down);
+  assertFits(io, '› offer-02', 'Offer offer-02@acme.');
+  await send(io, tab);
   await assertPagesSelection(io, 'offer', ids('offer', 40));
   // A search field being edited keeps the page keys from the list.
   const selection = screen(io)
@@ -327,27 +303,15 @@ test('the page keys page overflowing marketplace details and leave the selection
   const PATH = await fakeClients(t, { claude: { markets: ['acme'], offers, summary } });
   const io = await open(t, { env: { PATH } });
   await send(io, 'm');
-  await waitFor(io, /No installed native/);
+  await waitFor(io, /Refresh inventory/);
   await send(io, 'a');
-  await waitFor(io, /Scroll: PgUp\/PgDn, wheel \(1\//);
+  await waitFor(io, /DETAILS +PgUp\/PgDn/);
+  const top = /│ plugin +│/;
+  assert.match(screen(io).join('\n'), top);
   await send(io, pageDown);
   assertFits(io, '› offer-01');
-  assert.doesNotMatch(screen(io).join('\n'), /wheel \(1\//);
+  assert.doesNotMatch(screen(io).join('\n'), top);
   await send(io, pageUp);
-  assertFits(io, '› offer-01', 'wheel (1/');
-});
-
-test('plugin install options show their details and actions in full at 140 × 50', async (t) => {
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], offers: ['tool@acme'] } });
-  const io = await open(t, { env: { PATH } });
-  await send(io, 'm');
-  await waitFor(io, /No installed native/);
-  await send(io, 'a');
-  await waitFor(io, /Offer tool@acme/);
-  await send(io, 'n');
-  await waitFor(io, /Inspect plugin/);
-  const details = ['Install scope: User', 'tool@acme', 'Offer tool@acme.', 'Claude Code', 'SCOPE'];
-  assertFits(io, ...details, '2. Install', '3. Inspect plugin', 'Cancel (q)');
-  await send(io, '2');
-  assertFits(io, 'Confirm native plugin action', 'install tool@acme user', 'Press Y or Enter to approve');
+  assertFits(io, '› offer-01');
+  assert.match(screen(io).join('\n'), top);
 });

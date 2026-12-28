@@ -1,20 +1,27 @@
-import { Box, Text, useFocus, useInput } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { createElement as h, useId } from 'react';
 
-import { FacetControl, handleMenuInput, useFacetMenu } from '../catalogs/facet-menu.js';
-import { InventorySummary, SectionTitle } from '../dashboard/chrome.js';
+import { FilterControl, handleMenuInput, SortControl, useFacetMenu } from '../catalogs/facet-menu.js';
+import { InventorySummary, PageShortcuts } from '../dashboard/chrome.js';
+import { SelectionDetails } from '../dashboard/details.js';
+import { ActionStop, ListStop } from '../dashboard/focus.js';
+import { wrapText } from '../dashboard/layout.js';
 import { useKeyboardOwners } from '../dashboard/ownership.js';
 import {
   Action,
   Box as DashboardBox,
   Field,
-  RowListed,
-  safeText,
   Select,
   useDashboardActive,
+  usePageTopChange,
 } from '../dashboard/primitives.js';
+import { safeText } from '../dashboard/safe-text.js';
+import { useTerminalSize } from '../dashboard/size-gate.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
-import { DetailsPane, ResourceList, ResourceRow, Workspace } from '../dashboard/workspace.js';
+import { DetailsPane, resourceColumns, ResourceList, TableRow, Workspace } from '../dashboard/workspace.js';
+import { unlabelled } from './catalog-labels.js';
+import { entryPaths } from './entries.js';
+import { catalogFailure, inventoryFailure } from './failures.js';
 
 const { semantic } = DASHBOARD_THEME;
 
@@ -52,19 +59,21 @@ function statusLabel({ updateAvailable, status }) {
   return updateAvailable ? 'Update available' : `${status[0].toUpperCase()}${status.slice(1)}`;
 }
 
-function detailFields(resource) {
+function detailFields(resource, message) {
   const { catalog, licenseSpdx, licenseStatus, sourceRef, paths, issues, managed, sourceRepository } = resource;
+  const source = sourceRepository && `https://github.com/${sourceRepository}`;
   return [
-    ['CATALOG', catalog !== '-' && catalog],
-    ['LICENSE', licenseSpdx || licenseStatus],
-    ['INSTALLED REVISION', sourceRef?.slice(0, 7)],
-    ['INSTALLED FOR', installedFor(resource)],
-    ['INSTALLED PATH', paths.join(' · ')],
-    ['ISSUES', issues.map(issueLine).join(' · ')],
-    ['NOTE', !managed && 'Not managed by Kitia; removal requires two confirmations.'],
-    ['SOURCE', sourceRepository && `https://github.com/${sourceRepository}`],
-    ['SOURCE PATH', resource.sourcePath],
-  ].filter(([, value]) => value);
+    { label: 'CATALOG', value: catalog !== '-' && catalog },
+    { label: 'LICENSE', value: licenseSpdx || licenseStatus },
+    { label: 'INSTALLED REVISION', value: sourceRef?.slice(0, 7) },
+    { label: 'INSTALLED FOR', value: installedFor(resource) },
+    { label: 'INSTALLED PATH', value: entryPaths(resource).join(' · ') },
+    { label: 'ISSUES', value: issues.map(issueLine).join(' · ') },
+    { label: 'NOTE', value: !managed && 'Not managed by Kitia; removal requires two confirmations.' },
+    { label: 'SOURCE', value: source, href: source },
+    { label: 'SOURCE PATH', value: resource.sourcePath },
+    { label: 'MESSAGE', value: message },
+  ];
 }
 
 // As in the legacy TUI, an unmanaged copy without a description of its own is described by its paths.
@@ -72,20 +81,13 @@ function descriptionOf({ description, managed, paths }) {
   return description || (managed ? 'No description available.' : paths.join(', '));
 }
 
-function resourceDetails(resource) {
-  return [
-    h(Text, { key: 'kind', color: semantic.kind[resource.kind] }, resource.kind),
-    h(Box, { key: 'id', marginTop: 1 }, h(Text, { bold: true }, safeText(resource.id))),
-    h(Box, { key: 'description', marginTop: 1 }, h(Text, { color: semantic.muted }, safeText(descriptionOf(resource)))),
-    ...detailFields(resource).map(([label, value]) =>
-      h(
-        Box,
-        { key: label, flexDirection: 'column', marginTop: 1 },
-        h(Text, { bold: true }, label),
-        h(Text, { color: semantic.muted }, safeText(value)),
-      ),
-    ),
-  ];
+function resourceDetails(resource, message) {
+  return h(SelectionDetails, {
+    kind: resource.kind,
+    name: resource.id,
+    description: descriptionOf(resource),
+    fields: detailFields(resource, message),
+  });
 }
 
 function emptyDetails(resources, warnings) {
@@ -93,13 +95,18 @@ function emptyDetails(resources, warnings) {
   return resources.length ? 'No matching resource selected.' : 'No resources found.';
 }
 
-// Every action stays mounted, listed or not: Ink orders Tab stops by mounting.
 function resourceActions(resource, operations) {
-  const run = (applies, action) => (applies ? () => action(resource) : undefined);
+  const run = (applies, action) => (applies ? () => action(unlabelled(resource)) : undefined);
   const unmanaged = resource?.managed === false;
   return [
-    ['update', 'Update resource', 'u', run(resource?.updateAvailable, (item) => operations.change('update', item))],
-    ['remove', unmanaged ? 'Remove' : 'Uninstall', undefined, removal(resource, operations)],
+    [
+      'update',
+      'Update resource',
+      'u',
+      run(resource?.updateAvailable, (item) => operations.change('update', item)),
+      'primary',
+    ],
+    ['remove', unmanaged ? 'Remove' : 'Uninstall', undefined, removal(resource, operations), 'danger'],
     ['preview', 'Preview / audit', 'p', run(resource, operations.preview)],
     [
       'contribute',
@@ -113,72 +120,38 @@ function resourceActions(resource, operations) {
 
 function removal(resource, operations) {
   if (!resource) return undefined;
-  return () => operations.change(resource.managed ? 'uninstall' : 'remove', resource);
+  return () => operations.change(resource.managed ? 'uninstall' : 'remove', unlabelled(resource));
 }
 
-function detailsPane({ view, resource, resources, operations }, warnings) {
-  const footer = h(
-    DashboardBox,
-    { row: true, controls: 'details' },
-    resourceActions(resource, operations).map(([id, label, shortcut, onActivate]) =>
-      h(
-        RowListed,
-        { key: id, value: view.showDetails && Boolean(onActivate) },
-        h(Action, { label, shortcut, disabled: !onActivate, onActivate }),
-      ),
-    ),
-  );
+function actionButtons({ resource, operations }) {
+  return resourceActions(resource, operations)
+    .filter(([, , , onActivate]) => onActivate)
+    .map(([id, label, shortcut, onActivate, tone]) => h(Action, { key: id, label, shortcut, tone, onActivate }));
+}
+
+function detailsPane(model, warnings) {
+  const { resource, resources, message } = model;
   return h(
     DetailsPane,
-    { inventory: true, footer, scrollKey: resource?.key, hidden: !view.showDetails },
-    h(SectionTitle, null, 'DETAILS'),
-    resource ? resourceDetails(resource) : h(Text, { color: semantic.muted }, emptyDetails(resources, warnings)),
+    {
+      inventory: true,
+      footer: h(DashboardBox, { controls: 'details' }, actionButtons(model)),
+      scrollKey: resource?.key,
+    },
+    resource
+      ? resourceDetails(resource, message)
+      : h(Text, { color: semantic.muted }, emptyDetails(resources, warnings)),
   );
 }
 
-// The inventories of both scopes and the catalogs report what could not be read.
-function warningLines({ scope, error, otherError, current }) {
-  const otherScope = scope === 'user' ? 'project' : 'user';
-  const failures = [
-    [scope, error],
-    [otherScope, otherError],
-  ].flatMap(([name, failure]) =>
-    failure ? [`${name.toUpperCase()} · ${failure.code ? `${failure.code}: ` : ''}${failure.message}`] : [],
-  );
-  return [...failures, ...(current?.errors ?? [])];
-}
-
-function Facet({ facet, value, active, open }) {
-  const focusId = useId();
-  const shown = `${value || `All ${facet.values}`} ▾`;
-  return h(FacetControl, {
-    label: facet.label,
-    value: shown,
-    // Room for a `catalog[folder]` value, up to a point; the search takes what is left.
-    width: Math.min(32, Math.max(20, shown.length + 4)),
-    focusId,
-    active,
-    onActivate: active ? (anchor) => open(facet, anchor, focusId) : undefined,
-  });
-}
-
-function Sort({ value, options, active, onChange }) {
-  const focusId = useId();
-  const index = options.findIndex((option) => option.value === value);
-  return h(FacetControl, {
-    label: 'Sort by',
-    value: options[index].label,
-    width: 12,
-    focusId,
-    active,
-    onActivate: active ? () => onChange(options[(index + 1) % options.length].value) : undefined,
-  });
-}
-
-// The list is a single Tab stop, after the controls and actions.
-function ListStop({ id, active }) {
-  useFocus({ id, isActive: active });
-  return null;
+// What could not be read: the inventory of the scope, then the catalogs.
+function warningLines({ scope, error, migrationError, current }) {
+  const { code, message } = error ? inventoryFailure(error) : {};
+  return [
+    ...(error ? [`${scope.toUpperCase()} · ${code}: ${message}`] : []),
+    ...(migrationError ? [`INVENTORY · ${migrationError.message}`] : []),
+    ...(current?.unavailable ?? []).map(catalogFailure),
+  ];
 }
 
 // The facet menu, and the keys of the screen that belong to no control.
@@ -203,9 +176,10 @@ function useInventoryKeys({ view, setView, setFilter, select, facets, resource, 
     removal(resource, operations)?.();
   };
   useInput(
-    (input, key) => {
-      if (menu.input) return handleMenuInput(input, key, menu.input);
+    (typed, key) => {
+      if (menu.input) return handleMenuInput(typed, key, menu.input);
       if (owners?.size || key.ctrl) return;
+      const input = typed.toLocaleLowerCase();
       if (input === 'd') return setView((current) => ({ ...current, showDetails: !current.showDetails }));
       if (key.delete || key.backspace) return erase(key);
       const facet = facetControls.find((entry) => entry.key === input);
@@ -216,53 +190,116 @@ function useInventoryKeys({ view, setView, setFilter, select, facets, resource, 
   return { menu, filterBy };
 }
 
-function filterRow({ view, orders }, { menu, filterBy }, active) {
+function filterRow({ view, orders }, { menu, filterBy }) {
   return h(
     Box,
     { gap: 1 },
     h(Field, { label: 'Search', value: view.filter.query, onChange: (query) => filterBy('query', query) }),
     facetControls.map((facet) =>
-      h(Facet, { key: facet.field, facet, value: view.filter[facet.field], active, open: menu.open }),
+      h(FilterControl, { key: facet.field, facet, value: view.filter[facet.field], open: menu.open }),
     ),
-    h(Sort, { value: view.filter.sort, options: orders, active, onChange: (sort) => filterBy('sort', sort) }),
+    h(SortControl, { value: view.filter.sort, options: orders, onChange: (sort) => filterBy('sort', sort) }),
   );
 }
 
-function toolbarRow({ refresh, go, operations, updates }) {
+function toolbarRow({ reload, go, operations, updates }) {
   return h(
     DashboardBox,
     { row: true, controls: 'toolbar', flush: true },
-    h(Action, { label: 'Refresh inventory', shortcut: 'r', onActivate: refresh }),
+    h(Action, { label: 'Refresh inventory', shortcut: 'r', onActivate: reload }),
     h(Action, {
       label: `Update all (${updates.length})`,
       shortcut: 'U',
       disabled: !updates.length,
-      onActivate: () => operations.bulk(updates),
+      onActivate: () => operations.bulk(updates.map(unlabelled)),
     }),
     h(Action, { label: 'Add', shortcut: 'a', onActivate: () => go('browse') }),
     h(Action, { label: 'Manage Catalog', shortcut: 'g', onActivate: () => go('catalogs') }),
   );
 }
 
+// The actions on the selection, while the details that hold them are hidden.
+function selectionRow(model) {
+  const buttons = model.view.showDetails ? [] : actionButtons(model);
+  return buttons.length ? h(DashboardBox, { row: true, controls: 'toolbar', flush: true }, buttons) : null;
+}
+
 function scopeRow({ scope, switchScope, scopes, view, setView }) {
   return h(
     DashboardBox,
-    { row: true, controls: 'toolbar', flush: true },
+    { row: true, controls: 'toolbar', flush: true, gap: 1 },
     h(Select, { label: 'Scope', options: scopes, value: scope, onChange: switchScope, shortcuts: ['1', '2'] }),
     h(Action, {
       label: view.showUnmanaged ? 'Hide unmanaged' : 'Show unmanaged',
       shortcut: 'h',
+      standalone: true,
       onActivate: () => setView((current) => ({ ...current, showUnmanaged: !current.showUnmanaged })),
     }),
   );
 }
 
+const colored = (lines, color) => lines.map((text) => ({ text, color }));
+
+// What the last update of every skill did in this scope, then what could not be read, between two blank rows.
+function Notices({ scope, refreshError, updateNotice, warnings }) {
+  const { columns } = useTerminalSize();
+  const updated = updateNotice?.scope === scope ? updateNotice : { messages: [], failures: [] };
+  const refreshed = refreshError ? [`Could not refresh inventory: ${refreshError.message}`] : [];
+  const lines = [
+    ...colored(refreshed, semantic.danger),
+    ...colored(updated.messages, semantic.primary),
+    ...colored(updated.failures, semantic.danger),
+    ...colored(warnings, semantic.warning),
+  ].flatMap(({ text, color }) => wrapText(safeText(text), columns).map((line) => ({ line, color })));
+  if (!lines.length) return null;
+  return h(
+    Box,
+    { flexDirection: 'column', flexShrink: 0, marginTop: 1 },
+    lines.map(({ line, color }, index) => h(Text, { key: index, color }, line)),
+  );
+}
+
+function removalHint(resource) {
+  if (resource) return resource.managed ? 'Delete uninstall' : 'Delete remove';
+}
+
+function shortcutGroups({ resource, resources, updates, operations }) {
+  const offered = new Set(
+    resourceActions(resource, operations)
+      .filter(([, , , onActivate]) => onActivate)
+      .map(([id]) => id),
+  );
+  const listed = resources.length > 0;
+  return {
+    Actions: [
+      'A Add',
+      'G Manage Catalog',
+      'R refresh inventory',
+      updates.length > 0 && 'Shift+U update all',
+      'H unmanaged',
+      offered.has('preview') && 'P preview',
+      offered.has('revision') && 'V revisions',
+      offered.has('update') && 'U update',
+      removalHint(resource),
+    ],
+    Filters: ['F filter', listed && 'C catalog', 'K kind', listed && 'L license'],
+    Display: ['? guide', 'D details'],
+    Navigation: ['I Catalog', 'M Marketplace', '1 User / 2 Project', '←/→ scope', '↑↓ navigate', 'Q quit'],
+  };
+}
+
+// Rows above the list: the title, the tabs, the tallies, the filters, the actions and the scope.
+const rowsAbove = 23;
+const actionRows = 3;
+
 export function InventoryScreen(model) {
-  const { scope, current, other, loading, visible, resource, select } = model;
+  const { scope, current, other, visible, resource, select, view, refreshError, updateNotice } = model;
   const active = useDashboardActive();
   const listId = useId();
   const keys = useInventoryKeys({ ...model, active });
   const warnings = warningLines(model);
+  const actions = selectionRow(model);
+  usePageTopChange(rowsAbove + (actions ? actionRows : 0));
   const [project, user] = scope === 'project' ? [current, other] : [other, current];
   return h(
     DashboardBox,
@@ -273,29 +310,33 @@ export function InventoryScreen(model) {
       Box,
       { flexDirection: 'column-reverse', flexShrink: 0 },
       scopeRow(model),
-      h(Box, { flexDirection: 'column' }, filterRow(model, keys, active), toolbarRow(model)),
+      h(Box, { flexDirection: 'column' }, filterRow(model, keys), toolbarRow(model), actions),
     ),
-    warnings.map((line) => h(Text, { key: line, color: semantic.warning }, safeText(line))),
+    h(Notices, { scope, refreshError, updateNotice, warnings }),
     h(
       Workspace,
       { inventory: true, joined: true, bounded: true },
       h(
         ResourceList,
-        { listId, empty: loading ? 'Loading inventory…' : 'No matching resources.' },
+        {
+          empty: 'No matching resources.',
+          columns: resourceColumns(visible.map(({ id }) => id)),
+        },
         visible.map((item) =>
-          h(ResourceRow, {
+          h(TableRow, {
             key: item.key,
-            name: item.id,
-            kind: item.kind,
-            status: statusLabel(item),
+            values: [item.id, item.kind, statusLabel(item)],
+            tone: semantic.kind[item.kind],
             selected: item === resource,
             onActivate: () => select(item.key),
           }),
         ),
       ),
-      detailsPane(model, warnings),
+      view.showDetails ? detailsPane(model, warnings) : null,
     ),
-    h(ListStop, { id: listId, active }),
+    h(PageShortcuts, { groups: shortcutGroups(model) }),
+    h(ActionStop),
+    h(ListStop, { id: listId }),
     keys.menu.element,
   );
 }

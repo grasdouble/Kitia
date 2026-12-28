@@ -106,8 +106,6 @@ test('catalog Install key opens the review flow and Enter applies the selected r
 
   try {
     await instance.waitUntilRenderFlush();
-    io.stdin.write('1');
-    await instance.waitUntilRenderFlush();
     io.stdin.write('i');
     const review = await waitForOutput(io, /\[Install\]/);
     assert.match(review, /Review Install agent: beta/);
@@ -142,9 +140,9 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
   try {
     await instance.waitUntilRenderFlush();
     const frame = io.output().replace(/\u001b\[[0-9;]*m/g, '');
-    assert.ok(frame.indexOf('Alpha') < frame.indexOf('Beta'));
-    assert.ok(frame.indexOf('Beta') < frame.indexOf('Gamma'));
-    assert.ok(frame.indexOf('Gamma') < frame.indexOf('Delta'));
+    assert.ok(frame.indexOf('skill:alpha') < frame.indexOf('agent:beta'));
+    assert.ok(frame.indexOf('agent:beta') < frame.indexOf('instruction:gamma'));
+    assert.ok(frame.indexOf('instruction:gamma') < frame.indexOf('Delta'));
     assert.ok(frame.indexOf('RESOURCE') < frame.indexOf('KIND'));
     assert.ok(frame.indexOf('KIND') < frame.indexOf('CATALOG'));
     assert.ok(frame.indexOf('CATALOG') < frame.indexOf('INSTALLED'));
@@ -155,12 +153,10 @@ test('TUI catalog adapter renders ordered shared labels and supports filter and 
     await new Promise((resolve) => setImmediate(resolve));
     io.stdin.write('\r');
     await new Promise((resolve) => setImmediate(resolve));
-    io.stdin.write('1');
-    await instance.waitUntilRenderFlush();
     assert.ok(calls.some(([type, value]) => type === 'filter' && value === 'bet'));
-    assert.ok(calls.some(([type, value]) => type === 'select' && value === 'agent:beta'));
     io.stdin.write('i');
     await instance.waitUntilRenderFlush();
+    assert.ok(calls.some(([type, value]) => type === 'select' && value === 'agent:beta'));
     assert.ok(calls.some(([type, value]) => type === 'install' && value === 'agent:beta'));
     io.stdin.write('c');
     await instance.waitUntilRenderFlush();
@@ -196,7 +192,7 @@ test('TUI catalog browser moves the selected resource with arrows and Enter', as
       resources: props.resources.slice(0, 2),
       pluginGroups: [],
       selected: props.resources[0],
-      getInstalledStatus: (resource) => resource.id === 'agent:beta',
+      inventory: { scope: 'user', current: [{ managed: true, catalog: 'community', kind: 'agent', id: 'agent:beta' }] },
       onSelect: (id) => calls.push(id),
     }),
     { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
@@ -210,7 +206,7 @@ test('TUI catalog browser moves the selected resource with arrows and Enter', as
     assert.match(frame, /CATALOG/);
     assert.match(frame, /INSTALLED/);
     assert.match(frame, /›/);
-    assert.match(frame, /yes/);
+    assert.match(frame, /agent:beta .* user /);
     io.stdin.write('\x1B[B');
     await instance.waitUntilRenderFlush();
     io.stdin.write('\r');

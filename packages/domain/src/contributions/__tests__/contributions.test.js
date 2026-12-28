@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { validateContributionRequest } from '../index.js';
+import { validateContributionRequest, contributionMessageProblem, mayContainSecret } from '../index.js';
 
 test('standalone contribution permits project/user skills and agents but project-only instructions', () => {
   for (const kind of ['skill', 'agent']) {
@@ -18,7 +18,7 @@ test('standalone contribution permits project/user skills and agents but project
   });
 });
 
-test('only unmanaged skills may exclude safe optional companion paths', () => {
+test('only skills may exclude safe paths, and a new one keeps its entry', () => {
   assert.deepEqual(
     validateContributionRequest({
       kind: 'skill',
@@ -30,7 +30,7 @@ test('only unmanaged skills may exclude safe optional companion paths', () => {
   );
   for (const request of [
     { kind: 'agent', scope: 'project', mode: 'unmanaged', exclude: ['README.md'] },
-    { kind: 'skill', scope: 'project', mode: 'installed', exclude: ['README.md'] },
+    { kind: 'skill', scope: 'project', mode: 'installed', exclude: ['../outside'] },
     { kind: 'skill', scope: 'project', mode: 'unmanaged', exclude: ['../outside'] },
     { kind: 'skill', scope: 'project', mode: 'unmanaged', exclude: ['SKILL.md'] },
   ]) {
@@ -96,4 +96,11 @@ test('installed changes and native plugin add/update require their matching prop
       reason: 'unsafe-path',
     },
   );
+});
+
+test('a sentence can name a token, and only a quoted value or a known secret blocks it', () => {
+  const title = 'fix(skill): token: authentication-rework';
+  assert.equal(contributionMessageProblem({ title, body: 'Uses password: correct-horse-battery.' }), undefined);
+  assert.equal(contributionMessageProblem({ title, body: "token = 'abcdefghijklmnop'" }).reason, 'secret-message');
+  assert.ok(mayContainSecret('token: authentication-rework'), 'files keep the wider rule');
 });

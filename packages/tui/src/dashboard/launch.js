@@ -1,90 +1,25 @@
-import {
-  browseRegisteredMarketplaceOffers,
-  readNativePluginInventory,
-  refreshNativeMarketplace,
-  registerNativeMarketplace,
-  removeNativeMarketplace,
-} from '@grasdouble/kitia-application/plugins';
-import { previewPluginOffer } from '@grasdouble/kitia-application/source-inspection';
 import { createDashboardMarketplace } from '@grasdouble/kitia-node-adapters/dashboard';
-import { createMarketplaceDashboard } from '@grasdouble/kitia-react-ui/dashboard';
-import { createElement as h } from 'react';
+import { createElement as h, useMemo } from 'react';
 
-import { createTuiContributionActions, renderTuiContributionSelection } from '../contributions/index.js';
-import { listNativeMarketplaces, renderNativeMarketplaces, renderNativePluginInventory } from '../plugins/index.js';
+import { ContributionScreen, createTuiContributionActions } from '../contributions/index.js';
 import { CatalogPluginInstall } from '../plugins/install.js';
-import { MarketplaceBack, MarketplaceIssues, MarketplacePanel, OfferTable } from '../plugins/workspace.js';
+import { createMarketplacePage } from '../plugins/marketplace.js';
 import { launchDashboard } from './index.js';
-import * as primitives from './primitives.js';
-import { DetailsPane, Workspace } from './workspace.js';
-
-function OfferInstallFrame({ children, onClose }) {
-  return h(primitives.DashboardOverlay, null, h(primitives.Dialog, { title: 'INSTALL OPTIONS', onClose }, children));
-}
 
 function createViews(context) {
   const ports = createDashboardMarketplace(context);
-  const marketplaces = () => listNativeMarketplaces(ports.clients, ports);
-  const manager = {
-    clients: ports.clients,
-    confirmMutations: true,
-    load: marketplaces,
-    browse: (_source, registrations) => browseRegisteredMarketplaceOffers(registrations, ports),
-    register: (source, clients) => registerNativeMarketplace(source, clients, ports),
-    refresh: (client, id) => refreshNativeMarketplace(client, id, ports),
-    remove: (client, id) => removeNativeMarketplace(client, id, ports),
+  const contributions = createTuiContributionActions(context);
+  const Contribution = ({ resource, scope, onBack }) => {
+    const request = useMemo(() => contributionRequest(resource, scope), [resource, scope]);
+    return h(ContributionScreen, { actions: contributions, request, onBack });
   };
-  const actions = createTuiContributionActions({ composition: context });
-  const Contribution = ({ resource, scope, onBack }) =>
-    renderTuiContributionSelection({
-      actions,
-      request: contributionRequest(resource, scope),
-      onBack,
-    });
-  const OfferInstall = ({ offer, plugins, clients, load, active }) =>
-    renderNativePluginInventory({
-      ...ports,
-      plugins,
-      clients,
-      load,
-      title: 'Selected plugin',
-      single: true,
-      active,
-      inspect: () => previewPluginOffer(offer, ports),
-    });
-  const NativeInstall = ({ resource, onBack }) => h(CatalogPluginInstall, { ...ports, group: resource, onBack });
-  const Marketplace = createMarketplaceDashboard(
-    {
-      ...primitives,
-      Manager: renderNativeMarketplaces,
-      NativeInventory: renderNativePluginInventory,
-      MarketplacePanel,
-      MarketplaceIssues,
-      MarketplaceBack,
-      OfferTable,
-      TerminalManager: true,
-      OfferInstallFrame,
-      terminalLayout: true,
-      Workspace,
-      DetailsPane,
-      Contribution,
-    },
-    {
-      marketplaces,
-      manager,
-      installed: { ...ports, fill: true },
-      inventory: () => readNativePluginInventory(ports.marketplaceClients),
-      offers: manager.browse.bind(null, ''),
-      previewOffer: (offer) => previewPluginOffer(offer, ports),
-      OfferInstall,
-    },
-  );
-  return { Marketplace, NativeInstall, Contribution };
+  const NativeInstall = ({ resource, onBack, onChanged }) =>
+    h(CatalogPluginInstall, { marketplaceClients: ports.marketplaceClients, group: resource, onBack, onChanged });
+  return { ...createMarketplacePage({ ...ports, contributions }), NativeInstall, Contribution };
 }
 
-function contributionRequest(resource, scope) {
-  if (resource.kind === 'plugin') return resource;
-  return { kind: resource.kind, id: resource.id, mode: resource.managed ? 'installed' : 'unmanaged', scope };
+function contributionRequest({ kind, id, managed, catalog }, scope) {
+  return managed ? { kind, id, scope, mode: 'installed', catalog } : { kind, id, scope, mode: 'unmanaged' };
 }
 
 export function runDashboard(options) {

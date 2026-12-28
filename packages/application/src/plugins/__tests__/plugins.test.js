@@ -90,6 +90,7 @@ test('native marketplace browse separates per-registration offers, empty results
       [
         'claude',
         {
+          listPlugins: async () => [],
           async browseOffers(name) {
             assert.equal(name, 'Team');
             return [offer];
@@ -99,6 +100,7 @@ test('native marketplace browse separates per-registration offers, empty results
       [
         'copilot',
         {
+          listPlugins: async () => [],
           async browseOffers(name) {
             assert.equal(name, 'Empty');
             return [];
@@ -108,6 +110,7 @@ test('native marketplace browse separates per-registration offers, empty results
       [
         'offline',
         {
+          listPlugins: async () => [],
           async browseOffers() {
             throw new Error('offline');
           },
@@ -441,4 +444,79 @@ test('Copilot Project update calls the client-wide native operation without clai
     [['client-wide', true]],
   );
   assert.deepEqual(calls, [['review@team', undefined, resource.sourceRepository]]);
+});
+
+test('registrations and offers carry one source identity, whatever form each client reports', async () => {
+  const sources = { claude: 'acme/tools', copilot: 'GitHub: acme/tools', omp: 'https://github.com/Acme/tools' };
+  const marketplaceClients = Object.fromEntries(
+    Object.entries(sources).map(([client, source]) => [
+      client,
+      {
+        listMarketplaces: async () => [{ registrationId: 'tools', name: 'tools', source }],
+        listPlugins: async () => [],
+        browseOffers: async () => [{ market: { client, name: 'tools', source }, plugin: { client, id: 'a@tools' } }],
+      },
+    ]),
+  );
+  const { registrations } = await discoverNativeMarketplaces(Object.keys(sources), { marketplaceClients });
+  const ids = (entries) => entries.map(({ recognizedId }) => recognizedId);
+  assert.deepEqual(ids(registrations), Array(3).fill('github:acme/tools'));
+  const { offers } = await pluginUseCases.browseRegisteredMarketplaceOffers(registrations, { marketplaceClients });
+  assert.deepEqual(ids(offers.map(({ market }) => market)), Array(3).fill('github:acme/tools'));
+});
+
+test('browsing lists installed marketplace plugins that are no longer offered, once per client', async () => {
+  const market = { client: 'claude', registrationId: 'tools', name: 'tools', source: 'acme/tools' };
+  const installed = (id, extra) => ({ client: 'claude', id, marketplace: 'tools', installed: true, ...extra });
+  const marketplaceClients = {
+    claude: {
+      browseOffers: async () => [{ market, plugin: { client: 'claude', id: 'offered@tools', installed: false } }],
+      listPlugins: async () => [
+        installed('offered@tools'),
+        installed('retired@tools', { scope: 'user' }),
+        installed('retired@tools', { scope: 'project' }),
+        installed('other@elsewhere', { marketplace: 'elsewhere' }),
+        installed('inline', { marketplace: 'inline' }),
+      ],
+    },
+    omp: {
+      browseOffers: async () => [],
+      async listPlugins() {
+        throw new Error('config error');
+      },
+    },
+  };
+  const omp = { client: 'omp', registrationId: 'tools', name: 'tools', source: 'acme/tools' };
+  const result = await pluginUseCases.browseRegisteredMarketplaceOffers([market, omp], { marketplaceClients });
+  assert.deepEqual(
+    result.offers.map(({ plugin, market: { name } }) => [plugin.id, plugin.installed, name]),
+    [
+      ['offered@tools', false, 'tools'],
+      ['retired@tools', true, 'tools'],
+    ],
+  );
+  assert.deepEqual(
+    result.unavailable.map(({ client, name, error }) => [client, name, error.message]),
+    [['omp', 'Installed plugins unavailable', 'config error']],
+  );
+});
+
+test('a reported registration is added to another client as reported, without the label only its client knows', async () => {
+  const registered = async (source) => {
+    const sources = [];
+    const marketplaceClients = { claude: { register: async (added) => sources.push(added.source ?? added) } };
+    await registerNativeMarketplace(source, ['claude'], { marketplaceClients });
+    return sources[0];
+  };
+  const reported = {
+    'GitHub: acme/tools': 'https://github.com/acme/tools',
+    'URL: git@github.com:acme/tools.git': 'git@github.com:acme/tools.git',
+    'git@github.com:acme/tools.git': 'git@github.com:acme/tools.git',
+    'ssh://git@github.com/acme/tools': 'ssh://git@github.com/acme/tools',
+    'acme/tools': 'acme/tools',
+  };
+  for (const [source, expected] of Object.entries(reported)) {
+    assert.equal(await registered({ name: 'tools', source }), expected, source);
+  }
+  assert.equal(await registered('./marketplace'), './marketplace');
 });

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createNativePluginActions, installCatalogPlugin, removeNativeMarketplace } from '../index.js';
+import {
+  installCatalogPlugin,
+  installCatalogPlugins,
+  prepareCatalogPluginSelections,
+  removeNativeMarketplace,
+} from '../index.js';
 
 const ref = 'a'.repeat(40);
 const origin = 'https://github.com/acme/plugins';
@@ -57,19 +62,19 @@ const offers = Object.keys(supportedScopes).map((client) => ({
 // Installs the plugin for `[client, scope]` targets; `answer` replies to each prompt.
 async function install(targets, native, answer = () => true) {
   const prompts = [];
-  const actions = createNativePluginActions({
+  const selections = await prepareCatalogPluginSelections(
+    { name: 'tool', offers },
+    targets.map(([client, scope]) => ({ client, id: 'tool@acme', scope })),
+    { sourceInspection: { inspect: async () => ({ audit: { complete: true, findings: [] } }) } },
+  );
+  const outcomes = await installCatalogPlugins(selections, {
     marketplaceClients: native.marketplaceClients,
-    sourceInspection: { inspect: async () => ({ audit: { complete: true, findings: [] } }) },
+    consent: true,
     async confirm(prompt) {
       prompts.push(prompt);
       return answer(prompt);
     },
   });
-  const outcomes = await actions.applyCatalogTargets(
-    'install',
-    { name: 'tool', offers },
-    targets.map(([client, scope]) => ({ client, id: 'tool@acme', scope })),
-  );
   return { outcomes, prompts };
 }
 
@@ -280,4 +285,30 @@ test('a built-in marketplace is never removed, and an unreadable list removes no
   await assert.rejects(removeNativeMarketplace('omp', 'core', native), /offline/);
   await removeNativeMarketplace('claude', 'core', native);
   assert.deepEqual(native.changes, [['claude', 'remove', 'core']]);
+});
+
+test('Copilot reports a GitHub source with a label, which is the catalog repository all the same', async () => {
+  const { resource, review, target } = {
+    resource: {
+      kind: 'plugin',
+      id: 'tool@acme',
+      client: 'copilot',
+      catalog: 'Team',
+      sourceRepository: 'https://github.com/acme/plugins',
+      sourceRef: 'a'.repeat(40),
+    },
+    target: { client: 'copilot', scope: 'user' },
+  };
+  const installs = [];
+  const copilot = {
+    listMarketplaces: async () => [{ name: 'acme', source: 'GitHub: acme/plugins' }],
+    installPlugin: async (id) => installs.push(id),
+  };
+  const [outcome] = await installCatalogPlugin(resource, review ?? { resource, ref: resource.sourceRef }, [target], {
+    marketplaceClients: { copilot },
+    consent: true,
+    confirm: async () => true,
+  });
+  assert.equal(outcome.error, undefined);
+  assert.deepEqual(installs, ['tool@acme']);
 });

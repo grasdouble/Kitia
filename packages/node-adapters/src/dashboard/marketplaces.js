@@ -1,22 +1,26 @@
+import { marketplaceSourceId } from '@grasdouble/kitia-domain/plugins';
+
 import { createNativeMarketplaceClients } from '../plugins/index.js';
 import { createSourceInspection } from '../source-inspection/index.js';
-import { inspectNativeMarketplaceOffer } from './marketplace-inspection.js';
+import { inspectNativeMarketplaceOffer, inspectNativeMarketplaceOffers } from './marketplace-inspection.js';
 
 export const dashboardNativeClients = ['claude', 'copilot', 'omp'];
-
-function recognizedId(repository) {
-  const match = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(repository ?? '');
-  return match ? `github:${match[1].toLowerCase()}` : undefined;
-}
 
 async function discoveredSources(catalogIndex) {
   const snapshot = await catalogIndex.read();
   return snapshot.resources
     .filter(({ kind }) => kind === 'plugin')
     .flatMap((resource) => {
-      const id = recognizedId(resource.repository ?? resource.sourceRepository);
-      return id
-        ? [{ recognizedId: id, name: resource.marketplace, catalog: resource.catalog, source: id.slice(7) }]
+      const id = marketplaceSourceId(resource.repository ?? resource.sourceRepository);
+      return id?.startsWith('github:')
+        ? [
+            {
+              recognizedId: id,
+              name: resource.marketplace,
+              catalog: resource.catalog,
+              source: id.slice('github:'.length),
+            },
+          ]
         : [];
     });
 }
@@ -32,6 +36,9 @@ export function createDashboardMarketplace(context) {
     },
     inspectMarketplaceOffer(offer) {
       return inspectNativeMarketplaceOffer(offer, { cwd, env, marketplaceClients });
+    },
+    inspectMarketplaceOffers(offers, pin) {
+      return inspectNativeMarketplaceOffers(offers, { cwd, env, marketplaceClients, pin });
     },
   };
   const discoverSources = () => discoveredSources(catalogIndex);

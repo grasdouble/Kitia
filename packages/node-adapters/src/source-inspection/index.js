@@ -346,7 +346,7 @@ function inspectAudit(resource, base, files) {
   };
 }
 
-async function inspectRepositoryResource(root, resource, ref) {
+async function inspectRepositoryResource(root, resource, ref, report) {
   const base = packagePath(resource);
   if (!base) return unavailable();
   const commit = await pinnedCommit(root, ref);
@@ -354,6 +354,7 @@ async function inspectRepositoryResource(root, resource, ref) {
   const target = resource.kind === 'skill' || resource.kind === 'plugin' ? base : entryPath(resource, base);
   if (!target) return unavailable();
   const files = await filesAt(root, commit, target);
+  report?.('Auditing the pinned resource...');
   const audit = inspectAudit(resource, base, files);
   if (resource.kind !== 'skill' || !files.length) return { files, audit, ref: commit };
   const sourceTree = (await git(root, ['rev-parse', '--verify', `${commit}:${base}`])).trim();
@@ -396,12 +397,20 @@ async function revisionsAt(root, resource, limit) {
   const historyPath = resource.kind === 'plugin' ? base : entryPath(resource, base);
   if (!historyPath) return [];
   const output = (
-    await git(root, ['log', '--first-parent', `--max-count=${limit}`, '--format=%H%x00%s', commit, '--', historyPath])
+    await git(root, [
+      'log',
+      '--first-parent',
+      `--max-count=${limit}`,
+      '--format=%H%x00%cI%x00%s',
+      commit,
+      '--',
+      historyPath,
+    ])
   ).trimEnd();
   return output
     ? output.split('\n').map((line) => {
-        const [ref, message] = line.split('\0');
-        return { ref, message };
+        const [ref, date, message] = line.split('\0');
+        return { ref, date, message };
       })
     : [];
 }
@@ -697,9 +706,10 @@ async function latestRepositoryRevision(root, resource) {
 
 export function createSourceInspection({ repositoryRoot, fetch = globalThis.fetch }) {
   return {
-    inspect(resource, ref = resource.ref) {
+    // `report` receives the step that starts.
+    inspect(resource, ref = resource.ref, report) {
       if (resource.url || resource.gitSubdir) return inspectGitHubPackage(resource, ref, fetch);
-      return inspectRepositoryResource(repositoryRoot, resource, ref);
+      return inspectRepositoryResource(repositoryRoot, resource, ref, report);
     },
     inspectInstalled(resource, { root }) {
       return inspectInstalledCopy(resource, root);

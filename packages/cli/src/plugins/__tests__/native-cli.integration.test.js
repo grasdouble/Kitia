@@ -77,7 +77,7 @@ if (client === 'claude') {
   }
   else if (/^plugin (install|update|enable|disable|uninstall|marketplace) /.test(command)) writeOutput(JSON.stringify({outcome:'ok',message:'Native action succeeded'}));
 } else if (client === 'copilot') {
-  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'copilot-team',source:'github/' + owner + '/team'}]));
+  if (command === 'plugin marketplace list --json') writeOutput(JSON.stringify([{name:'copilot-team',source:'GitHub: ' + owner + '/team'}]));
   else if (command === 'plugin list --json') writeOutput(JSON.stringify([{name:'review',marketplace:'copilot-team',enabled:true,version:'2.0.0'}]));
   else if (command === 'plugin marketplace browse copilot-team --json') writeOutput(JSON.stringify([{name:'review',version:'2.0.0'}]));
 } else if (client === 'omp') {
@@ -171,6 +171,7 @@ test('marketplace list groups the same recognized GitHub source across clients a
 
   assert.equal(code, 0);
   assert.equal(report.marketplaces.length, 3);
+  assert.ok(report.marketplaces.every((market) => !('recognizedId' in market)));
   assert.equal(report.groups.length, 1);
   assert.deepEqual(
     report.groups[0].registrations.map(({ client }) => client),
@@ -291,10 +292,13 @@ test('marketplace removal refuses a built-in one before consent and says what ea
 });
 
 test('generic lifecycle actions resolve installed scope and invoke exact native operations', async (t) => {
-  const { ctx, calls } = await fixture(t);
+  const prompts = [];
+  const confirm = async (prompt) => Boolean(prompts.push(prompt));
+  const { ctx, calls } = await fixture(t, { confirm });
   for (const action of ['update', 'enable', 'disable', 'uninstall']) {
     const code = await runPluginArgv(action, ['plugin', 'review@team', '--client', 'claude'], ctx);
     assert.equal(code, 0);
+    assert.equal(prompts.at(-1).includes('Native uninstall can delete saved plugin data.'), action === 'uninstall');
   }
 
   const log = await callLog(calls);

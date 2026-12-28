@@ -1,4 +1,5 @@
 import { createMarketplaceDashboard } from '@grasdouble/kitia-react-ui/dashboard';
+import { nativePluginNotice } from '@grasdouble/kitia-react-ui/plugins';
 import { createElement as h } from 'react';
 
 import { createWebContributionActions, renderWebContributionSelection } from '../contributions/index.js';
@@ -25,7 +26,9 @@ function confirmNative(prompt) {
   const target = prompt.targets
     ? prompt.targets.map(({ client, scope }) => `${client}: ${scope}`).join(', ')
     : `${prompt.client}: ${prompt.scope ?? 'client-wide'}`;
-  return window.confirm(`Confirm ${prompt.operation} ${prompt.id ?? prompt.packageName} for ${target}?`);
+  const notice = nativePluginNotice(prompt);
+  const question = `Confirm ${prompt.operation} ${prompt.id ?? prompt.packageName} for ${target}?`;
+  return window.confirm(notice ? `${notice}\n\n${question}` : question);
 }
 
 export function createViews(fetcher) {

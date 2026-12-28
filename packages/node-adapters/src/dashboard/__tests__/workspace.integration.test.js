@@ -183,6 +183,37 @@ test('dashboard lifecycle apply requires confirmation and maintenance actions us
   assert.equal(fetchCalls, 1);
 });
 
+test('a review and its application tell each step, and a forced review names the files it replaces', async (t) => {
+  const { create, project } = await fixture(t);
+  const { actions } = create();
+  const skill = (await actions.browse()).resources.find(({ id }) => id === 'review');
+  const steps = [];
+  const report = (step) => steps.push(step);
+  const review = await actions.review({ id: skill.key, scope: 'project', operation: 'install' }, report);
+  await actions.apply({ token: review.token, confirmed: true }, report);
+  assert.deepEqual(steps, [
+    'Validating resource and installation target...',
+    'Retrieving the pinned resource...',
+    'Auditing the pinned resource...',
+    'Installing review for standard...',
+  ]);
+
+  await put(project, '.agents/skills/review/SKILL.md', 'Changed here\n');
+  const { resources } = await actions.inventory({ scope: 'project' });
+  const installed = resources.find(({ id }) => id === 'review');
+  const update = { id: skill.key, installedId: installed.key, scope: 'project', operation: 'update' };
+  await assert.rejects(actions.review(update), { reviewConflict: true });
+  steps.length = 0;
+  const forced = await actions.review({ ...update, force: true }, report);
+  assert.deepEqual(forced.modified, ['.agents/skills/review/SKILL.md']);
+  assert.deepEqual(steps, [
+    'Validating installed resource and local file state...',
+    'Retrieving the pinned resource...',
+    'Auditing the pinned resource...',
+  ]);
+  await actions.cancel(forced);
+});
+
 const posix = { skip: process.platform === 'win32' };
 
 test('a dashboard update runs the package manager from home, whatever the project sets up', posix, async (t) => {

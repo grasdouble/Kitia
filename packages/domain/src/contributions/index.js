@@ -35,11 +35,12 @@ function validateStandaloneScope(request) {
 
 function validateStandaloneExclusions(request) {
   if (request.exclude === undefined) return accepted();
+  // A new skill needs its entry. The changes of an installed one can leave it as it is.
+  const required = request.mode === 'unmanaged' ? 'SKILL.md' : undefined;
   const valid =
     request.kind === 'skill' &&
-    request.mode === 'unmanaged' &&
     Array.isArray(request.exclude) &&
-    request.exclude.every((path) => safeRelativePath(path) && path !== 'SKILL.md');
+    request.exclude.every((path) => safeRelativePath(path) && path !== required);
   return valid ? accepted() : accepted('invalid-exclusions');
 }
 
@@ -65,4 +66,50 @@ function validateInstallation(installation) {
 }
 export function validateContributionRequest(request) {
   return request.kind === 'plugin' ? validatePluginRequest(request) : validateStandaloneRequest(request);
+}
+
+// Where the branch of a reviewed proposal goes, in words.
+export function pushPlace({ repository, pushRepository = repository, plannedFork }) {
+  if (plannedFork) return 'create a fork';
+  return pushRepository === repository ? 'use catalog repository' : 'use existing fork';
+}
+
+const knownSecret =
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\b(?:github_pat_[\w]{20,}|gh[pousr]_[\w]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{10,}|sk-(?:proj-)?[\w-]{20,}|AIza[\w]{35})\b/i;
+const assignedSecret = /(?:api[_-]?key|token|secret|password|credential)["']?\s*[:=]\s*["']?[^\s"'${}<>]{12,}/i;
+// In a sentence, `token: authentication-rework` is not one: the value must have quotes.
+const quotedSecret = /(?:api[_-]?key|token|secret|password|credential)\s*["']?\s*[:=]\s*["'][^\s"'${}<>]{12,}["']/i;
+
+export const mayContainSecret = (text) => knownSecret.test(text) || assignedSecret.test(text);
+
+const proseMayContainSecret = (text) => knownSecret.test(text) || quotedSecret.test(text);
+
+const conventionalTitle = /^[a-z][a-z\d-]*(?:\([^()\s](?:[^()]*[^()\s])?\))?!?: \S/i;
+const messageLimits = { title: 256, body: 65_536 };
+
+function isUnusableMessage(title, body) {
+  const tooLong = title.length > messageLimits.title || body.length > messageLimits.body;
+  return !title.trim() || tooLong || /\p{Cc}/u.test(title) || /[^\P{Cc}\t\n\r]/u.test(body);
+}
+
+// Why a pull request cannot have this title and body, as `{ reason, message }`. They are published like the files.
+export function contributionMessageProblem({ title, body = '' }) {
+  if (isUnusableMessage(title, body))
+    return {
+      reason: 'invalid-message',
+      message:
+        'The pull request needs a non-empty single-line title of at most 256 characters and a body of at most 65,536 characters.',
+    };
+  if (!conventionalTitle.test(title))
+    return {
+      reason: 'invalid-title',
+      message:
+        'Use a Conventional Commit title (for example, feat(skill): add review). The title is also used as the commit subject.',
+    };
+  if (proseMayContainSecret(title) || proseMayContainSecret(body))
+    return {
+      reason: 'secret-message',
+      message: 'The pull request title or body contains a possible secret. Remove it and try again.',
+    };
+  return undefined;
 }

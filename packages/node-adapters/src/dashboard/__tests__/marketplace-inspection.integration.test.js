@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { inspectNativeMarketplaceOffer } from '../marketplace-inspection.js';
+import { inspectNativeMarketplaceOffer, inspectNativeMarketplaceOffers } from '../marketplace-inspection.js';
 
 function git(root, ...args) {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
@@ -301,4 +301,85 @@ test('verifies full-SHA GitHub url and git-subdir packages without executing pac
     }
     assert.equal(fetches, 1);
   }
+});
+
+// The same plugin, offered by three clients that read different manifests of one marketplace.
+async function sharedMarketplace(t, copilotSource) {
+  const project = await mkdtemp(join(tmpdir(), 'kitia-shared-marketplace-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const manifest = (source) =>
+    JSON.stringify({ name: 'team', owner: { name: 'Test team' }, plugins: [{ name: 'review', source }] });
+  await repository(project, {
+    '.claude-plugin/marketplace.json': manifest('./plugins/review'),
+    'marketplace.json': manifest(copilotSource),
+    'plugins/review/.claude-plugin/plugin.json': JSON.stringify({ name: 'review' }),
+    'plugins/review-copilot/plugin.json': JSON.stringify({ name: 'review', version: '2.0.0' }),
+  });
+  const offers = [];
+  const marketplaceClients = {};
+  for (const client of ['claude', 'copilot', 'omp']) {
+    const market = { registrationId: 'team', name: 'team', source: 'Local: .' };
+    const offer = {
+      market: { ...market, client },
+      plugin: { client, id: 'review@team', marketplace: 'team', installed: false },
+    };
+    offers.push(offer);
+    marketplaceClients[client] = { listMarketplaces: async () => [market], browseOffers: async () => [offer] };
+  }
+  const inspect = (pin) => inspectNativeMarketplaceOffers(offers, { cwd: project, marketplaceClients, pin });
+  return { project, marketplaceClients, offers, inspect };
+}
+
+test('a plugin that every client takes from the same files is inspected once', async (t) => {
+  const { inspect, marketplaceClients } = await sharedMarketplace(t, './plugins/review');
+  marketplaceClients.omp.listMarketplaces = async () => [];
+  const { inspection, offer, issues } = await inspect();
+  assert.equal(offer.plugin.client, 'claude');
+  assert.equal(inspection.packagePath, 'plugins/review');
+  assert.equal(inspection.audit.complete, true);
+  assert.match(inspection.root, /\/plugins\/review@[a-f\d]{40}$/);
+  // The client that no longer has the marketplace is told apart.
+  assert.deepEqual(
+    issues.map(({ market, message }) => [market.client, /registration changed or is ambiguous/.test(message)]),
+    [['omp', true]],
+  );
+});
+
+test('a plugin with other files for one client gives a choice, and each choice is pinned to what was listed', async (t) => {
+  const { inspect, project, offers, marketplaceClients } = await sharedMarketplace(t, './plugins/review-copilot');
+  const { variants, issues } = await inspect();
+  assert.deepEqual(issues, []);
+  assert.deepEqual(
+    variants.map((variant) => variant.offers.map(({ plugin, path, manifest }) => [plugin.client, path, manifest])),
+    [
+      [
+        ['claude', 'plugins/review', '.claude-plugin/marketplace.json'],
+        ['omp', 'plugins/review', '.claude-plugin/marketplace.json'],
+      ],
+      [['copilot', 'plugins/review-copilot', 'marketplace.json']],
+    ],
+  );
+  const [, { pin }] = variants;
+  const choose = () => inspectNativeMarketplaceOffers([offers[1]], { cwd: project, marketplaceClients, pin });
+  assert.equal((await choose()).inspection.packagePath, 'plugins/review-copilot');
+  await put(project, 'plugins/review-copilot/extra.md', '# More');
+  git(project, 'add', '.');
+  git(project, 'commit', '-qm', 'later');
+  await assert.rejects(choose, /The verified package source changed\. Reopen Preview \/ audit to choose again\./);
+});
+
+test('a marketplace that cannot be fetched, or that a client reads in its own way, is not previewed', async (t) => {
+  const project = await mkdtemp(join(tmpdir(), 'kitia-unfetched-marketplace-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const { offer, marketplaceClients } = liveOffer(project, 'https://github.com/acme/market');
+  const fetchRepository = async () => {
+    throw new Error('offline');
+  };
+  const inspect = () => inspectNativeMarketplaceOffers([offer], { cwd: project, marketplaceClients, fetchRepository });
+  await assert.rejects(
+    inspect,
+    /^Error: Cannot fetch the registered GitHub marketplace source for static inspection\.$/,
+  );
+  offer.market.unsupportedContributionSource = true;
+  await assert.rejects(inspect, /requires a supported GitHub marketplace/);
 });

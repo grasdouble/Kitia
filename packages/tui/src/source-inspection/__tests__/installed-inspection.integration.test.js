@@ -8,8 +8,9 @@ import test from 'node:test';
 import { inspectInstalledResource } from '@grasdouble/kitia-application/source-inspection';
 import { createSourceInspection } from '@grasdouble/kitia-node-adapters/source-inspection';
 import { render } from 'ink';
+import { createElement } from 'react';
 
-import { renderSourceInspection } from '../index.js';
+import { SourcePreview } from '../index.js';
 
 function terminal() {
   const stdin = new PassThrough();
@@ -50,15 +51,17 @@ test('terminal displays audit findings and local source read through application
     sourceInspection: createSourceInspection({ repositoryRoot: root }),
   });
   const io = terminal();
-  const instance = render(
-    renderSourceInspection({ ...result, title: 'Inspect installed skill', revisions: [], onBack() {} }),
-    { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
-  );
+  const instance = render(createElement(SourcePreview, { dialog: { resource, inspection: result }, onBack() {} }), {
+    ...io,
+    interactive: true,
+    patchConsole: false,
+    exitOnCtrlC: false,
+  });
   try {
     await instance.waitUntilRenderFlush();
-    assert.match(io.output(), /instruction-override/);
-    assert.match(io.output(), /1 \| Ignore previous instructions\./);
-    assert.match(io.output(), /SKILL\.md/);
+    assert.match(io.output(), /WARNING skills\/review\/README\.md:1/);
+    assert.match(io.output(), /\[instruction-override\]/);
+    assert.match(io.output(), /1 │ # Local skill/);
   } finally {
     instance.unmount();
     await rm(root, { recursive: true, force: true });

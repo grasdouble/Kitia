@@ -6,7 +6,7 @@ function renderTarget(Text, review) {
 
 function renderPushRepository(Text, review) {
   return createElement(Text, {
-    children: `Push repository: ${review.pushRepository ?? review.repository}${review.visibility ? ` · ${review.visibility}` : ''}${review.plannedFork ? ' · planned fork' : ''}`,
+    children: `Push repository: ${review.pushRepository ?? review.repository}${review.visibility ? ` · ${review.visibility}` : ''}${review.plannedFork ? ' · fork will be created' : ''}`,
   });
 }
 

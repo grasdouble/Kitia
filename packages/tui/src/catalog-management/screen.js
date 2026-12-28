@@ -1,22 +1,26 @@
 import { catalogInstalledCountStatus } from '@grasdouble/kitia-react-ui/catalog-management';
-import { Box, Text, useFocus, useInput } from 'ink';
-import { createElement as h, useEffect, useId, useState } from 'react';
+import { Box, Text, useInput } from 'ink';
+import { createElement as h, useId, useState } from 'react';
 
 import { FacetControl } from '../catalogs/facet-menu.js';
-import { InventorySummary, SectionTitle } from '../dashboard/chrome.js';
+import { InventorySummary, PageShortcuts } from '../dashboard/chrome.js';
+import { SelectionDetails } from '../dashboard/details.js';
+import { useAnimationFrame } from '../dashboard/dialog.js';
+import { ActionStop, ListStop } from '../dashboard/focus.js';
+import { sortWidth } from '../dashboard/layout.js';
 import { useKeyboardOwners } from '../dashboard/ownership.js';
-import { usePointer } from '../dashboard/pointer.js';
 import {
   Action,
   Box as DashboardBox,
   DashboardOverlay,
   Field,
-  safeText,
   useBlockNavigation,
   useDashboardActive,
+  usePresented,
 } from '../dashboard/primitives.js';
+import { useTerminalSize } from '../dashboard/size-gate.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
-import { DetailsPane, ResourceList, TableColumns, Workspace, wrappedIndex } from '../dashboard/workspace.js';
+import { DetailsPane, markerColumn, ResourceList, TableRow, Workspace, wrappedIndex } from '../dashboard/workspace.js';
 import {
   CatalogDialog,
   dialogInput,
@@ -36,12 +40,19 @@ const statusLabels = {
   current: 'UP TO DATE',
   outdated: 'OUTDATED',
   unknown: 'UNKNOWN',
-  unavailable: 'UNAVAILABLE',
 };
 const dreams = ['z', 'z', 'Z', 'z'];
-const columnWidths = ['15%', '15%', '22%'];
+const headings = ['', 'CATALOG', 'RESOURCES', 'INSTALLED', 'STATUS'];
+const tableColumns = [
+  markerColumn,
+  { content: 18, min: 10, grow: 1 },
+  { content: 9, min: 7, grow: 1 },
+  { content: 9, min: 7, grow: 1 },
+  { content: 10, min: 7, grow: 1 },
+];
 
-const statusOf = ({ unavailable, freshness }) => (unavailable ? 'unavailable' : (freshness ?? 'unknown'));
+// As in the legacy TUI, a catalog that cannot be reached has an unknown status.
+const statusOf = ({ freshness = 'unknown' }) => (Object.hasOwn(statusLabels, freshness) ? freshness : 'unknown');
 const resourcesOf = ({ resourceCount, resources }) => resourceCount ?? resources ?? 0;
 const installedOf = ({ installedCount, installed }) => installedCount ?? installed ?? 0;
 
@@ -52,10 +63,11 @@ const comparisons = {
   Installed: (a, b) => installedOf(b) - installedOf(a),
 };
 
+const matches = ({ name, url }, query) => `${name} ${url}`.toLocaleLowerCase().includes(query.toLocaleLowerCase());
+
 // The default order is the one the catalogs were added in.
 function visibleCatalogs(catalogs, { query, sort }) {
-  const wanted = query.toLocaleLowerCase();
-  const found = catalogs.filter(({ name, url }) => `${name} ${url}`.toLocaleLowerCase().includes(wanted));
+  const found = catalogs.filter((catalog) => matches(catalog, query));
   const compare = comparisons[sort];
   return compare ? found.sort((a, b) => compare(a, b) || a.name.localeCompare(b.name)) : found;
 }
@@ -67,126 +79,90 @@ function installedText(catalog, unavailable, partial) {
   return status === 'partial' ? partial(installedOf(catalog)) : String(installedOf(catalog));
 }
 
-function useAnimationFrame(animate) {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    if (!animate) return;
-    const timer = setInterval(() => setFrame((value) => value + 1), 450);
-    return () => clearInterval(timer);
-  }, [animate]);
-  return frame;
-}
-
 function sleepingCat(frame) {
   const phase = frame % dreams.length;
   return `(-.-) ${' '.repeat(phase)}${dreams[phase]}`;
 }
 
-function cells(name, ...values) {
-  return [{ value: name }, ...values.map((value, index) => ({ value, width: columnWidths[index] }))];
-}
-
 function CatalogRow({ catalog, selected, frame, onActivate }) {
-  const active = useDashboardActive();
-  const pointer = usePointer(active, onActivate);
   const status = statusOf(catalog);
-  return h(TableColumns, {
-    pointer,
+  const presented = usePresented();
+  return h(TableRow, {
+    onActivate,
     selected,
-    tone: semantic.catalogFreshness[status],
-    cells: cells(
-      `${selected ? '›' : ' '} ${catalog.name}`,
+    tone: presented ? semantic.warning : semantic.catalogFreshness[status],
+    values: [
+      catalog.name,
       String(resourcesOf(catalog)),
       installedText(catalog, '—', (count) => `${count} partial`),
       status === 'checking' ? sleepingCat(frame) : statusLabels[status],
-    ),
+    ],
   });
-}
-
-function detailField(label, value, color = semantic.muted) {
-  return h(
-    Box,
-    { key: label, flexDirection: 'column', marginTop: 1 },
-    h(Text, { bold: true }, label),
-    h(Text, { color }, safeText(value)),
-  );
 }
 
 function catalogDetails(catalog) {
   const status = statusOf(catalog);
-  return [
-    h(Text, { key: 'kind', color: semantic.panel }, 'catalog'),
-    h(Box, { key: 'name', marginTop: 1 }, h(Text, { bold: true }, safeText(catalog.name))),
-    detailField('REPOSITORY', catalog.url),
-    detailField('FRESHNESS', statusLabels[status], semantic.catalogFreshness[status]),
-    catalog.error ? h(Text, { key: 'reason', color: semantic.muted }, safeText(catalog.error)) : null,
-    detailField('RESOURCES', String(resourcesOf(catalog))),
-    detailField(
-      'INSTALLED',
-      installedText(catalog, 'Unavailable', (count) => `${count} (partial)`),
-    ),
-  ];
+  return h(SelectionDetails, {
+    kind: 'catalog',
+    kindColor: semantic.panel,
+    name: catalog.name,
+    description: '',
+    fields: [
+      { label: 'REPOSITORY', value: catalog.url },
+      { label: 'FRESHNESS', value: statusLabels[status], color: semantic.catalogFreshness[status] },
+      { label: 'RESOURCES', value: String(resourcesOf(catalog)) },
+      { label: 'INSTALLED', value: installedText(catalog, 'Unavailable', (count) => `${count} (partial)`) },
+    ],
+  });
 }
 
 // What the buttons and keys of the screen do. `selected` is the catalog they act on, when the list shows it.
-function screenCommands(context, { selected, index, patch, showDetails }) {
+function screenCommands(context, { selected, index }) {
   const { props, catalogs, set } = context;
   const open = (dialog) => () => set(dialog);
   const onSelected = (run) => selected && (() => run(selected));
   return {
     back: props.onBack,
-    details: () => patch({ showDetails: !showDetails }),
+    details: () => context.props.toggleDetails?.(),
     add: open(addWizard()),
     presets: open(presetDialog()),
     importing: open(importDialog()),
     exporting: open(exportDialog()),
     refreshAll: catalogs.length ? () => refreshAllCatalogs(context) : undefined,
-    remove: catalogs.length ? open(removeDialog(index)) : undefined,
+    remove: selected ? open(removeDialog(index)) : undefined,
     edit: onSelected((catalog) => set(editWizard(catalog))),
     refresh: onSelected((catalog) => refreshCatalog(catalog, context)),
   };
 }
 
-const commandKeys = {
-  a: 'add',
-  A: 'add',
-  p: 'presets',
-  P: 'presets',
-  e: 'edit',
-  E: 'edit',
-  r: 'refresh',
-  R: 'refreshAll',
-  I: 'importing',
-  x: 'exporting',
-  X: 'exporting',
-  d: 'details',
-  D: 'details',
-};
+const commandKeys = { a: 'add', p: 'presets', e: 'edit', r: 'refresh', x: 'exporting', d: 'details' };
+// The other letters work with Shift or Caps Lock too.
+const capitalKeys = { R: 'refreshAll', I: 'importing' };
 
 function commandFor(input, key) {
   if (key.escape) return 'back';
-  if (key.delete || key.backspace) return 'remove';
-  return Object.hasOwn(commandKeys, input) ? commandKeys[input] : undefined;
+  if (key.delete) return 'remove';
+  return capitalKeys[input] ?? commandKeys[input.toLocaleLowerCase()];
 }
 
 function cardActions({ edit, refresh, remove }) {
   return h(
     DashboardBox,
-    { row: true, controls: 'details' },
+    { controls: 'details', together: 3 },
     h(Action, { label: 'Edit', onActivate: edit }),
-    h(Action, { label: 'Refresh', tone: semantic.primary, onActivate: refresh }),
-    h(Action, { label: 'Remove', tone: semantic.danger, onActivate: remove }),
+    h(Action, { label: 'Refresh', tone: 'primary', onActivate: refresh }),
+    h(Action, { label: 'Remove', tone: 'danger', onActivate: remove }),
   );
 }
 
 function toolbar({ back, add, presets, refreshAll, importing, exporting }) {
   return h(
     DashboardBox,
-    { row: true, controls: 'toolbar', flush: true },
+    { row: true, controls: 'toolbar', flush: true, gap: 1 },
     back ? h(Action, { label: 'Back to Catalog', onActivate: back }) : null,
-    h(Action, { label: 'Add catalog', tone: semantic.primary, onActivate: add }),
+    h(Action, { label: 'Add catalog', tone: 'primary', onActivate: add }),
     h(Action, { label: 'Presets', onActivate: presets }),
-    h(Action, { label: 'Refresh all', disabled: !refreshAll, onActivate: refreshAll }),
+    refreshAll ? h(Action, { label: 'Refresh all', onActivate: refreshAll }) : null,
     h(Action, { label: 'Import', onActivate: importing }),
     h(Action, { label: 'Export', onActivate: exporting }),
   );
@@ -194,35 +170,37 @@ function toolbar({ back, add, presets, refreshAll, importing, exporting }) {
 
 function Sort({ value, active, onChange }) {
   const focusId = useId();
+  const { columns } = useTerminalSize();
   const next = () => onChange(sorts[(sorts.indexOf(value) + 1) % sorts.length]);
   return h(FacetControl, {
     label: 'Sort by',
     value,
-    width: 16,
+    width: sortWidth(value, columns, true),
     focusId,
     active,
     onActivate: active ? next : undefined,
   });
 }
 
-function filterRow({ query, sort }, patch, active) {
+// Another search starts from its first match.
+function filterRow({ query, sort }, patch, { catalogs, active }) {
+  const search = (value) =>
+    patch({
+      query: value,
+      index: Math.max(
+        0,
+        catalogs.findIndex((catalog) => matches(catalog, value)),
+      ),
+    });
   return h(
     Box,
     { gap: 1, flexShrink: 0 },
-    h(Field, { label: 'Search', value: query, onChange: (value) => patch({ query: value }) }),
+    h(Field, { label: 'Search', value: query, onChange: search }),
     h(Sort, { value: sort, active, onChange: (value) => patch({ sort: value }) }),
   );
 }
 
-// The list is a single Tab stop, after the controls and actions.
-function ListStop({ id, active }) {
-  useFocus({ id, isActive: active });
-  return null;
-}
-
-const headings = h(TableColumns, { heading: true, cells: cells('  CATALOG', 'RESOURCES', 'INSTALLED', 'STATUS') });
-
-// The query, order, selection and details visibility stay while other pages are visited.
+// The query, order and selection stay while other pages are visited.
 function useCatalogView(memory) {
   const [view, setView] = useState(memory.current);
   const patch = (change) => {
@@ -232,14 +210,14 @@ function useCatalogView(memory) {
   return [view, patch];
 }
 
-function catalogList({ catalogs, visible, selected, listId, frame, patch }) {
+function catalogList({ catalogs, visible, selected, frame, patch }) {
   return h(
     ResourceList,
     {
-      listId,
       title: `CONNECTED CATALOGS ${visible.length}`,
       count: '',
-      header: headings,
+      columns: tableColumns,
+      headings,
       empty: 'No user catalogs connected. Connect a source to browse resources.',
       wheelStep: wrappedIndex,
     },
@@ -255,21 +233,45 @@ function catalogList({ catalogs, visible, selected, listId, frame, patch }) {
   );
 }
 
-// A search can hide the selected catalog, whose details stay shown; the list then offers no actions on it.
+// Without a match there are no details.
 function workspace(model, actions) {
   const { selected, shown } = model;
   return h(
     Workspace,
     { inventory: true, joined: true, bounded: true },
     catalogList(model),
-    h(
-      DetailsPane,
-      { inventory: true, footer: shown ? actions : null, scrollKey: selected?.id, hidden: !shown },
-      h(SectionTitle, null, 'DETAILS'),
-      // With no match, the pane stays and is empty.
-      model.visible.length ? catalogDetails(selected) : null,
-    ),
+    selected &&
+      h(
+        DetailsPane,
+        {
+          inventory: true,
+          keepPages: true,
+          footer: shown ? actions : null,
+          footerGap: true,
+          scrollKey: selected.id,
+          hidden: !shown,
+        },
+        catalogDetails(selected),
+      ),
   );
+}
+
+function shortcutGroups({ edit, refresh, remove }) {
+  return {
+    Actions: [
+      'A add',
+      'P presets',
+      edit && 'E edit',
+      refresh && 'R refresh',
+      refresh && 'Shift+R refresh all',
+      remove && 'Delete remove',
+      'Shift+I import',
+      'X export',
+    ],
+    Filters: ['F filter', 'Tab focus controls'],
+    Display: ['? guide', 'D details'],
+    Navigation: ['I Catalog', 'M Marketplace', '↑↓ navigate', 'Esc back', 'Q quit'],
+  };
 }
 
 export function CatalogScreen(props) {
@@ -280,16 +282,13 @@ export function CatalogScreen(props) {
   const owners = useKeyboardOwners();
   const listId = useId();
   const visible = visibleCatalogs(catalogs, view);
-  const index = Math.max(0, Math.min(view.index, catalogs.length - 1));
-  const selected = catalogs[index];
-  const listed = visible.includes(selected);
+  const chosen = catalogs[Math.min(view.index, catalogs.length - 1)];
+  const selected = visible.includes(chosen) ? chosen : visible[0];
   const frame = useAnimationFrame(catalogs.some((catalog) => statusOf(catalog) === 'checking'));
   const context = { props, catalogs, set };
   const commands = screenCommands(context, {
-    selected: listed ? selected : undefined,
-    index,
-    patch,
-    showDetails: view.showDetails,
+    selected,
+    index: catalogs.indexOf(selected),
   });
   useBlockNavigation(Boolean(dialog));
   useInput(
@@ -301,18 +300,20 @@ export function CatalogScreen(props) {
     },
     { isActive: props.active ?? true },
   );
-  const shown = view.showDetails;
-  const actions = listed ? cardActions(commands) : null;
+  const shown = props.showDetails !== false;
+  const actions = selected ? cardActions(commands) : null;
   return h(
     DashboardBox,
     { inventory: true },
     inventory ? h(InventorySummary, inventory) : null,
-    filterRow(view, patch, active),
+    filterRow(view, patch, { catalogs, active }),
     toolbar(commands),
-    workspace({ catalogs, visible, selected, listId, frame, patch, shown }, actions),
+    workspace({ catalogs, visible, selected, frame, patch, shown }, actions),
     shown ? null : actions,
-    // Remounted with the actions, so that the list stays the last Tab stop.
-    h(ListStop, { key: String(shown), id: listId, active }),
+    h(Box, { height: 2, flexShrink: 0 }),
+    h(PageShortcuts, { groups: shortcutGroups(commands), steady: true }),
+    h(ActionStop),
+    h(ListStop, { id: listId }),
     dialog ? h(DashboardOverlay, null, h(CatalogDialog, { dialog, context })) : null,
   );
 }

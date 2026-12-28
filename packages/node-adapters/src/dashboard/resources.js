@@ -30,8 +30,23 @@ function warnings({ unavailable }) {
   );
 }
 
-async function catalogResources(catalogIndex) {
-  const snapshot = await catalogIndex.read();
+// Custom mappings name the folder a resource came from.
+function customCatalogs(definitions) {
+  return definitions.filter(({ setup }) => setup === 'custom').map(({ name, entries }) => ({ name, entries }));
+}
+
+// The same failures, for a client that words them itself.
+function unavailableCatalogs({ unavailable }) {
+  return unavailable.map(({ catalog, error: { code, message } }) => ({
+    catalog,
+    code,
+    message,
+    missing: code === 'ENOENT',
+  }));
+}
+
+async function catalogResources(catalogIndex, catalogDefinitions) {
+  const [snapshot, definitions] = await Promise.all([catalogIndex.read(), catalogDefinitions.list()]);
   const standalone = snapshot.resources.filter(({ kind }) => kind !== 'plugin');
   const plugins = snapshot.resources.filter(({ kind }) => kind === 'plugin');
   return {
@@ -40,6 +55,7 @@ async function catalogResources(catalogIndex) {
       ...group,
       offers: group.offers.map((offer) => ({ ...offer, key: identity(offer) })),
     })),
+    catalogs: customCatalogs(definitions),
     errors: warnings(snapshot),
   };
 }
@@ -87,7 +103,7 @@ export function createDashboardResources({ workspace, resolveRoot, sourceFor }) 
       const { resources } = await readInstalled(scope);
       return resources.find((resource) => resource.managed && identity(resource) === identity(source));
     },
-    browse: () => catalogResources(catalogIndex),
+    browse: () => catalogResources(catalogIndex, catalogDefinitions),
     async inventory({ scope }) {
       const [snapshot, { resources }, definitions] = await Promise.all([
         catalogIndex.read(),
@@ -97,9 +113,9 @@ export function createDashboardResources({ workspace, resolveRoot, sourceFor }) 
       assessCatalogSnapshot(resources, snapshot);
       return {
         resources: await dashboardInventory(resources, snapshot.resources, resolveRoot(scope)),
-        // Custom mappings name the folder a resource came from.
-        catalogs: definitions.filter(({ setup }) => setup === 'custom').map(({ name, entries }) => ({ name, entries })),
+        catalogs: customCatalogs(definitions),
         errors: warnings(snapshot),
+        unavailable: unavailableCatalogs(snapshot),
       };
     },
     async localInspection({ id, scope }) {

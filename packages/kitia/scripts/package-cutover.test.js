@@ -481,8 +481,38 @@ else if (/^plugin (?:install|uninstall) review@team --scope (?:user|project|loca
 
 // The first actions of an unmanaged copy, which end the inventory's details when no dialog replaces them. The details
 // frame their buttons only when they are tall enough, which they are not at the minimum size.
-const inventoryActions = 'Remove  Preview / audit (p)';
-const framedInventoryActions = '│ Remove │  │ Preview / audit (p) │';
+const inventoryActions = '│ Preview / audit │';
+const framedInventoryActions = '│ Remove │ │ Preview / audit │';
+// The page of the installed native plugins.
+const installedPlugins = '│ Manage Marketplace │';
+
+// Reviews the action of that place in the list of the selected plugin, applies it, then closes its result.
+function managePlugin(action, place, expected, files) {
+  const chosen = `${action[0].toUpperCase()}${action.slice(1)}▾`;
+  return [
+    { send: '\r', wait: ['MANAGE PLUGIN', 'Update▾', '│ REVIEW │'] },
+    ...(place
+      ? [
+          { send: '\r', wait: ['✓ Update'] },
+          ...Array.from({ length: place }, () => ({ send: '\x1b[B', pause: 0.05 })),
+          { send: '\r', wait: [chosen], without: '✓ Update' },
+        ]
+      : []),
+    { click: '│ REVIEW │' },
+    { wait: [`CONFIRM ${action.toUpperCase()}`, ...expected] },
+    { send: 'y', wait: ['PLUGIN ACTION COMPLETE'], ...files },
+    { send: '\x1b', wait: [installedPlugins], without: 'PLUGIN ACTION COMPLETE' },
+  ];
+}
+
+// Opens the confirmation of the selected offer, which one client offers, in one of its scopes: User, then Project.
+function reviewOffer(scope, expected) {
+  return [
+    { send: '\r', wait: ['INSTALL OPTIONS', 'Choose install scope:', '› User'] },
+    ...(scope === 'project' ? [{ send: '\x1b[B', wait: ['› Project'] }] : []),
+    { send: '\r', wait: expected },
+  ];
+}
 
 test('installed Ink dashboard restores the legacy screen structure', { skip: windows, timeout: 25_000 }, () => {
   const { cwd, environment, configDir } = interactiveFixture('pty-screen-structure');
@@ -493,12 +523,12 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
   const capture = Boolean(process.env.KITIA_CAPTURE_PTY);
   const actions = [
     {
-      wait: ['Close guide (q)'],
+      wait: ['1/3 · CATALOG'],
       layout: ['┌─ 1/3 · CATALOG'],
       capture,
     },
     {
-      send: 'q',
+      send: '\x1b',
       wait: ['0 managed · 1 unmanaged', framedInventoryActions],
       layout: [
         '(?m)^ *│ +Catalog 2 +Marketplace +│\\r?$',
@@ -508,9 +538,9 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
       ],
       capture,
     },
-    { layout: ['│ › User +Project'], click: 'Project' },
-    { wait: ['› local-review'] },
-    { send: '1', wait: ['› user-review'] },
+    { layout: ['│› User │ +Project │'], click: 'Project │' },
+    { wait: ['›  local-review'] },
+    { send: '1', wait: ['›  user-review'] },
     {
       send: 'a',
       wait: ['ADD FROM CATALOG', 'DETAILS'],
@@ -532,7 +562,7 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
     { wait: framedInventoryActions },
     {
       send: 'm',
-      wait: ['Installed native plugins', 'Inspect plugin', 'Claude Code'],
+      wait: [installedPlugins, '│ Manage plugin │', 'Claude Code'],
       layout: [
         '(?m)^ *│ +Catalog 2 +Marketplace +│\\r?$',
         'Search +Sort by[\\s\\S]*Refresh inventory[^\\r\\n]+Add[^\\r\\n]+Manage Marketplace[\\s\\S]*PLUGINS[^\\r\\n]+DETAILS',
@@ -541,52 +571,44 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
       capture,
     },
     { send: 'f', wait: ['› Search'] },
-    {
-      send: 'no-match',
-      wait: ['0 results', 'No plugins match the current filters.'],
-      without: 'Claude Code: no installed marketplace plugins',
-    },
+    { send: 'no-match', wait: ['0 results', 'No matching resources.'], without: 'review@team' },
     { send: '\x1b', wait: ['review@team'], without: 'no-match' },
-    // Escape already left the search, so Enter has nothing to do.
-    { send: '\r', wait: ['Search resources'], without: '› Search', unchanged: true },
-    {
-      send: '2',
-      wait: ['No installed native marketplace plugins.', 'Claude Code: no installed marketplace plugins'],
-      without: 'No plugins match the current filters.',
-    },
-    { send: '1', wait: ['review@team'], without: 'Claude Code: no installed marketplace plugins' },
+    { send: '\r', wait: ['MANAGE PLUGIN', 'Update▾', '│ REVIEW │ │ CANCEL │'] },
+    { send: '\x1b', wait: [installedPlugins], without: 'MANAGE PLUGIN' },
+    { send: '2', wait: ['No matching resources.', '0 results'], without: 'review@team' },
+    { send: '1', wait: ['review@team'], without: 'No matching resources.' },
     {
       send: 'a',
-      wait: ['MARKETPLACE OFFERS', 'DETAILS', 'N install · P preview/audit'],
+      wait: ['MARKETPLACE OFFERS', 'DETAILS', 'Enter install · P preview/audit'],
       layout: [
         'Search +Client +Marketplace +Sort by[\\s\\S]*Back to Marketplace[^\\r\\n]+Reload[\\s\\S]*MARKETPLACE OFFERS[^\\r\\n]+DETAILS',
       ],
       capture,
     },
-    { send: '\x1b', wait: ['Installed native plugins'], without: 'MARKETPLACE OFFERS' },
+    { send: '\x1b', wait: [installedPlugins], without: 'MARKETPLACE OFFERS' },
     {
       send: 'g',
-      wait: ['MANAGE MARKETPLACES', 'Remove Claude', '1–9 details actions'],
+      wait: ['MANAGE MARKETPLACES', 'Remove registration', 'A register'],
       layout: [
         'Search +Sort by[\\s\\S]*Back to Marketplace[^\\r\\n]+Register marketplace[^\\r\\n]+Reload[\\s\\S]*MANAGE MARKETPLACES[^\\r\\n]+DETAILS',
       ],
       capture,
     },
-    { send: '\x1b', wait: ['Installed native plugins'], without: 'MANAGE MARKETPLACES' },
+    { send: '\x1b', wait: [installedPlugins], without: 'MANAGE MARKETPLACES' },
     { send: 'i', wait: [framedInventoryActions] },
     { click: 'Marketplace' },
-    { wait: ['Installed native plugins'] },
+    { wait: [installedPlugins] },
     { click: 'Catalog 2' },
-    { wait: [framedInventoryActions], without: 'Installed native plugins' },
-    { send: '?', wait: ['Close guide (q)', '1/3'] },
-    { send: 'q', wait: [framedInventoryActions], without: 'Close guide (q)' },
+    { wait: [framedInventoryActions], without: installedPlugins },
+    { send: '?', wait: ['1/3 · CATALOG'] },
+    { send: '\x1b', wait: [framedInventoryActions], without: '1/3 · CATALOG' },
     {
       send: 'p',
-      wait: ['Installed preview / audit', 'SOURCE TREE'],
-      layout: ['┌─ Source inspection', 'SOURCE TREE[^\\r\\n]+SOURCE'],
+      wait: ['SOURCE PREVIEW · - / agent:user-review', 'SOURCE TREE · local installations/'],
+      layout: ['SOURCE TREE[^\\r\\n]+› SOURCE · PAGE 1/1', '│ SHORTCUTS'],
       capture,
     },
-    { send: 'q', wait: framedInventoryActions },
+    { send: '\x1b', wait: framedInventoryActions },
     { send: 'q' },
   ];
   const frames = execFileSync(
@@ -603,9 +625,9 @@ test('installed Ink dashboard matches the legacy reference viewport', { skip: wi
   environment.GIT_ALLOW_PROTOCOL = 'file';
   scriptCatalog(configDir, 'upstream');
   const actions = [
-    { wait: ['Close guide (q)', '1/3'], layout: ['┌─ 1/3 · CATALOG'] },
-    { send: '\x1b[C', wait: ['Close guide (q)', '2/3', 'ADD FROM CATALOG'], layout: ['┌─ 2/3 · ADD'] },
-    { send: '\x1b[C', wait: ['Close guide (q)', '3/3 · MANAGE CATALOG'], layout: ['┌─ 3/3 · MANAGE CATALOG'] },
+    { wait: ['1/3 · CATALOG'], layout: ['┌─ 1/3 · CATALOG'] },
+    { send: '\x1b[C', wait: ['2/3 · ADD', 'ADD FROM CATALOG'], layout: ['┌─ 2/3 · ADD'] },
+    { send: '\x1b[C', wait: ['3/3 · MANAGE CATALOG'], layout: ['┌─ 3/3 · MANAGE CATALOG'] },
     {
       send: '\x1b',
       wait: [inventoryActions],
@@ -615,33 +637,38 @@ test('installed Ink dashboard matches the legacy reference viewport', { skip: wi
         'INSTALLED RESOURCES[^\n]+DETAILS',
       ],
     },
-    { send: '2', wait: ['› local-review'] },
+    { send: '2', wait: ['›  local-review'] },
     { send: 'f', wait: ['› Search'] },
     { send: 'no-match', wait: ['No matching resources.'] },
-    { send: '\x1b', wait: ['› local-review'], without: 'No matching resources.' },
+    { send: '\x1b', wait: ['›  local-review'], without: 'No matching resources.' },
     {
       send: '\x1b[3~',
-      wait: ['CONFIRM REMOVE', 'Continue to final confirmation'],
+      wait: ['CONFIRM REMOVE', '│ REMOVE │'],
       layout: ['INSTALLED RESOURCES'],
       present: entry,
     },
-    { send: 'y', wait: ['CONFIRM PERMANENT REMOVAL', 'Permanently remove'], present: entry },
+    { send: 'y', wait: ['CONFIRM PERMANENT REMOVAL', '│ REMOVE PERMANENTLY │'], present: entry },
     { send: '\x1b', wait: [inventoryActions], without: 'CONFIRM PERMANENT REMOVAL', present: entry },
     {
       send: 'a',
       wait: ['ADD FROM CATALOG', 'audited', 'Install resource'],
       layout: ['RESOURCE +KIND +CATALOG +INSTALLED'],
     },
-    { send: '\r', wait: ['INSTALL OPTIONS', 'Destinations', 'Review installation'], layout: ['┌─ INSTALL OPTIONS'] },
+    { send: '\r', wait: ['INSTALL OPTIONS', 'Destinations', '│ VALIDATE │'], layout: ['┌─ INSTALL OPTIONS'] },
     { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'INSTALL OPTIONS' },
-    { send: 'p', wait: ['Source preview / audit', 'SOURCE TREE'], without: 'ADD FROM CATALOG' },
+    { send: 'p', wait: ['SOURCE PREVIEW · Team Tools / ', 'SOURCE TREE'], without: 'ADD FROM CATALOG' },
     { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'SOURCE TREE' },
     // The commit line, not the resource description behind the chooser, which also says "fixture".
-    { send: 'v', wait: ['RESOURCE REVISIONS', '·  fixture'], layout: ['┌─ RESOURCE REVISIONS'] },
+    {
+      send: 'v',
+      wait: ['RESOURCE REVISIONS'],
+      rows: ['› [0-9a-f]{7} +\\d{4}-\\d{2}-\\d{2} +fixture '],
+      layout: ['│ RESOURCE REVISIONS +│'],
+    },
     { send: '\r', wait: ['INSTALL OPTIONS', 'Destinations'] },
     { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'INSTALL OPTIONS' },
     { click: '│ Back to Catalog │' },
-    { wait: [inventoryActions], click: '│ Contribute  ' },
+    { wait: [inventoryActions], click: '│ Contribute │' },
     { wait: ['Choose what to publish'], without: 'INSTALLED RESOURCES' },
     { send: '\x1b', wait: [inventoryActions], without: 'Choose what to publish' },
     { send: 'q' },
@@ -707,11 +734,11 @@ test('installed Ink keeps the Add catalog search and local preview keyboard jour
     { send: '\x7f', wait: ['audited', 'helper'] },
     { send: 'helper', wait: ['1 results', 'helper'] },
     { send: '\r', wait: ['1 results'], without: '› Search' },
-    { send: '\r', wait: ['INSTALL OPTIONS', 'helper · agent'] },
+    { send: '\r', wait: ['INSTALL OPTIONS', 'TEAM TOOLS / agent:helper'] },
     { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'INSTALL OPTIONS' },
     { send: '\x1b', wait: ['Q quit'], without: 'ADD FROM CATALOG' },
     { send: 'p', wait: ['› SOURCE · PAGE 1/1', 'User review agent.', 'SOURCE TREE', 'AUDIT REPORT'] },
-    { send: 't', wait: ['› SOURCE TREE', '.claude/agents/user-review.md'] },
+    { send: 't', wait: ['› SOURCE TREE', 'FILE .claude/agents/user-review.md'] },
     { send: 'a', wait: ['› AUDIT REPORT', 'Audit coverage: 1/1 files analyzed'] },
     { send: 's', wait: ['› SOURCE · PAGE 1/1'] },
     { send: '\x1b', wait: ['Q quit'], without: 'SOURCE · PAGE' },
@@ -741,7 +768,7 @@ for (const [scenario, journey] of [
       );
       return [
         {
-          wait: ['› user-review'],
+          wait: ['›  user-review'],
           current: true,
           then: '',
         },
@@ -756,10 +783,10 @@ for (const [scenario, journey] of [
           ],
         },
         // As in the legacy TUI, unmanaged copies are ordered by kind, then identifier.
-        { send: '\x1b[B', wait: ['› zz-review'], layout: ['Check user changes\\.', 'Mistral Vibe'] },
-        { send: '2', wait: ['› zz-review'], layout: ['Review project drafts\\.', 'Claude Code'] },
-        { send: '\x1b[B', wait: ['› local-rules'], layout: ['Apply project conventions\\.', 'GitHub Copilot'] },
-        { send: '\x1b[B', wait: ['› local-review'], layout: ['Check project changes\\.', 'Standard'] },
+        { send: '\x1b[B', wait: ['›  zz-review'], layout: ['Check user changes\\.', 'Mistral Vibe'] },
+        { send: '2', wait: ['›  zz-review'], layout: ['Review project drafts\\.', 'Claude Code'] },
+        { send: '\x1b[B', wait: ['›  local-rules'], layout: ['Apply project conventions\\.', 'GitHub Copilot'] },
+        { send: '\x1b[B', wait: ['›  local-review'], layout: ['Check project changes\\.', 'Standard'] },
       ];
     },
   ],
@@ -768,21 +795,22 @@ for (const [scenario, journey] of [
     () => [
       {
         send: 'p',
-        wait: ['Installed preview / audit', 'SOURCE TREE'],
+        wait: ['SOURCE PREVIEW · - / agent:user-review', 'SOURCE TREE'],
         layout: ['██ ▄█▀', 'SOURCE TREE[^\\r\\n]+SOURCE'],
         without: 'INSTALLED RESOURCES',
       },
       { send: '\x1b', wait: [framedInventoryActions], without: 'SOURCE TREE' },
     ],
   ],
-  ['animated mascot', () => [{ wait: '(=o.-=)' }, { wait: '(=o.o=)' }]],
+  // The cat does something for a moment, ten to twenty seconds after it sat down.
+  ['animated mascot', () => [{ wait: [], rows: ['\\(=[o-]\\.-=\\)'], within: 25 }, { wait: '(=o.o=)' }]],
 ]) {
-  test(`installed Ink dashboard restores legacy ${scenario}`, { skip: windows, timeout: 22_000 }, () => {
+  test(`installed Ink dashboard restores legacy ${scenario}`, { skip: windows, timeout: 52_000 }, () => {
     const { cwd, environment } = interactiveFixture(`pty-legacy-${scenario.replaceAll(' ', '-')}`);
     const steps = journey(cwd, environment);
     const actions = [
-      { wait: 'Close guide (q)' },
-      { send: 'q', wait: [framedInventoryActions] },
+      { wait: '1/3 · CATALOG' },
+      { send: '\x1b', wait: [framedInventoryActions] },
       ...steps,
       { send: 'q' },
     ];
@@ -793,15 +821,15 @@ for (const [scenario, journey] of [
         cwd,
         env: environment,
         encoding: 'utf8',
-        timeout: 20_000,
+        timeout: 50_000,
       },
     );
   });
 }
 
-// The details pane is 32 columns wide at the minimum size: a longer path continues on its next line.
+// The details pane is 32 columns wide at the minimum size: a longer path continues on its next line, after a slash.
 function inDetails(path) {
-  return path.match(/.{1,32}/g);
+  return path.match(/.{1,32}$|.{1,31}\/|.{1,32}/g);
 }
 
 function interactiveFixture(name) {
@@ -831,17 +859,17 @@ test('installed Ink dashboard keeps a long inventory readable at the minimum siz
   const overflow = Array.from({ length: 40 }, (_, index) => `zz-review-${String(index).padStart(2, '0')}`);
   for (const id of overflow) put(home, `.claude/agents/${id}.md`, 'Agent below the fold.\n');
   const actions = [
-    { wait: 'Close guide (q)' },
+    { wait: '1/3 · CATALOG' },
     {
-      send: 'q',
+      send: '\x1b',
       wait: ['INSTALLED RESOURCES', inventoryActions],
       layout: ['██ ▄█▀', 'INSTALLED RESOURCES[^\\r\\n]+DETAILS', 'RESOURCE +KIND +STATUS', '│ SHORTCUTS'],
       capture: Boolean(process.env.KITIA_CAPTURE_PTY),
     },
     // An unmanaged copy without a description is described by its path, on the first details page.
-    { send: '\x1b[B', wait: ['› user-review', '.claude/agents/user-review.md'] },
-    ...overflow.map((id) => ({ send: '\x1b[B', wait: [`› ${id}`, `.claude/agents/${id}.md`] })),
-    { layout: ['› zz-review-39 +agent +Unmanaged', '\\d+–42 of 42'] },
+    { send: '\x1b[B', wait: ['›  user-review', '.claude/agents/user-review.md'] },
+    ...overflow.map((id) => ({ send: '\x1b[B', wait: [`›  ${id}`, `.claude/agents/${id}.md`] })),
+    { layout: ['›  zz-review-39 +agent +Unmanaged', ' 42 results│'] },
     { send: 'q' },
   ];
   const frame = execFileSync(
@@ -861,69 +889,53 @@ test(
     scriptCatalog(configDir, 'acme/tools', [{ client: 'claude', id: 'review@team', marketplace: 'team' }]);
     writeFileSync(entry, Array.from({ length: 200 }, (_, line) => `Review content line ${line + 1}\n`).join(''));
     const actions = [
-      { wait: 'Close guide (q)', click: '│ Next  ' },
-      { wait: '2/3 · ADD' },
-      { send: 'q', wait: inventoryActions },
-      { send: '2', wait: ['› local-review'] },
+      { wait: '1/3 · CATALOG' },
+      { send: '\x1b[C', wait: '2/3 · ADD' },
+      { send: '\x1b', wait: inventoryActions },
+      { send: '2', wait: ['›  local-review'] },
       {
         send: 'p',
-        wait: ['Installed preview / audit', 'Scope: Project', 'SOURCE · PAGE 1/'],
-        without: 'Installed resources',
+        wait: ['SOURCE TREE · local installations/', '› SOURCE · PAGE 1/'],
+        without: 'INSTALLED RESOURCES',
       },
       { send: 'm' },
-      {
-        send: '\x1b[C',
-        wait: ['Installed preview / audit', 'SOURCE · PAGE 2/'],
-        without: 'Installed native plugins',
-      },
+      { send: '\x1b[C', wait: ['› SOURCE · PAGE 2/', 'Review content line'], without: installedPlugins },
       { send: 'a', wait: ['› AUDIT REPORT'] },
       { send: 't', wait: ['› SOURCE TREE'] },
-      { send: 'q', wait: inventoryActions },
-      { send: '\x1b[3~', wait: 'Continue to final confirmation' },
-      { send: 'y', wait: 'Permanently remove', present: entry },
-      { send: 'q', wait: inventoryActions, present: entry },
-      { send: '\x1b[3~', wait: 'Continue to final confirmation' },
-      { send: 'y', wait: 'Permanently remove', present: entry },
-      { send: 'y', wait: 'Complete', absent: entry },
-      { send: 'q', wait: 'No matching resources.' },
+      { send: '\x1b', wait: inventoryActions },
+      { send: '\x1b[3~', wait: 'CONFIRM REMOVE' },
+      { send: 'y', wait: 'CONFIRM PERMANENT REMOVAL', present: entry },
+      { send: '\x1b', wait: inventoryActions, without: 'CONFIRM', present: entry },
+      { send: '\x1b[3~', wait: 'CONFIRM REMOVE' },
+      { send: 'y', wait: 'CONFIRM PERMANENT REMOVAL', present: entry },
+      { send: 'y', wait: 'No matching resources.', without: 'CONFIRM', absent: entry },
       { send: 'g', wait: '│ Presets │', click: '│ Presets │' },
-      { wait: 'ENTER ADD · ESC CANCEL', click: 'Cancel' },
-      { wait: '│ Presets │', without: 'ENTER ADD', click: '│ Back to Catalog │' },
+      { wait: ['ADD CATALOG PRESET', '│ CANCEL │'], click: '│ CANCEL │' },
+      { wait: '│ Presets │', without: 'ADD CATALOG PRESET', click: '│ Back to Catalog │' },
       { wait: 'No matching resources.' },
-      { send: 'm', wait: 'Installed native plugins' },
-      { send: 'a', wait: ['MARKETPLACE OFFERS', '› review', 'review@team', 'Install plugin (n)'] },
-      { send: 'n', wait: ['INSTALL OPTIONS', 'Install scope: Project', 'Inspect plugin'], select: 'Inspect plugin' },
-      { wait: [`Pinned ref: ${native.ref}`], click: '2. Install' },
-      { wait: ['Confirm native plugin action', 'install review@team project'] },
-      { send: 'n', wait: 'install review@team: Cancelled', absent: native.installed },
-      { click: 'Cancel install' },
-      { wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS' },
-      { send: 'm', wait: ['Installed native plugins'], without: 'MARKETPLACE OFFERS' },
-      { send: 'g', wait: 'Refresh Claude', select: 'Refresh Claude' },
-      { wait: ['Confirm marketplace action', 'Refresh team (claude)'] },
-      { send: 'y', wait: 'Remove Claude', select: 'Remove Claude' },
-      {
-        wait: [
-          'Confirm marketplace action',
-          'Remove team (claude)',
-          'can uninstall plugins and delete their saved data.',
-        ],
-      },
-      { send: 'n', wait: 'Remove Claude', select: 'Remove Claude' },
-      {
-        wait: [
-          'Confirm marketplace action',
-          'Remove team (claude)',
-          'can uninstall plugins and delete their saved data.',
-        ],
-      },
-      { send: 'y', wait: 'Claude has no registered marketplaces', select: '[ ] Claude' },
-      { wait: '[x] Claude', select: 'Register selected clients' },
-      { wait: ['Confirm marketplace action', 'Register team for claude'] },
-      { send: 'y', wait: 'Remove Claude' },
-      { send: 'a', wait: ['Register marketplace', 'Enter a source, press Tab'] },
-      { send: '\x1b', wait: ['Remove Claude'], without: 'Enter a source, press Tab' },
-      { send: 'i', wait: ['Q quit', 'Manage Catalog (g)'] },
+      { send: 'm', wait: installedPlugins },
+      { send: 'a', wait: ['MARKETPLACE OFFERS', '› review', '│ Install plugin │'] },
+      ...reviewOffer('project', ['CONFIRM INSTALL', 'install: review@team', 'Scope: project']),
+      { send: 'n', wait: ['│ Install plugin │'], without: 'CONFIRM INSTALL', absent: native.installed },
+      { send: 'm', wait: [installedPlugins], without: 'MARKETPLACE OFFERS' },
+      { send: 'g', wait: ['MANAGE MARKETPLACES', '› team', 'Remove registration'] },
+      { send: 'r', wait: ['CONFIRM', 'marketplace-update: team'] },
+      { send: 'y', wait: ['MARKETPLACE ACTION COMPLETE', '│ CLOSE │'] },
+      { send: '\x1b', wait: '› team', without: 'MARKETPLACE ACTION COMPLETE' },
+      { send: '\x1b[3~', wait: ['CONFIRM REMOVE', 'marketplace-remove: team', 'saved data.'] },
+      { send: 'n', wait: 'Remove registration', without: 'CONFIRM REMOVE' },
+      { send: '\x1b[3~', wait: ['CONFIRM REMOVE', 'can uninstall plugins and delete their'] },
+      { send: 'y', wait: ['MARKETPLACE ACTION COMPLETE', '│ CLOSE │'] },
+      { send: '\x1b', wait: ['Not registered', 'Add to clients…'], without: 'MARKETPLACE ACTION COMPLETE' },
+      { send: '+', wait: ['REGISTER MARKETPLACE', '› [ ] Claude Code'] },
+      { send: ' ', wait: ['› [x] Claude Code', 'Continue to review'] },
+      { send: '\x1b[A', wait: '› Continue to review' },
+      { send: '\r', wait: ['CONFIRM REGISTRATION', '│ REGISTER │'] },
+      { send: 'y', wait: 'MARKETPLACE REGISTRATION RESULTS' },
+      { send: '\x1b', wait: 'Remove registration', without: 'MARKETPLACE REGISTRATION RESULTS' },
+      { send: 'a', wait: 'Marketplace URL, repository or directory' },
+      { send: '\x1b', wait: 'Remove registration', without: 'Marketplace URL, repository or directory' },
+      { send: 'i', wait: ['Q quit', '│ Manage Catalog │'] },
       { send: 'q' },
     ];
     execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
@@ -935,7 +947,7 @@ test(
     assert.deepEqual(readFileSync(native.commands, 'utf8').trim().split('\n').map(JSON.parse), [
       ['plugin', 'marketplace', 'update', 'team', '--json'],
       ['plugin', 'marketplace', 'remove', 'team', '--scope', 'user', '--json'],
-      ['plugin', 'marketplace', 'add', 'acme/tools', '--scope', 'user', '--json'],
+      ['plugin', 'marketplace', 'add', 'https://github.com/acme/tools', '--scope', 'user', '--json'],
     ]);
     assertOnlyPluginCommands(native);
   },
@@ -967,24 +979,22 @@ test(
     put(configDir, 'onboarding-complete', '1\n');
     const native = nativeClientFixture(cwd, environment);
     writeFileSync(native.hold, 'hold');
-    const running = 'Applying native plugin action: install review@team… Ctrl+C quits Kitia.';
+    const running = 'Applying native operation…';
     const actions = [
       { wait: 'Q quit' },
-      { send: 'm', wait: ['Installed native plugins'] },
-      { send: 'a', wait: ['MARKETPLACE OFFERS', '› review', 'Install plugin (n)'] },
-      { send: 'n', wait: ['INSTALL OPTIONS', '2. Install'], select: 'Install' },
-      { wait: ['Confirm native plugin action', 'install review@team user'] },
-      { send: 'y', wait: [running], without: 'Confirm native plugin action', remember: 'running' },
+      { send: 'm', wait: [installedPlugins] },
+      { send: 'a', wait: ['MARKETPLACE OFFERS', '› review', '│ Install plugin │'] },
+      ...reviewOffer('user', ['CONFIRM INSTALL', 'install: review@team', 'Scope: user']),
+      { send: 'y', wait: [running], without: 'CONFIRM INSTALL' },
       ...['2', 'y', '\r', 'q', 'm', 'i', '\x1b', '\x1b[B'].map((send) => ({ send, pause: 0.1 })),
-      { click: 'Cancel install', clickIn: 'running', pause: 0.1 },
-      { click: 'Cancel (q)', clickIn: 'running', pause: 0.3 },
-      { same: 'running', absent: native.installed, write: [native.hold, ''] },
+      { click: '│ Back to Marketplace │', pause: 0.3 },
+      { wait: ['MARKETPLACE OFFERS', running], absent: native.installed, write: [native.hold, ''] },
       {
-        wait: ['INSTALL OPTIONS', 'install review@team: Complete · Native action succeeded', '. Uninstall'],
+        wait: ['MARKETPLACE ACTION COMPLETE', 'Native action succeeded'],
         without: running,
         present: native.installed,
       },
-      { send: '\x1b', wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS' },
+      { send: '\x1b', wait: ['│ Install plugin │'], without: 'MARKETPLACE ACTION COMPLETE' },
       { send: 'i', wait: ['INSTALLED RESOURCES'] },
       { send: 'q' },
     ];
@@ -1001,25 +1011,26 @@ test(
   { skip: windows, timeout: 40_000 },
   () => {
     const { cwd, environment, native, registration } = unregisteredMarketplaceFixture('pty-plugin-registration');
-    const install = [
-      { select: 'Install selected targets' },
-      { wait: ['Confirm native plugin action', 'install review claude:user'], absent: native.installed },
-    ];
-    const consent = [
-      'marketplace-add team from https://github.com/acme/tools',
-      'Registers marketplace team in Claude Code, to install',
-      'review@team from it.',
-    ];
+    const registering = {
+      wait: ['CONFIRM MARKETPLACE REGISTRATION', 'Register team for review@team from'],
+      absent: native.installed,
+    };
+    const installing = {
+      send: 'y',
+      wait: ['CONFIRM INSTALL', 'install: review@team', 'requires separate confirmation.'],
+      absent: native.installed,
+    };
+    const cancel = { send: 'n', wait: ['INSTALL OPTIONS'], without: 'CONFIRM', absent: native.installed };
+    const validate = { click: '│ VALIDATE │' };
     const open = [
       { wait: 'Q quit' },
       { send: 'a', wait: ['ADD FROM CATALOG', allKinds] },
-      ...['agent', 'instruction', 'plugin'].map((kind) => ({ send: 'k', wait: [`│ ${kind} ▾`] })),
-      { wait: ['› review ', '1 results'], then: '\r' },
-      { wait: ['1. [ ] Select claude', 'Install selected targets (unavailable)'], then: '1' },
-      { wait: ['1. [x] Select claude', 'claude scope: user'] },
+      ...['agent', 'instruction', 'plugin'].map((kind) => ({ send: 'k', wait: [`│ ${kind}▾`] })),
+      { wait: ['›  review ', '1 results'], then: '\r' },
+      { wait: ['INSTALL OPTIONS', 'User▾'] },
     ];
     const close = [
-      { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'package targets' },
+      { send: '\x1b', wait: ['ADD FROM CATALOG'], without: 'PLUGIN INSTALL' },
       { send: '\x1b', wait: ['INSTALLED RESOURCES'] },
       { send: 'q' },
     ];
@@ -1027,32 +1038,23 @@ test(
 
     // The client has this name from elsewhere: installing would take the plugin from there.
     writeFileSync(registration, 'https://github.com/other/tools');
-    const refusal = [
-      { send: 'y', wait: ['Claude Code already has', 'https://github.com/other/tools'], without: 'marketplace-add' },
-    ];
-    driveDashboard([...open, ...install, ...refusal, ...close], { cwd, environment });
+    const refusal = [validate, { wait: ['PLUGIN INSTALL FAILED', 'The native marketplace team conflicts with'] }];
+    driveDashboard([...open, ...refusal, ...close], { cwd, environment });
     assert.deepEqual(recorded(), []);
     assert.equal(readFileSync(registration, 'utf8'), 'https://github.com/other/tools');
 
     writeFileSync(registration, '');
-    const declined = [
-      ...install,
-      { send: 'y', wait: consent, absent: native.installed },
-      { send: 'n', wait: ['Claude Code · user: Cancelled'], without: 'marketplace-add', absent: native.installed },
-    ];
+    // Declining either question leaves the client untouched, also after the registration was accepted.
+    const declined = [validate, registering, cancel, validate, registering, installing, cancel];
     driveDashboard([...open, ...declined, ...close], { cwd, environment });
     assert.deepEqual(recorded(), []);
     assert.equal(readFileSync(registration, 'utf8'), '');
 
     const approved = [
-      ...install,
-      { send: 'y', wait: consent, absent: native.installed },
-      {
-        send: 'y',
-        wait: ['Claude Code · user: Complete', 'marketplace team', 'registered'],
-        without: 'marketplace-add',
-        present: native.installed,
-      },
+      validate,
+      registering,
+      installing,
+      { send: 'y', wait: ['PLUGIN INSTALLED'], without: 'CONFIRM INSTALL', present: native.installed },
     ];
     driveDashboard([...open, ...approved, ...close], { cwd, environment });
     assert.deepEqual(recorded(), [
@@ -1369,23 +1371,29 @@ test(
     }
     commitCatalog(upstream);
     run('catalog', 'refresh', 'Team Tools');
-    for (const { id, scope, file, original } of copies) {
+    for (const { kind, id, scope, file, original } of copies) {
       const actions = [
         // Each scope has an unmanaged copy of its own: its row shows which scope is listed.
         ...(scope === 'project' ? [{ wait: 'user-review' }, { send: '2' }] : []),
         { wait: scope === 'user' ? 'user-review' : 'local-review', tableRow: id },
-        { wait: ['DETAILS', `› ${id}`, 'Update resource (u)'], then: '', current: true },
+        { wait: ['DETAILS', `›  ${id}`, 'Update resource'], then: '', current: true },
         // As in the legacy TUI, the path of a managed copy is further down its details.
         { paged: inDetails(file.slice((scope === 'user' ? environment.HOME : cwd).length + 1)), then: 'u' },
-        { wait: 'Apply reviewed changes (y)', then: 'y' },
-        { wait: 'Complete', contents: [file, `${original}\nNew revision.\n`], then: 'q' },
-        { wait: 'Revisions (v)', then: 'v' },
-        { wait: `${ref.slice(0, 12)}…`, click: `${ref.slice(0, 12)}…` },
-        { wait: 'Install this revision', click: 'Install this revision' },
-        { wait: 'Review installation (i)', then: 'i' },
-        { wait: 'Apply reviewed changes (y)', then: 'y' },
-        { wait: 'Complete', contents: [file, original], then: 'q' },
-        { wait: 'Update resource (u)', then: 'q' },
+        { wait: ['CONFIRM UPDATE', `Update ${kind}:${id} from ${scope}?`], then: 'y' },
+        {
+          wait: ['Revisions'],
+          without: 'CONFIRM UPDATE',
+          rows: [`› +${id} +${kind} +Current`],
+          contents: [file, `${original}\nNew revision.\n`],
+          then: 'v',
+        },
+        { wait: ['RESOURCE REVISIONS', 'Select a commit to update;', ref.slice(0, 7)], click: ref.slice(0, 7) },
+        {
+          wait: ['CONFIRM UPDATE', `Replace the installed ${kind}:${id}`, `Selected revision: ${ref}`],
+          contents: [file, `${original}\nNew revision.\n`],
+          then: 'y',
+        },
+        { wait: 'Update resource', without: 'CONFIRM UPDATE', contents: [file, original], then: 'q' },
       ];
       execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
         cwd,
@@ -1440,8 +1448,14 @@ function longCatalogFixture(name) {
   return { cwd, environment, upstream, contents, roots, lockOf };
 }
 
-const reviewReady = ['REVIEW CHANGES', 'Audit: complete', 'Apply reviewed changes (y)'];
-const allKinds = '│ All kinds ▾';
+// The question asked before an installation.
+function installQuestion(kind, id, scope, path) {
+  return ['CONFIRM INSTALL', `Install ${kind}:${id}?`, `Selected paths (${scope}):`, `• ${path}`, '│ INSTALL │'];
+}
+
+// The end of the target directory, after a change of scope.
+const projectTarget = { wait: ['INSTALL OPTIONS'], rows: ['[/ ]project +│'] };
+const allKinds = '│ All kinds▾';
 // In the order that the Kind filter cycles, with the resources of each kind that every catalog fixture has.
 const fixtureKinds = { agent: 1, instruction: 1, skill: 2 };
 
@@ -1449,33 +1463,31 @@ const addInputs = {
   keyboard: {
     // One write, as a held key delivers them: each must move the selection by one row.
     reach: (kind, last) => [
-      { send: '\x1b[B'.repeat(last), wait: [`› ${kind}-30 `] },
-      { send: '\x1b[A'.repeat(2), wait: [`› ${kind}-28 `] },
+      { send: '\x1b[B'.repeat(last), wait: [`›  ${kind}-30 `] },
+      { send: '\x1b[A'.repeat(2), wait: [`›  ${kind}-28 `] },
     ],
     open: { send: '\r' },
     cancel: { send: '\x1b' },
-    chooseProject: [
-      { send: '\t', wait: ['› Scope: user (←/→)'] },
-      { send: '\x1b[C', wait: ['› Scope: project (←/→)'] },
+    chooseProject: [{ send: '\x1b[C', ...projectTarget }],
+    // Past the scope, where it can be chosen, and the destinations.
+    review: (choice) => [
+      ...(choice ? [{ send: '\t', wait: ['› Destinations'] }] : []),
+      { send: '\t', wait: ['INSTALL OPTIONS'], without: '› Destinations' },
+      { send: '\r' },
     ],
-    review: { send: 'i' },
     apply: { send: 'y' },
   },
   'mouse wheel': {
     reach: (kind, last) => [
       { wheel: ['RESOURCE  ', last] },
-      { wait: [`› ${kind}-30 `], click: `${kind}-28 ` },
-      { wait: [`› ${kind}-28 `] },
+      { wait: [`›  ${kind}-30 `], click: `${kind}-28 ` },
+      { wait: [`›  ${kind}-28 `] },
     ],
     open: { click: 'Install resource' },
-    cancel: { click: 'Cancel (q)' },
-    chooseProject: [
-      { click: 'Scope: user (←/→)' },
-      { wait: ['› Scope: user (←/→)'] },
-      { send: '\x1b[C', wait: ['› Scope: project (←/→)'] },
-    ],
-    review: { click: 'Review installation (i)' },
-    apply: { click: 'Apply reviewed changes (y)' },
+    cancel: { click: '│ CANCEL │' },
+    chooseProject: [{ click: '[Project]' }, projectTarget],
+    review: () => [{ click: '│ VALIDATE │' }],
+    apply: { click: '│ INSTALL │' },
   },
 };
 
@@ -1499,43 +1511,45 @@ for (const [device, input] of Object.entries(addInputs))
         const before = { target: filesUnder(root), other: filesUnder(roots[otherScope]) };
         const file = join(root, path);
         // Instructions exist in Project only: their scope cannot be changed.
-        const offered = kind === 'instruction' ? 'project' : 'user';
-        const options = ['INSTALL OPTIONS', `${id} · ${kind}`, `Scope: ${offered} (←/→)`, 'Review installation (i)'];
+        const choice = kind !== 'instruction';
+        const offer = choice ? '[User] [Project]' : 'Instructions are project-scoped.';
+        const options = ['INSTALL OPTIONS', `TEAM TOOLS / ${kind}:${id}`, offer, '│ VALIDATE │'];
+        const question = installQuestion(kind, id, scope, path);
         const listed = listedPerKind + fixtureKinds[kind];
-        const filtered = [`│ ${kind} ▾`, 'ADD FROM CATALOG', `${listed} results`];
+        const filtered = [`│ ${kind}▾`, 'ADD FROM CATALOG', `${listed} results`];
         const kinds = Object.keys(fixtureKinds);
         const actions = [
           { wait: 'Q quit' },
           { send: 'a', wait: ['ADD FROM CATALOG', allKinds] },
-          ...kinds.slice(0, kinds.indexOf(kind) + 1).map((value) => ({ send: 'k', wait: [`│ ${value} ▾`] })),
+          ...kinds.slice(0, kinds.indexOf(kind) + 1).map((value) => ({ send: 'k', wait: [`│ ${value}▾`] })),
           { wait: filtered, without: `${id} ` },
           ...input.reach(kind, listed - 1),
-          { wait: [...filtered, `› ${id} `], without: `${kind}-01 `, remember: 'Add' },
+          { wait: [...filtered, `›  ${id} `], without: `${kind}-01 `, remember: 'Add' },
           input.open,
           { wait: options, absent: file },
           input.cancel,
-          { wait: [`› ${id} `], without: 'INSTALL OPTIONS', same: 'Add', absent: lockOf(root) },
+          { wait: [`›  ${id} `], without: 'INSTALL OPTIONS', same: 'Add', absent: lockOf(root) },
           input.open,
           { wait: options },
-          ...(scope === 'project' && offered === 'user' ? input.chooseProject : []),
-          { remember: 'options' },
-          input.review,
-          { wait: [...reviewReady, `${id} · ${scope}`, path], absent: file },
+          ...(scope === 'project' && choice ? input.chooseProject : []),
+          ...input.review(choice),
+          { wait: question, absent: file },
+          // Cancelling the question comes back to the options, which keep the chosen scope.
           input.cancel,
-          { wait: [`› ${id} `], without: 'REVIEW CHANGES', same: 'Add', absent: lockOf(root) },
+          { wait: options, without: 'CONFIRM INSTALL', absent: lockOf(root) },
+          input.cancel,
+          { wait: [`›  ${id} `], without: 'INSTALL OPTIONS', same: 'Add', absent: lockOf(root) },
           input.open,
           { wait: options },
-          ...(scope === 'project' && offered === 'user' ? input.chooseProject : []),
-          { same: 'options' },
-          input.review,
-          { wait: [...reviewReady, `${id} · ${scope}`, path], absent: file },
+          ...(scope === 'project' && choice ? input.chooseProject : []),
+          ...input.review(choice),
+          { wait: question, absent: file },
           input.apply,
-          { wait: ['REVIEW CHANGES', 'Complete'], contents: [file, contents[id]] },
-          input.cancel,
           {
             wait: filtered,
-            without: 'REVIEW CHANGES',
-            rows: [`› ${id} +${kind} +Team Tools +yes`],
+            without: 'CONFIRM INSTALL',
+            rows: [`› +${id} +${kind} +Team Tools +${scope}`],
+            contents: [file, contents[id]],
           },
           { send: '\x1b', wait: ['INSTALLED RESOURCES'] },
           { send: 'q' },
@@ -1585,8 +1599,8 @@ function managedCopiesFixture(name) {
 
 // The scope row shows which inventory is listed.
 function listScope(scope) {
-  if (scope === 'user') return [{ wait: ['│ › User     Project │', 'user-review'] }];
-  return [{ wait: 'user-review' }, { send: '2', wait: ['│   User   › Project │', 'local-review'] }];
+  if (scope === 'user') return [{ wait: ['│› User │  Project │', 'user-review'] }];
+  return [{ wait: 'user-review' }, { send: '2', wait: ['│  User │› Project │', 'local-review'] }];
 }
 
 test('installed Ink uninstalls managed copies from their exact scope', { skip: windows, timeout: 60_000 }, () => {
@@ -1598,17 +1612,16 @@ test('installed Ink uninstalls managed copies from their exact scope', { skip: w
     const otherRoot = roots[scope === 'project' ? 'user' : 'project'];
     const before = filesUnder(root);
     const other = filesUnder(otherRoot);
-    const review = ['REVIEW CHANGES', `${id} · ${scope}`, path, 'Apply reviewed changes (y)'];
+    const review = ['CONFIRM UNINSTALL', `Uninstall ${kind}:${id} from ${scope}?`, `• ${path}`, '│ UNINSTALL │'];
     const actions = [
       ...listScope(scope),
       { tableRow: id },
-      { wait: [`› ${id} `, 'Uninstall  Preview / audit (p)'], remember: 'inventory' },
+      { wait: [`›  ${id} `, 'Uninstall  '], remember: 'inventory' },
       { send: '\x1b[3~', wait: review, present: file },
-      { send: '\x1b', wait: [`› ${id} `], without: 'REVIEW CHANGES', same: 'inventory', present: file },
+      { send: '\x1b', wait: [`›  ${id} `], without: 'CONFIRM UNINSTALL', same: 'inventory', present: file },
       { click: 'Uninstall  ' },
       { wait: review, present: file },
-      { send: 'y', wait: ['REVIEW CHANGES', 'Complete'], absent: file },
-      { send: 'q', wait: ['INSTALLED RESOURCES'], without: ` ${id} ` },
+      { send: 'y', wait: ['INSTALLED RESOURCES'], without: ` ${id} `, absent: file },
       { send: 'q' },
     ];
     driveDashboard(actions, { cwd, environment });
@@ -1641,27 +1654,16 @@ test('installed Ink updates every available skill of one scope together', { skip
   const updated = (id) => `${contents[id]}\nNew revision.\n`;
   const actions = [
     ...listScope('project'),
-    { wait: ['Update all (2) (U)'], remember: 'inventory' },
-    { send: 'U', wait: ['REVIEW CHANGES', first, second, 'Apply reviewed changes (y)'], without: 'skill-04/SKILL.md' },
+    { wait: ['│ Update all (2) │'] },
     {
-      send: '\x1b',
-      wait: ['Update all (2) (U)'],
-      without: 'REVIEW CHANGES',
-      same: 'inventory',
-      contents: [join(cwd, first), contents['skill-02']],
-    },
-    { click: 'Update all (2) (U)' },
-    {
-      wait: ['REVIEW CHANGES', 'Apply reviewed changes (y)'],
-      contents: [join(cwd, second), contents['skill-03']],
-      click: 'Apply reviewed changes (y)',
-    },
-    { wait: ['skill-02: updated', 'skill-03: updated', 'Complete'], without: 'Completed with errors' },
-    // The agent has an update too, which stays for its own review.
-    {
-      send: 'q',
-      wait: ['Update all (0) (U)'],
-      without: 'REVIEW CHANGES',
+      send: 'U',
+      wait: [
+        'project: Updated Team Tools catalog skill: skill-02',
+        'project: Updated Team Tools catalog skill: skill-03',
+        '│ Update all (0) │',
+      ],
+      without: 'LOADING',
+      // The agent has an update too, which stays for its own question.
       rows: ['skill-02 +skill +Current', 'skill-03 +skill +Current', 'agent-02 +agent +Update available'],
     },
     { send: 'q' },
@@ -1676,31 +1678,33 @@ test('installed Ink updates every available skill of one scope together', { skip
 });
 
 test(
-  'installed Ink refuses a managed update whose file changed after the review',
+  'installed Ink asks before it replaces a local change, and again when the file changes after the question',
   { skip: windows, timeout: 60_000 },
   () => {
     const { cwd, environment, publish, roots } = managedCopiesFixture('pty-update-conflict');
     publish(['skill-02', 'agent-02', 'instruction-02']);
-    for (const [, id, scope, path] of managedCopies.slice(0, 5)) {
+    for (const [kind, id, scope, path] of managedCopies.slice(0, 5)) {
       const root = roots[scope];
       const file = join(root, path);
-      const changed = `Changed after the review of ${id}.\n`;
+      const noticed = `Changed before the update of ${id}.\n`;
+      const changed = `Changed after the conflict of ${id}.\n`;
       const project = filesUnder(roots.project);
       const user = filesUnder(roots.user);
       const actions = [
         ...listScope(scope),
         { tableRow: id },
-        { wait: [`› ${id} `, 'Update resource (u)'] },
-        { send: 'u', wait: [...reviewReady, `${id} · ${scope}`, path], write: [file, changed] },
+        { wait: [`›  ${id} `, 'Update resource'] },
+        // The file changes behind the question.
+        { send: 'u', wait: ['CONFIRM UPDATE', `Update ${kind}:${id} from ${scope}?`], write: [file, noticed] },
         {
           send: 'y',
-          wait: ['REVIEW CHANGES', 'changed since review'],
-          without: 'Apply reviewed changes',
-          contents: [file, changed],
+          wait: ['LOCAL CONFLICT', `• ${path}`, '│ YES, RETRY WITH --FORCE │'],
+          contents: [file, noticed],
+          write: [file, changed],
         },
-        // Nothing is left to confirm: a repeated key must not apply the refused review.
-        { send: 'y', pause: 0.3 },
-        { send: 'q', wait: ['INSTALLED RESOURCES'], without: 'REVIEW CHANGES', contents: [file, changed] },
+        // It changed again since the conflict was shown: forcing stops, and asks about the new contents.
+        { send: 'y', wait: ['LOCAL CONFLICT', `• ${path}`], unchanged: true, contents: [file, changed] },
+        { send: '\r', wait: ['INSTALLED RESOURCES'], without: 'LOCAL CONFLICT', contents: [file, changed] },
         { send: 'q' },
       ];
       driveDashboard(actions, { cwd, environment });
@@ -1719,34 +1723,47 @@ test(
     const path = '.agents/skills/skill-28/SKILL.md';
     const file = join(environment.HOME, path);
     const before = filesUnder(environment.HOME);
-    const review = [...reviewReady, 'skill-28 · user', path];
+    const review = installQuestion('skill', 'skill-28', 'user', path);
     // Everything but `q` and Ctrl+C, which quit a dashboard that cannot be shown.
     const disturb = [
       ...['y', '\r', '\t', '\r', '\x1b[B', 'i', 'a', '\x1b', '\x1b[<65;20;30M'].map((send) => ({ send })),
-      { click: 'Apply reviewed changes (y)', clickIn: 'review' },
-      { click: 'Cancel (q)', clickIn: 'review' },
+      { click: '│ INSTALL │', clickIn: 'review' },
+      { click: '│ CANCEL │', clickIn: 'review' },
       // Input still unread when the terminal grows again would rightly reach the review.
     ].map((action) => ({ ...action, pause: 0.1 }));
     const actions = [
       { wait: 'Q quit' },
       { send: 'a', wait: ['ADD FROM CATALOG', allKinds] },
       { send: 'f', wait: ['› Search'] },
-      { send: 'skill-28', wait: ['1 results', '› skill-28 '] },
+      { send: 'skill-28', wait: ['1 results', '›  skill-28 '] },
       { send: '\r', wait: ['1 results'], without: '› Search' },
       { remember: 'Add' },
-      { send: '\r', wait: ['INSTALL OPTIONS', 'Review installation (i)'] },
-      { send: 'i', wait: review, remember: 'review' },
-      { resize: [139, 50], wait: ['Terminal too small', 'Current: 139 × 50'], without: 'REVIEW CHANGES' },
+      { send: '\r', wait: ['INSTALL OPTIONS', '│ VALIDATE │'] },
+      { click: '│ VALIDATE │' },
+      { wait: review, remember: 'review' },
+      { resize: [139, 50], wait: ['Terminal too small', 'Current: 139 × 50'], without: 'CONFIRM INSTALL' },
       ...disturb,
-      { resize: [140, 49], wait: ['Terminal too small', 'Current: 140 × 49'], without: 'REVIEW CHANGES', absent: file },
+      {
+        resize: [140, 49],
+        wait: ['Terminal too small', 'Current: 140 × 49'],
+        without: 'CONFIRM INSTALL',
+        absent: file,
+      },
       ...disturb,
       { resize: [140, 50], wait: review, without: 'Terminal too small', same: 'review', absent: file },
       // The review still answers, to a cancellation first and then to its confirmation.
-      { send: '\x1b', wait: ['1 results'], without: 'REVIEW CHANGES', same: 'Add', absent: file },
-      { send: '\r', wait: ['INSTALL OPTIONS', 'Review installation (i)'] },
-      { send: 'i', wait: review, same: 'review' },
-      { send: 'y', wait: ['REVIEW CHANGES', 'Complete'], contents: [file, contents['skill-28']] },
-      { send: 'q', wait: ['ADD FROM CATALOG'], without: 'REVIEW CHANGES' },
+      { send: '\x1b', wait: ['INSTALL OPTIONS'], without: 'CONFIRM INSTALL', absent: file },
+      { send: '\x1b', wait: ['1 results'], without: 'INSTALL OPTIONS', same: 'Add', absent: file },
+      { send: '\r', wait: ['INSTALL OPTIONS', '│ VALIDATE │'] },
+      { click: '│ VALIDATE │' },
+      { wait: review, same: 'review' },
+      {
+        send: 'y',
+        wait: ['ADD FROM CATALOG', '1 results'],
+        without: 'CONFIRM INSTALL',
+        rows: ['› +skill-28 +skill +Team Tools +user'],
+        contents: [file, contents['skill-28']],
+      },
       { send: '\x1b', wait: ['INSTALLED RESOURCES'] },
       { send: 'q' },
     ];
@@ -1812,7 +1829,7 @@ test('installed Ink dashboard checks catalog freshness without refreshing', { sk
   for (const status of ['UP TO DATE', 'OUTDATED']) {
     if (status === 'OUTDATED') fixture.advance();
     const actions = [
-      ...(status === 'UP TO DATE' ? [{ wait: 'Close guide (q)', then: 'q' }] : []),
+      ...(status === 'UP TO DATE' ? [{ wait: '1/3 · CATALOG', then: '\x1b' }] : []),
       { wait: inventoryActions, then: 'g' },
       { wait: ['CONNECTED CATALOGS', 'Team Tools', status], layout: [`Team Tools +4 +0 +${status}`] },
       { click: '│ Back to Catalog │' },
@@ -1883,15 +1900,15 @@ test('installed Ink dashboard counts and sorts tracked catalog copies', { skip: 
   const added = [`${team}[\\s\\S]+${alpha}`];
   const byName = [`${alpha}[\\s\\S]+${team}`];
   const actions = [
-    { wait: 'Close guide (q)', then: 'q' },
-    { wait: ['Manage Catalog (g)', 'INSTALLED RESOURCES', 'review'], then: 'g' },
+    { wait: '1/3 · CATALOG', then: '\x1b' },
+    { wait: ['│ Manage Catalog │', 'INSTALLED RESOURCES', 'review'], then: 'g' },
     // In the order they were added until another sort is chosen.
     { wait: ['Team Tools', 'Alpha Empty', 'UP TO DATE'], layout: added, click: 'Default' },
     { wait: '│ Name ', layout: byName, click: 'Name' },
     { wait: '│ Status ', layout: byName, click: 'Status' },
     { wait: '│ Resources ', layout: added, click: 'Resources' },
     { wait: '│ Installed ', layout: added, click: '│ Back to Catalog │' },
-    { wait: 'Manage Catalog (g)', then: 'q' },
+    { wait: '│ Manage Catalog │', then: 'q' },
   ];
   execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
     cwd,
@@ -1951,8 +1968,8 @@ test(
   () => {
     const { cwd, environment, userLock } = catalogCountFailureFixture('pty-catalog-count-error');
     const actions = [
-      { wait: 'Close guide (q)', then: 'q' },
-      { wait: ['Manage Catalog (g)', 'INSTALLED RESOURCES', 'review'], then: 'g' },
+      { wait: '1/3 · CATALOG', then: '\x1b' },
+      { wait: ['│ Manage Catalog │', 'INSTALLED RESOURCES', 'USER · CATALOG_ERROR: Cannot read'], then: 'g' },
       {
         wait: ['Installation counts are partial', 'User', 'OUTDATED'],
         layout: ['Team Tools +4 +1 partial +OUTDATED'],
@@ -1960,7 +1977,7 @@ test(
       },
       { wait: ['ADD CATALOG', 'ENTER CONTINUES'], then: '\x1b' },
       {
-        wait: ['Installation counts are partial', '› Team Tools', 'REPOSITORY'],
+        wait: ['Installation counts are partial', '›  Team Tools', 'REPOSITORY'],
         without: 'ENTER CONTINUES',
         then: 'e',
       },
@@ -1973,7 +1990,7 @@ test(
         layout: ['Team Tools +4 +1 partial +UP TO DATE'],
         click: '│ Back to Catalog │',
       },
-      { wait: 'Manage Catalog (g)', then: 'q' },
+      { wait: '│ Manage Catalog │', then: 'q' },
     ];
     execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
       cwd,
@@ -2022,8 +2039,10 @@ function contributionFixture(
     `#!${process.execPath}
 const args = process.argv.slice(2);
 require('node:fs').appendFileSync(${JSON.stringify(commands)}, JSON.stringify(args) + '\\n');
-if (args[0] === 'repo' && args[1] === 'view' && args[2] === 'acme/tools') {
-  console.log(JSON.stringify({nameWithOwner: 'acme/tools', defaultBranchRef: {name: 'main'}, isPrivate: false}));
+if (args[0] === 'api' && args[1] === 'user') {
+  console.log(JSON.stringify({login: 'me'}));
+} else if (args[0] === 'api' && args[1] === 'repos/acme/tools') {
+  console.log(JSON.stringify({full_name: 'acme/tools', visibility: 'public', default_branch: 'main', permissions: {push: true}}));
 } else if (args[0] === 'api' && args[1] === ${JSON.stringify(`repos/acme/tools/contents/${manifestPath}?ref=main`)} && ${Boolean(marketplace)}) {
   const content = Buffer.from(${JSON.stringify(JSON.stringify(marketplace) ?? '')}).toString('base64');
   console.log(JSON.stringify({ type: 'file', encoding: 'base64', content }));
@@ -2304,25 +2323,15 @@ for (const [
         const actions = [
           ...(scope === 'project' ? [{ wait: 'user-review' }, { send: '2' }] : []),
           { wait: scope === 'user' ? 'user-review' : 'local-review', tableRow: id },
-          { wait: [`› ${id}`], then: '', current: true },
+          { wait: [`›  ${id}`], then: '', current: true },
           // A managed copy shows its path further down; an unmanaged one is described by it.
-          { paged: inDetails(copy), click: managed ? 'Propose local changes' : '│ Contribute  ' },
-          { wait: `› Kind: ${kind}` },
-          { send: '\t', wait: `› Mode: ${mode}` },
-          { send: '\t', wait: `› Scope: ${scope}` },
-          { send: '\t', wait: `› Identifier: ${id}` },
-          { send: '\t', wait: '› Catalog:' },
-          { send: 'Team Tools', wait: '› Catalog: Team Tools' },
-          { send: '\t', wait: managed ? '› Changed managed copy' : '› Local source copy' },
-          ...(scope === 'project' ? [{ send: '\t', wait: '› Project target' }] : []),
-          ...(managed ? [] : [{ send: '\t', wait: '› Repository destination' }]),
-          { send: '\t', wait: '› CANCEL' },
-          { send: '\t', wait: '› REVIEW FILES' },
-          { send: '\r', wait: 'Awaiting review' },
-          { send: 'p', wait: 'Preview only · no remote changes' },
-          { send: 's', wait: 'Pull request created: https://github.com/acme/tools/pull/42' },
-          { send: '\x1b', wait: 'Choose what to publish' },
-          { send: '\x1b', wait: ['INSTALLED RESOURCES', `› ${id}`] },
+          { paged: inDetails(copy), click: managed ? 'Propose local changes' : '│ Contribute │' },
+          { wait: ['Choose what to publish', 'Team Tools ▾', copy, '│ REVIEW FILES │'] },
+          { send: '\x1b[Z' },
+          { send: '\r', wait: ['Review your proposal', basename(mapped), '│ CONTINUE │'] },
+          { send: 's', wait: ['Confirm publication', '│ CREATE PR │'] },
+          { send: '\r', wait: ['PULL REQUEST CREATED', 'https://github.com/acme/tools/pull/42'] },
+          { send: '\x1b', wait: ['INSTALLED RESOURCES', `›  ${id}`] },
           { paged: inDetails(copy), then: 'q' },
         ];
         execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
@@ -2831,39 +2840,26 @@ for (const client of ['claude', 'copilot', 'omp'])
       const { cwd, environment } = fixture;
       const actions = [
         { wait: 'INSTALLED RESOURCES' },
-        { send: 'm', wait: 'Installed native plugins' },
-        // The button label wraps in the details pane, before the client that the form then shows.
-        { send: 'g', wait: 'Contribute plugin to team', click: 'Contribute plugin to team' },
-        { wait: '› Kind: plugin' },
-        { send: '\t', wait: '› Mode: add' },
-        ...(mode === 'update' ? [{ send: '\x1b[C', wait: '› Mode: update' }] : []),
-        { send: '\t', wait: `› Client: ${client}` },
-        { send: '\t', wait: '› Marketplace: team' },
-        { send: '\t', wait: '› Local package directory' },
-        { send: 'q', wait: ['› Local package directory: q'] },
-        { send: 'i', wait: ['› Local package directory: qi'] },
-        { send: 'm', wait: ['› Local package directory: qim'] },
-        { send: '\x7f', wait: ['› Local package directory: qi'], without: '› Local package directory: qim' },
-        { send: '\x7f', wait: ['› Local package directory: q'], without: '› Local package directory: qi' },
-        { send: '\x7f', wait: ['› Local package directory'], without: '› Local package directory: q' },
-        { send: 'proposal-plugin', wait: '› Local package directory: proposal-plugin' },
-        ...(mode === 'add'
-          ? [
-              { send: '\t', wait: '› Package destination' },
-              { send: 'plugins/proposal', wait: '› Package destination: plugins/proposal' },
-            ]
-          : [
-              { send: '\t', wait: '› Plugin name' },
-              { send: 'review', wait: '› Plugin name: review' },
-            ]),
-        { send: '\t', wait: '› CANCEL' },
-        { send: '\t', wait: '› REVIEW FILES' },
-        { send: '\r', wait: 'Awaiting review' },
-        { send: 'p', wait: 'Preview only · no remote changes' },
-        { send: 's', wait: 'Pull request created: https://github.com/acme/tools/pull/42' },
-        { send: '\x1b', wait: 'Choose what to publish' },
-        { send: '\x1b', wait: 'Contribute plugin to team' },
-        { send: 'i', wait: ['Q quit', 'Manage Catalog (g)'] },
+        { send: 'm', wait: installedPlugins },
+        { send: 'g', wait: ['MANAGE MARKETPLACES', 'Contribute plugin'] },
+        { send: 'c', wait: ['CONTRIBUTE TO MARKETPLACE', '› Propose a new plugin'] },
+        ...(mode === 'update' ? [{ send: '\x1b[B', wait: '› Propose a plugin update' }] : []),
+        { send: '\r', wait: 'Editable plugin directory (not installed cache)' },
+        // Letters that are shortcuts elsewhere are text here.
+        { send: 'qim', wait: 'qim▏' },
+        { send: '\x7f\x7f\x7f', without: 'qim▏' },
+        { send: 'proposal-plugin', wait: 'proposal-plugin▏' },
+        {
+          send: '\r',
+          wait: mode === 'add' ? 'New repository package path' : 'Existing marketplace plugin name',
+        },
+        { send: mode === 'add' ? 'plugins/proposal' : 'review', wait: mode === 'add' ? 'proposal▏' : 'review▏' },
+        { send: '\r', wait: ['REVIEW MARKETPLACE CONTRIBUTION', 'Push repository: acme/tools'] },
+        ...Array.from({ length: 6 }, () => ({ send: '\x1b[6~' })),
+        { wait: ['PR title:', '│ CREATE PULL REQUEST │'] },
+        { send: 'y', wait: ['CONTRIBUTION SUBMITTED', 'https://github.com/acme/tools/pull/42'] },
+        { send: '\x1b', wait: 'MANAGE MARKETPLACES', without: 'CONTRIBUTION SUBMITTED' },
+        { send: 'i', wait: ['Q quit', '│ Manage Catalog │'] },
         { send: 'q' },
       ];
       execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
@@ -2875,6 +2871,159 @@ for (const client of ['claude', 'copilot', 'omp'])
       if (mode === 'add') assertPublishedNativeAdd(fixture);
       else assertPublishedNativeUpdate(fixture);
     });
+
+// The account of this GitHub CLI cannot push to acme/tools. Its fork is a second local repository, and does not exist yet.
+function withoutWriteAccess({ cwd, environment, commands, remote }) {
+  const fork = join(cwd, 'fork.git');
+  put(
+    cwd,
+    'bin/gh',
+    `#!${process.execPath}
+const { appendFileSync, existsSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(commands)}, JSON.stringify(args) + '\\n');
+const fork = ${JSON.stringify(fork)};
+const answer = (value) => console.log(JSON.stringify(value));
+const repository = (full_name, push) => ({
+  full_name, visibility: 'public', default_branch: 'main', permissions: { push },
+  ...(push ? { parent: { full_name: 'acme/tools' } } : { allow_forking: true }),
+});
+const [command, path] = args;
+if (command === 'auth') process.exit();
+if (command === 'pr' && path === 'create') {
+  console.log('https://github.com/acme/tools/pull/42');
+} else if (path === 'user') answer({ login: 'me' });
+else if (path === 'repos/acme/tools') answer(repository('acme/tools', false));
+else if (path === 'graphql')
+  answer({ data: { viewer: { repositories: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+else if (path === 'repos/acme/tools/forks') {
+  require('node:child_process').execFileSync('git', ['clone', '--bare', '--quiet', ${JSON.stringify(remote)}, fork]);
+  answer(repository('me/tools', true));
+} else if (path === 'repos/me/tools' && existsSync(fork)) answer(repository('me/tools', true));
+else {
+  console.error('gh: Not Found (HTTP 404)');
+  process.exitCode = 1;
+}
+`,
+  );
+  Object.assign(environment, {
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_1: `url.${pathToFileURL(fork).href}.insteadOf`,
+    GIT_CONFIG_VALUE_1: 'https://github.com/me/tools.git',
+  });
+  return () => {
+    const calls = readFileSync(commands, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    const branches = existsSync(fork)
+      ? execFileSync('git', ['--git-dir', fork, 'branch', '--list', 'kitia/*', '--format=%(refname:short)'], {
+          encoding: 'utf8',
+        }).trim()
+      : undefined;
+    return {
+      forks: calls.filter(([, path]) => path === 'repos/acme/tools/forks').length,
+      heads: calls.filter(([command]) => command === 'pr').map((args) => args[args.indexOf('--head') + 1]),
+      branches,
+    };
+  };
+}
+
+function forkFixture(name) {
+  const { cwd, environment, configDir } = interactiveFixture(name);
+  put(configDir, 'onboarding-complete', '1\n');
+  const { git, commands, remote } = contributionFixture(cwd, environment, configDir);
+  const published = withoutWriteAccess({ cwd, environment, commands, remote });
+  return {
+    cwd,
+    environment,
+    published,
+    assertPublished() {
+      const { forks, heads, branches } = published();
+      assert.equal(forks, 1);
+      assert.match(branches, /^kitia\/contribute-[\da-f]{32}$/);
+      assert.deepEqual(heads, [`me:${branches}`]);
+      assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
+    },
+  };
+}
+
+const nothingPublished = { forks: 0, heads: [], branches: undefined };
+
+test('installed CLI creates a fork only after the question is accepted', { skip: windows, timeout: 30_000 }, () => {
+  const { cwd, environment, published, assertPublished } = forkFixture('cli-fork');
+  const contribute = ['contribute', 'skill', 'local-review', '--catalog', 'Team Tools'];
+  const spawnInTerminal = 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))';
+  const answer = (input) =>
+    spawnSync('python3', ['-c', spawnInTerminal, shim, ...contribute], {
+      cwd,
+      env: environment,
+      encoding: 'utf8',
+      input,
+      timeout: 12_000,
+    });
+  const preview = spawnSync(shim, [...contribute, '--preview-only'], { cwd, env: environment, encoding: 'utf8' });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /^Push repository: me\/tools \(public; create a fork\)$/m);
+  const piped = spawnSync(shim, contribute, { cwd, env: environment, encoding: 'utf8', input: 'y\n' });
+  assert.equal(piped.status, 1);
+  assert.equal(answer('n\n').status, 0);
+  assert.deepEqual(published(), nothingPublished);
+  const accepted = answer('y\n');
+  assert.equal(accepted.status, 0, accepted.stdout);
+  assert.match(accepted.stdout, /Pull request: https:\/\/github\.com\/acme\/tools\/pull\/42/);
+  assertPublished();
+});
+
+test('installed Ink creates a fork only after the last question', { skip: windows, timeout: 40_000 }, () => {
+  const { cwd, environment, published, assertPublished } = forkFixture('pty-fork');
+  const copy = '.agents/skills/local-review/SKILL.md';
+  const push = 'Push: me/tools · public · creates fork';
+  const question = [
+    { wait: 'user-review' },
+    { send: '2', wait: 'local-review', tableRow: 'local-review' },
+    { wait: ['›  local-review'], then: '', current: true },
+    { paged: inDetails(copy), click: '│ Contribute │' },
+    { wait: ['Choose what to publish', 'Team Tools ▾', copy, '│ REVIEW FILES │'] },
+    { send: '\x1b[Z' },
+    { send: '\r', wait: ['Review your proposal', '│ CONTINUE │'] },
+    { send: 's', wait: ['Confirm publication', push, '│ CREATE PR │'] },
+  ];
+  const drive = (actions) =>
+    execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
+      cwd,
+      env: environment,
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+  const leave = { send: '\x1b', wait: ['INSTALLED RESOURCES', '›  local-review'] };
+  drive([
+    ...question,
+    { send: '\x1b', wait: 'Review your proposal', without: 'Confirm publication' },
+    { send: '\x1b', wait: 'Choose what to publish' },
+    leave,
+    { send: 'q' },
+  ]);
+  assert.deepEqual(published(), nothingPublished);
+  drive([...question, { send: '\r', wait: ['PULL REQUEST CREATED', '/pull/42'] }, leave, { send: 'q' }]);
+  assertPublished();
+});
+
+test('installed Web creates a fork only after Submit', { skip: windows, timeout: 30_000 }, async (t) => {
+  const { cwd, environment, published, assertPublished } = forkFixture('browser-fork');
+  const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
+  await page.getByLabel('Scope', { exact: true }).selectOption('project');
+  await button('local-review · skill · unmanaged').click();
+  await button('Contribute').click();
+  const form = page.getByRole('form', { name: 'Select contribution' });
+  await form.getByLabel('Catalog', { exact: true }).fill('Team Tools');
+  await button('Review contribution').click();
+  await page.getByText('Push repository: https://github.com/me/tools.git · public · fork will be created').waitFor();
+  await button('Preview only').click();
+  await page.getByText('Preview only · no remote changes', { exact: true }).waitFor();
+  assert.deepEqual(published(), nothingPublished);
+  await button('Submit pull request').click();
+  await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
+  assertPublished();
+  assert.deepEqual(failures, []);
+});
 
 test('installed executable blocks standalone and native proposals with credential artifacts', { skip: windows }, () => {
   const standalone = interactiveFixture('cli-blocked-secret');
@@ -2893,23 +3042,19 @@ test('installed executable blocks standalone and native proposals with credentia
   const terminalActions = [
     { wait: 'user-review' },
     { send: '2', wait: 'local-review', tableRow: 'local-review' },
-    { current: true, wait: ['› local-review', ...inDetails('.agents/skills/local-review/SKILL.md')], then: '' },
-    { click: '│ Contribute  ' },
-    { wait: '› Kind: skill' },
-    { send: '\t', wait: '› Mode: unmanaged' },
-    { send: '\t', wait: '› Scope: project' },
-    { send: '\t', wait: '› Identifier: local-review' },
-    { send: '\t', wait: '› Catalog:' },
-    { send: 'Team Tools', wait: '› Catalog: Team Tools' },
-    { send: '\t', wait: '› Local source copy' },
-    { send: '\t', wait: '› Project target' },
-    { send: '\t', wait: '› Repository destination' },
-    { send: '\t', wait: '› CANCEL' },
-    { send: '\t', wait: '› REVIEW FILES' },
-    { send: '\r', wait: ['Contribution review contains blocked findings'], without: 'Awaiting review' },
+    { current: true, wait: ['›  local-review', ...inDetails('.agents/skills/local-review/SKILL.md')], then: '' },
+    { click: '│ Contribute │' },
+    { wait: ['Choose what to publish', '│ REVIEW FILES │'] },
+    { send: '\x1b[Z' },
+    {
+      send: '\r',
+      wait: ['Publication blocked: 1 file(s) may contain secrets.', 'Content hidden: potential secret'],
+      without: '│ CONTINUE │',
+    },
+    { send: '\x1b', wait: 'Choose what to publish' },
     {
       send: '\x1b',
-      wait: ['INSTALLED RESOURCES', '› local-review', ...inDetails('.agents/skills/local-review/SKILL.md')],
+      wait: ['INSTALLED RESOURCES', '›  local-review', ...inDetails('.agents/skills/local-review/SKILL.md')],
       then: 'q',
     },
   ];
@@ -2984,6 +3129,7 @@ const json = (value) => console.log(JSON.stringify(value));
 if (command === 'plugin marketplace list --json' && client === 'copilot') json([{ name: marketplace, source }, ...${JSON.stringify(builtIn)}]);
 else if (command === 'plugin marketplace list' && client === 'omp') console.log('Configured Marketplaces:\\n  ' + marketplace + '  ' + source);
 else if (command === 'plugin marketplace browse ' + marketplace + ' --json') json([{ name, version: '1.0.0' }]);
+else if (${JSON.stringify(builtIn)}.some((market) => command === 'plugin marketplace browse ' + market.name + ' --json')) json([]);
 else if (command === 'plugin discover ' + marketplace) console.log('Available Plugins (' + marketplace + '):\\n  ' + name + '@1.0.0');
 else if (command === 'plugin list --json' && client === 'copilot') json(existsSync(state) ? [{ name, marketplace, version: '1.0.0', enabled: true }] : []);
 else if (command === 'plugin list --json' && client === 'omp') json({ npm: [], marketplace: existsSync(state) ? [{ id, scope: readFileSync(state, 'utf8') }] : [] });
@@ -3019,10 +3165,10 @@ test('installed executable keeps a built-in marketplace', { skip: windows, timeo
   assert.match(removal.stderr, /The built-in marketplace zz-built-in cannot be removed\./);
   const actions = [
     { wait: 'Q quit' },
-    { send: 'm', wait: ['Installed native plugins'] },
-    { send: 'g', wait: ['› team', 'Refresh Copilot', 'Remove Copilot'] },
-    { send: '\x1b[B', wait: ['› zz-built-in', 'Refresh Copilot'], without: 'Remove Copilot' },
-    { send: '\x1b', wait: ['Installed native plugins'], without: 'MANAGE MARKETPLACES' },
+    { send: 'm', wait: [installedPlugins] },
+    { send: 'g', wait: ['› team', 'Refresh registration', 'Remove registration'] },
+    { send: '\x1b[B', wait: ['› zz-built-in', 'Refresh registration'], without: 'Remove registration' },
+    { send: '\x1b', wait: [installedPlugins], without: 'MANAGE MARKETPLACES' },
     { send: 'q' },
   ];
   driveDashboard(actions, { cwd, environment });
@@ -3102,62 +3248,57 @@ test(
 
 test(
   'installed Ink declares Copilot Project activation and applies Oh My Pi scope consent',
-  { skip: windows, timeout: 25_000 },
+  { skip: windows, timeout: 45_000 },
   () => {
     const { cwd, environment, configDir } = interactiveFixture('other-native-pty');
     put(configDir, 'onboarding-complete', '1\n');
     const native = otherNativeClientFixture(cwd, environment);
     const { copilot, omp, commands } = native;
+    const openOffer = (name) => [
+      { send: 'a', wait: ['MARKETPLACE OFFERS', '│ Install plugin │'], tableRow: name },
+      { wait: [`› ${name}`], unchanged: true },
+    ];
+    const accept = (files) => [
+      { send: 'y', wait: ['MARKETPLACE ACTION COMPLETE'], ...files },
+      { send: '\x1b', wait: ['│ Install plugin │'], without: 'MARKETPLACE ACTION COMPLETE' },
+    ];
+    const back = (...listed) => [{ send: '\x1b', wait: [installedPlugins, ...listed] }];
     const actions = [
       { wait: 'Q quit' },
-      { send: 'm', wait: 'Installed native plugins' },
-      { send: 'a', wait: ['› copilot-review', copilot.id, 'Install plugin (n)'] },
-      { send: 'n', wait: ['INSTALL OPTIONS', '2. Install'], select: 'Install' },
-      { wait: `install ${copilot.id} user` },
-      { send: 'y', wait: '. Uninstall', select: 'Uninstall', present: copilot.state },
-      { wait: `uninstall ${copilot.id}` },
-      { send: 'y', wait: '2. Install', absent: copilot.state, click: 'Install scope: User' },
-      { wait: ['› Install scope: User'] },
-      { send: '\x1b[C', wait: ['Install scope: Project', '2. Install'], select: 'Install' },
-      { wait: `install ${copilot.id} project` },
-      {
-        send: 'y',
-        wait: ['2. Inspect plugin'],
-        without: 'Confirm native plugin action',
-        absent: copilot.state,
-        click: 'Cancel install',
-      },
-      { wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS', tableRow: 'omp-review' },
-      { wait: ['› omp-review', omp.id, 'Install plugin (n)'] },
-      { send: 'n', wait: [omp.id, 'Install scope: User', '2. Install'], click: 'Install scope: User' },
-      { wait: ['› Install scope: User'] },
-      { send: '\x1b[C', wait: ['Install scope: Project', '2. Install'], select: 'Install' },
-      { wait: `install ${omp.id} project` },
-      { send: 'n', wait: `install ${omp.id}: Cancelled`, absent: omp.state },
-      { select: 'Install' },
-      { wait: `install ${omp.id} project` },
-      { send: 'y', wait: '. Update', select: 'Update', present: omp.state },
-      { wait: `update ${omp.id} project` },
-      { send: 'y', wait: [`update ${omp.id}: Complete · done`, '. Uninstall'], select: 'Uninstall' },
-      { wait: `uninstall ${omp.id} project` },
-      { send: 'y', wait: '2. Install', absent: omp.state, click: 'Install scope: Project' },
-      { current: true, wait: ['› Install scope: Project'], then: '\x1b[C' },
-      { wait: ['Install scope: User', '2. Install'], select: 'Install' },
-      { wait: `install ${omp.id} user` },
-      { send: 'y', wait: '. Update', select: 'Update', present: omp.state },
-      { wait: `update ${omp.id} user` },
-      { send: 'y', wait: [`update ${omp.id}: Complete · done`, '. Uninstall'], select: 'Uninstall' },
-      { wait: `uninstall ${omp.id} user` },
-      { send: 'y', wait: '2. Install', absent: omp.state, click: 'Cancel install' },
-      { wait: ['Install plugin (n)'], without: 'INSTALL OPTIONS' },
-      { send: 'i', wait: ['Q quit', 'Manage Catalog (g)'] },
+      { send: 'm', wait: installedPlugins },
+      ...openOffer('copilot-review'),
+      ...reviewOffer('user', ['CONFIRM INSTALL', `install: ${copilot.id}`, 'Scope: user']),
+      ...accept({ present: copilot.state }),
+      ...back(copilot.id),
+      ...managePlugin('uninstall', 3, [`uninstall: ${copilot.id}`], { absent: copilot.state }),
+      ...openOffer('copilot-review'),
+      ...reviewOffer('project', ['CONFIRM PROJECT ACTIVATION', copilot.id, 'Repository settings:']),
+      ...accept({ absent: copilot.state }),
+      ...back(),
+      ...openOffer('omp-review'),
+      ...reviewOffer('project', ['CONFIRM INSTALL', `install: ${omp.id}`, 'Scope: project']),
+      { send: 'n', wait: ['│ Install plugin │'], without: 'CONFIRM INSTALL', absent: omp.state },
+      ...reviewOffer('project', ['CONFIRM INSTALL', `install: ${omp.id}`, 'Scope: project']),
+      ...accept({ present: omp.state }),
+      ...back(),
+      { send: '2', wait: [`›  ${omp.id}`] },
+      ...managePlugin('update', 0, [`update: ${omp.id}`, 'Scope: project']),
+      ...managePlugin('uninstall', 3, [`uninstall: ${omp.id}`, 'Scope: project'], { absent: omp.state }),
+      { send: '1', pause: 0.2 },
+      ...openOffer('omp-review'),
+      ...reviewOffer('user', ['CONFIRM INSTALL', `install: ${omp.id}`, 'Scope: user']),
+      ...accept({ present: omp.state }),
+      ...back(omp.id),
+      ...managePlugin('update', 0, [`update: ${omp.id}`, 'Scope: user']),
+      ...managePlugin('uninstall', 3, [`uninstall: ${omp.id}`, 'Scope: user'], { absent: omp.state }),
+      { send: 'i', wait: ['Q quit', '│ Manage Catalog │'] },
       { send: 'q' },
     ];
     execFileSync('python3', [join(__dirname, 'package-cutover-pty.py'), shim, JSON.stringify(actions), cwd], {
       cwd,
       env: environment,
       encoding: 'utf8',
-      timeout: 24_000,
+      timeout: 44_000,
     });
     const settings = JSON.parse(readFileSync(join(cwd, '.github/copilot/settings.json'), 'utf8'));
     assert.equal(settings.enabledPlugins[copilot.id], true);
@@ -3272,9 +3413,9 @@ for (const [manager, command] of Object.entries(globalUpdates)) {
       put(configDir, 'onboarding-complete', '1\n');
       const { commands, launches, entry } = updateFixture(cwd, environment, { manager });
       const actions = [
-        { wait: 'Kitia update available', click: '│ Update  ' },
-        { wait: ['Kitia 998.0.0 is available.', 'Later (q)'], click: 'Later (q)' },
-        { wait: 'Q quit', without: 'Kitia update available' },
+        { wait: ['NEW VERSION AVAILABLE', '│ UPDATE │'], click: '│ UPDATE │' },
+        { wait: ['Available: 998.0.0', '│ LATER │'], click: '│ LATER │' },
+        { wait: 'Q quit', without: 'NEW VERSION AVAILABLE' },
         { send: 'q' },
       ];
       driveDashboard(actions, { cwd, environment }, { entry });
@@ -3300,7 +3441,7 @@ for (const [manager, command] of Object.entries(globalUpdates)) {
       assert.deepEqual([cli.status, cli.stdout, cli.stderr], [1, '', `${failure}\n`]);
 
       const dashboard = driveDashboard(
-        [{ wait: 'Kitia update available', click: '│ Update  ' }],
+        [{ wait: ['NEW VERSION AVAILABLE', '│ UPDATE │'], click: '│ UPDATE │' }],
         { cwd, environment },
         { entry, status: 1 },
       );

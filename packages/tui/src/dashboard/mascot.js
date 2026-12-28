@@ -1,26 +1,58 @@
 import { useEffect, useState } from 'react';
 
-// Only the changed lines are stored; each pose keeps the same layout footprint.
-const poses = [
-  { wait: 4500 },
-  { wait: 200, face: '=o.-=' },
-  { wait: 6000 },
-  { wait: 300, face: '=-.-=', paws: ' /: v( ):\\  )' },
-  { wait: 300, face: '=-.-=', paws: ' /: -( ):\\  )' },
-  { wait: 300, face: '=-.-=', paws: ' /: v( ):\\  )' },
-  { wait: 6000 },
-  { wait: 300, face: '=o.-=', paws: ' /:>^< /    )' },
-  { wait: 300, face: '=o.-=', paws: ' /:>^</     )' },
-  { wait: 300, face: '=o.-=', paws: ' /:>^< /    )' },
-];
+const sitting = ['       /\\_/\\', '      (=o.o=)', '      /:>^<:\\    )', '     / .| |. \\  /', '     \\__|_|__/_/'];
+const licking = (paw) => ['       /\\_/\\', '      (=-.-=)', `      /: ${paw}( )   )`, '     / .| . \\  /', sitting[4]];
+const poses = {
+  idle: [sitting],
+  wink: [[sitting[0], '      (=o.-=)', ...sitting.slice(2)]],
+  lick: [licking('v'), licking('-')],
+  scratch: [
+    ['       /\\_/\\', '      (=o.-=)()', '      /:>^< /   )', '     / .| ./ \\ /', sitting[4]],
+    ['       /\\_/\\ ()', '      (=o.-=) /', '      /:>^< /   )', '     / .| ./ \\ /', sitting[4]],
+  ],
+};
+const activities = ['lick', 'scratch', 'wink'];
+const winkTime = 180;
+const frameTime = 300;
 
-export function useMascot(enabled) {
-  const [pose, setPose] = useState(0);
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = setTimeout(() => setPose((index) => (index + 1) % poses.length), poses[pose].wait);
-    timer.unref();
-    return () => clearTimeout(timer);
-  }, [enabled, pose]);
-  return poses[enabled ? pose : 0];
+const between = (least, most) => least + Math.random() * (most - least);
+
+// Calls `show` with the pose of the cat: it sits, and does something for a moment every ten to twenty seconds.
+export function scheduleMascot(show) {
+  let next;
+  let frames;
+  const wait = () => {
+    next = setTimeout(act, between(10_000, 20_000));
+    next.unref();
+  };
+  const act = () => {
+    const activity = activities[Math.floor(Math.random() * activities.length)];
+    let frame = 0;
+    show(poses[activity][frame]);
+    if (activity !== 'wink') {
+      frames = setInterval(() => {
+        frame = 1 - frame;
+        show(poses[activity][frame]);
+      }, frameTime);
+      frames.unref();
+    }
+    next = setTimeout(rest, activity === 'wink' ? winkTime : between(2000, 4000));
+    next.unref();
+  };
+  const rest = () => {
+    clearInterval(frames);
+    show(sitting);
+    wait();
+  };
+  wait();
+  return () => {
+    clearTimeout(next);
+    clearInterval(frames);
+  };
+}
+
+export function useMascot() {
+  const [pose, show] = useState(sitting);
+  useEffect(() => scheduleMascot(show), []);
+  return pose;
 }

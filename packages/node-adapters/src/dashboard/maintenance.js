@@ -34,14 +34,22 @@ function newerVersion(current, latest) {
   return index !== -1 && right[index] > left[index];
 }
 
-async function resolveVersion(version, updater, entry, fetch) {
+async function resolveVersion(version, fetch) {
   try {
     const response = await fetch(registry, { signal: AbortSignal.timeout(2500), redirect: 'error' });
     if (!response.ok) return { status: 'unavailable' };
     const { version: latest } = await response.json();
-    if (!newerVersion(version, latest)) return { status: 'current' };
-    const update = await updater.prepare(entry);
-    return { status: 'update', latest, update };
+    return newerVersion(version, latest) ? { status: 'update', latest } : { status: 'current' };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+async function withUpdate(available, updater, entry) {
+  const { status, latest } = await available;
+  if (status !== 'update') return { status };
+  try {
+    return { status, latest, update: await updater.prepare(entry) };
   } catch {
     return { status: 'unavailable' };
   }
@@ -51,10 +59,14 @@ export function createDashboardMaintenance({ project, user, version, env, entry,
   // Run from home: a project can select another version or setup of the package manager.
   const updater = createSelfUpdateAdapter({ home: user, env });
   const migration = createInventoryMigrationAdapter();
+  let available;
   let check;
   let pending;
-  const versionStatus = () => (check ??= resolveVersion(version, updater, entry, fetch));
+  const availableVersion = () => (available ??= resolveVersion(version, fetch));
+  const versionStatus = () => (check ??= withUpdate(availableVersion(), updater, entry));
   return {
+    // Known before the installation is checked.
+    availableVersion,
     async checkVersion() {
       const { update, ...status } = await versionStatus();
       return { ...status, manager: update?.manager, manualUpdate };

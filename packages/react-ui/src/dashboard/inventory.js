@@ -1,4 +1,4 @@
-import { createElement as h, Fragment, useMemo, useState } from 'react';
+import { createElement as h, Fragment, useMemo, useRef, useState } from 'react';
 
 const scopeChoices = [
   { value: 'user', label: 'User' },
@@ -295,19 +295,28 @@ function scopeSwitch({ scope, switchScope }, setView) {
   };
 }
 
+// The selected row. In a terminal, one that is gone leaves the selection to the row that takes its place.
+function useSelectedResource(visible, selected, terminal) {
+  const position = useRef(0);
+  const index = visible.findIndex(({ key }) => key === selected);
+  if (index >= 0 || !selected) position.current = Math.max(0, index);
+  return visible[terminal ? Math.min(position.current, Math.max(0, visible.length - 1)) : Math.max(0, index)];
+}
+
 // The terminal dashboard supplies its own `InventoryScreen`; both layouts draw the same state.
 export function createInstalledDashboardView(primitives) {
   const Layout = primitives.InventoryScreen ?? createInstalledLayout(primitives);
   const terminal = primitives.terminalLayout === true;
   const order = terminal ? terminalOrder : browserOrder;
-  // A client may name catalogs in its own way, which the filters, order and search then follow.
-  const labelInventory = primitives.labelInventory ?? ((inventory) => inventory);
+  // A client may show resources in its own way, which the filters, order and search then follow.
+  const presentInventory = primitives.presentInventory ?? ((inventory) => inventory);
   return function InstalledDashboard(props) {
     const local = useState(initialInventoryView);
     const [view, setView] = terminal ? props.view : local;
-    const current = useMemo(() => labelInventory(props.current, props.other), [props.current, props.other]);
+    const current = useMemo(() => presentInventory(props.current, props.other), [props.current, props.other]);
     const resources = current?.resources ?? [];
     const visible = filterResources(resources, { ...view, scope: props.scope, order });
+    const resource = useSelectedResource(visible, view.selected, terminal);
     return h(Layout, {
       ...props,
       current,
@@ -321,7 +330,7 @@ export function createInstalledDashboardView(primitives) {
       facets: terminal ? narrowedFacets(resources, view) : inventoryFacets(resources),
       resources,
       visible,
-      resource: visible.find(({ key }) => key === view.selected) ?? visible[0],
+      resource,
       updates: resources.filter((item) => item.kind === 'skill' && item.updateAvailable),
     });
   };

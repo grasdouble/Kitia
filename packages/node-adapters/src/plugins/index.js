@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { githubMarketplaceRepository } from '@grasdouble/kitia-domain/plugins';
+
 const execFileAsync = promisify(execFile);
 
 function nativeExecutionError(error, command, timeout) {
@@ -139,6 +141,13 @@ function sourceText(source) {
   return undefined;
 }
 
+// Where a client takes a plugin from: its repository or package, then the directory and the revision in it.
+function provenanceText(source) {
+  if (!isRegistrationObject(source)) return sourceText(source) || undefined;
+  const { url, repo, package: name, path, sha, ref } = source;
+  return [url ?? repo ?? name ?? source.source, path, sha ?? ref].filter(Boolean).join(' · ') || undefined;
+}
+
 function isRegistrationObject(item) {
   return item !== null && typeof item === 'object' && !Array.isArray(item);
 }
@@ -148,12 +157,22 @@ function registrationSource(item, client) {
   return sourceText(value);
 }
 
+// Claude can read a manifest from another path, part of a repository or one commit. A contribution to the default
+// branch would then not change what this registration installs.
+function hasCustomSource(item, client) {
+  if (client !== 'claude') return false;
+  const customPath =
+    item.path !== undefined && item.repo !== undefined && item.path !== '.claude-plugin/marketplace.json';
+  return customPath || item.source === 'url' || Boolean(item.sparsePaths?.length) || Boolean(item.sha);
+}
+
 function registrationExtras(item, client) {
   const ref = client === 'claude' && typeof item.ref === 'string' ? item.ref : undefined;
   const builtIn = item.builtIn ?? item.isDefault;
   return {
     ...(ref ? { ref } : {}),
     ...(typeof builtIn === 'boolean' ? { builtIn } : {}),
+    ...(hasCustomSource(item, client) ? { unsupportedContributionSource: true } : {}),
   };
 }
 
@@ -164,12 +183,12 @@ function normalizeRegistration(item, client) {
   if (typeof name !== 'string' || !name || typeof source !== 'string' || !source) {
     throw new Error('Malformed native marketplace registration');
   }
-  const extras = registrationExtras(item, client);
+  const { ref, ...extras } = registrationExtras(item, client);
   return {
     registrationId: name,
     name,
-    source: extras.ref ? `${source} # ${extras.ref}` : source,
-    ...(extras.builtIn !== undefined ? { builtIn: extras.builtIn } : {}),
+    source: ref ? `${source} # ${ref}` : source,
+    ...extras,
   };
 }
 
@@ -206,7 +225,7 @@ function resolveRegistration(registrations, registrationId) {
 function pluginFromOffer(item, market, client) {
   const id = client === 'claude' ? item.pluginId : `${item.name}@${market.name}`;
   if (typeof id !== 'string' || !id) throw new Error('Malformed native marketplace offer');
-  const provenance = sourceText(item.source) ?? market.source;
+  const provenance = provenanceText(item.source) ?? market.source;
   return {
     client,
     id,
@@ -244,7 +263,7 @@ function installedOmpPlugins(value) {
     id: item.name,
     version: item.version,
     enabled: item.enabled,
-    provenance: sourceText(item.source),
+    provenance: provenanceText(item.source),
     installed: true,
     operations: ['update', 'enable', 'disable', 'uninstall'],
   }));
@@ -280,7 +299,7 @@ function installedCopilotPlugin(item) {
     marketplace,
     version: item.version,
     enabled: item.enabled,
-    provenance: sourceText(item.installedFrom) ?? sourceText(item.source),
+    provenance: provenanceText(item.installedFrom) ?? provenanceText(item.source),
     operations: item.source === 'builtin' ? ['enable', 'disable'] : ['update', 'enable', 'disable', 'uninstall'],
   };
 }
@@ -352,37 +371,10 @@ function parseOmpOffers(text, market) {
 
 const copilotSettingsRelative = ['.github', 'copilot', 'settings.json'];
 
-function isGitHubRepositoryUrl(url, parts) {
-  return (
-    url.protocol === 'https:' &&
-    url.hostname === 'github.com' &&
-    !url.username &&
-    !url.password &&
-    !url.search &&
-    !url.hash &&
-    parts.length === 2
-  );
-}
-
-function shorthandMarketplaceRepository(sourceRepository) {
-  // `github/owner/name` names its host; in `github/name`, GitHub is the owner.
-  const shorthand = sourceRepository?.replace(/^github\/(?=[^/]+\/)/i, '').replace(/\.git$/i, '');
-  if (/^[\w.-]+\/[\w.-]+$/.test(shorthand ?? '')) return shorthand;
-  throw new Error('Copilot Project activation requires a GitHub catalog repository.');
-}
-
 function marketplaceRepository(sourceRepository) {
-  let url;
-  try {
-    url = new URL(sourceRepository);
-  } catch {
-    return shorthandMarketplaceRepository(sourceRepository);
-  }
-  const parts = url.pathname.split('/').filter(Boolean);
-  if (!isGitHubRepositoryUrl(url, parts)) {
-    throw new Error('Copilot Project activation requires a GitHub catalog repository.');
-  }
-  return parts.join('/').replace(/\.git$/i, '');
+  const repository = githubMarketplaceRepository(sourceRepository);
+  if (!repository) throw new Error('Copilot Project activation requires a GitHub catalog repository.');
+  return repository;
 }
 
 function missingPath(error) {
@@ -683,7 +675,10 @@ function validateCopilotInstall(market, existing, repository) {
 function updateCopilotSettings(contents, id, market, repository, existing, enabledPlugins, install) {
   if (install) {
     validateCopilotInstall(market, existing, repository);
-    contents = editJsoncSetting(contents, ['extraKnownMarketplaces', market], { source: 'github', repo: repository });
+    if (!existing) {
+      const declaration = { source: { source: 'github', repo: repository } };
+      contents = editJsoncSetting(contents, ['extraKnownMarketplaces', market], declaration);
+    }
     return editJsoncSetting(contents, ['enabledPlugins', id], true);
   }
   const enabled = propertyOf(enabledPlugins ?? { properties: [] }, id)?.child;
@@ -691,7 +686,7 @@ function updateCopilotSettings(contents, id, market, repository, existing, enabl
   return editJsoncSetting(contents, ['enabledPlugins', id], undefined);
 }
 
-async function mutateCopilotProject(id, sourceRepository, install, cwd) {
+async function readCopilotProject(id, sourceRepository, cwd) {
   validateCopilotPluginId(id);
   const repository = marketplaceRepository(sourceRepository);
   const market = id.slice(id.indexOf('@') + 1);
@@ -701,8 +696,28 @@ async function mutateCopilotProject(id, sourceRepository, install, cwd) {
   const enabledPlugins = propertyOf(root, 'enabledPlugins')?.child;
   validateCopilotDeclarations(marketplaces, enabledPlugins);
   const existing = marketplaces ? propertyOf(marketplaces, market)?.child : undefined;
+  const enabled = enabledPlugins ? propertyOf(enabledPlugins, id)?.child.value === true : false;
+  return { repository, market, current, existing, enabledPlugins, enabled };
+}
+
+// What declaring a plugin in the project settings would change. Only reads.
+async function reviewCopilotProject(id, sourceRepository, cwd) {
+  const { repository, market, current, existing } = await readCopilotProject(id, sourceRepository, cwd);
+  validateCopilotInstall(market, existing, repository);
+  return { repository, projectSettings: current.path, addedMarketplace: existing ? undefined : market };
+}
+
+async function mutateCopilotProject(id, sourceRepository, install, cwd) {
+  const project = await readCopilotProject(id, sourceRepository, cwd);
+  const { repository, market, current, existing, enabledPlugins, enabled } = project;
   const contents = updateCopilotSettings(current.original, id, market, repository, existing, enabledPlugins, install);
   await writeCopilotSettings(cwd, current, contents);
+  if (!install) return undefined;
+  const message =
+    existing && enabled
+      ? 'Plugin is already declared in the Copilot repository settings.'
+      : 'Plugin declared in the Copilot repository settings. Start a new Copilot session in this project to apply it.';
+  return { ok: true, message };
 }
 
 function isOptionalClientWideScope(client, scope, operation) {
@@ -790,6 +805,14 @@ function createClient({
       throw new Error('This Claude Code version does not expose the required structured result or scope.');
   }
 
+  // The arguments that run an operation on a name in a scope.
+  function operationArgs(operation, name, scope) {
+    if (operation === 'marketplace-add') return addArgs(name);
+    if (operation === 'marketplace-update') return updateArgs(name);
+    if (operation === 'marketplace-remove') return removeArgs(name);
+    return nativeMutationArgs(operation, name, scope);
+  }
+
   async function mutateMarketplace(args) {
     if (client !== 'claude') return invoke(args);
     const result = await invokeClaudeMutation(args.slice(0, 2).join('-'), args);
@@ -861,10 +884,15 @@ function createClient({
   }
 
   return {
+    // Refuses an operation that this version of the client cannot run safely, before it is confirmed.
+    async requireSupport(operation, scope) {
+      if (client === 'claude') await requireClaudeOptions(operationArgs(operation, 'name', scope));
+    },
     listMarketplaces,
     listPlugins,
     listProjectPluginDeclarations,
     browseOffers,
+    reviewProjectPlugin: (id, sourceRepository) => reviewCopilotProject(id, sourceRepository, cwd),
     register(source) {
       const value = sourceText(source);
       if (typeof value !== 'string' || !value) {

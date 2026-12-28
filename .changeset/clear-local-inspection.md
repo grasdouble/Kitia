@@ -17,9 +17,11 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Exchange catalog configurations between the CLI and both dashboards in one format. Imports say why each ignored catalog was skipped, and the dashboards also list what was added, refreshed, or failed.
     - Catalogs keep working when Git rewrites repository URLs with `url.<base>.insteadOf`.
     - See whether a configured catalog is current or behind upstream in both dashboards without changing the saved index.
-    - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count and says why.
+    - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count.
     - Catalog presets are saved as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, and `blender-skills`.
     - Resources from a custom catalog are labelled `name[folder]` in the terminal inventory.
+    - Update all in the terminal starts at once, without a review. It skips a skill with a local change or a blocked audit and says why above the list; the browser interface still shows every file first.
+    - Choosing a commit for an installed resource in the terminal inventory goes straight to the update confirmation.
     - Sort catalogs by indexed resources or tracked installations across Project and User in both dashboards. Unreadable installation inventories make counts partial or unavailable without blocking catalog management.
     - Inspect source and audit results in a full-screen terminal view, then return to the same selection. Use the source, audit, and file-tree shortcuts to switch panes; page long source files with the arrow or page keys. Review and confirmation dialogs keep the workspace visible behind them.
     - See local descriptions, installation clients, and paths for unmanaged copies. The terminal mascot winks, grooms, and scratches while the dashboard is idle.
@@ -27,10 +29,19 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Follow the guide through inventory, Add, and catalog management. Search and sort installed native plugins, and use filters and actions above joined result tables and detail panes in Add and Marketplace. In Add, choose a standalone revision before selecting its installation scope. Previews show the source tree and audit next to the numbered source.
     - Marketplace search in the terminal distinguishes no matching plugins from an empty installation scope and keeps native client errors visible.
     - Inspect verified native marketplace packages without executing them, including on Windows, and choose the client and scope before installing a grouped offer.
-    - Installing a catalog plugin whose marketplace is not registered now asks you to confirm the installation first, then the registration. Canceling either one leaves that client untouched; previously, canceling the installation left the marketplace registered.
+    - Installing a catalog plugin whose marketplace is not registered asks you to confirm both the installation and the registration before anything changes. Canceling either one leaves that client untouched; previously, canceling the installation left the marketplace registered.
     - A Claude Code, GitHub Copilot CLI, or Oh My Pi command stopped after 45 seconds now says so and asks you to check the client's state before trying again.
     - JSON install previews report `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN` when a new destination would use a different revision from the tracked copies.
-    - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review.
+    - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review. Without write access, a personal fork is created only after you confirm the pull request.
+    - A possible secret in the title or description of a pull request blocks it, as in the files. Contributions always go to github.com, and their commit carries your GitHub name and its `noreply` address instead of your local Git identity, hooks, and signature.
     - Managed skill proposals honor the skill's own ignore rules, keep new hidden files local, and can remove a shipped ignore file from an older installation when its source is verified.
+    - Marketplaces registered in several clients share one row, and so do their offers, also for Copilot sources reported as `GitHub: owner/name`. Marketplace offers also list plugins that are installed but no longer offered, and say which clients cannot be read.
+    - Declaring a Copilot plugin for a project writes its marketplace in the format that Copilot reads, so the plugin loads in the next session and a second plugin of the same marketplace can be declared.
+    - A command that Claude asks to approve from the terminal dashboard is shown in full; you read a long one to its last page before you can approve it, and no longer type its digest.
+    - Declaring a Copilot plugin for a project, installing a catalog plugin in Copilot, and contributing a plugin to a marketplace work with every form of GitHub source that a client reports, including `owner/name`.
+    - In the terminal dashboard, Enter no longer approves a plugin change, a pull request for a plugin, a catalog removal, or a marketplace registration, refresh, or removal by itself: Cancel is selected first, so press Y, or an arrow and Enter. Tab and Space accept nothing when you uninstall, update, or overwrite a resource.
+    - Uninstalling a Claude plugin warns that its saved data can be deleted, and declaring a Copilot plugin for a project names the settings file it changes, in the CLI and both dashboards.
+    - Registering a marketplace in the terminal dashboard shows the result for every selected client, including why it failed.
+    - Contribution pull requests describe their change by default instead of having an empty body, and those that update a resource or plugin are titled `fix(...)` instead of `feat(...)`.
   - **Technical**
     - The npm tarball includes the executable and local browser assets; it does not require the Kitia workspace or its private packages.

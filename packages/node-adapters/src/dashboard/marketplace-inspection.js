@@ -73,13 +73,15 @@ function snapshotManifest(git, options, ref, prefix, file) {
   return parseManifest(text);
 }
 
+// The identifier of the directory in Git, which is the same for the same files.
 function snapshotTree(git, ref, prefix, file) {
   const directory = file === '.' ? prefix.slice(0, -1) : `${prefix}${file}`;
   const object = directory ? `${ref}:${directory}` : `${ref}^{tree}`;
   try {
-    return git(['cat-file', '-t', object]).trim() === 'tree';
+    if (git(['cat-file', '-t', object]).trim() !== 'tree') return undefined;
+    return git(['rev-parse', '--verify', '--end-of-options', object]).trim();
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -403,9 +405,6 @@ function sourcePathFromDeclaration(declaration, live) {
 }
 
 async function inspectResolvedPackage(repository, packagePath, live) {
-  if (!repository.tree(packagePath)) {
-    return unavailable(live, `The declared package path ${packagePath} is not a committed directory.`, repository.ref);
-  }
   const pathInRepository = path.posix.join(repository.prefix ?? '.', packagePath);
   const inspection = await createSourceInspection({ repositoryRoot: repository.directory }).inspect(
     { kind: 'plugin', packagePath: pathInRepository },
@@ -417,6 +416,7 @@ async function inspectResolvedPackage(repository, packagePath, live) {
     files: inspection.files,
     audit: inspection.audit,
     root: `${repository.source}/${packagePath}@${repository.ref}`,
+    packagePath: pathInRepository,
     issues: [],
   };
 }
@@ -439,20 +439,23 @@ async function openMarketplace(registration, market, cwd, env, temporary, fetchR
     );
   }
   if (registration.ref) throw new Error('Local marketplace registrations with a moving ref cannot be verified.');
-  const local = await localMarketplace(cwd, registration.value, market, env);
+  const local = await localMarketplace(cwd, registration.value, market.client, env);
   return local;
 }
 
-async function inspectMarketplaceDeclaration(marketplace, manifestFile, live, temporary, fetched, fetchRemote) {
+// The committed package that the marketplace declares for an offer: `{ repository, packagePath, manifest }`, or the
+// `reason` why there is none.
+async function resolvePackage(marketplace, manifestFile, live, packages) {
   const declaration = declarationFor(marketplace, live.market, live.plugin, manifestFile);
-  if (declaration.reason) return unavailable(live, declaration.reason, marketplace.ref);
+  if (declaration.reason) return { reason: declaration.reason, ref: marketplace.ref };
   const source = sourcePathFromDeclaration(declaration, live);
-  if (source.reason) return unavailable(live, source.reason, marketplace.ref);
-  if (!source.external) return inspectResolvedPackage(marketplace, source.sourcePath, live);
-  return inspectExternalPackage(source.external, marketplace, live, temporary, fetched, fetchRemote);
+  if (source.reason) return { reason: source.reason, ref: marketplace.ref };
+  const manifest = declaration.file;
+  if (!source.external) return { repository: marketplace, packagePath: source.sourcePath, manifest };
+  return { ...(await externalPackageOf(source.external, marketplace, packages)), manifest };
 }
 
-async function inspectExternalPackage(external, marketplace, live, temporary, fetched, fetchRemote) {
+async function externalPackageOf(external, marketplace, { temporary, fetched, fetchRemote }) {
   const key = `${external.repository.toLowerCase()}@${external.sha}`;
   let pending = fetched.get(key);
   if (!pending) {
@@ -464,16 +467,32 @@ async function inspectExternalPackage(external, marketplace, live, temporary, fe
   try {
     repository = await pending;
   } catch (error) {
-    return unavailable(live, error.message, marketplace.ref);
+    return { reason: error.message, ref: marketplace.ref };
   }
   if (!repository.tree(external.path)) {
-    return unavailable(
-      live,
-      `The declared package path ${external.path} is not a committed directory in ${repository.source}@${repository.ref}.`,
-      repository.ref,
-    );
+    return {
+      reason: `The declared package path ${external.path} is not a committed directory in ${repository.source}@${repository.ref}.`,
+      ref: repository.ref,
+    };
   }
-  return inspectResolvedPackage(repository, external.path, live);
+  return { repository, packagePath: external.path, external: repository.source };
+}
+
+const unsupportedMarketplace =
+  'Preview requires a supported GitHub marketplace or a committed local marketplace inside the current project.';
+
+// Opens the marketplace of a registration for `use`, and removes what was fetched afterwards.
+async function withMarketplace(registration, market, { cwd, env, fetchRemote }, use) {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), 'kitia-marketplace-preview-'));
+  const packages = { temporary, fetched: new Map(), fetchRemote };
+  try {
+    const isolated = await inspectionEnvironment(env, temporary);
+    const opened = await openMarketplace(registration, market, cwd, isolated, temporary, fetchRemote);
+    return await use(opened.snapshot ?? opened, opened.manifestFile, packages);
+  } finally {
+    await Promise.allSettled(packages.fetched.values());
+    await rm(temporary, { recursive: true, force: true });
+  }
 }
 
 export async function inspectNativeMarketplaceOffer(
@@ -482,27 +501,93 @@ export async function inspectNativeMarketplaceOffer(
 ) {
   const live = await verifyLiveOffer(offer, marketplaceClients);
   const registration = registrationParts(live.market.source);
-  if (!supportedRegistration(registration)) {
-    return unavailable(
-      live,
-      'Preview requires a supported GitHub marketplace or a committed local marketplace inside the current project.',
-    );
+  if (!supportedRegistration(registration)) return unavailable(live, unsupportedMarketplace);
+  const inspect = async (marketplace, manifestFile, packages) => {
+    const { reason, ref, repository, packagePath } = await resolvePackage(marketplace, manifestFile, live, packages);
+    return reason ? unavailable(live, reason, ref) : inspectResolvedPackage(repository, packagePath, live);
+  };
+  return withMarketplace(registration, live.market, { cwd, env, fetchRemote }, inspect);
+}
+
+async function verifyLiveOffers(offers, marketplaceClients) {
+  const results = await Promise.allSettled(offers.map((offer) => verifyLiveOffer(offer, marketplaceClients)));
+  return {
+    verified: results.flatMap(({ status, value }) => (status === 'fulfilled' ? [value] : [])),
+    issues: results.flatMap(({ status, reason }, index) =>
+      status === 'rejected' ? [{ market: offers[index].market, message: reason.message }] : [],
+    ),
+  };
+}
+
+// The offers of one plugin come from one marketplace, which every client can name in its own way.
+function sharedRegistration(offers) {
+  const [first, ...others] = offers.map(({ market }) => registrationParts(market.source));
+  const place = ({ value, repository, ref }) => JSON.stringify([repository?.toLowerCase() ?? value, ref]);
+  const shared = others.every((registration) => place(registration) === place(first));
+  const customized = first.repository && offers.some(({ market }) => market.unsupportedContributionSource);
+  if (!shared || customized || !supportedRegistration(first)) throw new Error(unsupportedMarketplace);
+  return first;
+}
+
+// The marketplace itself has no pinned commit to name when it cannot be fetched.
+function namingMarketplace(fetchRemote) {
+  return (directory, env, repository, ref, exact) =>
+    fetchRemote(directory, env, repository, ref, exact).catch((error) => {
+      throw exact ? error : new Error('Cannot fetch the registered GitHub marketplace source for static inspection.');
+    });
+}
+
+async function resolvePackages(marketplace, manifestFile, offers, packages) {
+  const resolved = await Promise.all(
+    offers.map(async (live) => ({ live, ...(await resolvePackage(marketplace, manifestFile, live, packages)) })),
+  );
+  const variants = new Map();
+  for (const { live, reason, repository, packagePath, manifest, external } of resolved) {
+    if (reason) continue;
+    // Two repositories stay apart, also when their files are the same.
+    const key = `${repository.source}@${repository.ref}:${repository.tree(packagePath)}`;
+    const variant = variants.get(key) ?? { repository, packagePath, offers: [] };
+    variant.offers.push({ ...live, path: packagePath, manifest, repository: external });
+    variants.set(key, variant);
   }
-  const temporary = await mkdtemp(path.join(os.tmpdir(), 'kitia-marketplace-preview-'));
-  const fetched = new Map();
-  try {
-    const opened = await openMarketplace(
-      registration,
-      live.market,
-      cwd,
-      await inspectionEnvironment(env, temporary),
-      temporary,
-      fetchRemote,
-    );
-    const marketplace = opened.snapshot ?? opened;
-    return await inspectMarketplaceDeclaration(marketplace, opened.manifestFile, live, temporary, fetched, fetchRemote);
-  } finally {
-    await Promise.allSettled(fetched.values());
-    await rm(temporary, { recursive: true, force: true });
-  }
+  return {
+    variants: [...variants.values()],
+    issues: resolved.flatMap(({ live, reason }) => (reason ? [{ market: live.market, message: reason }] : [])),
+  };
+}
+
+const pinOf = (marketplace, [{ path, manifest }]) => ({ ref: marketplace.ref, path, manifest });
+
+function requirePin(expected, marketplace, variants) {
+  const pin = variants.length ? pinOf(marketplace, variants[0].offers) : { ref: marketplace.ref };
+  if (expected && ['ref', 'path', 'manifest'].some((part) => pin[part] !== expected[part]))
+    throw new Error('The verified package source changed. Reopen Preview / audit to choose again.');
+}
+
+// Inspects the package of the same plugin offered to several clients. One package gives its `inspection`; several give
+// the `variants` to choose from, each with the `pin` that inspects it alone. The offers that cannot be verified are in
+// `issues`.
+export async function inspectNativeMarketplaceOffers(
+  offers,
+  { cwd, env = process.env, marketplaceClients, pin, fetchRepository: fetchRemote = fetchRepository },
+) {
+  const { verified, issues } = await verifyLiveOffers(offers, marketplaceClients);
+  if (!verified.length) return { variants: [], issues };
+  const registration = sharedRegistration(verified);
+  const inspect = async (marketplace, manifestFile, packages) => {
+    const resolved = await resolvePackages(marketplace, manifestFile, verified, packages);
+    const { variants } = resolved;
+    requirePin(pin, marketplace, variants);
+    const found = { issues: [...issues, ...resolved.issues] };
+    if (variants.length !== 1)
+      return {
+        ...found,
+        variants: variants.map((variant) => ({ offers: variant.offers, pin: pinOf(marketplace, variant.offers) })),
+      };
+    const [{ repository, packagePath, offers: offered }] = variants;
+    const [offer] = offered;
+    return { ...found, offer, inspection: await inspectResolvedPackage(repository, packagePath, offer) };
+  };
+  const fetching = { cwd, env, fetchRemote: namingMarketplace(fetchRemote) };
+  return withMarketplace(registration, verified[0].market, fetching, inspect);
 }

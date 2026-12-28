@@ -191,15 +191,13 @@ function ownedPaths(operation, replacements, previous) {
   return paths;
 }
 
-function verifyOwnedFiles(expected, expectedExecutable, previous) {
-  for (const [path, fingerprint] of Object.entries(expected)) {
-    if (
-      fingerprint !== previous.files?.[path]?.sha256 ||
-      (expectedExecutable[path] !== undefined && expectedExecutable[path] !== previous.files?.[path]?.executable)
-    ) {
-      throw localConflict(`Installed file was modified: ${path}`, { reviewConflict: true });
-    }
-  }
+// The tracked files whose content or permissions are not the installed ones.
+function modifiedFiles(paths, expected, expectedExecutable, previous) {
+  return paths.filter((path) => {
+    const { sha256, executable } = previous.files?.[path] ?? {};
+    const permissions = expectedExecutable[path];
+    return expected[path] !== sha256 || (permissions !== undefined && permissions !== executable);
+  });
 }
 
 async function applyLifecycle(
@@ -287,7 +285,15 @@ export async function reviewCatalogResourceLifecycle({ operation, ...request }, 
   const reviewPaths = lifecycleReviewPaths(operation, paths, replacements);
   const expected = await files.fingerprint(request.root, reviewPaths);
   const expectedExecutable = files.executable ? await files.executable(request.root, reviewPaths) : {};
-  verifyReviewOwnership(operation, request.resource, paths, expected, expectedExecutable, previous, request.force);
+  const modified = verifyReviewOwnership(
+    operation,
+    request.resource,
+    paths,
+    expected,
+    expectedExecutable,
+    previous,
+    request.force,
+  );
   if (operation !== 'uninstall') validateDestinations(operation, previous, replacements, expected);
   return createLifecycleReview(
     operation,
@@ -299,6 +305,7 @@ export async function reviewCatalogResourceLifecycle({ operation, ...request }, 
     expected,
     expectedExecutable,
     replacements,
+    modified,
   );
 }
 
@@ -350,13 +357,13 @@ function pathsToVerify(operation, resource, paths, expected) {
 }
 
 function verifyReviewOwnership(operation, resource, paths, expected, expectedExecutable, previous, force) {
-  if (operation === 'install' || force) return;
+  if (operation === 'install') return [];
   const ownedPaths = pathsToVerify(operation, resource, paths, expected);
-  verifyOwnedFiles(
-    Object.fromEntries(ownedPaths.map((path) => [path, expected[path]])),
-    Object.fromEntries(ownedPaths.map((path) => [path, expectedExecutable[path]])),
-    previous,
-  );
+  const modified = modifiedFiles(ownedPaths, expected, expectedExecutable, previous);
+  if (modified.length && !force) {
+    throw localConflict(`Installed file was modified: ${modified[0]}`, { reviewConflict: true, paths: modified });
+  }
+  return modified;
 }
 
 function createLifecycleReview(
@@ -369,6 +376,7 @@ function createLifecycleReview(
   expected,
   expectedExecutable,
   replacements,
+  modified,
 ) {
   return {
     operation,
@@ -382,6 +390,7 @@ function createLifecycleReview(
     expected,
     expectedExecutable,
     replacements,
+    modified,
     audit: payload?.audit,
     auditBlocked: payload?.auditBlocked ?? false,
   };

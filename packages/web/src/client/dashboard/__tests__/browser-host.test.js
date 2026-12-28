@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { JSDOM } from 'jsdom';
-import { act } from 'react';
+import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { mountDashboard } from '../mount.js';
@@ -334,6 +334,48 @@ test('catalog plugin install names the marketplace, client and source it asks to
     ]);
     const { client, marketplace, source } = registration;
     assert.deepEqual(requests, [undefined, [{ client, marketplace, source, approved: false }]]);
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+  }
+});
+
+test('uninstalling a Claude plugin warns about its saved data before it is confirmed', async () => {
+  const methods = [];
+  const plugin = { client: 'claude', id: 'tool@acme', scope: 'user', installed: true, operations: ['uninstall'] };
+  const fetcher = async (url, options) => {
+    methods.push(options.method);
+    return Response.json(
+      String(url).includes('/marketplaces')
+        ? { registrations: [], discovered: [], unavailable: [], empty: [] }
+        : { plugins: [plugin], clients: [{ client: 'claude', issues: [] }] },
+    );
+  };
+  const dom = new JSDOM('<main id="root"></main>');
+  const restore = installBrowserGlobals(dom, fetcher);
+  const prompts = [];
+  dom.window.confirm = (text) => {
+    prompts.push(text);
+    return false;
+  };
+  const root = createRoot(dom.window.document.getElementById('root'));
+  try {
+    const { Marketplace } = createViews(fetcher);
+    await act(async () => {
+      root.render(createElement(Marketplace, { scope: 'user', switchScope() {}, active: true }));
+      await flushReact();
+    });
+    const uninstall = [...dom.window.document.querySelectorAll('button')].find(
+      ({ textContent }) => textContent === 'uninstall',
+    );
+    await act(async () => {
+      uninstall.click();
+      await flushReact();
+    });
+    assert.deepEqual(prompts, [
+      'Native uninstall can delete saved plugin data.\n\nConfirm uninstall tool@acme for claude: user?',
+    ]);
+    assert.ok(!methods.includes('POST'));
   } finally {
     await act(async () => root.unmount());
     restore();

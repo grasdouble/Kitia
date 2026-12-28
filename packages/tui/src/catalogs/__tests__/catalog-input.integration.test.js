@@ -41,8 +41,8 @@ function filters(io) {
   const labels = lines.findIndex((line) => /Search .*Kind .*Catalog .*License /.test(line));
   const [search, kind, catalogName, license] = (lines[labels + 2] ?? '')
     .split('│')
-    // Facet values end with the arrow of their menu.
-    .map((value) => value.trim().replace(/ ▾$/, ''))
+    // Facet values end with the arrow of their menu, and the search with its cursor.
+    .map((value) => value.trim().replace(/[▾▏]$/, ''))
     .filter(Boolean);
   return { search, kind, catalog: catalogName, license };
 }
@@ -121,7 +121,7 @@ test('Add restores its query, filters and selection when it is opened again', as
 
   for (const leave of [escape, 'i']) {
     await send(io, leave);
-    await waitFor(io, /Add \(a\)/);
+    await waitFor(io, /│ Add │/);
     assert.doesNotMatch(lastFrame(io), /ADD FROM CATALOG/);
     await send(io, 'a');
     await waitFor(io, /ADD FROM CATALOG/);
@@ -149,8 +149,9 @@ test('Add search moves the selection with the arrows and leaves the details wher
   await send(io, up);
   assert.equal(listed(io).selected, 'skill-02');
 
-  const top = /Scroll: PgUp\/PgDn, wheel \(1\/\d+\)/;
+  const top = /Description for skill-02\./;
   assert.match(screen(io).join('\n'), top);
+  assert.doesNotMatch(lastFrame(io), /PgUp\/PgDn/, 'the page keys belong to the list and the actions');
   await send(io, '\x1b[6~');
   assert.match(screen(io).join('\n'), top);
 
@@ -215,6 +216,14 @@ test('Enter applies the Add query without activating the action that had focus',
   assert.equal(results(io), 40);
 });
 
+test('Enter opens the selected resource of Add from the tabs too', async (t) => {
+  const io = await openAdd(t, 140, 50);
+  await send(io, tab);
+  assert.match(lastFrame(io), /› Catalog \d/);
+  await send(io, enter);
+  await waitFor(io, /INSTALL OPTIONS/);
+});
+
 for (const [columns, rows] of [
   [140, 50],
   [180, 60],
@@ -238,13 +247,13 @@ for (const [columns, rows] of [
     await click(io, 'MIT');
     assert.deepEqual(menu(io), []);
     assert.equal(results(io), 26);
-    assert.match(screen(io).join('\n'), /│ MIT +│/);
+    assert.match(screen(io).join('\n'), /│ MIT▾ +│/);
   });
 }
 
 test('Add facet menus are operated from the keyboard', async (t) => {
   const io = await openAdd(t, 140, 50);
-  await send(io, tab);
+  await press(io, tab, 3);
   await openWith(io, enter);
   assert.deepEqual(labels(io), ['All kinds', 'agent', 'instruction', 'skill']);
   assert.equal(activeOption(io), 'All kinds');
@@ -286,7 +295,7 @@ test('Add facet menus are operated from the keyboard', async (t) => {
 
 test('Keys received together each act on the Add facet menu the previous one left', async (t) => {
   const io = await openAdd(t, 140, 50);
-  await send(io, tab);
+  await press(io, tab, 3);
   await openWith(io, enter);
   await send(io, down + down);
   assert.equal(activeOption(io), 'instruction');
@@ -295,14 +304,12 @@ test('Keys received together each act on the Add facet menu the previous one lef
   assert.equal(filters(io).kind, 'skill');
 });
 
-test('An Add facet menu closes on an outside click, and the control under the pointer still acts', async (t) => {
+test('An Add facet menu stays on a click on nothing, and closes when another control takes one', async (t) => {
   const io = await openAdd(t, 140, 50);
   await openFacet(io, 'License');
   await click(io, 'ADD FROM CATALOG');
-  assert.deepEqual(menu(io), []);
-  assert.equal(results(io), 52);
+  assert.equal(menu(io).length, 3);
 
-  await openFacet(io, 'License');
   await click(io, 'skill-05 ');
   assert.deepEqual(menu(io), []);
   assert.equal(listed(io).selected, 'skill-05');
@@ -367,7 +374,8 @@ test('A long Add facet menu stays on screen, follows its active option and survi
 
   await resize(io, 180, 60);
   assert.deepEqual(labels(io), names.slice(2, 7));
-  const anchor = locate(io, 'License');
+  // The focus marker comes before the label.
+  const anchor = locate(io, '› License');
   const first = locate(io, 'license-03');
   assert.equal(screen(io)[first.y - 2][anchor.x - 1], '╭');
 });

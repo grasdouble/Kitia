@@ -1,10 +1,5 @@
 import { createElement, Fragment, useState } from 'react';
 
-function revisionLabel(revision, abbreviated) {
-  const ref = abbreviated && /^[a-f\d]{40}$/i.test(revision.ref) ? `${revision.ref.slice(0, 12)}…` : revision.ref;
-  return `${ref} · ${revision.message}`;
-}
-
 function visibleFiles(files, search) {
   const normalized = search.toLowerCase();
   return files
@@ -94,10 +89,6 @@ function sourceFiles({
   Action,
   File,
   List,
-  FileLayout,
-  sourcePage,
-  sourcePageSize,
-  focusedPane,
 }) {
   const matchingFiles = visibleFiles(files, fileSearch);
   const tree = sourceTree(files, fileSearch, collapsed);
@@ -128,44 +119,18 @@ function sourceFiles({
       ),
     ),
   ];
-  const lines = selected ? numberedContents(selected.contents).split('\n') : [];
-  const pageSize = Number.isFinite(sourcePageSize) ? Math.max(1, sourcePageSize) : Infinity;
-  const pageCount = Math.max(1, Math.ceil(lines.length / pageSize));
-  const page = Math.min(Math.max(0, sourcePage ?? 0), pageCount - 1);
   const body = selected
-    ? createElement(File, {
-        path: selected.path,
-        contents: lines.slice(page * pageSize, (page + 1) * pageSize).join('\n'),
-        page: page + 1,
-        pageCount,
-      })
+    ? createElement(File, { path: selected.path, contents: numberedContents(selected.contents) })
     : createElement(
         Text,
         null,
         matchingFiles.length ? 'No files visible; expand a directory.' : 'No files match this search.',
       );
-  const treeElement = createElement(Fragment, null, navigation);
-  return {
-    tree: treeElement,
-    source: body,
-    content: createElement(FileLayout, { key: 'source' }, createElement(Fragment, null, treeElement, body)),
-  };
+  return createElement(Fragment, null, ...navigation, body);
 }
 
 export function createSourceInspectionPanel(primitives) {
-  const {
-    Section,
-    Heading,
-    Text,
-    Action,
-    File,
-    Finding,
-    List,
-    Search,
-    FileLayout = Fragment,
-    FileTree = Fragment,
-    InspectionLayout,
-  } = primitives;
+  const { Section, Heading, Text, Action, File, Finding, List, Search } = primitives;
 
   return function SourceInspectionPanel({
     title,
@@ -180,9 +145,6 @@ export function createSourceInspectionPanel(primitives) {
     onFileSearchChange = () => {},
     onRevisionSelect,
     onBack,
-    sourcePage,
-    sourcePageSize,
-    focusedPane,
   }) {
     const [collapsed, setCollapsed] = useState(() => new Set());
     function toggleDirectory(path) {
@@ -211,10 +173,6 @@ export function createSourceInspectionPanel(primitives) {
       Action,
       File,
       List,
-      FileLayout,
-      sourcePage,
-      sourcePageSize,
-      focusedPane,
     });
     const history =
       scope || !revisions
@@ -227,7 +185,7 @@ export function createSourceInspectionPanel(primitives) {
               revisions.map((revision) =>
                 createElement(Action, {
                   key: revision.ref,
-                  label: revisionLabel(revision, Boolean(InspectionLayout)),
+                  label: `${revision.ref} · ${revision.message}`,
                   kind: 'revision',
                   onSelect: () => onRevisionSelect(revision.ref),
                 }),
@@ -243,17 +201,10 @@ export function createSourceInspectionPanel(primitives) {
       null,
       createElement(Heading, { children: title }),
       sourceDetails,
-      InspectionLayout
-        ? createElement(InspectionLayout, {
-            tree: content.tree,
-            audit: report,
-            source: content.source,
-            history: revisionHistory,
-            back,
-            focusedPane,
-            local: Boolean(scope),
-          })
-        : createElement(Fragment, null, report, content.content, revisionHistory, back),
+      report,
+      content,
+      revisionHistory,
+      back,
     );
   };
 }

@@ -53,6 +53,12 @@ test('pinned standalone inspection reads only selected revision and lists bounde
   const { root, firstRef, head } = await repository();
   try {
     const source = createSourceInspection({ repositoryRoot: root });
+    // Each commit has the date it was made.
+    const listed = async (listedResource) =>
+      (await source.list(listedResource, 256)).map(({ date, ...revision }) => {
+        assert.ok(Date.now() - Date.parse(date) < 60_000, date);
+        return revision;
+      });
     const resource = { id: 'review', kind: 'skill', path: 'skills/review', entry: 'SKILL.md', ref: head };
     const preview = await source.inspect(resource, firstRef);
     assert.equal(preview.files.find(({ path }) => path.endsWith('/SKILL.md')).contents, '# Review\n');
@@ -90,9 +96,9 @@ test('pinned standalone inspection reads only selected revision and lists bounde
         assert.equal(mapped.audit.complete, true);
         assert.equal(mapped.audit.analyzed, 1);
       }
-      assert.deepEqual(await source.list(resource, 256), [{ ref: firstRef, message: 'initial' }]);
+      assert.deepEqual(await listed(resource), [{ ref: firstRef, message: 'initial' }]);
     }
-    assert.deepEqual(await source.list(resource, 256), [
+    assert.deepEqual(await listed(resource), [
       { ref: head, message: 'update' },
       { ref: firstRef, message: 'initial' },
     ]);

@@ -1,7 +1,9 @@
 import { validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
+import { githubMarketplaceRepository, marketplaceSourceId } from '@grasdouble/kitia-domain/plugins';
 
-import { inspectSource, previewPluginOffer } from '../source-inspection/index.js';
+import { inspectSource } from '../source-inspection/index.js';
 import { createCatalogRegistrations, readablePluginError, reviewRegistrations } from './registrations.js';
+import { reviewCatalogInstall, reviewChange, reviewMarketplaceChange, reviewRegistration } from './reviews.js';
 
 function validatePluginResource(resource) {
   if (
@@ -78,16 +80,15 @@ function isValidNativeApproval(approval) {
   );
 }
 
-async function confirmNativeApproval(confirm, operation, resource, scope, approval) {
+async function confirmNativeApproval(confirm, operation, resource, scope, { approval, message }) {
   if (!isValidNativeApproval(approval)) throw new Error('Claude returned an invalid native command approval.');
   if (typeof confirm !== 'function') return false;
-  return confirm({ operation, client: resource.client, id: resource.id, scope, approval });
+  return confirm({ operation, client: resource.client, id: resource.id, scope, approval, message });
 }
 
 async function handlePluginOperationResult(operation, resource, adapter, scope, confirm, verify, result) {
   if (result?.approval) {
-    if (!(await confirmNativeApproval(confirm, operation, resource, scope, result.approval)))
-      return { cancelled: true };
+    if (!(await confirmNativeApproval(confirm, operation, resource, scope, result))) return { cancelled: true };
     return applyPluginOperation(operation, resource, adapter, scope, confirm, verify, result.approval.digest);
   }
   if (result?.ok === false) throw new Error(result.message || 'Native plugin operation failed.');
@@ -186,33 +187,6 @@ export function removeCatalogPlugins(selections, dependencies) {
   return applyCatalogPlugins('remove', selections, dependencies);
 }
 
-export function createNativePluginActions({ marketplaceClients, sourceInspection, confirm }) {
-  return {
-    inventory(client) {
-      return readNativePluginInventory(marketplaceClients, client);
-    },
-    mutate(request) {
-      return mutateNativePlugin(request, { marketplaceClients, confirm });
-    },
-    inspect(offer) {
-      return previewPluginOffer(offer, { sourceInspection });
-    },
-    prepareCatalogTargets(group, targets) {
-      return prepareCatalogPluginSelections(group, targets, { sourceInspection });
-    },
-    async applyCatalogTargets(operation, group, targets) {
-      const selections = await prepareCatalogPluginSelections(group, targets, { sourceInspection });
-      const apply = {
-        install: installCatalogPlugins,
-        update: updateCatalogPlugins,
-        remove: removeCatalogPlugins,
-      }[operation];
-      if (!apply) throw new Error(`Unsupported catalog plugin operation: ${operation}`);
-      return apply(selections, { marketplaceClients, consent: true, confirm });
-    },
-  };
-}
-
 function normalizeCatalogPluginOffer(offer) {
   const sourceRepository = offer.sourceRepository ?? offer.repository;
   const sourceRef = offer.sourceRef ?? offer.ref;
@@ -254,6 +228,28 @@ export async function prepareCatalogPluginSelections(group, targets, { sourceIns
     });
   }
   return selections;
+}
+
+// What installing one offer of a catalog plugin changes, in the order of the confirmations. Only reads.
+export async function reviewCatalogOffer(entry, scope, { marketplaceClients }) {
+  const offer = normalizeCatalogPluginOffer(entry);
+  const { client } = offer;
+  const selection = { resource: offer, targets: [{ client, scope }] };
+  const { required, refused } = await reviewCatalogRegistrations([selection], { marketplaceClients });
+  if (refused.length) throw refused[0].error;
+  return reviewCatalogInstall(clientFor(marketplaceClients, client), offer, scope, required[0]);
+}
+
+// Installs a reviewed offer at its pinned source. `confirm` answers what comes up meanwhile.
+export async function installCatalogOffer(entry, scope, { marketplaceClients, confirm }) {
+  const offer = normalizeCatalogPluginOffer(entry);
+  const selection = {
+    resource: offer,
+    review: { resource: offer, ref: offer.sourceRef },
+    targets: [{ client: offer.client, scope }],
+  };
+  const [outcome] = await installCatalogPlugins([selection], { marketplaceClients, consent: true, confirm });
+  return outcome;
 }
 
 function isMarketplacePlugin(plugin) {
@@ -373,6 +369,12 @@ function validateNativePluginMutation({ operation, client, id, scope, clientWide
   }
 }
 
+// What a change does to a plugin that is installed or offered. Only reads.
+export function reviewNativePlugin(request, { marketplaceClients }) {
+  validateNativePluginMutation(request);
+  return reviewChange(clientFor(marketplaceClients, request.client), request);
+}
+
 export async function mutateNativePlugin(request, { marketplaceClients, confirm }) {
   validateNativePluginMutation(request);
   const { operation, client, id, scope, sourceRepository } = request;
@@ -399,13 +401,21 @@ async function readClient(client, marketplaceClients) {
   }
 }
 
+// A registration that Kitia cannot map to one source keeps its own identity.
+function withSourceId(registration) {
+  const recognizedId = marketplaceSourceId(registration.source);
+  if (!recognizedId || registration.unsupportedContributionSource) return registration;
+  return { ...registration, recognizedId };
+}
+
 function collectInventory(result, registrations, unavailable, empty) {
   if (result.error) {
     unavailable.push({ client: result.client, error: result.error });
     return;
   }
   if (result.inventory.length === 0) empty.push(result.client);
-  for (const registration of result.inventory) registrations.push({ client: result.client, ...registration });
+  for (const registration of result.inventory)
+    registrations.push(withSourceId({ client: result.client, ...registration }));
 }
 
 export async function discoverNativeMarketplaces(clients, { marketplaceClients }) {
@@ -419,9 +429,18 @@ export async function discoverNativeMarketplaces(clients, { marketplaceClients }
   return { registrations, unavailable, empty };
 }
 
+// A registration of one client is added to another as it was reported: an SSH address can be the only one that works.
+// Only the label that some clients put before it is not part of the address.
+function registrationSource(source) {
+  const repository = typeof source === 'string' ? undefined : githubMarketplaceRepository(source.source);
+  const [, label, address] = /^(GitHub|URL):\s+(.+)$/i.exec(repository ? source.source.trim() : '') ?? [];
+  if (!label) return source;
+  return label.toLowerCase() === 'github' ? `https://github.com/${repository}` : address;
+}
+
 async function registerForClient(source, client, marketplaceClients) {
   try {
-    const registration = await clientFor(marketplaceClients, client).register(source);
+    const registration = await clientFor(marketplaceClients, client).register(registrationSource(source));
     return { client, ok: true, registration };
   } catch (error) {
     return { client, ok: false, error };
@@ -440,7 +459,33 @@ async function browseRegistration(registration, marketplaceClients) {
   }
 }
 
-export async function browseRegisteredMarketplaceOffers(registrations, { marketplaceClients }) {
+async function readInstalledPlugins(client, marketplaceClients) {
+  try {
+    return { plugins: (await clientFor(marketplaceClients, client).listPlugins()).filter(isMarketplacePlugin) };
+  } catch (error) {
+    return { unavailable: { client, name: 'Installed plugins unavailable', error } };
+  }
+}
+
+function offerKey({ client, id }) {
+  return JSON.stringify([client, id]);
+}
+
+// A declaration in the project settings is not an installation of its own.
+const isInstalledCopy = ({ status }) => status !== 'Project declaration';
+
+// Plugins installed from a marketplace that no longer offers them, once for all their scopes.
+function installedOnlyOffers(registrations, offers, plugins) {
+  const listed = new Set(offers.map(({ plugin }) => offerKey(plugin)));
+  return plugins.filter(isInstalledCopy).flatMap((plugin) => {
+    const market = registrations.find(({ client, name }) => client === plugin.client && name === plugin.marketplace);
+    if (!market || listed.has(offerKey(plugin))) return [];
+    listed.add(offerKey(plugin));
+    return [{ market, plugin }];
+  });
+}
+
+async function browseRegistrations(registrations, marketplaceClients) {
   const results = await Promise.all(
     registrations.map((registration) => browseRegistration(registration, marketplaceClients)),
   );
@@ -449,6 +494,65 @@ export async function browseRegisteredMarketplaceOffers(registrations, { marketp
     empty: results.flatMap(({ empty = [] }) => empty),
     unavailable: results.flatMap(({ unavailable = [] }) => unavailable),
   };
+}
+
+function withInstalledOnly(registrations, offers, plugins) {
+  return [...offers, ...installedOnlyOffers(registrations, offers, plugins)].map(({ market, ...offer }) => ({
+    market: withSourceId(market),
+    ...offer,
+  }));
+}
+
+// The offers of the registered marketplaces, followed by the plugins that are only installed from them.
+export async function browseRegisteredMarketplaceOffers(registrations, { marketplaceClients }) {
+  const clients = [...new Set(registrations.map(({ client }) => client))];
+  const [browsed, installed] = await Promise.all([
+    browseRegistrations(registrations, marketplaceClients),
+    Promise.all(clients.map((client) => readInstalledPlugins(client, marketplaceClients))),
+  ]);
+  const plugins = installed.flatMap(({ plugins = [] }) => plugins);
+  return {
+    offers: withInstalledOnly(registrations, browsed.offers, plugins),
+    empty: browsed.empty,
+    unavailable: [...browsed.unavailable, ...installed.flatMap(({ unavailable = [] }) => unavailable)],
+  };
+}
+
+// The same offers with the inventory they belong to, which is read once.
+export async function readNativeMarketplaceListing({ marketplaceClients }) {
+  const inventory = await readNativePluginInventory(marketplaceClients);
+  const { offers, unavailable } = await browseRegistrations(inventory.marketplaces, marketplaceClients);
+  return { inventory, offers: withInstalledOnly(inventory.marketplaces, offers, inventory.plugins), unavailable };
+}
+
+// What refreshing or removing a registration does. Only reads.
+export function reviewNativeMarketplace(request, { marketplaceClients }) {
+  return reviewMarketplaceChange(clientFor(marketplaceClients, request.client), request);
+}
+
+function validateMarketplaceSource(source) {
+  const valid =
+    typeof source === 'string' &&
+    source.length > 0 &&
+    source.length <= 4096 &&
+    source.trim() === source &&
+    !source.startsWith('-') &&
+    !/[\x00-\x1f\x7f-\x9f]/.test(source);
+  if (!valid) throw new Error('Enter a valid marketplace source.');
+}
+
+// Which clients can register a source, with the reason of those that cannot. Only reads.
+export async function reviewMarketplaceRegistration(source, clients, { marketplaceClients }) {
+  validateMarketplaceSource(source);
+  return Promise.all(
+    clients.map((client) =>
+      reviewRegistration(clientFor(marketplaceClients, client), client).catch((error) => ({
+        client,
+        ready: false,
+        message: readablePluginError(error),
+      })),
+    ),
+  );
 }
 
 export async function registerNativeMarketplace(source, clients, { marketplaceClients }) {

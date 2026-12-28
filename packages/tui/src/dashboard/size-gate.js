@@ -1,17 +1,19 @@
 import { Box, Text, useWindowSize } from 'ink';
-import { createContext, createElement as h, Fragment, useContext, useRef } from 'react';
+import { createContext, createElement as h, Fragment, useContext, useMemo, useRef } from 'react';
 
 import { DASHBOARD_THEME } from './theme.js';
 
 export const MINIMUM_SIZE = { columns: 140, rows: 50 };
 const quitHint = 'Press q to quit';
+// Empty columns on each side of the dashboard.
+const margin = 1;
 const LaidOutSize = createContext(null);
 
 export function isTooSmall({ columns, rows }) {
   return columns < MINIMUM_SIZE.columns || rows < MINIMUM_SIZE.rows;
 }
 
-// The size to lay the dashboard out in: the terminal's, or the last usable one while the terminal is too small.
+// The size to lay the dashboard out in: the terminal's without its margins, or the last usable one while the terminal is too small.
 // Under the gate it comes from the gate alone, so the dashboard listens for resizes once instead of once per caller,
 // which Node reports on screen as a leak. The gate is there for a component's whole life or never, so the order of
 // hooks does not change.
@@ -45,7 +47,8 @@ export function SizeGate({ children }) {
   const usable = useRef(MINIMUM_SIZE);
   const hidden = isTooSmall(terminal);
   if (!hidden) usable.current = terminal;
-  const size = usable.current;
+  const { columns, rows } = usable.current;
+  const laidOut = useMemo(() => ({ columns: columns - 2 * margin, rows }), [columns, rows]);
   return h(
     Fragment,
     null,
@@ -54,8 +57,8 @@ export function SizeGate({ children }) {
       { flexDirection: 'column', height: hidden ? 0 : undefined, overflow: 'hidden' },
       h(
         Box,
-        { flexDirection: 'column', flexShrink: 0, width: size.columns },
-        h(LaidOutSize.Provider, { value: size }, children),
+        { flexDirection: 'column', flexShrink: 0, width: columns, paddingX: margin },
+        h(LaidOutSize.Provider, { value: laidOut }, children),
       ),
     ),
     hidden && h(SizeWarning, { size: terminal }),

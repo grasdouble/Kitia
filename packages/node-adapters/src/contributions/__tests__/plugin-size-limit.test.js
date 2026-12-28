@@ -21,7 +21,11 @@ async function pluginFixture(size) {
       base: 'a'.repeat(40),
       repositoryPath: 'plugins/review',
       client: 'claude',
-      marketplaceManifest: { path: '.claude-plugin/marketplace.json', value: { name: 'team-tools', plugins: [] } },
+      marketplaceManifest: {
+        path: '.claude-plugin/marketplace.json',
+        value: { name: 'team-tools', plugins: [] },
+        text: '{"name":"team-tools","plugins":[]}',
+      },
     }),
   });
   return { root, adapter };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -162,7 +162,11 @@ for (const kind of ['skill', 'plugin']) {
           },
       ...(plugin && {
         client: 'claude',
-        marketplaceManifest: { path: '.claude-plugin/marketplace.json', value: { plugins: [] } },
+        marketplaceManifest: {
+          path: '.claude-plugin/marketplace.json',
+          value: { plugins: [] },
+          text: '{"plugins":[]}',
+        },
       }),
     };
     const ports = createContributionAdapter({
@@ -212,10 +216,10 @@ test('native plugin package add includes the package tree and an isolated market
         base: 'a'.repeat(40),
         repositoryPath: 'plugins/review',
         client: 'claude',
-        pluginVersion: '1.0.0',
         marketplaceManifest: {
           path: '.claude-plugin/marketplace.json',
           value: { name: 'team-tools', owner: { name: 'Team' }, plugins: [] },
+          text: '{"name":"team-tools","owner":{"name":"Team"},"plugins":[]}',
         },
       }),
     });
@@ -231,7 +235,7 @@ test('native plugin package add includes the package tree and an isolated market
       'plugins/review/README.md',
     ]);
     const marketplace = JSON.parse(review.files.find(({ path }) => path === '.claude-plugin/marketplace.json').text);
-    assert.deepEqual(marketplace.plugins, [{ name: 'review', source: './plugins/review' }]);
+    assert.deepEqual(marketplace.plugins, [{ name: 'review', source: './plugins/review', version: '1.0.0' }]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -263,10 +267,10 @@ test('native plugin update preserves marketplace source and unrelated entry meta
         base: 'a'.repeat(40),
         repositoryPath: 'plugins/review',
         client: 'claude',
-        pluginVersion: '2.0.0',
         marketplaceManifest: {
           path: '.claude-plugin/marketplace.json',
           value: { name: 'team-tools', owner: { name: 'Team' }, plugins: [existing] },
+          text: JSON.stringify({ name: 'team-tools', owner: { name: 'Team' }, plugins: [existing] }),
         },
       }),
     });
@@ -322,4 +326,176 @@ test('installed skill review includes locked ignored files but excludes new igno
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('a review tells its patches and what the rules left out, and publishes added files with their mode', async (t) => {
+  const fixture = await gitFixture('kitia-described-proposal-');
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const source = join(fixture.root, 'artifact');
+  await mkdir(join(source, 'node_modules'), { recursive: true });
+  await writeFile(join(source, 'SKILL.md'), '# Review\n');
+  await writeFile(join(source, 'run.sh'), '#!/bin/sh\n');
+  await chmod(join(source, 'run.sh'), 0o755);
+  await writeFile(join(source, 'notes.md'), 'Mine.\n');
+  await writeFile(join(source, 'node_modules', 'dependency.js'), '');
+  const ports = createContributionAdapter({
+    runGithubCommand: fixture.runGithubCommand,
+    resolveRequest: async () => ({
+      directory: source,
+      repository: fixture.remote,
+      repositoryName: 'acme/repo',
+      baseBranch: 'main',
+      base: fixture.base,
+      repositoryPath: 'skills/review',
+    }),
+  });
+  const request = { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review', exclude: ['notes.md'] };
+  const proposal = await prepareContributionProposal(request, ports);
+  const { patches, excluded } = await ports.describe(proposal);
+  assert.deepEqual(excluded, ['node_modules']);
+  assert.deepEqual([...patches.keys()].sort(), ['skills/review/SKILL.md', 'skills/review/run.sh']);
+  assert.match(patches.get('skills/review/run.sh'), /new file mode 100755[\s\S]*\+#!\/bin\/sh/);
+  assert.match((await run('git', ['ls-remote', '--heads', fixture.remote])).stdout, /^\S+\trefs\/heads\/main\n$/);
+
+  await withGitIdentity(() => submitContributionProposal(proposal, ports, { confirmed: true }));
+  const branch = (await run('git', ['--git-dir', fixture.remote, 'branch', '--list', 'kitia/*'])).stdout.trim();
+  const { stdout } = await run('git', ['--git-dir', fixture.remote, 'ls-tree', '-r', branch, 'skills']);
+  assert.deepEqual(
+    stdout
+      .trim()
+      .split('\n')
+      .map((line) => [line.slice(0, 6), line.split('\t')[1]]),
+    [
+      ['100644', 'skills/review/SKILL.md'],
+      ['100755', 'skills/review/run.sh'],
+    ],
+  );
+});
+
+test('a blocked review can be shown, and neither submitted nor published', async (t) => {
+  const fixture = await gitFixture('kitia-blocked-proposal-');
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const source = join(fixture.root, 'artifact');
+  await mkdir(source);
+  await writeFile(join(source, 'SKILL.md'), '# Review\n');
+  const context = {
+    directory: source,
+    repository: fixture.remote,
+    repositoryName: 'acme/repo',
+    baseBranch: 'main',
+    base: fixture.base,
+    repositoryPath: 'skills/review',
+    problem: 'The catalog already contains skills/review. Nothing can be overwritten.',
+  };
+  const ports = createContributionAdapter({
+    runGithubCommand: fixture.runGithubCommand,
+    resolveRequest: async () => context,
+  });
+  const request = { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review' };
+  await assert.rejects(prepareContributionProposal(request, ports), { code: 'blocked-review' });
+  const proposal = await prepareContributionProposal(request, ports, { keepBlocked: true });
+  assert.equal(proposal.review.findings[0].message, context.problem);
+  assert.deepEqual(await ports.describe(proposal), { patches: new Map(), excluded: [] });
+  assert.equal((await submitContributionProposal(proposal, ports, { confirmed: true })).reason, 'blocked-review');
+  assert.throws(() => ports.publish(proposal), { code: 'stale-review' });
+  assert.deepEqual(fixture.githubCalls, []);
+});
+
+test('the changes of an installed skill can leave files out, which are then not deletions', async (t) => {
+  const fixture = await gitFixture('kitia-partial-proposal-');
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const root = join(fixture.root, 'artifact');
+  await mkdir(root);
+  await writeFile(join(root, 'SKILL.md'), '# Edited\n');
+  await writeFile(join(root, 'notes.md'), 'Edited\n');
+  const adapter = createContributionAdapter({
+    runGithubCommand: async () => ({ stdout: '', stderr: '' }),
+    resolveRequest: async () => ({
+      directory: root,
+      repository: fixture.remote,
+      repositoryName: 'acme/skills',
+      baseBranch: 'main',
+      base: fixture.base,
+      baseline: Object.fromEntries(['SKILL.md', 'notes.md', 'old.md'].map((path) => [path, { digest: 'shipped' }])),
+    }),
+  });
+  const request = {
+    kind: 'skill',
+    scope: 'project',
+    mode: 'installed',
+    installation: { verified: true, changed: true },
+    exclude: ['notes.md', 'old.md'],
+  };
+  const review = await adapter.inspect(request);
+  assert.deepEqual(
+    review.files.map(({ path, change }) => [path, change]),
+    [['SKILL.md', 'modify']],
+  );
+  // The same files are collected again before the proposal is sent.
+  assert.equal(await adapter.isCurrent({ review }), true);
+  await writeFile(join(root, 'SKILL.md'), '# Edited again\n');
+  assert.equal(await adapter.isCurrent({ review }), false);
+});
+
+test('a proposal sent again after GitHub refused the pull request reuses the branch already pushed', async (t) => {
+  const fixture = await gitFixture('kitia-retried-proposal-');
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const source = join(fixture.root, 'artifact');
+  await mkdir(source);
+  await writeFile(join(source, 'SKILL.md'), '# Review\n');
+  let refused = true;
+  const ports = createContributionAdapter({
+    runGithubCommand: async (args) => {
+      if (args[0] === 'pr' && refused) throw new Error('pull request create failed');
+      return fixture.runGithubCommand(args);
+    },
+    resolveRequest: async () => ({
+      directory: source,
+      repository: fixture.remote,
+      repositoryName: 'acme/repo',
+      baseBranch: 'main',
+      base: fixture.base,
+      repositoryPath: 'skills/review',
+    }),
+  });
+  const request = { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review' };
+  const send = async () => {
+    const proposal = await prepareContributionProposal(request, ports);
+    return withGitIdentity(() => submitContributionProposal(proposal, ports, { confirmed: true }));
+  };
+  const branches = async () =>
+    (await run('git', ['ls-remote', '--heads', fixture.remote, 'kitia/contribute-*'])).stdout.trim().split('\n');
+
+  await assert.rejects(send(), /pull request create failed/);
+  const pushed = await branches();
+  assert.equal(pushed.length, 1);
+  refused = false;
+  await send();
+  assert.deepEqual(await branches(), pushed);
+
+  // Other contents are another proposal.
+  await writeFile(join(source, 'SKILL.md'), '# Another review\n');
+  await send();
+  assert.equal((await branches()).length, 2);
+});
+
+test('an excluded file that is not in the copy is refused, so a mistyped name publishes nothing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-mistyped-exclusion-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'node_modules'));
+  await writeFile(join(root, 'SKILL.md'), '# Review\n');
+  await writeFile(join(root, 'notes.md'), 'Mine.\n');
+  await writeFile(join(root, 'node_modules', 'dependency.js'), '');
+  const adapter = createContributionAdapter({
+    runGithubCommand: async () => ({ stdout: '', stderr: '' }),
+    resolveRequest: async () => ({ directory: root, repositoryPath: 'skills/review', baseline: {} }),
+  });
+  const inspect = (mode, exclude) => adapter.inspect({ kind: 'skill', scope: 'project', mode, exclude });
+  for (const mode of ['unmanaged', 'installed'])
+    await assert.rejects(inspect(mode, ['note.md']), { code: 'invalid-exclusions', message: /"note\.md"/ });
+  const { files } = await inspect('unmanaged', ['notes.md', 'node_modules/dependency.js']);
+  assert.deepEqual(
+    files.map(({ path }) => path),
+    ['skills/review/SKILL.md'],
+  );
 });

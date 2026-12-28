@@ -4,19 +4,25 @@ export function isInventoryScope(scope) {
 
 const collections = new Set(['skills', 'agents', 'instructions']);
 
-function unsupportedInventory(code) {
-  return Object.assign(new Error('Invalid installation lock structure'), { code });
+// `lockIssue` says what is not supported, for a client that words it itself.
+function unsupportedInventory(code, lockIssue) {
+  return Object.assign(new Error('Invalid installation lock structure'), { code, lockIssue });
 }
 
-function hasUnknownCollection(catalog) {
-  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) return false;
-  return Object.keys(catalog).some((name) => !collections.has(name));
+function unknownCollections(catalog) {
+  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) return [];
+  return Object.keys(catalog).filter((name) => !collections.has(name));
 }
 
 /** Refuses an inventory from a newer CLI: it must be neither read in part nor rewritten. */
 export function assertSupportedInventory({ lock_version: version, sources }) {
-  if (Number.isSafeInteger(version) && version > 1) throw unsupportedInventory('UNSUPPORTED_INVENTORY_VERSION');
-  if (Object.values(sources ?? {}).some(hasUnknownCollection)) throw unsupportedInventory('UNSUPPORTED_RESOURCE_KIND');
+  if (Number.isSafeInteger(version) && version > 1) {
+    throw unsupportedInventory('UNSUPPORTED_INVENTORY_VERSION', { type: 'version', version });
+  }
+  const [collection] = Object.values(sources ?? {}).flatMap(unknownCollections);
+  if (collection !== undefined) {
+    throw unsupportedInventory('UNSUPPORTED_RESOURCE_KIND', { type: 'collection', collection });
+  }
 }
 
 export function toInventoryItems(entries) {

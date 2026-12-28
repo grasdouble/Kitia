@@ -60,7 +60,7 @@ for (const [columns, rows] of [
     assertOnlyWarning(io);
 
     await resize(io, 140, 50);
-    await waitFor(io, /Add \(a\)/);
+    await waitFor(io, /│ Add │/);
     assert.doesNotMatch(lastFrame(io), warning);
     assert.doesNotMatch(lastFrame(io), /ADD FROM CATALOG/);
   });
@@ -81,7 +81,7 @@ test('Shrinking restores the filters, selection and open dialog, without replayi
   await send(io, enter);
   await waitFor(io, /INSTALL OPTIONS/);
   const before = workflow(io);
-  const cancel = locate(io, 'Cancel');
+  const cancel = locate(io, 'CANCEL');
 
   await resize(io, 139, 60);
   assertOnlyWarning(io);

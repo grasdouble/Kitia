@@ -194,10 +194,28 @@ export function createNativePluginInspection({ Section, Heading, Detail, List, F
   };
 }
 
+// What a plugin change deletes or writes beyond the plugin itself.
+export function nativePluginNotice({ operation, client, scope }) {
+  if (operation === 'uninstall' && client === 'claude') return 'Native uninstall can delete saved plugin data.';
+  if (operation === 'install' && client === 'copilot' && scope === 'project')
+    return 'Declares the plugin and its marketplace in .github/copilot/settings.json. Copilot will resolve the plugin when you open this project. Kitia does not change user activation, other repositories, or the installed version.';
+  return undefined;
+}
+
 const clientNames = { claude: 'Claude', copilot: 'Copilot', omp: 'Oh My Pi' };
 
-function addGroup(groups, known, source, registration) {
-  const key = source.recognizedId ? `recognized:${source.recognizedId}` : `unrecognized:${groups.length}`;
+function registrationKey({ client, registrationId, name, source }) {
+  return JSON.stringify([client, registrationId ?? name, source]);
+}
+
+// A client manages its built-in marketplaces itself: only a catalog that declares the source gives it a shared row.
+function groupKey(source, declared) {
+  const { recognizedId, builtIn } = source;
+  if (!recognizedId || (builtIn && !declared.has(recognizedId))) return `unrecognized:${registrationKey(source)}`;
+  return `recognized:${recognizedId}`;
+}
+
+function addGroup(groups, known, key, source, registration) {
   let group = known.get(key);
   if (!group) {
     group = { key, name: source.name, source, origins: [], registrations: [] };
@@ -214,8 +232,10 @@ function addGroup(groups, known, source, registration) {
 function marketplaceGroups(registrations, discovered) {
   const groups = [];
   const known = new Map();
-  for (const registration of registrations) addGroup(groups, known, registration, registration);
-  for (const source of discovered) addGroup(groups, known, source, null);
+  const declared = new Set(discovered.map(({ recognizedId }) => recognizedId));
+  for (const registration of registrations)
+    addGroup(groups, known, groupKey(registration, declared), registration, registration);
+  for (const source of discovered) addGroup(groups, known, groupKey(source, declared), source, null);
   return groups;
 }
 
@@ -226,7 +246,7 @@ function groupLabel(group) {
 }
 
 function matchesGroup(group, filter) {
-  return groupLabel(group).toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase());
+  return `${groupLabel(group)} ${groupSource(group)}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase());
 }
 
 function sortGroups(groups, sort) {
@@ -267,9 +287,17 @@ function registrationActions(group, Action, props) {
   });
 }
 
+// The source of a built-in or pinned marketplace cannot be added to another client, unless a catalog declares it.
+function isRegistrable({ origins, registrations }) {
+  const [registration] = registrations;
+  if (origins.length || !registration) return true;
+  return !registration.builtIn && !registration.source?.includes(' # ');
+}
+
 function sourceActions(group, Action, Choice, props, selected, toggle, register) {
   const registered = new Set(group.registrations.map(({ client }) => client));
-  const eligible = props.clients.filter((client) => !registered.has(client));
+  const eligible = isRegistrable(group) ? props.clients.filter((client) => !registered.has(client)) : [];
+  if (!eligible.length) return [];
   return [
     ...eligible.map((client) =>
       createElement(Choice, {
@@ -288,7 +316,7 @@ function sourceActions(group, Action, Choice, props, selected, toggle, register)
 }
 
 function browseAction(group, Action, props) {
-  if (!group.origins.length) return [];
+  if (!group.origins.length || !props.onBrowse) return [];
   return [
     createElement(Action, {
       key: `browse:${group.key}`,
@@ -312,11 +340,11 @@ function outcomeRows(group, State, outcomes) {
 function groupSource(group) {
   const source = group.source;
   return (
+    group.registrations.find((registration) => registration.source)?.source ??
     source.source ??
     source.repository ??
     source.repo ??
     source.url ??
-    group.registrations.find((registration) => registration.source)?.source ??
     source.recognizedId ??
     source.id ??
     'Not reported'
@@ -330,7 +358,6 @@ function contributionActions(Action, registrations, contribute) {
       key: `contribute:${registration.client}:${registration.name}`,
       label: `Contribute plugin to ${registration.name} (${registration.client})`,
       onActivate: () => contribute(registration),
-      unnumbered: true,
     }),
   );
 }
@@ -346,10 +373,6 @@ function groupRow(group, Row, Action, Choice, State, props, selected, toggle, re
   return createElement(Row, {
     key: group.key,
     label: groupLabel(group),
-    name: group.name,
-    source: groupSource(group),
-    registered: group.registrations.length > 0,
-    clients: group.registrations.map(({ client }) => clientNames[client] ?? client),
     actions,
   });
 }
@@ -417,7 +440,7 @@ export function createNativeMarketplaceOfferResult({ Section, Heading, List, Row
 }
 
 export function createNativeMarketplaceList(primitives) {
-  const { Section, Heading, Filter, Sort, Reload, List, Row, Action, Choice, State, renderLayout } = primitives;
+  const { Section, Heading, Filter, Sort, Reload, List, Row, Action, Choice, State } = primitives;
   return function NativeMarketplaceList(props) {
     const headingId = `${useId()}-marketplaces-heading`;
     const [localFilter, setLocalFilter] = useState('');
@@ -461,7 +484,6 @@ export function createNativeMarketplaceList(primitives) {
       createElement(Sort, { key: 'sort', value: sort, onChange: changeSort }),
     ];
     const list = createElement(List, null, rows);
-    if (renderLayout && props.onBack) return renderLayout({ list, statuses, props });
     return createElement(
       Section,
       { 'aria-labelledby': headingId },

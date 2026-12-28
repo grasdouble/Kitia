@@ -26,6 +26,8 @@ async function isolatedRepository() {
   return { root, remote, base: stdout.trim() };
 }
 
+const upstream = { full_name: 'acme/repo', visibility: 'public', default_branch: 'main', permissions: { push: true } };
+
 function streams() {
   let out = '';
   let err = '';
@@ -58,12 +60,8 @@ async function catalogContext(fixture, streamsForTest) {
     catalogIndex: { read: async () => ({ resources: [], unavailable: [], empty: [] }) },
     indexFileFor: () => indexFile,
     runGithubCommand: async (args) => {
-      if (args[0] === 'repo' && args[1] === 'view') {
-        return {
-          stdout: JSON.stringify({ nameWithOwner: 'acme/repo', defaultBranchRef: { name: 'main' }, isPrivate: false }),
-          stderr: '',
-        };
-      }
+      if (args[1] === 'user') return { stdout: JSON.stringify({ login: 'me' }), stderr: '' };
+      if (args[1] === 'repos/acme/repo') return { stdout: JSON.stringify(upstream), stderr: '' };
       if (args[0] === 'auth' && args[1] === 'status') return { stdout: '', stderr: '' };
       if (args[0] === 'api') throw Object.assign(new Error('HTTP 404 Not Found'), { stderr: 'Not Found' });
       throw new Error(`Unexpected simulated gh call: ${args.join(' ')}`);
@@ -298,12 +296,8 @@ test('native plugin contribution preview uses actual marketplace inventory and a
     runGitCommand: async (args) => run('git', ['ls-remote', '--heads', fixture.remote, args.at(-1)]),
     runGithubCommand: async (args) => {
       calls.push(args);
-      if (args[0] === 'repo' && args[1] === 'view') {
-        return {
-          stdout: JSON.stringify({ nameWithOwner: 'acme/repo', defaultBranchRef: { name: 'main' }, isPrivate: false }),
-          stderr: '',
-        };
-      }
+      if (args[1] === 'user') return { stdout: JSON.stringify({ login: 'me' }), stderr: '' };
+      if (args[1] === 'repos/acme/repo') return { stdout: JSON.stringify(upstream), stderr: '' };
       if (args[0] === 'api' && args[1].includes('/contents/.claude-plugin/marketplace.json?')) {
         const value = { name: 'team-tools', owner: { name: 'Acme' }, plugins: [] };
         return {
@@ -346,7 +340,7 @@ test('native plugin contribution preview uses actual marketplace inventory and a
   assert.match(output.output().out, /add plugins\/review-tools\/\.claude-plugin\/plugin\.json/);
   assert.ok(calls.some(([command, path]) => command === 'api' && path.includes('marketplace.json')));
   assert.equal(
-    calls.some((args) => args[0] === 'pr' || (args[0] === 'repo' && args[1] === 'fork')),
+    calls.some((args) => args[0] === 'pr' || args[1]?.endsWith('/forks')),
     false,
   );
   const { stdout } = await run('git', ['ls-remote', '--heads', fixture.remote]);
@@ -383,12 +377,8 @@ test('native plugin update reviews package deltas and preserves marketplace meta
     runGitCommand: async (args) => run('git', ['ls-remote', '--heads', fixture.remote, args.at(-1)]),
     runGithubCommand: async (args) => {
       calls.push(args);
-      if (args[0] === 'repo' && args[1] === 'view') {
-        return {
-          stdout: JSON.stringify({ nameWithOwner: 'acme/repo', defaultBranchRef: { name: 'main' }, isPrivate: false }),
-          stderr: '',
-        };
-      }
+      if (args[1] === 'user') return { stdout: JSON.stringify({ login: 'me' }), stderr: '' };
+      if (args[1] === 'repos/acme/repo') return { stdout: JSON.stringify(upstream), stderr: '' };
       if (args[0] === 'api' && args[1].includes('/contents/.claude-plugin/marketplace.json?')) {
         return {
           stdout: JSON.stringify({
@@ -432,9 +422,9 @@ test('native plugin update reviews package deltas and preserves marketplace meta
   assert.equal(code, 0, output.output().err);
   assert.match(output.output().out, /modify plugins\/review-tools\/\.claude-plugin\/plugin\.json/);
   assert.match(output.output().out, /modify \.claude-plugin\/marketplace\.json/);
-  assert.match(output.output().out, /"source": "\.\/plugins\/review-tools"/);
-  assert.match(output.output().out, /"retained": "yes"/);
-  assert.match(output.output().out, /"version": "2\.0\.0"/);
+  assert.match(output.output().out, /"source":"\.\/plugins\/review-tools"/);
+  assert.match(output.output().out, /"retained":"yes"/);
+  assert.match(output.output().out, /"version":"2\.0\.0"/);
   assert.equal(
     calls.some((args) => args[0] === 'pr'),
     false,
@@ -464,15 +454,12 @@ test('native plugin contribution rejects repository identity mismatches', async 
       },
       runGithubCommand: async (args) => {
         calls.push(args);
-        return {
-          stdout: JSON.stringify({ nameWithOwner: 'acme/repo', defaultBranchRef: { name: 'main' }, isPrivate: false }),
-          stderr: '',
-        };
+        return { stdout: JSON.stringify(upstream), stderr: '' };
       },
     },
   );
   assert.equal(code, 1);
-  assert.match(output.output().err, /repository metadata is incomplete/);
+  assert.match(output.output().err, /The configured GitHub repository has moved/);
   assert.equal(calls.length, 1);
 });
 

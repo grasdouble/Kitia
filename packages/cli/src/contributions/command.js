@@ -1,9 +1,12 @@
-import { execFile } from 'node:child_process';
 import { isAbsolute } from 'node:path';
-import { promisify } from 'node:util';
 
 import { prepareContributionProposal, submitContributionProposal } from '@grasdouble/kitia-application/contributions';
-import { createContributionAdapter, createContributionResolver } from '@grasdouble/kitia-node-adapters/contributions';
+import { pushPlace } from '@grasdouble/kitia-domain/contributions';
+import {
+  createContributionAdapter,
+  createContributionResolver,
+  createGithubRunner,
+} from '@grasdouble/kitia-node-adapters/contributions';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { terminalLine } from '../source-inspection/installed.js';
@@ -26,21 +29,6 @@ const SAFE_PATH = (value) =>
   !value.startsWith('/') &&
   value.split('/').every((part) => part && part !== '.' && part !== '..');
 
-const exec = promisify(execFile);
-
-function githubRunner(ctx) {
-  if (typeof ctx.runGithubCommand === 'function') return (args) => ctx.runGithubCommand(args);
-  return async (args) => {
-    const { stdout = '', stderr = '' } = await exec('gh', args, {
-      cwd: ctx.cwd,
-      env: ctx.env ?? process.env,
-      encoding: 'utf8',
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return { stdout: stdout.trim(), stderr: stderr.trim() };
-  };
-}
-
 function terminalText(value) {
   return String(value)
     .split(/\r\n|\n|\r/)
@@ -53,8 +41,7 @@ function reviewHeaderLines(proposal, review) {
     `Proposal: ${terminalText(proposal.title)}`,
     `Repository: ${terminalText(review.repositoryName ?? review.repository)}`,
     `Base: ${terminalText(review.baseBranch)} @ ${terminalText(review.base)}`,
-    ...(review.pushRepositoryName ? [`Push repository: ${terminalText(review.pushRepositoryName)}`] : []),
-    ...(review.plannedFork ? ['A personal fork is planned for publication.'] : []),
+    `Push repository: ${terminalText(review.pushRepositoryName ?? review.repositoryName ?? review.repository)} (${terminalText(review.visibility)}; ${pushPlace(review)})`,
     'Files:',
   ];
 }
@@ -197,7 +184,7 @@ function commandContext(context) {
 
 async function runStandaloneContribution(args, ctx) {
   const { request, options } = parseStandaloneArguments(args);
-  const runGithub = githubRunner(ctx);
+  const runGithub = createGithubRunner(ctx);
   const resolver = createContributionResolver(ctx);
   const initialContext = request.mode === 'installed' ? await resolver.resolveStandalone(request, options) : undefined;
   return runProposal(
@@ -237,7 +224,7 @@ async function currentPluginContext(action, directory, options, resolver, origin
 
 async function runPluginContribution(args, ctx) {
   const { action, directory, options } = parsePluginArguments(args);
-  const runGithub = githubRunner(ctx);
+  const runGithub = createGithubRunner(ctx);
   const resolver = createContributionResolver(ctx);
   const resolved = await resolver.resolvePlugin(action, directory, options);
   const resolveCurrent = () => currentPluginContext(action, directory, options, resolver, resolved);

@@ -241,8 +241,15 @@ test('dashboard keeps scope, revisions, and reviewed changes distinct across gui
 });
 
 test('marketplace loads scoped installed plugins, browses registered offers and opens the contribution selector', async (t) => {
-  const registration = { name: 'Team', registrationId: 'Team', client: 'claude', source: 'acme/team' };
+  const registration = {
+    name: 'Team',
+    registrationId: 'Team',
+    client: 'claude',
+    source: 'acme/team',
+    recognizedId: 'github:acme/team',
+  };
   const copilotRegistration = {
+    recognizedId: 'github:acme/team',
     name: 'team',
     registrationId: 'team',
     client: 'copilot',
@@ -252,7 +259,6 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   const Marketplace = createMarketplaceDashboard(
     {
       ...components,
-      terminalLayout: true,
       Manager: ({ data }) => h('h3', null, `Manage ${data.registrations[0].name}`),
       NativeInventory: ({ plugins }) => h('h3', null, `Installed ${plugins.map(({ id }) => id).join(', ')}`),
     },
@@ -287,8 +293,6 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   assert.doesNotMatch(text(), /managed-plugin/);
   await click('Add');
   await click('review · Team · claude, copilot');
-  assert.doesNotMatch(text(), /Install review@team via claude/);
-  await click('Install plugin');
   assert.match(text(), /Install review@team via claude in project/);
   await set(
     'select[aria-label="Plugin offer"]',
@@ -299,8 +303,6 @@ test('marketplace loads scoped installed plugins, browses registered offers and 
   await set('select[aria-label="Client"]', 'copilot', 'change');
   assert.doesNotMatch(text(), /review · Team · claude, copilot|Install review@team via claude/);
   await click('check@team · copilot');
-  assert.doesNotMatch(text(), /Install check@team via copilot/);
-  await click('Install plugin');
   assert.match(text(), /Install check@team via copilot in project/);
   await click('Back to Marketplace');
   await click('Manage Marketplace');
@@ -320,7 +322,7 @@ test('an offer installs from its marketplace, not from the external source of it
     provenance: 'https://github.com/other/review',
   };
   const Marketplace = createMarketplaceDashboard(
-    { ...components, terminalLayout: true, NativeInventory: () => null },
+    { ...components, NativeInventory: () => null },
     {
       marketplaces: async () => ({ registrations: [market] }),
       inventory: async () => ({ plugins: [] }),
@@ -330,7 +332,6 @@ test('an offer installs from its marketplace, not from the external source of it
   );
   const { text, click } = await host(t, Marketplace, { scope: 'project', switchScope: () => {}, active: true });
   await click('Add');
-  await click('Install plugin');
   assert.match(text(), /Marketplace of the offer: github\/awesome-copilot/);
 });
 
@@ -418,4 +419,120 @@ test('the final review names its source, revision, and target', async (t) => {
   await click('Install this revision');
   await click('Review installation');
   assert.ok(text().includes(`Selected revision: ${chosen} (catalog pin unchanged)`), text());
+});
+
+test('offers tell which clients cannot be read, and a plugin that is only installed cannot be installed again', async (t) => {
+  const market = { name: 'team', registrationId: 'team', client: 'claude', source: 'acme/team' };
+  const plugin = { id: 'retired@team', client: 'claude', marketplace: 'team', installed: true, operations: ['update'] };
+  const Marketplace = createMarketplaceDashboard(
+    { ...components, NativeInventory: () => null },
+    {
+      marketplaces: async () => ({
+        registrations: [market],
+        unavailable: [{ client: 'omp', error: new Error('omp is not installed') }],
+      }),
+      inventory: async () => ({ plugins: [] }),
+      offers: async () => ({ offers: [{ market, plugin }] }),
+      OfferInstall: () => h('p', null, 'Install form'),
+    },
+  );
+  const { text, click } = await host(t, Marketplace, { scope: 'project', switchScope: () => {}, active: true });
+  await click('Add');
+  assert.match(text(), /Client \/ marketplace issues \(1\)/);
+  assert.match(text(), /omp: Marketplaces unavailable · omp is not installed/);
+  assert.match(text(), /retired@team/);
+  assert.doesNotMatch(text(), /Install form|Install plugin/);
+});
+
+// A terminal host that shows what it is given: the scope, the resources of both, and what stops the dashboard.
+function terminalComponents(extra) {
+  const names = (inventory) => inventory.resources.map(({ id }) => id).join();
+  return {
+    ...components,
+    terminalLayout: true,
+    WorkspaceStop: ({ phase, error, outdated }) =>
+      h('p', null, `stop: ${phase} ${error?.message ?? outdated?.map(({ label }) => label) ?? ''}`),
+    InventoryScreen: ({ go, reload, scope, switchScope, current, other, refreshError }) =>
+      h(
+        'section',
+        null,
+        `${scope}: ${names(current)} / ${names(other)} ${refreshError?.message ?? ''}`,
+        h('button', { onClick: () => go('browse') }, 'Add'),
+        h('button', { onClick: reload }, 'Refresh'),
+        h('button', { onClick: () => switchScope('project') }, 'Project'),
+      ),
+    CatalogList: ({ resources, pluginInventory }) => h('p', null, `${resources[0].name}: ${pluginInventory.clients}`),
+    ...extra,
+  };
+}
+
+const quietActions = (actions) => ({
+  ...actions,
+  session: async () => ({ roots: {}, firstRun: false }),
+  checkVersion: async () => ({}),
+  migrations: async () => [{ label: 'Home', state: 'current' }],
+});
+
+test('a terminal reads the catalogs and the plugin clients with the workspace, before Add opens', async (t) => {
+  const { actions } = workspaceFixture();
+  const read = [];
+  const pluginInventory = async () => {
+    read.push('plugins');
+    return { clients: 'three clients' };
+  };
+  const browse = async () => {
+    read.push('catalogs');
+    return actions.browse();
+  };
+  const Dashboard = createDashboard(terminalComponents({ pluginInventory }));
+  const page = await host(t, Dashboard, { actions: { ...quietActions(actions), browse } });
+  assert.deepEqual(read, ['catalogs', 'plugins']);
+  await page.click('Add');
+  assert.match(page.text(), /Review source: three clients/);
+  assert.equal(read.length, 2);
+});
+
+test('a terminal waits for its first workspace, and keeps it while a refresh runs or fails', async (t) => {
+  const { actions } = workspaceFixture();
+  const reads = [];
+  const browse = () => {
+    const read = Promise.withResolvers();
+    reads.push(read);
+    return read.promise;
+  };
+  const settle = (index, method, value) => act(async () => reads[index][method](value));
+  const Dashboard = createDashboard(terminalComponents());
+  const page = await host(t, Dashboard, { actions: { ...quietActions(actions), browse } });
+  assert.match(page.text(), /stop: loading/);
+  await settle(0, 'resolve', await actions.browse());
+  assert.doesNotMatch(page.text(), /stop:/);
+  assert.match(page.text(), /user: review \/ local/);
+  // Both scopes are read already.
+  await page.click('Project');
+  assert.match(page.text(), /project: local \/ review/);
+  assert.equal(reads.length, 1);
+
+  await page.click('Refresh');
+  assert.match(page.text(), /project: local \/ review[\s\S]*stop: refreshing/);
+  await settle(1, 'reject', new Error('Bad catalogs'));
+  assert.doesNotMatch(page.text(), /stop:/);
+  assert.match(page.text(), /project: local \/ review Bad catalogs/);
+});
+
+test('a terminal stops when its first workspace fails', async (t) => {
+  const { actions } = workspaceFixture();
+  const Dashboard = createDashboard(terminalComponents());
+  const browse = async () => {
+    throw new Error('Bad catalogs');
+  };
+  const failed = await host(t, Dashboard, { actions: { ...quietActions(actions), browse } });
+  assert.match(failed.text(), /stop: failed Bad catalogs/);
+});
+
+test('a terminal stops when an inventory needs a migration', async (t) => {
+  const { actions } = workspaceFixture();
+  const Dashboard = createDashboard(terminalComponents());
+  const migrations = async () => [{ label: 'Home', state: 'required' }];
+  const outdated = await host(t, Dashboard, { actions: { ...quietActions(actions), migrations } });
+  assert.match(outdated.text(), /stop: outdated Home/);
 });

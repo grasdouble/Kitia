@@ -12,6 +12,7 @@ import {
   lastFrame,
   openDashboard,
   press,
+  screen,
   send,
   tab,
   type,
@@ -28,7 +29,7 @@ const right = '\x1b[C';
 async function openCatalogs(t) {
   const io = await openDashboard(t, 140, 50, { otherCatalogs: ['Second', 'Third'] });
   await send(io, 'g');
-  await waitFor(io, /› Fixture/);
+  await waitFor(io, /›  Fixture/);
   return io;
 }
 
@@ -69,10 +70,10 @@ test('A failed catalog refresh keeps the dashboard open and shows why, for one c
   await unreachableRepositories(t);
   const io = await openDashboard(t, 140, 50, { otherCatalogs: ['Second'] });
   await send(io, 'g');
-  await waitFor(io, /UNAVAILABLE/);
+  await waitFor(io, /UNKNOWN/);
 
   await send(io, 'r');
-  await waitFor(io, /Catalog refresh failed\./);
+  await waitFor(io, /Catalog Fixture was not refreshed\. Failed: 1 catalog\./);
   await send(io, 's');
   await waitFor(io, /CATALOG REFRESH ERRORS[\s\S]*Fixture: Command failed/);
   await send(io, escape);
@@ -87,12 +88,13 @@ test('A failed catalog refresh keeps the dashboard open and shows why, for one c
   assert.match(lastFrame(io), /CONNECTED CATALOGS/);
 });
 
-test('An unreachable catalog keeps its cached count and says why, without the raw output', async (t) => {
+test('An unreachable catalog keeps its cached count, without the raw output', async (t) => {
   await unreachableRepositories(t);
   const io = await openDashboard(t, 140, 50);
   await send(io, 'g');
-  await waitFor(io, /› Fixture +52 +0 +UNAVAILABLE/);
-  await waitFor(io, /The repository could not be/);
+  await waitFor(io, /›  Fixture +52 +0 +UNKNOWN/);
+  await send(io, '\x1b[6~');
+  assert.match(lastFrame(io), /RESOURCES[\s\S]*INSTALLED/);
   assert.doesNotMatch(lastFrame(io), /Command failed|fatal:/);
 });
 
@@ -122,13 +124,14 @@ test('The catalogs are listed at once, then checked, under the installation tall
   assert.match(lastFrame(io), /A add · P presets · E edit · R refresh · Shift\+R refresh all · Delete remove/);
   assert.match(lastFrame(io), /F filter · Tab focus controls[\s\S]*D details[\s\S]*Esc back/);
   await release();
-  await waitFor(io, /Fixture +52 +0 +UNAVAILABLE/);
+  await waitFor(io, /Fixture +52 +0 +UNKNOWN/);
 });
 
 test('Tab goes from the section tabs through the search, the sort and the buttons', async (t) => {
   const io = await openCatalogs(t);
-  // Tabs, search, sort, Back to Catalog, Add catalog.
-  await press(io, tab, 5);
+  // Tabs, search, sort, then the buttons as one stop: Back to Catalog, Add catalog.
+  await press(io, tab, 4);
+  await send(io, right);
   await send(io, enter);
   await waitFor(io, /ADD CATALOG[\s\S]*Catalog name:/);
 });
@@ -145,7 +148,7 @@ test('Manage Catalog follows the wheel around both ends', async (t) => {
 async function hideSelected(t) {
   const io = await openDashboard(t, 140, 50, { otherCatalogs: ['Zeta', 'Zulu'] });
   await send(io, 'g');
-  await waitFor(io, /› Fixture/);
+  await waitFor(io, /›  Fixture/);
   // Select Fixture explicitly: without a choice, the first listed catalog is selected.
   await send(io, '1');
   await send(io, 'f');
@@ -250,4 +253,33 @@ test('a preset added twice is refused in its dialog and leaves the catalogs read
   await send(io, enter);
   await waitFor(io, /ADD CATALOG RESULT[\s\S]*Catalog add failed: Catalog already exists: matt-pocock/);
   assert.equal((await sources(io)).filter(({ name }) => name === 'matt-pocock').length, 1);
+});
+
+test('the last page of the details fills the row under their buttons, and the first one leaves it blank', async (t) => {
+  const io = await openCatalogs(t);
+  const page = () => {
+    const rows = screen(io).map((line) => line.split('│')[2]?.trim());
+    const first = rows.indexOf('catalog') >= 0 ? rows.indexOf('catalog') : rows.indexOf('REPOSITORY') - 1;
+    const button = rows.findIndex((_row, index) => screen(io)[index].includes('│ Edit │'));
+    return { top: rows[first], under: screen(io)[button + 2].split('│').at(-2)?.trim() };
+  };
+  assert.deepEqual(page(), { top: 'catalog', under: '' });
+  await send(io, '\x1b[6~');
+  assert.equal(page().top, '');
+  assert.match(lastFrame(io), /INSTALLED[\s\S]*│ Edit │/);
+  assert.equal(page().under, undefined);
+  await send(io, '\x1b[5~');
+  assert.deepEqual(page(), { top: 'catalog', under: '' });
+});
+
+test('D hides the details of every page, not only of Manage Catalog', async (t) => {
+  const io = await openCatalogs(t);
+  await send(io, 'd');
+  assert.doesNotMatch(lastFrame(io), /DETAILS/);
+  await send(io, escape);
+  await waitFor(io, /INSTALLED RESOURCES/);
+  assert.doesNotMatch(lastFrame(io), /DETAILS/);
+  await send(io, 'd');
+  await send(io, 'g');
+  assert.match(lastFrame(io), /│ DETAILS/);
 });

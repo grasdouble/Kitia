@@ -1,22 +1,14 @@
+import { githubMarketplaceRepository } from '@grasdouble/kitia-domain/plugins';
+
 const clientNames = { claude: 'Claude Code', copilot: 'GitHub Copilot CLI', omp: 'Oh My Pi' };
-const repositoryPattern = /^([a-z\d][a-z\d-]*\/[a-z\d_.-]+?)(?:\.git)?\/?$/i;
-const repositoryPrefix =
-  /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/|github\/(?=[^/]+\/[^/]+$))/i;
 
 export function readablePluginError(error) {
   const message = error instanceof Error ? error.message : 'Native plugin command failed.';
   return message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim();
 }
 
-// The `owner/name` of a GitHub source. Local, pinned and other sources have none, so they match no catalog.
-function githubRepository(source) {
-  if (typeof source !== 'string' || /\.json$/i.test(source)) return undefined;
-  const repository = repositoryPattern.exec(source.trim().replace(repositoryPrefix, ''))?.[1];
-  return /\/\.{1,2}$/.test(repository ?? '') ? undefined : repository;
-}
-
 function catalogMarketplace(resource, client) {
-  const repository = githubRepository(resource.sourceRepository);
+  const repository = githubMarketplaceRepository(resource.sourceRepository);
   if (!repository) throw new Error(`The marketplace of ${resource.id} has no GitHub source to verify.`);
   return {
     client,
@@ -26,7 +18,7 @@ function catalogMarketplace(resource, client) {
 }
 
 function sameRepository(left, right) {
-  return githubRepository(left)?.toLowerCase() === githubRepository(right).toLowerCase();
+  return githubMarketplaceRepository(left)?.toLowerCase() === githubMarketplaceRepository(right).toLowerCase();
 }
 
 async function readRegistrations(adapter, client) {
@@ -45,7 +37,8 @@ async function isRegistered({ client, marketplace, source }, adapter) {
   const [match] = matches;
   if (matches.length === 1 && match.name === marketplace && sameRepository(match.source, source)) return true;
   const found = matches.map((registration) => `${registration.name} (${registration.source})`).join(', ');
-  throw new Error(`${clientNames[client]} already has marketplace ${found}, which is not ${marketplace} (${source}).`);
+  const message = `${clientNames[client]} already has marketplace ${found}, which is not ${marketplace} (${source}).`;
+  throw Object.assign(new Error(message), { code: 'MARKETPLACE_CONFLICT', marketplace, source });
 }
 
 // Copilot reads a project declaration, which names its own marketplace, at the start of a session.

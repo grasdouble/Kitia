@@ -115,7 +115,7 @@ function assertLockPath(root, path) {
 }
 
 function invalidLockStructure() {
-  throw new Error('Invalid installation lock structure');
+  throw Object.assign(new Error('Invalid installation lock structure'), { lockIssue: { type: 'invalid' } });
 }
 
 function validateLockStructure(lock) {
@@ -131,7 +131,8 @@ async function readInstallationLockFile(lockPath) {
 
 function installationLockReadError(error) {
   if (error.code === 'ENOENT') return null;
-  throw new Error(`Cannot read installation lock: ${error.message}`);
+  const lockIssue = { type: 'unreadable', reason: error.message };
+  throw Object.assign(new Error(`Cannot read installation lock: ${error.message}`), { lockIssue });
 }
 
 async function readInstallationLock(root) {

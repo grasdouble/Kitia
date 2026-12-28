@@ -1,14 +1,16 @@
 import { catalogRepositoryId } from '@grasdouble/kitia-domain/catalog-management';
 import { createElement as h } from 'react';
 
-import { accept, cancel, choices, close, commit, DialogScroll, field, line, Option, warning } from './modal.js';
+import { verticalStep } from '../dashboard/dialog-keys.js';
+import { DialogOption } from '../dashboard/dialog.js';
+import { accept, blank, cancel, choices, close, commit, field, line, warning } from './modal.js';
 
 const kinds = ['skill', 'agent', 'instruction'];
 const verbs = {
   add: { present: 'Adding', past: 'added', name: 'ADD' },
   edit: { present: 'Updating', past: 'updated', name: 'EDIT' },
 };
-const blank = {
+const emptyWizard = {
   kind: 'wizard',
   step: 'name',
   name: '',
@@ -22,12 +24,12 @@ const blank = {
 };
 
 export function addWizard() {
-  return { ...blank, intent: 'add' };
+  return { ...emptyWizard, intent: 'add' };
 }
 
 export function editWizard({ id, name, url, setup = 'basic', entries = [] }) {
   return {
-    ...blank,
+    ...emptyWizard,
     intent: 'edit',
     id,
     name,
@@ -48,7 +50,7 @@ export function save(dialog, name, change, set, refresh) {
   const { present, past } = verbs[dialog.intent];
   commit(
     set,
-    { ...dialog, step: 'submitting', message: `${present} catalog ${name}…` },
+    { ...dialog, step: 'submitting', message: `${present} catalog ${name}...` },
     change,
     (result) => ({ ...dialog, step: 'result', saved: true, message: savedText(past, name, result) }),
     (detail) => ({ ...dialog, step: 'result', message: `Catalog ${dialog.intent} failed: ${detail}` }),
@@ -68,13 +70,15 @@ function submit(dialog, { props, set }) {
   save(dialog, definition.name, change, set, props.onRefreshCatalogs);
 }
 
+// The value after a key, or nothing when the key does not edit it.
 function typed(value, input, key) {
   if (key.backspace || key.delete) return Array.from(value).slice(0, -1).join('');
-  return input && !key.ctrl && !key.meta && input >= ' ' ? value + input : value;
+  return input && !key.ctrl && !key.meta && input >= ' ' ? value + input : undefined;
 }
 
 function type(dialog, name, input, key, { set }) {
-  set({ ...dialog, [name]: typed(dialog[name], input, key), message: '' });
+  const value = typed(dialog[name], input, key);
+  if (value !== undefined) set({ ...dialog, [name]: value, message: '' });
 }
 
 function urlError(url) {
@@ -121,7 +125,6 @@ function addEntry(dialog, { set }) {
 }
 
 const horizontal = (key) => Number(Boolean(key.rightArrow)) - Number(Boolean(key.leftArrow));
-const vertical = (key) => Number(Boolean(key.downArrow)) - Number(Boolean(key.upArrow));
 
 const inputs = {
   name(dialog, input, key, context) {
@@ -151,8 +154,8 @@ const inputs = {
   },
   entries(dialog, input, key, context) {
     if (input.toLocaleLowerCase() === 'a') return addEntry(dialog, context);
-    if (vertical(key)) return context.set(movedEntry(dialog, vertical(key)));
-    if (key.delete || key.backspace) return context.set(withoutEntry(dialog));
+    if (verticalStep(key)) return context.set(movedEntry(dialog, verticalStep(key)));
+    if (key.delete && dialog.entries.length) return context.set(withoutEntry(dialog));
     if (key.return) finish(dialog, context);
   },
   result(_dialog, input, key, { set }) {
@@ -168,7 +171,7 @@ function input(dialog, text, key, context) {
 
 function textStep(label, value, message) {
   return {
-    body: [field(label, value), warning(message)],
+    body: [field(label, value), warning(message), blank],
     buttons: [accept('Continue'), cancel],
     hint: 'ENTER CONTINUES · ESC CANCEL',
   };
@@ -185,6 +188,7 @@ const views = {
       ),
       line('Basic detects skills, agents, and instructions in common repository paths.'),
       line('Custom lets you specify other paths explicitly.'),
+      blank,
     ],
     buttons: [accept('Continue'), cancel],
     hint: '← → CHOOSE · ENTER CONTINUES · ESC CANCEL',
@@ -213,19 +217,16 @@ const views = {
   entries: (dialog, { set }) => ({
     body: [
       line(`Entries configured: ${dialog.entries.length}`),
-      h(
-        DialogScroll,
-        { key: 'entries', follow: dialog.entryIndex },
-        dialog.entries.map(({ kind, path }, index) =>
-          h(Option, {
-            key: `${kind}:${path}:${index}`,
-            label: `${kind} ← ${path}`,
-            selected: index === dialog.entryIndex,
-            onPress: () => set({ ...dialog, entryIndex: index }),
-          }),
-        ),
+      ...dialog.entries.map(({ kind, path }, index) =>
+        h(DialogOption, {
+          key: `${kind}:${path}:${index}`,
+          label: `${kind} ← ${path}`,
+          selected: index === dialog.entryIndex,
+          onPress: () => set({ ...dialog, entryIndex: index }),
+        }),
       ),
       warning(dialog.message),
+      blank,
     ],
     buttons: [
       accept('Save'),
@@ -235,7 +236,7 @@ const views = {
     ],
     hint: '[ A ] ADD ENTRY · [ DELETE ] REMOVE SELECTED · [ ENTER ] SAVE · [ ESC ] CANCEL',
   }),
-  submitting: (dialog) => ({ body: [line(dialog.message), line('PLEASE WAIT')] }),
+  submitting: ({ message }) => ({ message }),
   result: (dialog) => ({ body: [line(dialog.message)], buttons: [close], hint: 'ENTER / ESC CLOSE' }),
 };
 

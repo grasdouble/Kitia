@@ -4,27 +4,10 @@ import { createGettingStartedGuide } from '../onboarding/index.js';
 import { createInstalledDashboardView, initialInventoryView } from './inventory.js';
 import { applyReview, beginReview, createInstallOptions, createReviewDialog } from './operations.js';
 import { useDashboardResource } from './state.js';
+import { createTerminalWorkspace, otherScope, useBrowserWorkspace } from './workspace.js';
 
+export { initialInventoryView } from './inventory.js';
 export { createMarketplaceDashboard } from './marketplace.js';
-
-function projectScopes(scope) {
-  return scope === 'project' ? 'user' : 'project';
-}
-
-function requestScope(scope, sequence) {
-  return { scope, sequence };
-}
-
-function useDashboardReads(actions, scope, revision) {
-  const current = useMemo(() => requestScope(scope, revision), [scope, revision]);
-  const other = useMemo(() => requestScope(projectScopes(scope), revision), [scope, revision]);
-  const session = useDashboardResource(actions.session);
-  return {
-    current: useDashboardResource(actions.inventory, current),
-    other: useDashboardResource(actions.inventory, other),
-    session,
-  };
-}
 
 function useFirstRun(session, setGuide) {
   useEffect(() => {
@@ -32,10 +15,13 @@ function useFirstRun(session, setGuide) {
   }, [session, setGuide]);
 }
 
-function useVersionNotice(actions) {
+// A terminal tells the version as soon as it is known, then whether it can install it.
+function useVersionNotice(actions, terminalLayout) {
+  const available = useDashboardResource((terminalLayout && actions.availableVersion) || noListing);
   const status = useDashboardResource(actions.checkVersion);
   const [closed, setClosed] = useState(false);
-  const version = closed ? undefined : status.value;
+  const known = status.value ?? (available.value && { ...available.value, checking: true });
+  const version = closed ? undefined : known;
   return { notice: version?.status === 'update' ? version : undefined, dismiss: () => setClosed(true) };
 }
 
@@ -70,19 +56,31 @@ function scopedInventories(scope, current, other) {
   return { project: project?.resources, user: user?.resources };
 }
 
+function inventoriesByScope(scope, current, other) {
+  const read = ({ value, error }) => ({ resources: value?.resources, error });
+  return { [scope]: read(current), [otherScope(scope)]: read(other) };
+}
+
 const noListing = () => undefined;
 
-// A terminal lists the catalogs at once, then shows what checking their repositories found.
-function useCatalogs(actions, revision, terminalLayout) {
+// A terminal has `listed` the catalogs with its workspace, and shows them while their repositories are checked.
+function useCatalogs(actions, revision, listed) {
   const checked = useDashboardResource(actions.catalogs, revision, { keepValue: true });
-  const listed = useDashboardResource((terminalLayout && actions.listedCatalogs) || noListing, revision);
-  const early = checked.loading ? listed.value : undefined;
+  const early = checked.loading ? listed : undefined;
   return { error: checked.error, loading: checked.loading && !early, value: early ?? checked.value };
 }
 
+function terminalCatalogs({ go, scope, current, other, view }) {
+  return {
+    ...sharedDetails(view),
+    onBack: () => go('inventory'),
+    inventory: scopedInventories(scope, current, other),
+  };
+}
+
 function createCatalogsPage({ Box, Text, Busy = Text, CatalogManager, Enabled, terminalLayout }) {
-  return function CatalogsPage({ actions, revision, refresh, active, go, scope, current, other }) {
-    const result = useCatalogs(actions, revision, terminalLayout);
+  return function CatalogsPage({ actions, revision, refresh, active, listed, ...props }) {
+    const result = useCatalogs(actions, revision, listed);
     const callbacks = useMemo(() => makeCatalogActions(actions, refresh), [actions, refresh]);
     const interactive = active && !result.loading;
     if (result.error) return h(Text, { role: 'alert' }, result.error.message);
@@ -100,8 +98,7 @@ function createCatalogsPage({ Box, Text, Busy = Text, CatalogManager, Enabled, t
               ...result.value,
               ...callbacks,
               active: interactive,
-              onBack: terminalLayout ? () => go('inventory') : undefined,
-              inventory: terminalLayout ? scopedInventories(scope, current, other) : undefined,
+              ...(terminalLayout ? terminalCatalogs(props) : null),
             }),
           )
         : null,
@@ -109,116 +106,78 @@ function createCatalogsPage({ Box, Text, Busy = Text, CatalogManager, Enabled, t
   };
 }
 
-function browseDetails(
-  { Box, DetailHeading, Text, Action, DetailsPane, terminalLayout },
-  resource,
-  operations,
-  install,
-) {
+function browseDetails({ Box, Heading, Text, Action, DetailsPane = Box }, resource, operations) {
   if (!resource) return null;
-  const controls = h(
-    Box,
-    { row: terminalLayout, controls: 'details' },
-    terminalLayout ? h(Action, { label: 'Install resource', onActivate: () => install(resource) }) : null,
-    h(Action, { label: 'Preview / audit', shortcut: 'p', onActivate: () => operations.previewSource(resource) }),
-    h(Action, { label: 'Revisions', shortcut: 'v', onActivate: () => operations.browseHistory(resource) }),
-  );
+  const { name, description = '', kind = 'plugin', catalog = resource.offers?.[0]?.catalog } = resource;
   return h(
-    DetailsPane ?? Box,
-    DetailsPane
-      ? {
-          className: 'dashboard-resource-details',
-          label: 'Details',
-          inventory: terminalLayout,
-          footer: terminalLayout ? controls : undefined,
-        }
-      : null,
-    h(DetailHeading, null, 'Details'),
-    ...browseMetadata(Text, DetailHeading, resource, terminalLayout),
-    terminalLayout ? null : controls,
+    DetailsPane,
+    DetailsPane === Box ? null : { className: 'dashboard-resource-details', label: 'Details' },
+    h(Heading, null, 'Details'),
+    h(Text, null, `${name} · ${kind} · ${catalog ?? ''}`),
+    h(Text, null, description),
+    h(
+      Box,
+      { controls: 'details' },
+      h(Action, { label: 'Preview / audit', shortcut: 'p', onActivate: () => operations.previewSource(resource) }),
+      h(Action, { label: 'Revisions', shortcut: 'v', onActivate: () => operations.browseHistory(resource) }),
+    ),
   );
 }
 
-function browseMetadata(Text, Heading, resource, terminalLayout) {
-  const {
-    name,
-    description = '',
-    kind = 'plugin',
-    catalog = resource.offers?.[0]?.catalog,
-    licenseSpdx,
-    licenseStatus,
-  } = resource;
-  if (!terminalLayout)
-    return [
-      h(Text, { key: 'name' }, `${name} · ${kind} · ${catalog ?? ''}`),
-      h(Text, { key: 'description' }, description),
-    ];
-  return [
-    h(Text, { key: 'kind' }, kind),
-    h(Heading, { key: 'name' }, name),
-    h(Text, { key: 'description' }, description),
-    h(Heading, { key: 'catalog-label' }, 'CATALOG'),
-    h(Text, { key: 'catalog' }, catalog ?? 'Not reported'),
-    h(Heading, { key: 'license-label' }, 'LICENSE'),
-    h(Text, { key: 'license' }, licenseSpdx ?? licenseStatus ?? 'Not reported'),
-  ];
-}
+const pageAlerts = (Text, messages) => messages.map((message) => h(Text, { key: message, role: 'alert' }, message));
+
 function firstBrowseResource(result, Workspace) {
   if (Workspace !== Fragment) return result.resources[0] ?? result.pluginGroups?.[0];
 }
 
-function installedInScopes(resource, current, other) {
-  return (
-    Boolean(resource.key) &&
-    [current, other].some((inventory) => inventory?.resources.some(({ sourceKey }) => sourceKey === resource.key))
-  );
-}
-
-function browseLayout(terminalLayout, renderDetails, back, current, other, scope) {
-  if (!terminalLayout) return {};
+// One choice for every page of a terminal: whether the details of the selection are shown.
+function sharedDetails([view, setView]) {
   return {
-    renderDetails,
-    onBack: back,
-    inventory: { current: current?.resources, other: other?.resources, scope },
+    showDetails: view.showDetails,
+    toggleDetails: () => setView((value) => ({ ...value, showDetails: !value.showDetails })),
   };
 }
 
-function createBrowsePage({
-  Box,
-  Heading,
-  DetailHeading = Heading,
-  Text,
-  Busy = Text,
-  Action,
-  CatalogList,
-  Workspace = Fragment,
-  DetailsPane,
-  terminalLayout,
-}) {
-  const details = { Box, DetailHeading, Text, Action, DetailsPane, terminalLayout };
-  return function BrowsePage({ actions, revision, operations, active, current, other, go, scope }) {
-    const result = useDashboardResource(actions.browse, revision);
+// A terminal draws the details of the selection itself.
+function terminalBrowse({ current, other, scope, go, view, ...props }) {
+  return {
+    title: 'ADD FROM CATALOG',
+    onBack: () => go('inventory'),
+    inventory: { current: current?.resources, other: other?.resources, scope },
+    operations: props.operations,
+    message: props.message,
+    pluginInventory: props.pluginInventory,
+    ...sharedDetails(view),
+  };
+}
+
+function createBrowsePage(primitives) {
+  const { Box, Text, Busy = Text, CatalogList, Workspace = Fragment, terminalLayout } = primitives;
+  // A terminal tells these in its inventory.
+  const reported = terminalLayout ? () => [] : ({ errors }) => errors;
+  return function BrowsePage(props) {
+    const { actions, revision, operations, active, browse } = props;
+    // A terminal reads the catalogs with the workspace, before this page opens.
+    const read = useDashboardResource(terminalLayout ? noListing : actions.browse, revision);
+    const result = browse ?? read;
     const [resource, select] = useState();
-    if (result.loading) return h(Busy, { role: 'status' }, 'Loading catalog resources…');
     if (result.error) return h(Text, { role: 'alert' }, result.error.message);
-    const selectedResource = resource ?? firstBrowseResource(result.value, Workspace);
-    const install = (item) => (item.offers ? operations.nativeInstall(item) : operations.install(item));
-    const renderDetails = (item) => browseDetails(details, item, operations, install);
+    if (!result.value) return h(Busy, { role: 'status' }, 'Loading catalog resources…');
+    const selected = resource ?? firstBrowseResource(result.value, Workspace);
     const list = h(CatalogList, {
       ...result.value,
-      ...browseLayout(terminalLayout, renderDetails, () => go('inventory'), current, other, scope),
-      title: terminalLayout ? 'ADD FROM CATALOG' : 'Browse resources',
-      getInstalledStatus: terminalLayout ? (item) => installedInScopes(item, current, other) : undefined,
+      title: 'Browse resources',
+      ...(terminalLayout ? terminalBrowse(props) : null),
       active,
-      selected: selectedResource,
+      selected,
       onSelect: (_id, item) => select(item),
-      onInstall: install,
+      onInstall: (item) => (item.offers ? operations.nativeInstall(item) : operations.install(item)),
     });
     return h(
       Box,
       { inventory: terminalLayout },
-      result.value.errors.map((error) => h(Text, { key: error, role: 'alert' }, error)),
-      terminalLayout ? list : h(Workspace, null, list, renderDetails(selectedResource)),
+      pageAlerts(Text, reported(result.value)),
+      terminalLayout ? list : h(Workspace, null, list, browseDetails(primitives, selected, operations)),
     );
   };
 }
@@ -227,37 +186,37 @@ function sourceIdentity(resource) {
   return resource.sourceKey ?? resource.key ?? resource.offers?.[0]?.key;
 }
 
-function createInspection({ Inspection, Dialog, InspectionFrame = Dialog, Text, Busy = Text, Action }) {
-  return function InspectionDialog({ actions, dialog, setDialog, close, installRevision }) {
-    const { inspection, loading, resource, mode, ref } = dialog;
-    if (loading)
-      return h(
-        InspectionFrame,
-        { title: 'Source inspection', onClose: close },
-        h(Busy, { role: 'status' }, 'Loading source…'),
-      );
-    if (dialog.error)
-      return h(
-        InspectionFrame,
-        { title: 'Source inspection', onClose: close },
-        h(Text, { role: 'alert' }, dialog.error.message),
-      );
-    const revision = (next) => openInspection(actions, { ...dialog, ref: next }, setDialog);
-    const canInstall = ref && resource.kind !== 'plugin' && !resource.offers;
+function createSourcePreview({ Inspection, Dialog, Text, Busy = Text, Action }) {
+  return function SourcePreview({ dialog, onBack, onRevisionSelect, onInstall }) {
+    const frame = { title: 'Source inspection', onClose: onBack };
+    if (dialog.loading) return h(Dialog, frame, h(Busy, { role: 'status' }, 'Loading source…'));
+    if (dialog.error) return h(Dialog, frame, h(Text, { role: 'alert' }, dialog.error.message));
     return h(
-      InspectionFrame,
-      { title: 'Source inspection', onClose: close },
+      Dialog,
+      frame,
       h(Inspection, {
-        ...inspection,
+        ...dialog.inspection,
         revisions: dialog.revisions,
-        title: mode === 'local' ? 'Installed preview / audit' : 'Source preview / audit',
-        onBack: close,
-        onRevisionSelect: revision,
+        title: dialog.mode === 'local' ? 'Installed preview / audit' : 'Source preview / audit',
+        onBack,
+        onRevisionSelect,
       }),
-      canInstall
-        ? h(Action, { label: 'Install this revision', onActivate: () => installRevision(resource, ref) })
-        : null,
+      onInstall ? h(Action, { label: 'Install this revision', onActivate: onInstall }) : null,
     );
+  };
+}
+
+function createInspection(primitives) {
+  const { SourcePreview = createSourcePreview(primitives) } = primitives;
+  return function InspectionDialog({ actions, dialog, setDialog, close, installRevision }) {
+    const { resource, ref } = dialog;
+    const canInstall = ref && resource.kind !== 'plugin' && !resource.offers;
+    return h(SourcePreview, {
+      dialog,
+      onBack: close,
+      onRevisionSelect: (next) => openInspection(actions, { ...dialog, ref: next }, setDialog),
+      onInstall: canInstall ? () => installRevision(resource, ref) : undefined,
+    });
   };
 }
 
@@ -284,8 +243,8 @@ async function openInspection(actions, dialog, setDialog) {
   }
 }
 
-async function openRevisions(actions, resource, setDialog) {
-  const settle = openPending(setDialog, { mode: 'revisions', resource });
+async function openRevisions(actions, resource, purpose, setDialog) {
+  const settle = openPending(setDialog, { mode: 'revisions', resource, purpose });
   try {
     settle({ revisions: await actions.history({ id: sourceIdentity(resource) }) });
   } catch (error) {
@@ -293,32 +252,39 @@ async function openRevisions(actions, resource, setDialog) {
   }
 }
 
-function browseHistory(useChooser, actions, resource, scope, setDialog) {
-  if (useChooser && resource.kind !== 'plugin' && !resource.offers) return openRevisions(actions, resource, setDialog);
+// A terminal chooses a revision first; the browser lists them beside the source. `purpose` is what the choice is for.
+function showHistory({ actions, scope, setDialog, RevisionChooser }, resource, purpose) {
+  if (RevisionChooser) return openRevisions(actions, resource, purpose, setDialog);
   return openInspection(actions, { mode: 'history', resource, scope }, setDialog);
 }
 
-function workspaceOperations({ actions, scope, setDialog, NativeInstall, Contribution, RevisionChooser }) {
+// Asks for a change and applies it: in the dialog of a terminal, or with the shared review.
+function requestChange({ actions, scope, setDialog, ChangeDialog }, operation, resource, ref) {
+  const id = operation === 'update' ? resource.sourceKey : resource.key;
+  const payload = { id, installedId: resource.key, scope, ref };
+  if (!ChangeDialog) return beginReview(actions, operation, payload, setDialog);
+  setDialog({ mode: 'change', change: { operation, resource, payload: { ...payload, operation } } });
+}
+
+// Updates every skill: at once in a terminal, or after the shared review.
+function requestBulkUpdate({ actions, scope, setDialog, BulkUpdate }, resources) {
+  if (BulkUpdate) return setDialog({ mode: 'bulk', resources, scope });
+  const selected = resources.map(({ key, sourceKey }) => ({ id: sourceKey, installedId: key }));
+  void beginReview(actions, 'bulk', { resources: selected, scope }, setDialog);
+}
+
+function workspaceOperations(context) {
+  const { actions, scope, setDialog, NativeInstall, Contribution } = context;
   return {
     preview: (resource) => openInspection(actions, { mode: 'local', resource, scope }, setDialog),
-    previewSource: (resource) => openInspection(actions, { mode: 'source', resource }, setDialog),
-    history: (resource) => openInspection(actions, { mode: 'history', resource, scope }, setDialog),
-    browseHistory: (resource) => browseHistory(Boolean(RevisionChooser), actions, resource, scope, setDialog),
+    previewSource: (resource, ref) => openInspection(actions, { mode: 'source', resource, ref }, setDialog),
+    history: (resource) => showHistory(context, resource, 'update'),
+    browseHistory: (resource) => showHistory(context, resource, resource.offers ? 'preview' : 'install'),
+    // A source that the page has read itself.
+    showInspection: (resource, inspection) => setDialog({ mode: 'source', resource, inspection }),
     install: (resource, ref) => setDialog({ mode: 'options', resource, ref }),
-    change: (operation, resource) =>
-      beginReview(
-        actions,
-        operation,
-        { id: operation === 'update' ? resource.sourceKey : resource.key, installedId: resource.key, scope },
-        setDialog,
-      ),
-    bulk: (resources) =>
-      beginReview(
-        actions,
-        'bulk',
-        { resources: resources.map(({ key, sourceKey }) => ({ id: sourceKey, installedId: key })), scope },
-        setDialog,
-      ),
+    change: (operation, resource, ref) => requestChange(context, operation, resource, ref),
+    bulk: (resources) => requestBulkUpdate(context, resources),
     nativeInstall: (resource) => setDialog({ mode: 'native', resource, Component: NativeInstall }),
     contribute: Contribution
       ? (resource) => setDialog({ mode: 'contribution', resource, scope, Component: Contribution })
@@ -332,50 +298,102 @@ function closeWorkspaceDialog(actions, dialog, setDialog) {
   setDialog(null);
 }
 
+// What a terminal does after a change: the wait lasts until the resources are read again, then the result goes to the
+// details of the page. The reason of a failure goes there too.
+function bulkHandlers({ dialog, setDialog, refreshThen, setUpdateNotice }) {
+  return {
+    onStart: () => setUpdateNotice(null),
+    onDone: (notice) =>
+      refreshThen(() => {
+        setUpdateNotice({ ...notice, scope: dialog.scope });
+        setDialog(null);
+      }),
+  };
+}
+
+function changeHandlers({ setDialog, refreshThen, setMessage }, close) {
+  return {
+    onStart: () => setMessage(''),
+    onClose: close,
+    onFailed: setMessage,
+    onDone: (message) =>
+      refreshThen(() => {
+        setMessage(message);
+        setDialog(null);
+      }),
+  };
+}
+
+function chooseRevision(operations, { purpose, resource }, ref) {
+  if (purpose === 'update') return operations.change('update', resource, ref);
+  if (purpose === 'preview') return operations.previewSource(resource, ref);
+  return operations.install(resource, ref);
+}
+
 function createModal(primitives) {
-  const InstallOptions = createInstallOptions(primitives);
+  const InstallOptions = primitives.InstallOptions ?? createInstallOptions(primitives);
   const Review = createReviewDialog(primitives);
   const Inspection = createInspection(primitives);
-  return function WorkspaceModal({ dialog, actions, setDialog, refresh, roots, scope, operations }) {
+  const views = {
+    bulk: ({ dialog, actions, ...props }) =>
+      h(primitives.BulkUpdate, { ...dialog, ...bulkHandlers({ dialog, ...props }), actions }),
+    review: ({ dialog, actions, setDialog, refresh, roots }, close) =>
+      h(Review, {
+        state: dialog,
+        roots,
+        onContinue: () => applyReview(actions, dialog, setDialog, refresh),
+        onClose: close,
+      }),
+  };
+  return function WorkspaceModal(props) {
+    const { dialog, actions, setDialog, refresh, refreshPlugins, roots, scope, inventories, operations } = props;
     const close = () => closeWorkspaceDialog(actions, dialog, setDialog);
+    const handlers = changeHandlers(props, close);
+    if (views[dialog.mode]) return views[dialog.mode](props, close);
     switch (dialog.mode) {
       case 'options':
         return h(InstallOptions, {
           ...dialog,
           roots,
           initialScope: dialog.resource.sourceKey ? scope : 'user',
-          onClose: close,
+          ...handlers,
+          actions,
+          inventories,
           onContinue: (payload) => beginReview(actions, 'install', payload, setDialog),
         });
-      case 'review':
-        return h(Review, {
-          state: dialog,
-          roots,
-          onContinue: () => applyReview(actions, dialog, setDialog, refresh),
-          onClose: close,
-        });
+      case 'change':
+        return h(primitives.ChangeDialog, { ...handlers, actions, change: dialog.change });
       case 'revisions':
         return h(primitives.RevisionChooser, {
           ...dialog,
+          updates: dialog.purpose === 'update',
           onBack: close,
-          onSelect: (ref) => operations.install(dialog.resource, ref),
+          onSelect: (ref) => chooseRevision(operations, dialog, ref),
         });
       case 'native':
       case 'contribution':
-        return h(dialog.Component, { resource: dialog.resource, scope: dialog.scope, onBack: close });
+        return h(dialog.Component, {
+          resource: dialog.resource,
+          scope: dialog.scope,
+          onBack: close,
+          onChanged: refreshPlugins,
+        });
       default:
         return h(Inspection, { actions, dialog, setDialog, close, installRevision: operations.install });
     }
   };
 }
 
-function versionDialog({ Dialog, Text, Action }, notice, dismiss, request) {
-  return h(
-    Dialog,
-    { title: 'Kitia update available', onClose: dismiss, closeLabel: 'Later' },
-    h(Text, null, `Kitia ${notice.latest} is available.`),
-    notice.manager ? h(Action, { label: 'Update', onActivate: request }) : h(Text, null, notice.manualUpdate),
-  );
+function createVersionNotice({ Dialog, Text, Action }) {
+  return function VersionNotice({ notice, dismiss, requestUpdate }) {
+    return h(
+      Dialog,
+      { title: 'Kitia update available', onClose: dismiss, closeLabel: 'Later' },
+      h(Text, null, `Kitia ${notice.latest} is available.`),
+      notice.manager ? null : h(Text, null, notice.manualUpdate),
+      notice.manager ? h(Action, { label: 'Update', onActivate: requestUpdate }) : null,
+    );
+  };
 }
 
 function workspaceNavigation({ Box, Action }, page, go, openGuide, onExit) {
@@ -417,24 +435,45 @@ function navigation(primitives, props) {
   );
 }
 
-function NoShortcuts() {
-  return null;
-}
-
-function workspaceShortcuts(ShortcutPanel, page, terminalLayout) {
-  return page === 'marketplace' && terminalLayout ? null : h(ShortcutPanel, { page });
-}
-
 function workspacePage(pages, page, props) {
   const Page = pages[page];
   return h(Page, props);
 }
 
-// A terminal reports an unreadable installation inventory once, in the inventory itself and for the chosen scope.
-function pageErrors(terminalInventory, current, other, migrations) {
-  if (!terminalInventory) return { current: current.error, migrations };
-  const reported = current.error || other.error;
-  return { migrations: reported ? { ...migrations, error: undefined } : migrations };
+// What a terminal tells above the installed resources. An unreadable installation inventory is told once, for its scope.
+function inventoryProblems({ phase, error, current, other }, migrations) {
+  return {
+    error: current.error,
+    otherError: other.error,
+    refreshError: phase === 'ready' ? error : undefined,
+    migrationError: current.error || other.error ? undefined : migrations.error,
+  };
+}
+
+const outdatedInventories = ({ value = [] }) => value.filter(({ state }) => !['current', 'missing'].includes(state));
+
+const nothingStops = () => undefined;
+
+// Reads the workspace again, then calls `finish` once it is there.
+function useRefreshThen({ settled }, revision, refresh) {
+  const [awaited, wait] = useState(null);
+  useEffect(() => {
+    if (!awaited || !settled || revision <= awaited.revision) return;
+    wait(null);
+    awaited.finish();
+  }, [awaited, revision, settled]);
+  return (finish) => {
+    wait({ finish, revision });
+    refresh();
+  };
+}
+
+// What covers the page of a terminal before anything else: a wait, or a workspace that cannot be used.
+function workspaceStop({ phase, error, settled }, migrations, refreshing) {
+  if (phase !== 'ready') return { phase, error };
+  if (refreshing && !settled) return { phase: 'refreshing' };
+  const outdated = outdatedInventories(migrations);
+  return outdated.length ? { phase: 'outdated', outdated } : undefined;
 }
 
 export function createDashboard(primitives) {
@@ -449,8 +488,8 @@ export function createDashboard(primitives) {
     Contribution,
     Frame = Box,
     Overlay = Fragment,
-    ShortcutPanel = NoShortcuts,
     Guide = createGettingStartedGuide({ Section: Dialog, Text, Action }),
+    VersionNotice: Version = createVersionNotice(primitives),
     terminalLayout = false,
   } = primitives;
   const pages = {
@@ -460,18 +499,31 @@ export function createDashboard(primitives) {
     marketplace: Marketplace,
   };
   const Modal = createModal(primitives);
+  const noticeOf = terminalLayout ? () => null : migrationNotice;
+  const stopFor = terminalLayout ? workspaceStop : nothingStops;
+  const useWorkspace = terminalLayout ? createTerminalWorkspace(primitives.pluginInventory) : useBrowserWorkspace;
   return function Dashboard({ actions, onExit, onUpdateRequested }) {
     const [page, go] = useState('inventory');
     const [marketplaceVisit, visitMarketplace] = useState(0);
     const [scope, switchScope] = useState('user');
     const [revision, advance] = useState(0);
+    const [pluginRevision, advancePlugins] = useState(0);
     const [guide, setGuide] = useState(null);
     const [dialog, setDialog] = useState(null);
+    const [message, setMessage] = useState('');
+    const [updateNotice, setUpdateNotice] = useState(null);
     const [maintenanceError, setMaintenanceError] = useState(null);
     const inventoryView = useState(initialInventoryView);
-    const { current, other, session } = useDashboardReads(actions, scope, revision);
+    const session = useDashboardResource(actions.session);
+    const { version, roots = {} } = session.value ?? {};
+    const workspace = useWorkspace(actions, scope, revision, pluginRevision);
+    const { current, other } = workspace;
     const migrations = useDashboardResource(actions.migrations);
     const refresh = () => advance((value) => value + 1);
+    const refreshThen = useRefreshThen(workspace, revision, refresh);
+    const refreshPlugins = () => advancePlugins((value) => value + 1);
+    const [refreshed, markRefreshed] = useState(-1);
+    const stop = stopFor(workspace, migrations, refreshed === revision);
     const operations = workspaceOperations({
       actions,
       scope,
@@ -479,14 +531,17 @@ export function createDashboard(primitives) {
       NativeInstall,
       Contribution,
       RevisionChooser: primitives.RevisionChooser,
+      ChangeDialog: primitives.ChangeDialog,
+      BulkUpdate: primitives.BulkUpdate,
     });
-    const { notice, dismiss } = useVersionNotice(actions);
+    const { notice, dismiss } = useVersionNotice(actions, terminalLayout);
     useFirstRun(session.value, setGuide);
-    const showingGuide = guide !== null;
-    const visibleNotice = modalNotice(showingGuide, dialog, notice);
-    const visiblePage = guidePage(terminalLayout, guide, page);
-    const active = !(showingGuide || dialog || visibleNotice);
-    const errors = pageErrors(terminalLayout && visiblePage === 'inventory', current, other, migrations);
+    const { showingGuide, visibleNotice, active } = coverOf({ guide, stop, dialog, notice });
+    const visiblePage = guidePage(terminalLayout && showingGuide, guide, page);
+    const closeGuide = () => {
+      setGuide(null);
+      if (terminalLayout) go('inventory');
+    };
     const requestUpdate = async () => {
       try {
         await actions.requestUpdate();
@@ -499,12 +554,12 @@ export function createDashboard(primitives) {
     };
     return h(
       Frame,
-      { overlay: !active, page: visiblePage },
+      { overlay: !active, page: visiblePage, highlighted: showingGuide },
       h(
         Enabled,
         { active },
         navigation(primitives, {
-          version: session.value?.version,
+          version,
           page: visiblePage,
           installed: installedTotal(current, other),
           go,
@@ -517,10 +572,11 @@ export function createDashboard(primitives) {
           onExit,
         }),
       ),
-      migrationNotice(Text, errors.migrations),
-      [session.error, errors.current, maintenanceError]
-        .filter(Boolean)
-        .map((error) => h(Text, { key: error.message, role: 'alert' }, error.message)),
+      noticeOf(Text, migrations),
+      pageAlerts(
+        Text,
+        [session.error, terminalLayout ? undefined : current.error, maintenanceError].flatMap(errorMessage),
+      ),
       h(
         Enabled,
         { active },
@@ -530,42 +586,73 @@ export function createDashboard(primitives) {
           operations,
           revision,
           refresh,
+          refreshPlugins,
+          reload: () => {
+            markRefreshed(revision + 1);
+            refresh();
+          },
           current: current.value,
           other: other.value,
-          error: current.error,
-          otherError: other.error,
+          ...inventoryProblems(workspace, migrations),
           view: inventoryView,
           loading: current.loading,
           active,
           go,
           scope,
           switchScope,
+          message,
+          updateNotice,
+          browse: workspace.browse,
+          listed: workspace.listed,
+          pluginInventory: workspace.pluginInventory,
         }),
       ),
-      workspaceShortcuts(ShortcutPanel, visiblePage, terminalLayout),
       h(
         Overlay,
-        overlayProps(Overlay, primitives.Brand, showingGuide, dialog, session.value),
-        showingGuide ? h(Guide, { step: guide, onStep: setGuide, onClose: () => setGuide(null) }) : null,
-        visibleNotice ? versionDialog(primitives, notice, dismiss, requestUpdate) : null,
+        overlayProps(Overlay, primitives.Brand, showingGuide, dialog, version),
+        showingGuide ? h(Guide, { step: guide, onStep: setGuide, onClose: closeGuide }) : null,
+        stop ? h(primitives.WorkspaceStop, { ...stop, onExit }) : null,
+        visibleNotice ? h(Version, { notice, installed: version, dismiss, requestUpdate }) : null,
         dialog
-          ? h(Modal, { dialog, actions, setDialog, refresh, roots: session.value?.roots ?? {}, scope, operations })
+          ? h(Modal, {
+              dialog,
+              actions,
+              setDialog,
+              setMessage,
+              setUpdateNotice,
+              refresh,
+              refreshThen,
+              refreshPlugins,
+              roots,
+              scope,
+              inventories: inventoriesByScope(scope, current, other),
+              operations,
+            })
           : null,
       ),
     );
   };
 }
 
-function guidePage(terminalLayout, guide, page) {
-  return terminalLayout && guide !== null ? ['inventory', 'browse', 'catalogs'][guide] : page;
+const errorMessage = (error) => (error ? [error.message] : []);
+
+function guidePage(guided, guide, page) {
+  return guided ? ['inventory', 'browse', 'catalogs'][guide] : page;
 }
 
-function overlayProps(Overlay, Brand, guide, dialog, session) {
-  return Overlay === Fragment ? null : { mode: guide ? 'guide' : dialog?.mode, version: session?.version, Brand };
+// `ready` tells a preview that has its files from one that waits or failed, which leaves the page in view.
+function overlayProps(Overlay, Brand, guide, dialog, version) {
+  if (Overlay === Fragment) return null;
+  const mode = guide ? 'guide' : dialog?.mode;
+  return { mode, ready: Boolean(dialog?.inspection?.files.length), version, Brand };
 }
 
-function modalNotice(showingGuide, dialog, notice) {
-  return !showingGuide && !dialog && notice;
+// Only one thing covers the page: what stops the dashboard, then the guide, a dialog and the notice of a new version.
+function coverOf({ guide, stop, dialog, notice }) {
+  const showingGuide = guide !== null && !stop;
+  const covered = Boolean(stop || showingGuide || dialog);
+  const visibleNotice = !covered && Boolean(notice);
+  return { showingGuide, visibleNotice, active: !covered && !visibleNotice };
 }
 
 function migrationNotice(Text, migrations) {

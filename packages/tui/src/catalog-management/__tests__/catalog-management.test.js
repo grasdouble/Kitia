@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { render } from 'ink';
-import { createElement as h } from 'react';
+import { createElement as h, useState } from 'react';
 
+import { quiet } from '../../__tests__/quiet.js';
 import { Frame } from '../../dashboard/primitives.js';
 import { createCatalogManagementScreen } from '../index.js';
 
@@ -46,9 +46,15 @@ function terminal() {
   return { stdin, stdout, stderr, frame: () => frame };
 }
 
+// Stands in for the dashboard, which holds whether the details are shown for all its pages.
+function Page({ Screen, ...props }) {
+  const [showDetails, show] = useState(true);
+  return h(Screen, { ...props, showDetails, toggleDetails: () => show(!showDetails) });
+}
+
 async function open(t, props, Screen = createCatalogManagementScreen()) {
   const io = terminal();
-  const instance = render(h(Frame, { page: 'catalogs' }, h(Screen, props)), {
+  const instance = render(h(Frame, { page: 'catalogs' }, h(Page, { Screen, ...props })), {
     ...io,
     debug: true,
     interactive: true,
@@ -58,7 +64,7 @@ async function open(t, props, Screen = createCatalogManagementScreen()) {
   const close = () => instance.unmount();
   t.after(close);
   const settle = async () => {
-    await delay(40);
+    await quiet();
     await instance.waitUntilRenderFlush();
   };
   const send = async (...inputs) => {
@@ -89,7 +95,7 @@ test('the catalogs are listed with their status, the buttons above them and the 
     frame,
   );
   assert.match(frame, /CONNECTED CATALOGS 2/);
-  assert.match(frame, /› Alpha +3 +1 +OUTDATED/);
+  assert.match(frame, /›  Alpha +3 +1 +OUTDATED/);
   assert.match(frame, /Zulu +3 +1 +UP TO DATE/);
   for (const text of ['DETAILS', 'catalog', 'REPOSITORY', 'https://github.com/acme/alpha'])
     assert.ok(frame.includes(text));
@@ -104,7 +110,7 @@ test('D hides and shows the details, and only Delete asks for a removal', async 
   await screen.send('d');
   assert.match(screen.frame(), /REPOSITORY/);
   await screen.send(remove);
-  assert.match(screen.frame(), /REMOVE CATALOG[\s\S]*↑↓ SELECT · ENTER CONTINUE · ESC CANCEL/);
+  assert.match(screen.frame(), /REMOVE CATALOG[\s\S]*ENTER CONTINUE · ESC CANCEL[\s\S]*↑↓ SELECT/);
 });
 
 test('a removal asks twice, then says what it keeps', async (t) => {
@@ -118,14 +124,24 @@ test('a removal asks twice, then says what it keeps', async (t) => {
     },
   });
   await screen.send(remove, enter);
-  assert.match(screen.frame(), /CONFIRM CATALOG REMOVAL[\s\S]*Y \/ ENTER REMOVE · N \/ ESC BACK/);
+  assert.match(screen.frame(), /CONFIRM CATALOG REMOVAL[\s\S]*ENTER CONFIRM · Y\/N SHORTCUTS[\s\S]*←\/→ CHOOSE/);
   assert.deepEqual(calls, []);
   await screen.send('y', 'y', enter, escape);
   assert.deepEqual(calls, ['alpha']);
-  assert.match(screen.frame(), /Removing catalog Alpha…[\s\S]*PLEASE WAIT/);
+  assert.match(screen.frame(), /LOADING[\s\S]*Removing catalog Alpha\.\.\./);
   removal.resolve({ catalog: 'Alpha' });
   await screen.settle();
   assert.match(screen.frame(), /Removed catalog Alpha\. Installed artifacts were not removed\./);
+});
+
+test('Enter takes the highlighted button of a removal, which is Back until an arrow moves it', async (t) => {
+  const calls = [];
+  const screen = await open(t, { catalogs: [alpha], onRemove: (id) => calls.push(id) });
+  await screen.send(remove, enter, enter);
+  assert.deepEqual(calls, []);
+  assert.match(screen.frame(), /Choose a user catalog to remove/);
+  await screen.send(enter, right, enter);
+  assert.deepEqual(calls, ['alpha']);
 });
 
 test('the preset picker shows each repository', async (t) => {
@@ -150,7 +166,7 @@ test('one refresh and a refresh of all wait, then report counts, with failures b
     }),
   });
   await screen.send('r');
-  assert.match(screen.frame(), /REFRESH CATALOG[\s\S]*Refreshing Alpha…[\s\S]*PLEASE WAIT/);
+  assert.match(screen.frame(), /LOADING[\s\S]*Refreshing Alpha\.\.\./);
   refreshing.resolve({ catalog: 'alpha', resources: 3 });
   await screen.settle();
   assert.match(screen.frame(), /Refreshed Alpha · 3 resources indexed\./);
@@ -188,10 +204,13 @@ test('the add wizard checks each step and waits for the index', async (t) => {
   assert.match(screen.frame(), /ADD CATALOG[\s\S]*Catalog name: …▏[\s\S]*ENTER CONTINUES · ESC CANCEL/);
   await screen.send(...typed('Team'), enter, ...typed('notaurl'), enter);
   assert.match(screen.frame(), /HTTPS GitHub URL: notaurl▏[\s\S]*Enter an HTTPS GitHub repository URL\./);
+  // A key that edits nothing leaves the reason there.
+  await screen.send('\t');
+  assert.match(screen.frame(), /Enter an HTTPS GitHub repository URL\./);
   await screen.send(...Array(7).fill('\x7f'), ...typed(team.repository), enter);
-  assert.match(screen.frame(), /Choose catalog setup:[\s\S]*› Basic[\s\S]*Custom[\s\S]*← → CHOOSE/);
+  assert.match(screen.frame(), /Choose catalog setup:[\s\S]*│ BASIC │ │ CUSTOM │[\s\S]*← → CHOOSE/);
   await screen.send(right, right, enter);
-  assert.match(screen.frame(), /Adding catalog Team…/);
+  assert.match(screen.frame(), /Adding catalog Team\.\.\./);
   // Neither a second Enter nor Escape may start it again or hide it.
   await screen.send(enter, escape, enter);
   assert.deepEqual(calls, [{ name: 'Team', url: team.repository, setup: 'basic', entries: [] }]);
@@ -206,7 +225,7 @@ test('a custom catalog is a list of entries that are added and removed one by on
   const calls = [];
   const screen = await open(t, { catalogs: [], onAdd: (definition) => (calls.push(definition), { resources: 2 }) });
   await screen.send('a', ...typed('Team'), enter, ...typed(team.repository), enter, right, enter);
-  assert.match(screen.frame(), /Artifact kind:[\s\S]*› skill[\s\S]*agent[\s\S]*instruction/);
+  assert.match(screen.frame(), /Artifact kind:[\s\S]*│ SKILL │ │ AGENT │ │ INSTRUCTION │/);
   await screen.send(enter, enter);
   assert.match(screen.frame(), /Enter a safe repository-relative directory or Markdown file path\./);
   await screen.send(...typed('skills/'), enter);
@@ -260,7 +279,7 @@ test('an import leaves out what is configured and lists what it did', async (t) 
       calls.push(value);
       return {
         added: ['Extra'],
-        ignored: [{ name: 'Alpha', reason: 'Catalog name already exists.' }],
+        ignored: [{ name: 'Late', reason: 'Catalog name already exists.' }],
         refreshed: [],
         refreshFailures: [{ name: 'Extra', message: 'Repository not found' }],
       };
@@ -270,8 +289,9 @@ test('an import leaves out what is configured and lists what it did', async (t) 
   assert.match(screen.frame(), /› \[ \] Alpha · already configured/);
   // Space leaves a configured catalog out, and takes Team out of the selection.
   await screen.send(' ', down, ' ', save);
-  assert.deepEqual(calls, [{ catalog_version: 1, sources: [existing, extra] }]);
-  for (const line of ['Added (1): Extra', 'Alpha: Catalog name already exists.', 'Extra: Repository not found']) {
+  assert.deepEqual(calls, [{ catalog_version: 1, sources: [extra] }]);
+  assert.match(screen.frame(), /Added \(1\)[\s\S]*Imported 1, ignored 1, refreshed 0, refresh failed 1\./);
+  for (const line of ['Added (1): Extra', 'Late: Catalog name already exists.', 'Extra: Repository not found']) {
     assert.ok(screen.frame().includes(line), line);
   }
 });
@@ -297,16 +317,53 @@ test('an export copies the configuration and says so in one line', async (t) => 
   assert.deepEqual(copied, [`${JSON.stringify(configuration, null, 2)}\n`]);
   assert.match(screen.frame(), /Configuration copied to clipboard\./);
   assert.doesNotMatch(screen.frame(), /catalog_version/);
+  await screen.send(' ');
+  assert.match(screen.frame(), /EXPORT CATALOGS/);
+  await screen.send(enter);
+  assert.doesNotMatch(screen.frame(), /EXPORT CATALOGS/);
 });
 
-test('an export that cannot reach the clipboard shows the configuration', async (t) => {
+test('an export that cannot reach the clipboard only says why', async (t) => {
   const screen = await open(t, {
     catalogs: [alpha],
     onExportConfiguration: () => ({ catalog_version: 1, sources: [team] }),
     onCopyConfiguration: () => Promise.reject(new Error('clipboard denied')),
   });
   await screen.send('x', enter);
-  assert.match(screen.frame(), /clipboard denied[\s\S]*"repository": "https:\/\/github\.com\/acme\/team"/);
+  assert.match(screen.frame(), /EXPORT CATALOGS[\s\S]*clipboard denied/);
+  assert.doesNotMatch(screen.frame(), /"repository"/);
+});
+
+test('only Delete opens the removal, not Backspace', async (t) => {
+  const screen = await open(t, { catalogs: [alpha] });
+  await screen.send('\x7f');
+  assert.doesNotMatch(screen.frame(), /REMOVE CATALOG/);
+  await screen.send(remove);
+  assert.match(screen.frame(), /REMOVE CATALOG/);
+});
+
+test('a failed refresh of one catalog names it', async (t) => {
+  const screen = await open(t, { catalogs: [alpha], onRefresh: () => Promise.reject(new Error('no access')) });
+  await screen.send('r');
+  assert.match(screen.frame(), /Catalog Alpha was not refreshed\. Failed: 1 catalog\./);
+});
+
+test('a long import shows the end of its text and eight choices', async (t) => {
+  const sources = Array.from({ length: 12 }, (_value, index) => ({
+    name: `Import ${index + 1}`,
+    repository: `https://github.com/other/i${index + 1}`,
+  }));
+  const screen = await open(t, { catalogs: [alpha] });
+  await screen.send('I', JSON.stringify({ catalog_version: 1, sources }, null, 2));
+  assert.doesNotMatch(screen.frame(), /│ {4}"name": "Import 1",|catalog_version/);
+  await screen.send(save);
+  assert.match(screen.frame(), /Import 8 [\s\S]*…/);
+  assert.doesNotMatch(screen.frame(), /Import 9 /);
+  await screen.send(...Array(6).fill(down));
+  assert.match(screen.frame(), /…[\s\S]*› \[x\] Import 7 [\s\S]*Import 11 [\s\S]*…/);
+  // An empty configuration has nothing to choose.
+  await screen.send(escape, escape, 'I', '{"catalog_version":1,"sources":[]}', save, down, ' ');
+  assert.match(screen.frame(), /Choose which catalogs to import:/);
 });
 
 test('catalogs keep the order they were added in until another sort is chosen', async (t) => {
@@ -323,28 +380,31 @@ test('the search shows a cursor, Escape clears it, and no match says so', async 
   assert.match(screen.frame(), /zu▏/);
   assert.doesNotMatch(screen.frame(), /Alpha +3/);
   await screen.send(...typed('qq'));
-  assert.match(screen.frame(), /No user catalogs connected[\s\S]*DETAILS|DETAILS[\s\S]*No user catalogs connected/);
+  assert.match(screen.frame(), /No user catalogs connected/);
+  // Without a match, there are no details and no actions on a catalog.
+  assert.doesNotMatch(screen.frame(), /DETAILS|E edit|Delete remove/);
   await screen.send(escape);
   assert.match(screen.frame(), /Search resources…[\s\S]*Alpha +3/);
 });
 
-test('R on a selection hidden by search refreshes nothing, and Shift-R refreshes all', async (t) => {
+test('a search selects its first match, on which R acts, and Shift-R refreshes all', async (t) => {
   const calls = [];
   const screen = await open(t, {
     catalogs: [alpha, zulu],
     onRefresh: (id) => calls.push(id),
     onRefreshAll: () => (calls.push('all'), {}),
   });
-  await screen.send('f', ...typed('zulu'), enter, 'r', 'R');
-  assert.deepEqual(calls, ['all']);
+  await screen.send('f', ...typed('zulu'), enter);
+  assert.match(screen.frame(), /›  Zulu/);
+  await screen.send('r', enter, 'R');
+  assert.deepEqual(calls, ['zulu', 'all']);
 });
 
 test('the selection, search and sort stay while other pages are visited', async (t) => {
   const Screen = createCatalogManagementScreen();
   const first = await open(t, { catalogs: [alpha, zulu] }, Screen);
-  await first.send(down, 'd');
+  await first.send(down);
   first.close();
   const second = await open(t, { catalogs: [alpha, zulu] }, Screen);
-  assert.match(second.frame(), /› Zulu/);
-  assert.doesNotMatch(second.frame(), /REPOSITORY/);
+  assert.match(second.frame(), /›  Zulu/);
 });

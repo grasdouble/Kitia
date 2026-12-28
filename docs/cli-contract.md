@@ -167,12 +167,18 @@ inventory. The CLI defaults to project scope; use `--scope user` for the home
 inventory or `--target <dir>` for a different project. Use `--catalog <name>`,
 `--copy <path>`, and `--destination <dir>` to select a configured catalog, a
 detected local entry file, and a catalog discovery directory. Repeat
-`--exclude <path>` to omit optional skill files. `--preview-only` can run without
+`--exclude <path>` to omit optional skill files; a path that is not in the copy is
+refused. `--preview-only` can run without
 a terminal when these selections are supplied explicitly. `--title` and
 `--body` can set PR text; the CLI has no non-interactive submission option.
 The pull request title defaults to `feat(<kind>): add <id>`. It also serves as
 the commit subject. Custom titles must follow Conventional Commits, for example
-`feat(skill): add review`.
+`feat(skill): add review`, on one line of at most 256 characters; the description
+takes at most 65,536. A possible secret in either one is refused, as in the
+files. The commit carries the name and the `noreply` address of your GitHub
+account, not your local Git identity, and runs no local hook or signature.
+Contributions use github.com, whatever host `GH_HOST` names, and Git logs in with
+your `gh` account only.
 
 Kitia proposes one new artifact at a time. An agent or instruction contributes
 one Markdown file; a skill includes its required `SKILL.md` and reviewed
@@ -182,13 +188,26 @@ for binary files. Links and detected secrets block submission; secret scanning
 does not guarantee that no secrets are present. Each file is limited to 2 MiB,
 with an 8 MiB total and at most 512 entries per skill.
 
+In the dashboard, the form lists the configured catalogs, the local copies, and
+the directories where the chosen catalog finds new artifacts; `R` reads them
+again. The review has three pages, which `Tab` goes through: the files with their
+tree, the title and description of the pull request (`T`, `B`), and the excluded
+files. `/` finds a file and `Space` leaves it out or takes it back. `S` checks
+the files and the repository once more before the last question; if anything
+changed, it shows the new proposal instead.
+
 The catalog must already discover the selected directory or use the Basic
 layout. Kitia does not change Custom mappings or replace cataloged artifacts.
 The review shows the published identifier, the base branch and commit, and the
 push repository, its visibility, and any planned fork. GitHub CLI authentication
 is required. Confirm after reviewing: Kitia creates a ready-for-review pull
 request from a dedicated branch in the target repository or a personal fork.
-Artifacts are visible in the push repository as soon as GitHub receives them,
+Without write access, Kitia uses your existing fork of the catalog, also a renamed
+one, or plans a new one; the review says which. It creates that fork only after
+you confirm the pull request, never for a review or `--preview-only`. A catalog
+that forbids forks, or an internal one, needs write access or a fork that you
+already have. If the pull request then fails, the next review reuses the fork and
+its branch. Artifacts are visible in the push repository as soon as GitHub receives them,
 even if opening the pull request fails. Changes to the proposal require a new
 review. Retry the same proposal if a branch was created but the pull request
 could not be confirmed. Kitia never merges the PR or changes the local copy;
@@ -201,7 +220,8 @@ Run `kitia contribute <skill|agent|instruction> <id> --installed`, or select
 `--scope user` for user skills and agents and `--catalog <name>` to disambiguate
 recorded installations. Kitia selects the only changed copy automatically. If
 multiple copies have eligible changes, or one copy cannot be verified,
-explicitly choose a verified changed copy. A non-interactive preview lists
+explicitly choose a verified changed copy. In the dashboard, files of a skill can
+also be left out of the proposal. A non-interactive preview lists
 those choices and requires `--copy <path>`; it also accepts `--copy` to inspect
 a specific recorded copy without inspecting the others. If nothing eligible
 changed, Kitia stops without publishing.
@@ -333,15 +353,15 @@ configuration and code to review; binary or oversized files, symlinks, and
 submodules can limit coverage. This report does not certify safety or attest
 to the version a native client will install.
 
-In the terminal dashboard, **Install resource** from **Add** lists the clients
-that offer the plugin. Each action has a number: press it to select a client,
-change its scope, inspect its source, or choose **Install selected targets**.
-You can select several clients. **Back** or `Esc` closes the list; while a
-confirmation is open, `Esc` only cancels that confirmation. Nothing changes until
-you confirm the installation. If a marketplace is not registered, a separate
-confirmation for each client then shows its name and source. While a native
-operation is running, the dashboard says so and ignores every key and click until
-it ends or asks for a confirmation; `Ctrl+C` still quits. Kitia stops a client
+In the terminal dashboard, **Install plugin** from **Add** opens **INSTALL
+OPTIONS**: choose one client and one of its scopes, then **Validate**. If the
+marketplace is not registered in that client, a first confirmation shows its name
+and source; the confirmation of the installation follows. Nothing changes until
+you accept both, and `Esc` returns to the options. While a native operation is
+running, the dashboard says so and ignores every key and click until it ends or
+asks for a confirmation; `Ctrl+C` still quits. A command that Claude asks to
+approve is shown in full, page by page when it is long, and can only be approved
+from its last page. Kitia stops a client
 command that does not finish within 45 seconds and reports it as an error.
 
 Kitia catalogs discover supported native marketplace manifests alongside
@@ -409,7 +429,10 @@ kitia plugin install review-tools@team-tools --client claude --scope project
 clients and includes marketplaces detected in configured catalog indexes, even
 before registration. With `--json`, these groups are in `groups`; the existing
 `marketplaces` array still represents native registrations. The option is not
-combined with `--client`.
+combined with `--client`. A marketplace that a client reports as built in shares
+a group only when a configured catalog declares its source. In `marketplaces`,
+`unsupportedContributionSource` marks a Claude registration that reads a custom
+path, a sparse checkout, one commit, or a direct URL.
 
 Registration requires an existing native marketplace manifest at the selected
 source. `.agents` is a possible source directory, never a package install
@@ -527,10 +550,16 @@ An authenticated `gh` session is required even for preview. `--preview-only`
 does not create remote state. Omit it in an interactive terminal to review
 and explicitly confirm the pull request. In the dashboard, open the **Marketplace**
 tab (`M`), then press `G` for **Manage Marketplace** and `C` on the selected marketplace.
+Choose the registration, a new plugin or an update, the editable directory, and
+the package path or plugin name. The review then shows the changes as patches,
+and offers the pull request on its last page.
 In local Web, select **Contribute plugin** for the marketplace. The dashboard
 uses the displayed suggested PR title and description; the CLI and Web let
 you edit them. A stale package, target, or base requires a new review. Kitia
-opens a pull request using the catalog repository or a verified fork; it never
+opens a pull request using the catalog repository or a verified fork, which it
+creates only after you confirm. The marketplace manifest keeps its layout: a new
+plugin adds one entry with its source and version, and an update changes only the
+version that the entry already declares. Kitia never
 merges, installs, updates, or activates a native plugin as part of this flow.
 
 ## Resource installation
@@ -749,12 +778,13 @@ Search matches catalog names and repository URLs, and `Escape` clears it.
 `Sort by` cycles through Default (the order in which catalogs were added), Name,
 Status, Resources, and Installed. The list appears at once with the cached
 resource counts and shows each catalog's state (`CHECKING` while its repository
-is read, then `UP TO DATE`, `OUTDATED`, or `UNAVAILABLE` with a short reason).
+is read, then `UP TO DATE`, `OUTDATED`, or `UNKNOWN` when it cannot be reached).
 Details for the selected catalog, which `D` hides, hold its Edit, Refresh, and
 Remove actions; Back to Catalog, Add catalog, Presets, Refresh all, Import, and
 Export remain above the table. `Tab` goes through the section tabs, search,
 sort, actions, and the list, and the selection, search, sort, and details
-visibility stay while other pages are visited. Marketplace shows
+visibility stay while other pages are visited. A search selects its first match.
+Only `Delete` opens the removal, not `Backspace`. Marketplace shows
 installed native plugins; Add opens native offers,
 and Manage Marketplace handles registrations, refresh, removal, and contribution.
 
@@ -771,7 +801,11 @@ hints, and modals keep their context-specific shortcut panels.
 Use `I` for Catalog and `M` for Marketplace from any dashboard section. In Catalog, `A` opens Add and `G` opens Manage Catalog.
 In Marketplace, `A` opens marketplace offers and `G` opens Manage Marketplace. Press `Esc` from Add or a
 management subview to return to its parent list. Use `Q` to quit the dashboard.
-In Manage Catalog, use `Shift+I` to import catalog configuration. These
+Letters also work with Shift or Caps Lock, except where the capital has its own
+command: `Shift+U` updates every skill, `Shift+R` refreshes every catalog or
+reloads the marketplaces, and `Shift+I` imports catalogs in Manage Catalog.
+In Manage Marketplace, `A` registers a source, `+` adds the selected one to other
+clients, `R` refreshes it, `Delete` removes it, and `C` proposes a plugin to it. These
 dashboard navigation changes do not alter CLI commands or local Web navigation.
 `↑`/`↓` wrap from one end of a list to the other in installed Catalog, Add,
 installed plugins, Manage Catalog, and the revision chooser; they stop at the
@@ -938,8 +972,9 @@ configuration or cancel.
 Clipboard export requires the platform clipboard utility (`pbcopy`, `clip`,
 `wl-copy`, or `xclip`).
 The management screen compares each local index's commit with its repository's
-default-branch HEAD; unreachable repositories show `UNAVAILABLE` and keep their
-cached resource count, and a catalog that was never indexed asks for a refresh.
+default-branch HEAD; unreachable repositories keep their cached resource
+count, and show `UNKNOWN` in the terminal and `Unavailable` with the reason in
+local Web.
 Refresh updates metadata indexes only; use `U` in installed Catalog to update
 installed resources.
 

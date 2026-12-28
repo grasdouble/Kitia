@@ -1,13 +1,50 @@
-import { createContext, useContext, useLayoutEffect } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useSyncExternalStore } from 'react';
 
 const Owners = createContext(null);
 
-// The value is a set that lives as long as the frame.
+// The value, from `createKeyboardOwners`, is a set that lives as long as the frame.
 export const KeyboardOwnersProvider = Owners.Provider;
+
+export function createKeyboardOwners() {
+  return Object.assign(new Set(), { listeners: new Set() });
+}
+
+// An owner is replaced by deleting and adding it: only what is left afterwards counts.
+function announce({ listeners }) {
+  queueMicrotask(() => listeners.forEach((listener) => listener()));
+}
 
 export function useKeyboardOwners() {
   return useContext(Owners);
 }
+
+// The rows of the shortcuts panel of the page, which a wait drawn over the page leaves in view.
+const PanelRows = createContext(null);
+export const PanelRowsProvider = PanelRows.Provider;
+export const usePanelRows = () => useContext(PanelRows);
+
+const owned = (owners) => Boolean(owners?.size);
+const searching = (owners) => owned(owners) && [...owners].every(({ passesArrows }) => passesArrows);
+
+function useOwners(read) {
+  const owners = useContext(Owners);
+  const subscribe = useCallback(
+    (listener) => {
+      owners?.listeners.add(listener);
+      return () => owners?.listeners.delete(listener);
+    },
+    [owners],
+  );
+  return useSyncExternalStore(subscribe, () => read(owners));
+}
+
+// Whether something owns the keyboard, for what is drawn differently meanwhile.
+export const useKeyboardOwned = () => useOwners(owned);
+
+// Whether only a search field does.
+export const useSearchEdited = () => useOwners(searching);
+
+export const isSearching = searching;
 
 // While something owns the keyboard (a text editor, an open menu, an inline prompt), page shortcuts and
 // navigation keys are ignored, and a click on a control closes every owner before the control acts.
@@ -22,6 +59,22 @@ export function useKeyboardOwner(
     if (!owns || !owners) return;
     const owner = { close, handlesEscape, passesArrows, blocksClicks };
     owners.add(owner);
-    return () => owners.delete(owner);
+    announce(owners);
+    return () => {
+      owners.delete(owner);
+      announce(owners);
+    };
   }, [blocksClicks, close, handlesEscape, owners, owns, passesArrows]);
+}
+
+// As in the legacy TUI, the guide does not open from the pages of the native marketplaces.
+export function useWithoutGuide() {
+  const owners = useContext(Owners);
+  useLayoutEffect(() => {
+    if (!owners) return;
+    owners.withoutGuide = true;
+    return () => {
+      owners.withoutGuide = false;
+    };
+  }, [owners]);
 }

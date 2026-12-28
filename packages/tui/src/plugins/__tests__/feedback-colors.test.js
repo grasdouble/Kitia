@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+
+import { quiet } from '../../__tests__/quiet.js';
 
 // Ink chooses its color level when it loads, so the level is forced before it is imported.
 process.env.FORCE_COLOR = '1';
 const { render } = await import('ink');
 const { createElement: h } = await import('react');
 const { Frame } = await import('../../dashboard/primitives.js');
-const { renderNativePluginPage } = await import('../index.js');
-const { OfferTable } = await import('../workspace.js');
+const { initialInventoryView } = await import('@grasdouble/kitia-react-ui/dashboard');
+const { MarketTable } = await import('../browser.js');
+const { InstalledPlugins } = await import('../installed.js');
+const { PluginReview } = await import('../review.js');
 
 async function open(t, element) {
   const stdin = new PassThrough();
@@ -28,7 +31,7 @@ async function open(t, element) {
   const instance = render(element, { stdin, stdout, stderr, ...options });
   t.after(() => instance.unmount());
   const settle = async () => {
-    await delay(40);
+    await quiet();
     await instance.waitUntilRenderFlush();
   };
   await settle();
@@ -42,57 +45,58 @@ async function open(t, element) {
   };
 }
 
-// Basic SGR codes: green, gray and bright red.
-const outcomes = [
-  ['a Claude result', () => ({ ok: true, message: 'Updated to 2.0.0' }), 32, 'Complete · Updated to 2.0.0'],
-  [
-    'the output of another client',
-    () => ({ stdout: 'Updated\n  one plugin\n', stderr: '' }),
-    32,
-    'Complete · Updated one plugin',
-  ],
-  ['a change without output', () => undefined, 32, 'Complete'],
-  ['a cancelled change', () => ({ cancelled: true }), 90, 'Cancelled'],
-];
-for (const [name, onAction, color, text] of outcomes) {
-  test(`${name} is told in words, never as data`, async (t) => {
-    const plugins = [{ client: 'claude', id: 'review@team', scope: 'user', operations: ['update'] }];
-    const page = await open(t, renderNativePluginPage({ clients: ['claude'], plugins, onAction }));
-    await page.send('1');
-    assert.ok(page.frame().includes(`\x1b[${color}mupdate review@team: ${text}\x1b[39m`), page.frame());
-    assert.doesNotMatch(page.frame(), /[{}]|undefined/);
+// Basic SGR codes: 32 green, 33 yellow and 91 bright red.
+const inspected = { title: 'RESULT', lines: ['done'], onClose() {} };
+for (const [name, props, color] of [
+  ['a finished change', { tone: 'success' }, 32],
+  ['a failed change', { tone: 'danger' }, 91],
+  ['a question', { tone: 'warning', action: { label: 'Uninstall', tone: 'danger' }, onAccept() {} }, 33],
+]) {
+  test(`${name} has the frame of its tone`, async (t) => {
+    const page = await open(t, h(Frame, { page: 'marketplace' }, h(PluginReview, { ...inspected, ...props })));
+    assert.match(page.row('RESULT'), new RegExp(`\\x1b\\[${color}m`));
   });
 }
 
-test('a failed change is told in the danger color', async (t) => {
-  const plugins = [{ client: 'claude', id: 'review@team', scope: 'user', operations: ['update'] }];
-  const onAction = async () => {
-    throw new Error('policy denied');
-  };
-  const page = await open(t, renderNativePluginPage({ clients: ['claude'], plugins, onAction }));
-  await page.send('1');
-  assert.ok(page.frame().includes('\x1b[91mPlugin action failed: policy denied'), page.frame());
-});
-
-test('the offer that holds the focus is highlighted, and stays apart from the selected one', async (t) => {
+test('the selected offer is highlighted, and the list is one Tab stop', async (t) => {
   const rows = ['alpha', 'beta', 'gamma'].map((name) => ({
     key: name,
     name,
-    offers: [{ plugin: { client: 'claude', id: `${name}@team` } }],
+    offers: [{ market: { client: 'claude' }, plugin: { client: 'claude', id: `${name}@team` } }],
   }));
-  const table = h(OfferTable, { rows, selected: rows[0], label: ({ name }) => name, onSelect() {} });
+  const table = h(MarketTable, {
+    title: 'MARKETPLACE OFFERS',
+    heading: 'PLUGIN',
+    rows,
+    selected: rows[1],
+    marketsOf: ({ offers }) => offers.map(({ market }) => market),
+    onSelect() {},
+  });
   const page = await open(t, h(Frame, { page: 'marketplace' }, table));
-  const [selected, focused] = ['\x1b[44m', '\x1b[46m'];
-  const highlight = () =>
-    rows.map(({ name }) =>
-      page.row(name).includes(focused) ? 'focus' : page.row(name).includes(selected) ? 'selected' : '',
-    );
-  assert.deepEqual(highlight(), ['selected', '', '']);
+  const highlighted = () => rows.filter(({ name }) => page.row(name).includes('\x1b[44m')).map(({ name }) => name);
+  assert.deepEqual(highlighted(), ['beta']);
+  assert.match(page.row('beta'), /› beta/);
   await page.send('\t');
-  assert.deepEqual(highlight(), ['focus', '', '']);
-  assert.match(page.row('alpha'), /› alpha/);
   await page.send('\t');
-  assert.deepEqual(highlight(), ['selected', 'focus', '']);
-  await page.send('\t');
-  assert.deepEqual(highlight(), ['selected', '', 'focus']);
+  assert.deepEqual(highlighted(), ['beta']);
+});
+
+test('the kind of the selected plugin is magenta, and its fields have white labels and gray values', async (t) => {
+  const plugins = [{ client: 'claude', id: 'review@team', scope: 'user', installed: true, operations: [] }];
+  const page = await open(
+    t,
+    h(
+      Frame,
+      { page: 'marketplace' },
+      h(InstalledPlugins, {
+        inventory: { plugins, clients: [] },
+        scope: 'user',
+        view: initialInventoryView,
+        setView() {},
+      }),
+    ),
+  );
+  assert.ok(page.frame().includes('\x1b[35mplugin'), page.frame());
+  assert.match(page.frame(), /\x1b\[37m(?:\x1b\[\d+m)*CLIENT/);
+  assert.ok(page.frame().includes('\x1b[90mClaude Code'), page.frame());
 });

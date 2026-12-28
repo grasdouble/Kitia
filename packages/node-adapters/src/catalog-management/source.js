@@ -21,11 +21,11 @@ function sourceForResource(repositories, resource) {
     }));
   }
   return {
-    async inspect(input, ref) {
+    async inspect(input, ref, report) {
       if (!external && /^[\da-f]{40,64}$/i.test(ref ?? '') && ref !== resource.ref) {
         await repositories.open(await getDefinition(), ref);
       }
-      return (await getPort()).inspect(input, ref);
+      return (await getPort()).inspect(input, ref, report);
     },
     async list(...args) {
       return (await getPort()).list(...args);

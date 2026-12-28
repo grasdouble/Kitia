@@ -6,8 +6,10 @@ import { Box as InkBox, render, useFocusManager, useInput } from 'ink';
 import { createElement as h, useState } from 'react';
 
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
-import { Action, Box, Dialog, Enabled, Field, Heading, Select, Text } from '../primitives.js';
-import { DetailsPane, TableColumns, TablePane, Workspace } from '../workspace.js';
+import { PageShortcuts } from '../chrome.js';
+import { Busy, Dialog } from '../dialog.js';
+import { Action, Box, Enabled, Field, Frame, Heading, Select, Text } from '../primitives.js';
+import { DetailsPane, resourceColumns, resourceHeadings, TablePane, TableRow, Workspace } from '../workspace.js';
 
 function terminal() {
   const stdin = new PassThrough();
@@ -58,7 +60,6 @@ test('a details pane in a dialog narrower than the terminal leaves the table its
   const io = terminal();
   io.stdout.columns = 140;
   io.stdout.rows = 50;
-  const cells = [{ value: 'RESOURCE' }, { value: 'KIND', width: '20%' }, { value: 'STATUS', width: '25%' }];
   const instance = mount(
     io,
     h(
@@ -67,7 +68,12 @@ test('a details pane in a dialog narrower than the terminal leaves the table its
       h(
         Workspace,
         { inventory: true },
-        h(TablePane, { title: 'PLUGINS', count: 1 }, h(TableColumns, { heading: true, cells })),
+        h(TablePane, {
+          title: 'PLUGINS',
+          count: 1,
+          columns: resourceColumns(['tool@acme']),
+          headings: resourceHeadings,
+        }),
         h(DetailsPane, { inventory: true }, h(Text, null, 'Selected plugin')),
       ),
     ),
@@ -82,11 +88,15 @@ test('a details pane in a dialog narrower than the terminal leaves the table its
 test('table rows that do not fit are cut at the end rather than dropped from the middle', async () => {
   const io = terminal();
   const names = Array.from({ length: 8 }, (_, index) => `row-${index + 1}`);
-  const rows = names.map((name) => h(TableColumns, { key: name, cells: [{ value: name }] }));
-  const instance = mount(io, h(InkBox, { flexDirection: 'column', height: 4, overflow: 'hidden' }, rows));
+  const rows = names.map((name) => h(TableRow, { key: name, values: [name], onActivate() {} }));
+  const table = h(TablePane, { title: 'ROWS', columns: () => [1, 10], headings: ['', 'NAME'] }, rows);
+  // The frame, the title, its rule and the headings take four rows.
+  const instance = mount(io, h(InkBox, { flexDirection: 'column', height: 8, overflow: 'hidden' }, table));
   try {
     await waitForChange(io, /row-1/, 0);
-    assert.deepEqual([...new Set(io.output().match(/row-\d/g))], names.slice(0, 4));
+    const shown = [...new Set(io.output().match(/row-\d/g))];
+    assert.deepEqual(shown, names.slice(0, shown.length));
+    assert.ok(shown.length < names.length);
   } finally {
     instance.unmount();
   }
@@ -136,7 +146,7 @@ test('dashboard primitives sanitize terminal text and keep disabled actions inac
   }
 });
 
-test('dashboard Select handles direct scope shortcuts and wraps arrow and Enter choices', async () => {
+test('dashboard Select handles direct scope shortcuts and goes to an end with an arrow', async () => {
   const io = terminal();
   function ScopeSelect() {
     const [scope, setScope] = useState('user');
@@ -159,20 +169,17 @@ test('dashboard Select handles direct scope shortcuts and wraps arrow and Enter 
   }
   const instance = mount(io, h(Box, null, h(FocusController), h(ScopeSelect)));
   try {
-    await waitForOutput(io, /User +Project[\s\S]*Chosen user/);
+    await waitForOutput(io, /› User │ +Project[\s\S]*Chosen user/);
     io.stdin.write('2');
     await waitForChange(io, /Chosen project/);
     io.stdin.write('!');
     await new Promise((resolve) => setImmediate(resolve));
     let transition = io.output().length;
-    io.stdin.write('\x1B[C');
-    await waitForChange(io, /Chosen user/, transition);
-    transition = io.output().length;
     io.stdin.write('\x1B[D');
-    await waitForChange(io, /Chosen project/, transition);
-    transition = io.output().length;
-    io.stdin.write(String.fromCharCode(13));
     await waitForChange(io, /Chosen user/, transition);
+    transition = io.output().length;
+    io.stdin.write('\x1B[C');
+    await waitForChange(io, /Chosen project/, transition);
   } finally {
     instance.unmount();
   }
@@ -223,10 +230,49 @@ test('dashboard Dialog closes on Escape and renders optional subtitle and close 
   );
   try {
     await waitForOutput(io, /Step 1/);
-    assert.match(io.output(), /Leave \(q\)/);
+    assert.match(io.output(), /│ LEAVE │/);
     io.stdin.write('\x1B');
     await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(closed, 1);
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('a wait covers the page and its dialog with an animated cat', async () => {
+  const io = terminal();
+  const page = h(Frame, { page: 'inventory' }, h(Dialog, { title: 'Behind' }, h(Busy, null, 'Loading files…')));
+  const instance = mount(io, page);
+  try {
+    await waitForOutput(io, /┌─ LOADING ─+┐[\s\S]*Loading files…[\s\S]*\(-\.- {2}\)___[\s\S]*\(___\/____\)/);
+    const shown = io.output().length;
+    await waitForChange(io, /\/\\_\/\\ {6}z/, shown);
+    assert.doesNotMatch(io.output().slice(shown), /Behind/);
+  } finally {
+    instance.unmount();
+  }
+});
+
+test('a wait on the installed catalog stays between the scope and the shortcuts', async () => {
+  const io = terminal();
+  const instance = mount(
+    io,
+    h(
+      Frame,
+      { page: 'inventory' },
+      h(PageShortcuts, { groups: { Actions: ['A Add'], Filters: ['F filter'], Display: ['? guide'] } }),
+      h(Busy, null, 'Loading files…'),
+    ),
+  );
+  try {
+    await waitForOutput(io, /┌─ LOADING ─/);
+    await instance.waitUntilRenderFlush();
+    const frame = io.output().split('\x1b[?2026h').at(-1);
+    // Halfway between the 23 rows above the workspace and the seven of the shortcuts.
+    assert.equal(
+      frame.split('\n').findIndex((row) => row.includes('┌─ LOADING ─')),
+      30,
+    );
   } finally {
     instance.unmount();
   }

@@ -9,6 +9,7 @@ import {
   createNativeMarketplaceList,
   createNativeMarketplaceOfferResult,
   createNativePluginInventory,
+  nativePluginNotice,
 } from '../index.js';
 
 const NativePluginInventory = createNativePluginInventory({
@@ -122,7 +123,7 @@ test('marketplace removal carries what the client does with its plugins, and is 
     Sort: () => null,
     Choice: () => null,
     List: 'ul',
-    Row: ({ name, actions }) => createElement('li', null, name, actions),
+    Row: ({ label, actions }) => createElement('li', null, label, actions),
     Action: ({ label, onActivate }) => {
       actions.push({ label, onActivate });
       return null;
@@ -208,4 +209,64 @@ test('catalog plugin targets expose per-offer scope choices within a grouped pac
   assert.match(html, /Review · Copilot/);
   assert.match(html, /copilot scope project user project/);
   assert.match(html, /Install selected targets/);
+});
+
+test('one source is one row for all its clients, found by its source, and a built-in one stays apart', () => {
+  const rows = (registrations, extra) => {
+    const listed = [];
+    const List = createNativeMarketplaceList({
+      Section: 'section',
+      Heading: 'h2',
+      Filter: () => null,
+      Sort: () => null,
+      Choice: () => null,
+      List: 'ul',
+      Row: ({ label, actions }) => {
+        listed.push({ label, labels: actions.map(({ props }) => props.label) });
+        return null;
+      },
+      Action: () => null,
+      State: 'p',
+    });
+    renderToStaticMarkup(createElement(List, { ...props, registrations, discovered: [], ...extra }));
+    return listed;
+  };
+  const market = (client, source, extra) => ({
+    client,
+    registrationId: 'team',
+    name: 'team',
+    source,
+    recognizedId: 'github:acme/team',
+    ...extra,
+  });
+  const shared = [
+    market('claude', 'acme/team'),
+    market('copilot', 'GitHub: acme/team'),
+    market('omp', 'https://github.com/acme/team'),
+  ];
+  const discovered = [{ recognizedId: 'github:acme/team', name: 'team', catalog: 'Team', source: 'acme/team' }];
+  const [row, ...others] = rows(shared, { discovered, filter: 'acme' });
+  assert.deepEqual(others, []);
+  assert.equal(row.label, 'team · Team · Claude, Copilot, Oh My Pi');
+  assert.ok(!row.labels.includes('Register selected clients'));
+  assert.deepEqual(rows(shared, { filter: 'elsewhere' }), []);
+
+  const builtIn = rows([market('claude', 'acme/team'), market('copilot', 'GitHub: acme/team', { builtIn: true })]);
+  assert.deepEqual(
+    builtIn.map(({ label, labels }) => [label, labels.includes('Register selected clients')]),
+    [
+      ['team · Claude', true],
+      ['team · Copilot', false],
+    ],
+  );
+  const [pinned] = rows([market('claude', 'acme/team # v1', { recognizedId: 'github:acme/team # v1' })]);
+  assert.ok(!pinned.labels.includes('Register selected clients'));
+});
+
+test('a change tells what it can delete or write', () => {
+  assert.match(nativePluginNotice({ operation: 'uninstall', client: 'claude' }), /delete saved plugin data/);
+  assert.equal(nativePluginNotice({ operation: 'uninstall', client: 'omp' }), undefined);
+  const project = { operation: 'install', client: 'copilot', scope: 'project' };
+  assert.match(nativePluginNotice(project), /\.github\/copilot\/settings\.json/);
+  assert.equal(nativePluginNotice({ ...project, scope: 'user' }), undefined);
 });

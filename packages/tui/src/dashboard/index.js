@@ -5,17 +5,26 @@ import { createElement as h } from 'react';
 
 import { createCatalogManagementScreen } from '../catalog-management/index.js';
 import { createCatalogBrowser } from '../catalogs/index.js';
-import { labelInventory } from '../inventory/catalog-labels.js';
+import { BulkUpdate } from '../installations/bulk.js';
+import { ChangeDialog, InstallOptions } from '../installations/dialogs.js';
+import { presentInventory } from '../inventory/entries.js';
 import { InventoryScreen } from '../inventory/screen.js';
-import { renderSourceInspection } from '../source-inspection/index.js';
+import { SourcePreview } from '../source-inspection/index.js';
 import { RevisionChooser } from '../source-inspection/revisions.js';
-import { DetailHeading, ShortcutPanel } from './chrome.js';
+import { Busy, Dialog } from './dialog.js';
 import { DashboardGuide } from './guide.js';
 import { DashboardTabs } from './navigation.js';
+import { VersionNotice, WorkspaceStop } from './notices.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import * as primitives from './primitives.js';
+import { useSettledFrames } from './settled-frames.js';
 import { SizeGate } from './size-gate.js';
 import { Brand, DetailsPane, Workspace } from './workspace.js';
+
+function Screen({ frame, children }) {
+  useSettledFrames(frame);
+  return h(Box, { ref: frame, flexDirection: 'column' }, h(SizeGate, null, children));
+}
 
 export async function launchDashboard(options, createViews) {
   const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr } = options;
@@ -25,20 +34,25 @@ export async function launchDashboard(options, createViews) {
   const extensions = createViews(workspace.context);
   const Dashboard = createDashboard({
     ...primitives,
+    Busy,
+    Dialog,
     Brand,
     Guide: DashboardGuide,
+    VersionNotice,
+    WorkspaceStop,
     terminalLayout: true,
     DashboardTabs,
-    ShortcutPanel,
-    DetailHeading,
     Workspace,
     DetailsPane,
     InventoryScreen,
-    labelInventory,
+    presentInventory,
     CatalogList: createCatalogBrowser(),
     CatalogManager: createCatalogManagementScreen(),
-    Inspection: renderSourceInspection,
+    SourcePreview,
     RevisionChooser,
+    InstallOptions,
+    ChangeDialog,
+    BulkUpdate,
     ...extensions,
   });
   const terminal = stdin.isTTY === true && stdout.isTTY === true;
@@ -50,24 +64,21 @@ export async function launchDashboard(options, createViews) {
         PointerProvider,
         { value: pointer?.regions },
         h(
-          Box,
-          { ref: frame, flexDirection: 'column' },
-          h(
-            SizeGate,
-            null,
-            h(Dashboard, {
-              actions: workspace.actions,
-              onExit: () => ui.unmount(),
-              onUpdateRequested: () => ui.unmount(),
-            }),
-          ),
+          Screen,
+          { frame },
+          h(Dashboard, {
+            actions: workspace.actions,
+            onExit: () => ui.unmount(),
+            onUpdateRequested: () => ui.unmount(),
+          }),
         ),
       ),
       {
         stdin: pointer?.input ?? stdin,
         stdout,
         stderr,
-        exitOnCtrlC: true,
+        // The frame decides: an open dialog takes Ctrl+C first.
+        exitOnCtrlC: false,
         interactive: terminal,
         alternateScreen: terminal,
       },

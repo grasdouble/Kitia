@@ -6,12 +6,14 @@ import { dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay, setImmediate as yieldToInput } from 'node:timers/promises';
 
+import { quiet } from './quiet.js';
+
 const previousCi = process.env.CI;
 delete process.env.CI;
 const { runDashboard } = await import('../dashboard/launch.js');
 if (previousCi !== undefined) process.env.CI = previousCi;
 
-const escapes = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+const escapes = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g;
 export const up = '\x1b[A';
 export const down = '\x1b[B';
 export const right = '\x1b[C';
@@ -72,14 +74,14 @@ export function screen(io) {
 }
 
 export async function settle(io) {
-  let seen = -1;
-  while (seen !== io.chunks.length) {
-    seen = io.chunks.length;
+  let seen;
+  // The title keeps changing color, so only the text tells whether the screen has settled.
+  while (seen !== lastFrame(io)) {
+    seen = lastFrame(io);
     // Ink reads the input on the next tick. Its timers must start first, or a slow machine can fire this one before a
     // pending Escape is flushed, and the next key press would then be read as Alt+key.
     await yieldToInput();
-    // Ink draws up to 34 ms after a change, and starts that wait again when the animated title changes meanwhile.
-    await delay(80);
+    await quiet(() => io.chunks.filter((chunk) => chunk.includes('\n')).length);
   }
 }
 
@@ -89,6 +91,13 @@ export async function waitFor(io, pattern) {
   while (!pattern.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
   await settle(io);
   assert.match(lastFrame(io), pattern);
+}
+
+// The page is also drawn behind the loading dialog, which takes no key.
+async function loaded(io) {
+  const deadline = performance.now() + 3_000;
+  while (/─ LOADING ─/.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
+  await settle(io);
 }
 
 export async function send(io, input) {
@@ -143,6 +152,16 @@ export function listed(io) {
   return { first: rows[0]?.id, last: rows.at(-1)?.id, selected: rows.find((row) => row.selected)?.id };
 }
 
+// Ctrl+C closes an open dialog first, then leaves.
+async function quit(io, completion) {
+  let done = false;
+  void completion.finally(() => (done = true));
+  while (!done) {
+    io.stdin.write('\x03');
+    await delay(60);
+  }
+}
+
 export async function openDashboard(
   t,
   columns,
@@ -152,9 +171,13 @@ export async function openDashboard(
     resources = catalog,
     plugins = [],
     otherCatalogs = [],
+    custom,
     env = {},
-    ready = /Add \(a\)/,
+    sourceRef = 'a'.repeat(40),
+    ready = /Add (?:\(a\) )?│/,
     onboarded = true,
+    files = {},
+    fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0' }) }),
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-dashboard-'));
@@ -162,7 +185,7 @@ export async function openDashboard(
   const registry = {
     catalog_version: 1,
     sources: [
-      { name: 'Fixture', repository: 'https://github.com/fixture/team-tools' },
+      { name: 'Fixture', repository: 'https://github.com/fixture/team-tools', ...custom },
       ...otherCatalogs.map((name) => ({ name, repository: `https://github.com/fixture/${name.toLowerCase()}` })),
     ],
   };
@@ -185,12 +208,17 @@ export async function openDashboard(
         catalog_version: 1,
         catalog_name: 'Fixture',
         source_repository: 'fixture/team-tools',
-        source_ref: 'a'.repeat(40),
+        source_ref: sourceRef,
         resources,
         plugins,
       }),
     ),
   ]);
+  // Written last, so that they can replace the ones above. The paths start from `config`, `project` or `user`.
+  for (const [path, contents] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), contents);
+  }
   const io = terminal(columns, rows);
   const completion = runDashboard({
     ...io,
@@ -198,17 +226,16 @@ export async function openDashboard(
     user: join(root, 'user'),
     env: { ...env, KITIA_CONFIG_DIR: config },
     version: '1.0.0',
-    fetch: async () => ({ ok: true, json: async () => ({ version: '1.0.0' }) }),
+    fetch,
   });
   io.completion = completion;
   io.root = root;
   t.after(async () => {
-    // Ctrl+C leaves from any editor, menu or dialog.
-    io.stdin.write('\x03');
-    await completion;
+    await quit(io, completion);
     await rm(root, { recursive: true, force: true });
   });
   await waitFor(io, ready);
+  await loaded(io);
   return io;
 }
 
@@ -228,6 +255,7 @@ export async function installOutdated(io, id, scope = 'user') {
   const lock = { lock_version: 1, catalog: 'grasdouble/Kitia', sources: { Fixture: { skills: { [id]: record } } } };
   await writeFile(join(io.root, scope, '.agents', 'kitia-lock.json'), JSON.stringify(lock));
   await send(io, 'r');
+  await loaded(io);
 }
 
 export async function openAdd(t, columns, rows, options) {

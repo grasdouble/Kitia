@@ -36,11 +36,11 @@ test('the tallies count both scopes, and unmanaged copies lead the default order
 
   // Two updates across the scopes, one of them in the listed scope.
   assert.match(shown(io), /0 current · 0 warning\(s\) +2 │/);
-  assert.match(shown(io), /Update all \(1\) \(U\)/);
+  assert.match(shown(io), /Update all \(1\)/);
   assert.match(shown(io), /1 managed · 1 unmanaged +2 │/);
-  assert.match(shown(io), /› zz-local +skill +Unmanaged[^\n]*\n[^\n]* skill-01 +skill +Update available/);
+  assert.match(shown(io), /›  zz-local +skill +Unmanaged[^\n]*\n[^\n]* skill-01 +skill +Update available/);
   assert.doesNotMatch(shown(io), /^ *Inventory *$|Clear filters/m);
-  assert.match(shown(io), /› User +Project[^\n]*Hide unmanaged \(h\)/);
+  assert.match(shown(io), /› User │ +Project │ │ Hide unmanaged │/);
 });
 
 test('the details page through the recorded source, with the legacy actions below', async (t) => {
@@ -49,7 +49,7 @@ test('the details page through the recorded source, with the legacy actions belo
   await waitFor(io, /Offered by the catalog\./);
   assert.match(
     shown(io),
-    /Update resource \(u\)[\s\S]*Uninstall[\s\S]*Preview \/ audit \(p\)[\s\S]*Propose local changes[\s\S]*Revisions/,
+    /Update resource[\s\S]*Uninstall[\s\S]*Preview \/ audit[\s\S]*Propose local changes[\s\S]*Revisions/,
   );
 
   let pages = shown(io);
@@ -70,7 +70,7 @@ test('the details page through the recorded source, with the legacy actions belo
     'ISSUES',
     'Update available:',
     'SOURCE',
-    'https://github.com/fixture/team-',
+    'https://github.com/fixture/',
     'SOURCE PATH',
     'skills/skill-01',
   ];
@@ -84,9 +84,9 @@ test('an undescribed unmanaged copy shows its path and client without paging, be
   await mkdir(join(io.root, 'user', '.claude', 'agents'), { recursive: true });
   await writeFile(join(io.root, 'user', '.claude', 'agents', 'user-review.md'), 'User review agent.\n');
   await send(io, 'r');
-  await waitFor(io, /› user-review/);
+  await waitFor(io, /›  user-review/);
   assert.match(shown(io), /\.claude\/agents\/user-review\.md[\s\S]*INSTALLED FOR[\s\S]*Claude Code/);
-  assert.match(shown(io), /Remove +Preview \/ audit \(p\)/);
+  assert.match(shown(io), /│ Remove │ │ Preview \/ audit │/);
 });
 
 test('D hides the details, C K L cycle the filters and Delete starts the removal', async (t) => {
@@ -94,19 +94,24 @@ test('D hides the details, C K L cycle the filters and Delete starts the removal
   await installOutdated(io, 'skill-01');
   await waitFor(io, /Offered by the catalog\./);
   await send(io, 'd');
-  assert.doesNotMatch(shown(io), /DETAILS|Uninstall/);
+  assert.doesNotMatch(shown(io), /DETAILS/);
+  // The actions of the details move above the scope.
+  assert.match(
+    shown(io),
+    /│ Manage Catalog │\n.*\n.*\n *│ Update resource │ {2}│ Uninstall │ {2}│ Preview \/ audit │ {2}│ Propose local changes │ {2}│ Revisions │\n.*\n.*\n *│› User │/,
+  );
   await send(io, 'd');
   assert.match(shown(io), /DETAILS/);
 
   await send(io, 'c');
-  assert.match(shown(io), /│ Fixture ▾/);
+  assert.match(shown(io), /│ Fixture▾/);
   await send(io, 'k');
-  assert.match(shown(io), /│ skill ▾/);
+  assert.match(shown(io), /│ skill▾/);
   await send(io, 'l');
-  assert.match(shown(io), /│ Apache-2\.0 ▾/);
+  assert.match(shown(io), /│ Apache-2\.0▾/);
 
   await send(io, forwardDelete);
-  await waitFor(io, /REVIEW CHANGES/);
+  await waitFor(io, /CONFIRM UNINSTALL/);
 });
 
 test('each facet offers only what the other facets leave listed', async (t) => {
@@ -114,67 +119,115 @@ test('each facet offers only what the other facets leave listed', async (t) => {
   await mkdir(join(io.root, 'user', '.claude', 'agents'), { recursive: true });
   await writeFile(join(io.root, 'user', '.claude', 'agents', 'user-review.md'), 'User review agent.\n');
   await installOutdated(io, 'skill-01');
-  await waitFor(io, /› user-review/);
+  await waitFor(io, /›  user-review/);
 
   // The kind after agent is skill, whose only catalog is not the one of the unmanaged agent.
   await send(io, 'k');
   await send(io, 'k');
   await send(io, 'c');
-  assert.match(shown(io), /│ Fixture ▾/);
+  assert.match(shown(io), /│ Fixture▾/);
   // That catalog holds no agent.
   await send(io, 'k');
   await send(io, 'k');
-  assert.match(shown(io), /│ skill ▾/);
+  assert.match(shown(io), /│ skill▾/);
 });
 
-test('the hints name the legacy keys', async (t) => {
-  const io = await open(t);
-  for (const hint of ['Shift+U update all', 'Delete', 'C catalog', 'K kind', 'L license', 'D details', '←/→ scope'])
-    assert.ok(shown(io).includes(hint), `"${hint}" is not hinted:\n${shown(io)}`);
-  assert.doesNotMatch(shown(io), /Tab focus/);
+const hints = (io) =>
+  screen(io)
+    .slice(screen(io).findIndex((line) => line.includes('SHORTCUTS')) + 2)
+    .map((line) => line.replaceAll('│', '').trim())
+    .filter((line) => /^\w+: /.test(line));
+
+test('the shortcuts name only what works for the selection, the scope and the search', async (t) => {
+  const io = await open(t, { userSkills: ['zz-local'] });
+  const display = 'Display: ? guide · D details';
+  const navigation = 'Navigation: I Catalog · M Marketplace · 1 User / 2 Project · ←/→ scope · ↑↓ navigate · Q quit';
+  await waitFor(io, /›  zz-local/);
+  assert.deepEqual(hints(io), [
+    'Actions: A Add · G Manage Catalog · R refresh inventory · H unmanaged · P preview · Delete remove',
+    'Filters: F filter · C catalog · K kind · L license',
+    display,
+    navigation,
+  ]);
+
+  await send(io, 'f');
+  assert.deepEqual(hints(io), [
+    'Filters: TYPE to search · BACKSPACE edit · ENTER apply · ESC clear',
+    'Navigation: ↑↓ navigate',
+  ]);
+  await send(io, escape);
+
+  await send(io, '2');
+  assert.deepEqual(hints(io), [
+    'Actions: A Add · G Manage Catalog · R refresh inventory · H unmanaged',
+    'Filters: F filter · K kind',
+    display,
+    navigation,
+  ]);
+
+  await send(io, '1');
+  await installOutdated(io, 'skill-01');
+  await waitFor(io, /Update available/);
+  await press(io, down);
+  assert.match(
+    shown(io).replace(/[│\s]+/g, ' '),
+    /Shift\+U update all · H unmanaged · P preview · V revisions · U update( ·)? Delete uninstall Filters/,
+  );
+});
+
+test('the row after a removed one is selected', async (t) => {
+  const io = await open(t, { userSkills: ids('local', 4) });
+  await waitFor(io, /›  local-01/);
+  await press(io, down);
+  await send(io, forwardDelete);
+  await waitFor(io, /CONFIRM REMOVE/);
+  await send(io, 'y');
+  await waitFor(io, /CONFIRM PERMANENT REMOVAL/);
+  await send(io, 'y');
+  await waitFor(io, /3 results[\s\S]*›  local-03/);
 });
 
 test('Tab goes through the tab bar, the scope and the controls in the legacy order', async (t) => {
   const io = await open(t, { userSkills: ids('local', 3) });
-  await waitFor(io, /› local-01/);
+  await waitFor(io, /›  local-01/);
   // The tab bar comes first: its arrows change the section.
   await send(io, tab);
   await send(io, '\x1b[C');
-  await waitFor(io, /Installed native plugins|No installed native/);
+  await waitFor(io, /Manage Marketplace/);
   await send(io, 'i');
-  await waitFor(io, /› local-01/);
+  await waitFor(io, /›  local-01/);
 
   await press(io, tab, 3);
   await send(io, enter);
-  assert.match(shown(io), /Show unmanaged \(h\)/);
+  assert.match(shown(io), /› Show unmanaged/);
   await send(io, enter);
   for (const control of ['› Search', '› Kind', '› Catalog', '› License', '› Sort by']) {
     await send(io, tab);
     assert.ok(shown(io).includes(control), `Tab did not reach "${control}":\n${shown(io)}`);
   }
-  // Refresh, Add, Manage Catalog and the three actions of the selection, then the whole list as one stop.
-  await press(io, tab, 7);
+  // The buttons and the actions of the selection are one stop, and the list is the last one.
+  await press(io, tab, 2);
   await send(io, down);
-  await waitFor(io, /› local-02/);
+  await waitFor(io, /›  local-02/);
   await send(io, tab);
   await send(io, '\x1b[C');
-  await waitFor(io, /Installed native plugins|No installed native/);
+  await waitFor(io, /Manage Marketplace/);
 });
 
 test('switching scope starts from no filter or selection, as in legacy, and keeps unmanaged hidden', async (t) => {
   const io = await open(t, { userSkills: ids('local', 3) });
-  await waitFor(io, /› local-01/);
+  await waitFor(io, /›  local-01/);
   await send(io, down);
   await send(io, 'k');
-  await waitFor(io, /│ skill ▾/);
+  await waitFor(io, /│ skill▾/);
   await send(io, '2');
   await send(io, '1');
-  await waitFor(io, /› local-01/);
-  assert.match(shown(io), /│ All kinds ▾/);
+  await waitFor(io, /›  local-01/);
+  assert.match(shown(io), /│ All kinds▾/);
 
   await send(io, 'h');
   await send(io, '2');
-  assert.match(shown(io), /Show unmanaged \(h\)/);
+  assert.match(shown(io), /Show unmanaged/);
 });
 
 test('Delete and Backspace never start a removal while the search is focused', async (t) => {
@@ -185,24 +238,24 @@ test('Delete and Backspace never start a removal while the search is focused', a
   assert.match(shown(io), /› Search/);
   await send(io, '\x7f');
   await send(io, forwardDelete);
-  assert.doesNotMatch(shown(io), /REVIEW CHANGES|PLEASE WAIT/);
+  assert.doesNotMatch(shown(io), /CONFIRM (?:UNINSTALL|REMOVE)|LOADING/);
 });
 
 test('the selection and Hide unmanaged survive a visit to Manage Catalog', async (t) => {
   const io = await open(t, { userSkills: ids('local', 3) });
   await installOutdated(io, 'skill-01');
-  await waitFor(io, /› local-01/);
+  await waitFor(io, /›  local-01/);
   await send(io, down);
   await send(io, 'g');
   await waitFor(io, /CONNECTED CATALOGS/);
   await send(io, escape);
-  await waitFor(io, /› local-02/);
+  await waitFor(io, /›  local-02/);
 
   await send(io, 'h');
   await send(io, 'g');
   await waitFor(io, /CONNECTED CATALOGS/);
   await send(io, escape);
-  await waitFor(io, /Show unmanaged \(h\)/);
+  await waitFor(io, /Show unmanaged/);
   assert.doesNotMatch(shown(io), /local-0\d +skill/);
 });
 
@@ -217,12 +270,12 @@ test('a resource of a custom catalog is labelled and filtered by the folder it c
   await installOutdated(io, 'skill-01');
   await waitFor(io, /CATALOG[\s\S]*Fixture\[skills\]/);
   await send(io, 'c');
-  assert.match(shown(io), /Fixture\[skills\] ▾/);
+  assert.match(shown(io), /Fixture\[skills\]▾/);
 });
 
 test('an unreadable installation record is reported once above an empty table', async (t) => {
   const io = await open(t, { userSkills: ['local-01'] });
-  await waitFor(io, /› local-01/);
+  await waitFor(io, /›  local-01/);
   await send(io, 'f');
   await type(io, 'zz');
   assert.match(shown(io), /No matching resources\./);
