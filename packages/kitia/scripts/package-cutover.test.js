@@ -2126,7 +2126,7 @@ test(
     await button('Preview only').click();
     await page.getByText('Preview only · no remote changes', { exact: true }).waitFor();
     assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
-    writeFileSync(entry, '# Changed after preview\n');
+    writeFileSync(entry, '# Changed after preview\nSee https://example.com/docs\n');
     await submit.click();
     await page.getByText('Not submitted: stale-review', { exact: true }).waitFor();
     assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
@@ -2147,7 +2147,7 @@ test(
       .split('\n')
       .find((path) => path.endsWith('local-review/SKILL.md'));
     assert.ok(file);
-    assert.equal(git('show', `${branch}:${file}`), '# Changed after preview\n');
+    assert.equal(git('show', `${branch}:${file}`), '# Changed after preview\nSee https://example.com/docs\n');
     await button('Back').click();
     await button('Add').click();
     const managed = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^review\b/ }) });
@@ -2310,7 +2310,7 @@ for (const [
         const root = scope === 'user' ? environment.HOME : cwd;
         const file = join(root, copy);
         const managed = mode === 'installed';
-        const text = `# ${mode} ${scope} ${kind} contribution\n`;
+        const text = `# ${mode} ${scope} ${kind} contribution\nSee https://example.com/docs\n`;
         const local = managed ? `${readFileSync(file, 'utf8')}\n${text}` : text;
         put(root, copy, local);
         const checkSkillRules = managed && projectSkill;
@@ -2394,7 +2394,7 @@ test(
       ],
     ]) {
       const root = scope === 'user' ? environment.HOME : cwd;
-      if (!existsSync(join(root, copy))) put(root, copy, `# Unmanaged ${id}\n`);
+      if (!existsSync(join(root, copy))) put(root, copy, `# Unmanaged ${id}\nSee https://example.com/docs\n`);
       const preview = (identifier, path, ...options) =>
         run(
           'contribute',
@@ -2417,7 +2417,10 @@ test(
       const installed = run('install', kind, managedId, '--scope', scope, '--non-interactive', ...destinations);
       assert.equal(installed.status, 0, installed.stderr);
       const file = join(root, managedPath);
-      writeFileSync(file, `${readFileSync(file, 'utf8')}\nLocal ${scope} ${kind} edit.\n`);
+      writeFileSync(
+        file,
+        `${readFileSync(file, 'utf8')}\nLocal ${scope} ${kind} edit.\nSee https://example.com/docs\n`,
+      );
       const managed = preview(managedId, managedPath, '--installed');
       assert.equal(managed.status, 0, `${managedId} (${scope}): ${managed.stderr}`);
       assert.ok(managed.stdout.includes(`Local ${scope} ${kind} edit.`), managed.stdout);

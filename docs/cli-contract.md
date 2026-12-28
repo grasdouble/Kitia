@@ -184,8 +184,10 @@ Kitia proposes one new artifact at a time. An agent or instruction contributes
 one Markdown file; a skill includes its required `SKILL.md` and reviewed
 companions. Git-ignored companions, Git metadata, and common caches are
 excluded by default. Review the exact paths and text, or the size and digest
-for binary files. Links and detected secrets block submission; secret scanning
-does not guarantee that no secrets are present. Each file is limited to 2 MiB,
+for binary files. Detected secrets block submission; web addresses do not, unless
+they contain a password (`scheme://user:password@host`). A placeholder such as
+`password`, `<password>`, `${PASSWORD}`, `***`, or `xxx` is not a password. Secret
+scanning does not guarantee that no secrets are present. Each file is limited to 2 MiB,
 with an 8 MiB total and at most 512 entries per skill.
 
 In the dashboard, the form lists the configured catalogs, the local copies, and

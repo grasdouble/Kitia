@@ -80,9 +80,25 @@ const assignedSecret = /(?:api[_-]?key|token|secret|password|credential)["']?\s*
 // In a sentence, `token: authentication-rework` is not one: the value must have quotes.
 const quotedSecret = /(?:api[_-]?key|token|secret|password|credential)\s*["']?\s*[:=]\s*["'][^\s"'${}<>]{12,}["']/i;
 
-export const mayContainSecret = (text) => knownSecret.test(text) || assignedSecret.test(text);
+// What follows the first `:` of `scheme://user:password@`. Quotes and backslashes end a URL in code.
+const urlPassword = /(?<=[a-z\d+.-]):\/\/[^\s/?#:"'`\\]*:([^\s/?#"'`\\]+)@/gi;
+const placeholderWord =
+  /^(?:(?:your|my)[-_]?)?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|changeme|x-oauth-basic)(?:[-_]?here)?$/i;
+// `<password>`, `[password]`, `{password}`, `${PASSWORD}`, `$PASSWORD`, `%s`, `***`, `xxx` or `...`. A `${NAME:-value}`
+// gives a value, so it is not one.
+const placeholderSyntax = /^(?:<[^<>]*>|\[[^[\]]*\]|\$?\{+[^{}:]+\}+|\$[A-Z_][A-Z\d_]*|%s|\*+|[xX]{3,}|\.{3,})$/;
 
-const proseMayContainSecret = (text) => knownSecret.test(text) || quotedSecret.test(text);
+const isPlaceholder = (password) =>
+  placeholderSyntax.test(password) || placeholderWord.test(password.replace(/^\$/, ''));
+
+const hasUrlPassword = (text) => {
+  for (const [, password] of text.matchAll(urlPassword)) if (!isPlaceholder(password)) return true;
+  return false;
+};
+
+export const mayContainSecret = (text) => knownSecret.test(text) || assignedSecret.test(text) || hasUrlPassword(text);
+
+const proseMayContainSecret = (text) => knownSecret.test(text) || quotedSecret.test(text) || hasUrlPassword(text);
 
 const conventionalTitle = /^[a-z][a-z\d-]*(?:\([^()\s](?:[^()]*[^()\s])?\))?!?: \S/i;
 const messageLimits = { title: 256, body: 65_536 };

@@ -27,8 +27,8 @@ function reviewedFiles({ request, review }, patches) {
   });
 }
 
-const blocks = (review, code) =>
-  new Set(review.findings.filter((entry) => entry.code === code).map(({ path }) => path));
+const secretPaths = (review) =>
+  new Set(review.findings.filter(({ code }) => code === 'secret').map(({ path }) => path));
 
 // The state of the review of a proposal. A file that the user left out stays in the list, so `previous` keeps it.
 export function reviewState(proposal, { patches, excluded: automatic }, previous, excluded) {
@@ -44,8 +44,7 @@ export function reviewState(proposal, { patches, excluded: automatic }, previous
     ...previous,
     proposal,
     automatic: automatic.map((relative) => ({ relative, source: `${root}${relative}` })),
-    secrets: blocks(review, 'secret'),
-    links: blocks(review, 'link'),
+    secrets: secretPaths(review),
     problem: review.findings.find(({ code }) => code === 'destination')?.message,
     pool,
     opened,
@@ -70,30 +69,22 @@ export function exclusions({ pool, excluded, automatic }) {
   return [...manual, ...automatic.filter(({ relative }) => !excluded.has(relative))];
 }
 
-function blockedIn({ pool, excluded }, paths) {
-  return pool.filter(({ relative, path }) => paths.has(path) && !excluded.has(relative)).length;
-}
-
-// Why the proposal cannot be sent.
-export function blockedLines(state) {
-  const secrets = blockedIn(state, state.secrets);
-  const links = blockedIn(state, state.links);
-  return [
-    secrets && `Publication blocked: ${secrets} file(s) may contain secrets.`,
-    links && `Publication blocked: ${links} file(s) contain external links.`,
-  ].filter(Boolean);
+// Why the files cannot be sent.
+export function blockedLine({ pool, excluded, secrets }) {
+  const blocked = pool.filter(({ relative, path }) => secrets.has(path) && !excluded.has(relative)).length;
+  return blocked ? `Publication blocked: ${blocked} file(s) may contain secrets.` : undefined;
 }
 
 // What is wrong with the whole proposal is only known for the files that were reviewed.
 export const problemOf = ({ problem, excluded, reviewed }) => (excluded === reviewed ? problem : undefined);
 
-export const canContinue = (state) => !blockedLines(state).length && !problemOf(state);
+export const canContinue = (state) => !blockedLine(state) && !problemOf(state);
 
 const changeSigns = { add: '+', modify: '~', delete: '−' };
 
-export function fileSign({ secrets, links, excluded }, { relative, path, change }) {
+export function fileSign({ secrets, excluded }, { relative, path, change }) {
   if (excluded.has(relative)) return '○';
-  if (secrets.has(path) || links.has(path)) return '!';
+  if (secrets.has(path)) return '!';
   return changeSigns[change] ?? '✓';
 }
 
@@ -190,9 +181,7 @@ export const titleRows = 5;
 export function reviewSizes({ columns, rows }, state) {
   const width = columns - 6;
   const notes =
-    Number(state.secrets.size + state.links.size > 0) +
-    2 * Number(Boolean(state.problem)) +
-    2 * Number(Boolean(state.message));
+    Number(state.secrets.size > 0) + 2 * Number(Boolean(state.problem)) + 2 * Number(Boolean(state.message));
   const tree = Math.floor(width * 0.38);
   return {
     width,

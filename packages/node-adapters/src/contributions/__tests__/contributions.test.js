@@ -199,6 +199,62 @@ for (const kind of ['skill', 'plugin']) {
   });
 }
 
+const link = 'See https://example.com/docs and http://localhost:3000';
+const linkedArtifacts = {
+  skill: { path: 'SKILL.md', contents: (text) => `# Review\n${text}\n` },
+  agent: { path: 'review.md', contents: (text) => `# Review\n${text}\n` },
+  instruction: { path: 'review.md', contents: (text) => `# Review\n${text}\n` },
+  plugin: {
+    path: '.claude-plugin/plugin.json',
+    contents: (text) => JSON.stringify({ name: 'review', version: '1.0.0', description: text }),
+  },
+};
+
+for (const [kind, { path, contents }] of Object.entries(linkedArtifacts)) {
+  test(`${kind} contributions accept web addresses, and still block a secret beside one`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), 'kitia-linked-proposal-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const plugin = kind === 'plugin';
+    const repositoryPath = plugin ? 'plugins/review' : 'resources';
+    if (plugin) await mkdir(join(directory, '.claude-plugin'));
+    const request = plugin
+      ? { kind, mode: 'add', client: 'claude', marketplace: 'team', packagePath: repositoryPath, pluginName: 'review' }
+      : { kind, mode: 'unmanaged', scope: 'project', id: 'review' };
+    const ports = createContributionAdapter({
+      runGithubCommand: async () => ({ stdout: '', stderr: '' }),
+      resolveRequest: async () => ({
+        directory,
+        repository: 'https://github.com/acme/tools.git',
+        repositoryName: 'acme/tools',
+        baseBranch: 'main',
+        base: 'a'.repeat(40),
+        repositoryPath,
+        ...(plugin && {
+          client: 'claude',
+          marketplaceManifest: {
+            path: '.claude-plugin/marketplace.json',
+            value: { plugins: [] },
+            text: '{"plugins":[]}',
+          },
+        }),
+      }),
+    });
+
+    await writeFile(join(directory, path), contents(link));
+    const { review } = await prepareContributionProposal(request, ports);
+    assert.deepEqual(review.findings, []);
+    assert.equal(review.files.find((file) => file.path === `${repositoryPath}/${path}`).text, contents(link));
+
+    for (const secret of [`ghp_${'a'.repeat(36)}`, 'https://bob:hunter2hunter2@host.example/repo.git']) {
+      await writeFile(join(directory, path), contents(`${link} ${secret}`));
+      await assert.rejects(prepareContributionProposal(request, ports), {
+        code: 'blocked-review',
+        findings: [{ code: 'secret', path: `${repositoryPath}/${path}`, blocking: true }],
+      });
+    }
+  });
+}
+
 test('native plugin package add includes the package tree and an isolated marketplace manifest entry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-plugin-proposal-'));
   try {

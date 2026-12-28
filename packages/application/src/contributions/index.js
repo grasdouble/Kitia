@@ -26,9 +26,7 @@ function defaultBody(request, review) {
 }
 
 function blockedFindings(findings = []) {
-  return findings.filter(
-    (finding) => finding.blocking === true || ['secret', 'link', 'unsafe-path'].includes(finding.code),
-  );
+  return findings.filter((finding) => finding.blocking === true || ['secret', 'unsafe-path'].includes(finding.code));
 }
 
 export async function prepareContributionProposal(request, ports, options = {}) {

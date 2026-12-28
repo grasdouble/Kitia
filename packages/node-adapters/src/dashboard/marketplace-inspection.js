@@ -383,7 +383,7 @@ function externalDeclarationPath(declaration) {
     ? { external }
     : {
         reason:
-          'External package preview requires a GitHub HTTPS url or git-subdir source with a full commit SHA and valid package path.',
+          'External package preview requires a GitHub HTTPS url or git-subdir source with a full commit SHA and a valid package path.',
       };
 }
 

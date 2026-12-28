@@ -222,7 +222,7 @@ test('refuses traversal in an external git-subdir declaration without fetching i
   });
 
   assert.equal(preview.audit.complete, false);
-  assert.match(preview.audit.findings[0].reason, /full commit SHA and valid package path/);
+  assert.match(preview.audit.findings[0].reason, / a full commit SHA and a valid package path\.$/);
   assert.equal(fetches, 0);
 });
 

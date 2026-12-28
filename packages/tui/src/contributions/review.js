@@ -15,7 +15,7 @@ import { numberedRows, SourceRow, sourceRows, textLines, wrapSpans } from '../so
 import { includeFile, toggleFile } from './flow.js';
 import { Buttons, Gap, Line, Note, Screen, ScreenField } from './frame.js';
 import {
-  blockedLines,
+  blockedLine,
   canContinue,
   exclusions,
   fileSign,
@@ -290,11 +290,11 @@ function reviewButtons(review, view, flow) {
 }
 
 function ReviewFooter({ review, view, flow }) {
-  const blocked = blockedLines(review);
+  const blocked = blockedLine(review);
   const problem = problemOf(review);
-  const clear = !blocked.length && !problem && !review.message;
+  const clear = !blocked && !problem && !review.message;
   return [
-    blocked.map((text) => h(Line, { key: text, color: 'danger', bold: true }, text)),
+    blocked ? h(Line, { key: 'blocked', color: 'danger', bold: true }, blocked) : null,
     problem ? h(Note, { key: 'problem', color: 'danger' }, problem) : null,
     review.message ? h(Note, { key: 'message', color: 'warning' }, review.message) : null,
     clear ? h(Gap, { key: 'gap' }) : null,

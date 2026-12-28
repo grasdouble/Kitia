@@ -2,49 +2,50 @@
 
 Progress of the [plan](plan.md). Baseline: commit `caf7bef`.
 
-**Status:** every lot is done, and the counter-review (F) is closed. Five entries stay open and wait for the user: A107 (D2), M127 (D4), N39 (D22), N40 (D23) and N46 (D24). Next: the answers to the decisions. Nothing is committed.
+**Status:** every lot is done, and the counter-review (F) is closed. No entry is open. The user kept five differences: A107 (D2), M127 (D4), N39 (D22), N40 (D23) and N46 (D24). The user has answered every decision.
 
 ## Summary
 
 | Status | Entries |
 | --- | ---: |
 | Fixed | 332 |
-| Kept by decision | 0 |
-| Open | 5 |
+| Kept by decision | 5 |
+| Open | 0 |
 | **Total** | **337** |
 
 - **Open:** not finished, or finished without evidence.
 - **Fixed:** the test passes, and the capture matches the legacy one.
-- **Kept by decision:** the user accepted the difference. Name the decision.
+- **Kept by decision:** the user accepted the difference. Name the decision. An entry that matches except for a detail kept by a decision stays fixed, and names it.
 
 ## Decisions
 
 | ID | Entries | Subject | Answer of the user |
 | --- | --- | --- | --- |
-| D1 | A118 | Registration before the installation consent | Pending; the recommendation is applied until the user decides |
-| D2 | A107 | GH REQUESTS OVERWRITE | Pending; the recommendation is applied until the user decides |
-| D3 | A57, A56 | Progress texts that name the GitHub CLI | Pending; the recommendation is applied until the user decides |
-| D4 | M127 | Fast wheel steps are lost | Pending; the recommendation is applied until the user decides |
-| D5 | A142 | Commit date cut to `2026-...` | Pending; the recommendation is applied until the user decides |
-| D6 | A41 | `Ctrl+C` while an operation runs | Pending; the recommendation is applied until the user decides |
-| D7 | M130 | `Enter` in CONFIRM CATALOG REMOVAL | Pending; `Enter` takes the highlighted BACK, unlike legacy, until the user decides |
-| D8 | A101, A102 | Texts of two confirmations | Pending; the recommendation is applied until the user decides |
-| D9 | A101, A102 | Files that the update and uninstall questions do not name | Pending; the recommendation is applied until the user decides |
-| D10 | A73 | Changelog link of the version notice | Pending; the recommendation is applied until the user decides |
-| D11 | A105 | `(exit 1)` after `Action failed` | Pending; the recommendation is applied until the user decides |
-| D12 | M055 | Source read before a catalog plugin installation | Pending; the new behaviour stays until the user decides |
-| D13 | M057 | Dialog after a refused command, when a marketplace was just registered | Pending; the new behaviour stays until the user decides |
-| D14 | M057 | `name@marketplace` in the commands of Copilot | Pending; the new behaviour stays until the user decides |
-| D15 | M012 | Selection of Marketplace apart from the one of Catalog | Pending; the new behaviour stays until the user decides |
-| D16 | M066 | SSH address kept by Add to clients | Pending; the new behaviour stays until the user decides |
+| D1 | A118 | Registration before the installation consent | Decided by the user: keep the current behaviour |
+| D2 | A107 | GH REQUESTS OVERWRITE | Decided by the user: do not add the dialog |
+| D3 | A57, A56 | Progress texts that name the GitHub CLI | Decided by the user: keep the current behaviour |
+| D4 | M127 | Fast wheel steps are lost | Decided by the user: keep the current behaviour |
+| D5 | A142 | Commit date cut to `2026-...` | Decided by the user: keep the current behaviour |
+| D6 | A41 | `Ctrl+C` while an operation runs | Decided by the user: keep the current behaviour |
+| D7 | M130 | `Enter` in CONFIRM CATALOG REMOVAL | Decided by the user: keep the current behaviour |
+| D8 | A101, A102 | Texts of two confirmations | Decided by the user: keep the current behaviour |
+| D9 | A101, A102 | Files that the update and uninstall questions do not name | Decided by the user: keep the current behaviour |
+| D10 | A73 | Changelog link of the version notice | Decided by the user: keep the current behaviour |
+| D11 | A105 | `(exit 1)` after `Action failed` | Decided by the user: keep the current behaviour |
+| D12 | M055 | Source read before a catalog plugin installation | Decided by the user: the TUI does not read the pinned source; the Web stays as it is |
+| D13 | M057 | Dialog after a refused command, when a marketplace was just registered | Decided by the user: keep the current behaviour |
+| D14 | M057 | `name@marketplace` in the commands of Copilot | Decided by the user: keep `name@marketplace` |
+| D15 | M012 | Selection of Marketplace apart from the one of Catalog | Decided by the user: keep the current behaviour |
+| D16 | M066 | SSH address kept by Add to clients | Decided by the user: keep the current behaviour |
 | D17 | M092 | Marketplace manifest in a plugin proposal | Decided: matches legacy, in the three interfaces |
-| D18 | M104 | External links block a proposal | Pending; the new behaviour stays until the user decides |
-| D19 | M061 | One word of the sentence on an unverified source | Pending; the new behaviour stays until the user decides |
-| D20 | M137 | Text of a failed Git command | Pending; the new behaviour stays until the user decides |
+| D18 | M104 | External links block a proposal | Decided by the user: matches legacy, in the three interfaces |
+| D19 | M061 | One word of the sentence on an unverified source | Decided by the user: corrected, also in the Web |
+| D20 | M137 | Text of a failed Git command | Decided by the user: keep the current behaviour |
 | D21 | N12 | Personal fork without write access | Decided: matches legacy, in the three interfaces |
-| D22 | N39 | A repository without any resource is accepted as a catalog | Pending; the new behaviour stays until the user decides |
-| D23 | N40 | Defects of legacy that are not copied | Pending; the new behaviour stays until the user decides |
-| D24 | N46 | Installation without a network | Pending; the new behaviour stays until the user decides |
+| D22 | N39 | A repository without any resource is accepted as a catalog | Decided by the user: no change; a repository without resources stays accepted |
+| D23 | N40 | Defects of legacy that are not copied | Decided by the user: keep the current behaviour |
+| D24 | N46 | Installation without a network | Decided by the user: keep the current behaviour |
+| D25 | M104 | Password in a URL | Decided by the user: it blocks a proposal, stricter than legacy, in the three interfaces |
 
 ## Lots
 
@@ -57,7 +58,7 @@ Lot status: `not started`, `in progress`, `blocked`, `done`.
 | L0.3 | Dialogs, shortcuts panel, loading and result modals | 14 | 14 | 0 | done | `ReviewAdd` | `caf7bef` |
 | L0.4 | Adopt the foundations on marketplace and Manage Catalog pages | 23 | 23 | 0 | done | `ReviewAdd` | `caf7bef` |
 | SA1 | Preview and audit | 19 | 19 | 0 | done | `ReviewAdd` | `caf7bef` |
-| SA2 | Install, update and removal dialogs | 21 | 20 | 0 | done | `ReviewAdd` | `caf7bef` |
+| SA2 | Install, update and removal dialogs | 21 | 20 | 1 | done | `ReviewAdd` | `caf7bef` |
 | SA3 | Add page | 17 | 17 | 0 | done | `ReviewAdd` | `caf7bef` |
 | SA4 | Inventory page and contextual shortcuts | 12 | 12 | 0 | done | `ReviewAdd` | `caf7bef` |
 | SA5 | Revisions | 7 | 7 | 0 | done | `ReviewAdd` | `caf7bef` |
@@ -68,8 +69,8 @@ Lot status: `not started`, `in progress`, `blocked`, `done`.
 | SB4 | Marketplace offers page | 20 | 20 | 0 | done | `ReviewMarket` | `caf7bef` |
 | SB5 | Manage Marketplaces page | 24 | 24 | 0 | done | `ReviewMarket` | `caf7bef` |
 | SB6 | Contributions | 33 | 33 | 0 | done | `ReviewMarket` | `caf7bef` |
-| SB7 | Manage Catalog | 17 | 16 | 0 | done | `ReviewMarket` | `caf7bef` |
-| F | Counter-review | 30 | 27 | 0 | done | `FinalReview` | `caf7bef` |
+| SB7 | Manage Catalog | 17 | 16 | 1 | done | `ReviewMarket` | `caf7bef` |
+| F | Counter-review | 30 | 27 | 3 | done | `FinalReview` | `caf7bef` |
 
 ## Evidence
 
@@ -197,7 +198,7 @@ After the last code edit, all passing: domain 30, application 102, node-adapters
 - **Safety:** nothing runs before every question is accepted (D1); a marketplace from another origin is refused (G6); Claude receives the digest of the command on screen, and `APPROVE` only appears on the last page of a long one (G4). The packaged tests check the recorded commands of the three clients.
 - **Defect fixed:** the project declaration of a Copilot plugin wrote its marketplace in a form that Copilot cannot read, and a second plugin of the same marketplace was then refused. This was not in the reviews. CLI, TUI and Web share the fix.
 - **Captures:** `plugins-manage`, `plugins-uninstall`, `plugins-action-*`, `plugins-update-approval`, `plugins-approval-long`, `offers-install*`, `offers-approval*`, `offers-failed` and `catalog-*` (new) at 160x50 and 220x60. The dialogs are the same in text and style, except the fixture path, the frame of the cat, and the second dialog of `catalog-register` (D1): the marketplace is not registered yet, so its text says nothing about a registration already made, and names the marketplace instead of the folder of the plugin.
-- **Source read removed:** before, the terminal read the pinned source of a catalog plugin before installing it. Its audit was neither shown nor enforced, but a source that could not be read stopped the installation. Legacy and the CLI do not read it, and the client does not follow the pin, so the installation no longer depends on it. The Web still reads it.
+- **Source read removed:** before, the terminal read the pinned source of a catalog plugin before installing it. Its audit was neither shown nor enforced, but a catalog repository that could not be opened stopped the installation. Legacy and the CLI do not read it, and the client does not follow the pin, so the installation no longer depends on it. The Web still reads it.
 - **Remaining:** after a client refuses a command that follows an accepted registration, a dialog tells that the marketplace is registered; legacy says nothing. The commands of Copilot keep the full `name@marketplace`, where legacy sends the bare name (D13, D14). The removed source read is D12.
 - **Interfaces:** the CLI and the Web keep their texts and their order (installation, then registration). The JSON of the CLI names the path and the commit of an external plugin in `provenance`.
 - **Artifact kinds:** native plugins only. The shared dialogs were also checked with skills, agents and instructions.
@@ -217,7 +218,7 @@ After the last code edit, all passing: domain 30, application 102, node-adapters
 - **Branch and start:** as SB3, plus the SB3 changes. Not committed.
 - **Changed files:** new `packages/tui/src/plugins/{offers,offer-list,offer-actions}.js`; `packages/tui/src/plugins/workspace.js`, `packages/tui/src/source-inspection/{index,preview}.js`, `packages/node-adapters/src/dashboard/{marketplace-inspection,marketplaces}.js`.
 - **RED and GREEN:** see SB2, `offers.integration.test.js`; and `node-adapters` `dashboard/__tests__/marketplace-inspection.integration.test.js`.
-- **Captures:** every `offers*` frame is the same in text and style at both sizes, except the fixture path, frames of the cat, and one word: a source that cannot be verified needs `a full commit SHA and valid package path`, where legacy says `and a valid`. The Web shows the same shared sentence, so it did not change (D19).
+- **Captures:** every `offers*` frame is the same in text and style at both sizes, except the fixture path, frames of the cat, and one word: a source that cannot be verified needs `a full commit SHA and valid package path`, where legacy says `and a valid`. The Web shows the same shared sentence, so it did not change in this lot; it was corrected later (D19).
 - **Interfaces:** the CLI is not affected. The Web output is the same.
 - **Artifact kinds:** native plugins only.
 
@@ -287,9 +288,9 @@ After the last code edit, all passing: domain 30, application 102, node-adapters
 - **RED:** the new tests, run on a copy of the tree from before this lot, failed for the reported reasons. The test of N42 failed with the earlier `git-environment.js`. Without a RED: the `GH_HOST` test of N25 calls a function that the earlier tree does not have, N26 has no test of its own, the LOADING assertion of N41 was added after its fix, and the tests that restore lost coverage passed at once.
 - **Restored coverage:** two `Enter` received together send one contribution; a refused title can be edited and sent again; the buttons of the contribution form take clicks; the offers stop at both ends and follow the wheel; a marketplace removal keeps the page and tells its failure. The helper `changes()` of the tests did not count `remove`, so an older assertion could not fail.
 - **Fork (D21):** a fork is created in one place, after `confirmed` and after the proposal was read again. The CLI asks `y/N`, the TUI asks its last question, and the Web sends `confirmed` from its submit button, whose review names the fork.
-- **Guarantees:** G1 to G6 hold in the code and in their tests. N27 and N28 were ways around the consent that the lots had not seen.
-- **Decisions to look at again:** D14, because legacy refuses an ambiguous name instead of reaching another marketplace, and GitHub documents `copilot plugin update|uninstall|enable|disable PLUGIN-NAME` without the marketplace; the form with the marketplace was not tried with the real client. D18, because the rule refuses any text with a web address, not only external links in a skill. D12 was applied before the user approved it.
-- **D12, exact effect:** before, the TUI fetched the pinned source of a catalog plugin before it installed it. A source that could not be read stopped the installation; the audit was not shown, and its findings stopped nothing. Now the TUI does not fetch it. The Web still does.
+- **Guarantees:** G1 to G6 hold in the code and in their tests. G1 covers skills, agents and instructions, not native plugins. N27 and N28 were ways around the consent that the lots had not seen.
+- **Decisions looked at again:** D12, D14 and D18; the user has answered them since. See [Answers of the user](#answers-of-the-user).
+- **D12, exact effect:** before, the TUI fetched the pinned source of a catalog plugin before it installed it. The installation stopped only when the catalog repository could not be opened or when the read returned another commit; the audit was not shown, and neither its findings nor a missing package stopped anything. Now the TUI does not fetch it. The Web still does.
 - **Interfaces:** N24 and N25 apply to CLI, TUI and Web on purpose; the CLI contract, the feature matrix and the changeset say so. The other entries are TUI only.
 - **Last checks, on the final code (N45 included), without an edit in between:** domain 31, application 113, node-adapters 165, react-ui 44, cli 97, web 76, tui 311; `test:cutover` 78 of 78; `test:package-smoke`, `validate`, `app:test:contract`, `architecture:check`, `architecture:test`, `format:check`, `docs:test`, `changeset:format`, `coverage:packages`, and the Web `build` and `test:termless` pass. In the first run of this set, at a load average of about 12, two tui tests failed under coverage and one test failed in `test:cutover`; each passed three times out of three alone, then both checks passed in full. One of them, `the page is first drawn under LOADING…`, is the known limit of N17 below. Earlier runs on a loaded machine (load average 15 to 30) had timeouts and lost clicks in the tui suite, the coverage and `test:cutover`, each time in other tests; those that were repeated alone passed.
 - **Last captures, exact:** taken again in empty folders, two scenarios at a time, each step waiting for its screen. The earlier counts of this lot (205 of 271, 212 of 270, 69 of 82) were wrong: old frames stayed in the folders, and the load moved some steps. At 140x50, `contribute-installed*` had never opened its form, so those equal frames proved nothing. Every frame that differs now has one category, and the rule checks the text of both frames; none is left without one.
@@ -321,6 +322,22 @@ After the last code edit, all passing: domain 30, application 102, node-adapters
 - **Known limit of N17:** on a busy machine a frame can still be drawn before a dialog has its final place.
 - **Not compared:** real `claude`, `copilot`, `omp` and `gh`, a real pull request or fork, and the rendering of `SKILL.md` by the real `gh skill preview`.
 
+### Answers of the user
+
+- **Branch and start:** `noofreuuuh/refactor-code-with-rules-pro`, from `e8d8ed4`. Worker `Decisions`. Everything in this section is in one local commit.
+- **D19:** the shared sentence says `a full commit SHA and a valid package path`, in the TUI and the Web. Changed files: `packages/node-adapters/src/dashboard/marketplace-inspection.js` and its test. The CLI does not preview marketplace offers.
+- **RED and GREEN:** `node --test src/dashboard/__tests__/marketplace-inspection.integration.test.js` in `packages/node-adapters`: `refuses traversal in an external git-subdir declaration without fetching it` failed on the old sentence, then passed.
+- **D18:** a file with a web address no longer blocks a proposal, for skills, agents, instructions and plugins, in the CLI, the TUI and the Web. The other checks did not change. Changed files: `contributions/index.js` in `packages/node-adapters` and `packages/application`, `contributions/{model,review}.js` in `packages/tui`. The packaged tests of the three interfaces now contribute files with a web address.
+- **D18, RED and GREEN:** `node --test --test-name-pattern "web addresses" src/contributions/__tests__/contributions.test.js` in `packages/node-adapters`: the four tests, one for each kind, failed with `blocked-review` and the finding `link`, then passed. Each also checks that a secret beside a web address still blocks, as the only finding.
+- **Removed with D12:** `createNativePluginInstallationAction` in `packages/tui/src/installations/index.js` still had the read of the pinned source, and only tests used it. It is gone, with its two tests and the retry of failed clients that only it could reach. The tests of `packages/application` and `packages/web` cover the result of each client and the retry.
+- **D25:** `scheme://user:password@host` is a secret, for any scheme, in the files of every kind and in the title and description of a pull request, in the CLI, the TUI and the Web. Placeholders (`password`, `<password>`, `${PASSWORD}`, `***`, `xxx`) and URLs without a password are not. The earlier patterns did not change. Changed file: `packages/domain/src/contributions/index.js`; its callers are `packages/application` and `packages/node-adapters`. The search takes linear time: under 0.1 s on hostile texts of 8 to 19 million characters.
+- **D25, RED and GREEN:** `node --test src/contributions/__tests__/contributions.test.js` in `packages/domain`: `a password in a URL is a secret in files and in pull request texts, whatever the scheme` failed with `false !== true` for `https://bob:hunter2hunter2@host.example/repo.git`, then passed. The test of the placeholders and of the URLs without a password passed before and after. The command of D18 failed for the four kinds with `Missing expected rejection`, then passed.
+- **No other code changed:** the other answers keep what the code does.
+- **D14:** the earlier reason was wrong. Legacy refuses an ambiguous name, so the bare name does not reach another marketplace. Only the help of the real client 1.0.129 was read; it describes `name@marketplace` for `update`, `uninstall`, `enable` and `disable`. No plugin command was run with it.
+- **Checks after D18, before D25:** domain 31, application 113, node-adapters 169, react-ui 44, cli 97, web 76, tui 309; `test:cutover` 78 of 78; `coverage:packages`, `validate`, `app:test:contract`, `test:package-smoke`, `architecture:check`, `architecture:test`, `format:check`, `docs:test`, `changeset:format`, and the Web `build` and `test:termless` passed.
+- **Checks after D25, on the final code:** domain 33, and the same numbers for the other packages; every check of the list above passes, `test:cutover` with 78 of 78. Only this tracker changed afterwards, and `docs:test`, `format:check` and `changeset:format` ran again after it.
+- **Failed runs after D25:** another project kept the machine at a load average of up to about 30. `test:cutover` failed three times, with 10, 2 and 2 tests, all waits for the terminal or time limits of the harness. The failed tests changed from run to run, and the five contribution tests passed three times out of three alone. The complete run passed at a load average of 5 to 8. `coverage:packages` failed once on `the page is first drawn under LOADING…`, the known limit of N17, then passed in full. The code was the same in all these runs.
+
 ## Entries
 
 When an entry changes, update this table, the lot table and the summary together.
@@ -340,7 +357,7 @@ When an entry changes, update this table, the lot table and the summary together
 | A22 | medium | Scope switch has no divider and a different highlight | fixed |
 | A23 | low | Gap between the scope switch and its neighbour is 2 instead of 1 | fixed |
 | A40 | medium | Tab order: each action is its own stop | fixed |
-| A41 | medium | Ctrl+C in a confirmation quits Kitia | fixed (D6 recommendation applied; the user can still change it) |
+| A41 | medium | Ctrl+C in a confirmation quits Kitia | fixed (D6) |
 | A42 | low | `q` closes dialogs instead of quitting or being ignored | fixed |
 | A48 | medium | `N` does not cancel | fixed |
 
@@ -458,7 +475,7 @@ When an entry changes, update this table, the lot table and the summary together
 | A104 | high | Blocked audit gives no reason | fixed |
 | A105 | medium | Failures are plain text in the same dialog | fixed (D11 for the exit code) |
 | A106 | medium | Local conflict dialog lost its warning | fixed |
-| A107 | low | “GH REQUESTS OVERWRITE” does not exist | open (D2 pending) |
+| A107 | low | “GH REQUESTS OVERWRITE” does not exist | kept by decision (D2) |
 | A108 | medium | Removal of an unmanaged artifact has no explanation | fixed |
 | A109 | low | Removal buttons have other names | fixed |
 | A110 | low | Title changes to “Remove unmanaged artifact” at the end | fixed |
@@ -563,7 +580,7 @@ When an entry changes, update this table, the lot table and the summary together
 | A115 | medium | Tab does not show a focused control | fixed |
 | A116 | medium | Raw client names | fixed |
 | A117 | high | Confirmation hides provenance and risk | fixed |
-| A118 | high | Marketplace registration is not explained before it happens | fixed (D1 recommendation applied; the user can still change it) |
+| A118 | high | Marketplace registration is not explained before it happens | fixed (D1) |
 | A119 | high | Approval of a third-party command needs a typed SHA-256 | fixed |
 | A120 | medium | Result is an inline line | fixed |
 | A121 | medium | CONFIRM PROJECT ACTIVATION is missing | fixed |
@@ -675,7 +692,7 @@ When an entry changes, update this table, the lot table and the summary together
 | M101 | medium | Destination label does not say that it is the parent directory | fixed |
 | M102 | medium | Choices have no menu | fixed |
 | M103 | low | Shift+Tab moves forward | fixed |
-| M104 | high | Review tabs, file tree and preview are missing | fixed (D18 for external links) |
+| M104 | high | Review tabs, file tree and preview are missing | fixed (D25 for passwords in URLs) |
 | M105 | high | Files cannot be excluded | fixed |
 | M106 | medium | No file search | fixed |
 | M107 | low | Target summary differs | fixed |
@@ -706,7 +723,7 @@ When an entry changes, update this table, the lot table and the summary together
 | M123 | medium | Search keeps a hidden catalog selected | fixed |
 | M124 | low | No match keeps an empty details pane | fixed |
 | M126 | medium | Backspace opens the removal dialog | fixed |
-| M127 | low | Fast wheel movement | open (D4 pending) |
+| M127 | low | Fast wheel movement | kept by decision (D4) |
 | M134 | medium | Running changes keep the dialog instead of LOADING | fixed |
 | M136 | medium | Refresh failure of one catalog | fixed |
 | M137 | low | Long errors wrap differently | fixed (D20 for the text of the Git command) |
@@ -743,14 +760,14 @@ When an entry changes, update this table, the lot table and the summary together
 | N36 | low | A key that edits nothing clears the error of a Manage Catalog form, and `Space` closes the result of an export or an import | fixed |
 | N37 | low | An issue of several lines is split | fixed |
 | N38 | medium | VERSIONS FAILED does not name the repository and the path | fixed |
-| N39 | medium | A repository without any resource is accepted as a catalog, with `0 resources indexed` | open (D22 pending) |
-| N40 | low | Small defects of legacy are not copied, and a click opens a revision | open (D23 pending) |
+| N39 | medium | A repository without any resource is accepted as a catalog, with `0 resources indexed` | kept by decision (D22) |
+| N40 | low | Small defects of legacy are not copied, and a click opens a revision | kept by decision (D23) |
 | N41 | medium | Manage Catalog opens under LOADING until its list is read; legacy already has it | fixed |
 | N42 | high | Git asks the credential helpers of the user before `gh`, so a contribution can be pushed with another account | fixed |
 | N43 | high | On the offer of a new version, `←` goes round to Update, so `←` then `Space` or `Enter` runs the global update; `N` closes the offer. Legacy stops at Later, and ignores `N` | fixed |
 | N44 | low | A click on the right border of User / Project does nothing | fixed |
 | N45 | low | An update does not say `Validating installed resource and local file state...` | fixed |
-| N46 | low | A resource can be installed without a network, from the saved copy of its repository | open (D24 pending) |
+| N46 | low | A resource can be installed without a network, from the saved copy of its repository | kept by decision (D24) |
 
 ## Previously accepted
 

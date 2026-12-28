@@ -104,3 +104,80 @@ test('a sentence can name a token, and only a quoted value or a known secret blo
   assert.equal(contributionMessageProblem({ title, body: "token = 'abcdefghijklmnop'" }).reason, 'secret-message');
   assert.ok(mayContainSecret('token: authentication-rework'), 'files keep the wider rule');
 });
+
+const withUserInfo = (userInfo, scheme = 'https') => `Clone ${scheme}://${userInfo}@host.example/repo.git first.`;
+const quotedAsMessage = (text) => contributionMessageProblem({ title: 'docs(skill): clone', body: text })?.reason;
+
+test('a password in a URL is a secret in files and in pull request texts, whatever the scheme', () => {
+  for (const text of [
+    withUserInfo('bob:hunter2hunter2'),
+    withUserInfo('bob:short'),
+    withUserInfo(':hunter2'),
+    withUserInfo('bob@corp.example:hunter2'),
+    withUserInfo('bob:hunter@2'),
+    withUserInfo('bob:hunter:2'),
+    withUserInfo('bob:12345678'),
+    withUserInfo('bob:password1234'),
+    withUserInfo('bob:$ecret9'),
+    withUserInfo('bob:${DB_PASSWORD:-hunter2}'),
+    withUserInfo('bob:hunter2', 'postgresql+psycopg2'),
+    withUserInfo('bob:hunter2', 'FTP'),
+    'redis://:hunter2@cache.example:6379/0',
+    'mysql://bob:hunter2@/orders',
+    '{"registry":"https://bob:hunter2@host.example"}',
+    `${withUserInfo('bob:password')} ${withUserInfo('bob:hunter2')}`,
+  ]) {
+    assert.equal(mayContainSecret(text), true, text);
+    assert.equal(quotedAsMessage(text), 'secret-message', text);
+  }
+  assert.equal(
+    contributionMessageProblem({ title: 'docs: clone https://bob:hunter2@host.example' }).reason,
+    'secret-message',
+  );
+});
+
+test('a placeholder in a URL, or a URL without a password, is not a secret', () => {
+  for (const text of [
+    ...[
+      'password',
+      'PASS',
+      'pwd',
+      'secret',
+      'token',
+      'your-password',
+      'my_token',
+      'your_api_key_here',
+      'changeme',
+      'x-oauth-basic',
+      '<password>',
+      '[REDACTED]',
+      '{password}',
+      '{{password}}',
+      '${DB_PASSWORD}',
+      '${process.env.DB_PASSWORD}',
+      '$DB_PASSWORD',
+      '$password',
+      '%s',
+      '***',
+      'xxx',
+      'XXXXXXXX',
+      '...',
+    ].map((password) => withUserInfo(`bob:${password}`)),
+    withUserInfo('bob'),
+    withUserInfo('bob:'),
+    'ssh://git@host.example:22/team/repo.git',
+    'http://localhost:3000',
+    'http://localhost:3000/@scope/package',
+    'https://host.example:8443?to=bob@corp.example',
+    'https://host.example:8443#bob@corp.example',
+    'https://host.example/a:b@c',
+    'http://localhost:3000 and bob@corp.example',
+    '{"url":"http://localhost:3000","mail":"bob@corp.example"}',
+    '"http://localhost:3000\\nbob@corp.example"',
+    'git@host.example:team/repo.git',
+    'bob:hunter2@host.example',
+  ]) {
+    assert.equal(mayContainSecret(text), false, text);
+    assert.equal(quotedAsMessage(text), undefined, text);
+  }
+});

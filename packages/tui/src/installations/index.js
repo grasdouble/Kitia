@@ -1,5 +1,3 @@
-import { installCatalogPlugin, removeCatalogPlugin, updateCatalogPlugin } from '@grasdouble/kitia-application/plugins';
-import { inspectSource } from '@grasdouble/kitia-application/source-inspection';
 import { createInstallationReview } from '@grasdouble/kitia-react-ui/installations';
 import { Box, Text, useInput } from 'ink';
 import { createElement, useEffect, useState } from 'react';
@@ -62,18 +60,12 @@ function CatalogInstallationAction({ lifecycle, request, onClose }) {
     operation: request.operation,
     resource: request.resource,
     scope: review?.scope ?? request.scope,
-    paths: review?.paths ?? review?.files?.map(({ path }) => path),
-    outcomes: state.outcomes,
+    paths: review?.paths,
     phase: state.phase,
     message: state.message,
     recoverable: state.recoverable,
     onConfirm: () => applyInstallation(lifecycle, review, setState),
-    onRetry: () =>
-      reviewInstallation(
-        lifecycle,
-        state.retryTargets ? { ...request, targets: state.retryTargets } : request,
-        setState,
-      ),
+    onRetry: () => reviewInstallation(lifecycle, request, setState),
     onCancel: onClose,
     onClose,
   };
@@ -93,19 +85,8 @@ async function reviewInstallation(lifecycle, request, setState) {
 async function applyInstallation(lifecycle, review, setState) {
   setState({ phase: 'applying', review });
   try {
-    const outcomes = await lifecycle.applyReview(review);
-    const retryTargets = Array.isArray(outcomes)
-      ? outcomes.filter((outcome) => !outcome.ok).map(({ client, scope }) => ({ client, scope }))
-      : [];
-    const failed = retryTargets.length > 0;
-    setState({
-      phase: failed ? 'failed' : 'complete',
-      review,
-      outcomes,
-      retryTargets,
-      recoverable: failed,
-      message: failed ? 'One or more native client operations failed.' : undefined,
-    });
+    await lifecycle.applyReview(review);
+    setState({ phase: 'complete', review });
   } catch (error) {
     const recoverable = /changed since review/i.test(error.message);
     setState({ phase: 'failed', review, message: error.message, recoverable });
@@ -114,35 +95,4 @@ async function applyInstallation(lifecycle, review, setState) {
 
 export function renderCatalogInstallationAction({ lifecycle, request, onClose }) {
   return createElement(CatalogInstallationAction, { lifecycle, request, onClose });
-}
-
-const pluginOperations = {
-  install: installCatalogPlugin,
-  update: updateCatalogPlugin,
-  uninstall: removeCatalogPlugin,
-};
-
-export function createNativePluginInstallationAction({ sourceInspection, marketplaceClients }) {
-  return {
-    async review(request) {
-      const review = await inspectSource(request.resource, {
-        ref: request.resource.sourceRef,
-        sourceInspection,
-      });
-      return {
-        ...review,
-        operation: request.operation,
-        targets: request.targets,
-        scope: request.targets.map(({ scope }) => scope).join(', '),
-      };
-    },
-    applyReview(review) {
-      const apply = pluginOperations[review.operation];
-      if (!apply) throw new Error(`Unsupported native plugin operation: ${review.operation}`);
-      return apply(review.resource, review, review.targets, {
-        marketplaceClients,
-        consent: true,
-      });
-    },
-  };
 }

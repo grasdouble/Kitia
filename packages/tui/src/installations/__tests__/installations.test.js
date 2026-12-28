@@ -9,11 +9,7 @@ import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/i
 import { render } from 'ink';
 
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
-import {
-  createNativePluginInstallationAction,
-  renderCatalogInstallationAction,
-  renderInstallationReview,
-} from '../index.js';
+import { renderCatalogInstallationAction, renderInstallationReview } from '../index.js';
 
 function renderReview(props) {
   const stdin = new PassThrough();
@@ -49,16 +45,6 @@ async function waitForReviewCount(getCount, expected) {
   }
   assert.equal(getCount(), expected);
   await new Promise((resolve) => setTimeout(resolve, 10));
-}
-
-async function waitForFreshReady(ui) {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const output = ui.output();
-    const reviewStart = output.lastIndexOf('Preparing review');
-    if (reviewStart >= 0 && output.indexOf('Install', reviewStart) > reviewStart) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail('Fresh installation review did not become ready.');
 }
 
 function renderAction(lifecycle, request) {
@@ -197,62 +183,6 @@ test('mounted catalog action installs after review and refreshes a stale conflic
   }
 });
 
-test('TUI native retry reviews and reapplies only failed client scopes', async () => {
-  const calls = [];
-  let projectAttempts = 0;
-  let reviews = 0;
-  const resource = {
-    catalog: 'trusted',
-    kind: 'plugin',
-    id: 'review@team',
-    client: 'claude',
-    sourceRepository: 'https://github.com/acme/plugins',
-    sourceRef: 'a'.repeat(40),
-    path: 'plugins/review',
-    entry: 'plugin.json',
-  };
-  const lifecycle = createNativePluginInstallationAction({
-    sourceInspection: {
-      async inspect(_resource, ref) {
-        reviews += 1;
-        return { ref, files: [], audit: { complete: false, findings: [] } };
-      },
-    },
-    marketplaceClients: {
-      claude: {
-        listMarketplaces: async () => [{ name: 'team', source: 'acme/plugins' }],
-        async installPlugin(_id, scope) {
-          calls.push(scope);
-          if (scope === 'project' && projectAttempts++ === 0) throw new Error('client policy denied');
-        },
-      },
-    },
-  });
-  const ui = renderAction(lifecycle, {
-    operation: 'install',
-    resource,
-    targets: [
-      { client: 'claude', scope: 'project' },
-      { client: 'claude', scope: 'user' },
-    ],
-    scope: 'project, user',
-  });
-
-  await waitForOutput(ui, /\[Install\]/);
-  ui.stdin.write('\r');
-  await waitForOutput(ui, /client policy denied/);
-  assert.match(ui.output(), /claude user: Complete/);
-  assert.match(ui.output(), /Retry reviewed operation/);
-  ui.stdin.write('\r');
-  await waitForReviewCount(() => reviews, 2);
-  await waitForFreshReady(ui);
-  assert.match(ui.output(), /Scope: project/);
-  ui.stdin.write('\r');
-  await waitForOutput(ui, /Operation completed/);
-  assert.deepEqual(calls, ['project', 'user', 'project']);
-  ui.io.unmount();
-});
-
 test('TUI catalog action blocks installation when mandatory audit is incomplete', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-audit-'));
   const resource = {
@@ -294,58 +224,6 @@ test('TUI catalog action blocks installation when mandatory audit is incomplete'
     ui.io.unmount();
     await rm(root, { recursive: true, force: true });
   }
-});
-
-test('mounted native catalog action reviews, confirms, and installs through the selected client', async () => {
-  const calls = [];
-  const resource = {
-    catalog: 'trusted',
-    kind: 'plugin',
-    id: 'review@team',
-    client: 'claude',
-    sourceRepository: 'https://github.com/acme/plugins',
-    sourceRef: 'a'.repeat(40),
-    path: 'plugins/review',
-    entry: 'plugin.json',
-  };
-  const sourceInspection = {
-    async inspect(selected, ref) {
-      assert.equal(selected, resource);
-      return {
-        ref,
-        files: [{ path: 'plugins/review/plugin.json', contents: '{}' }],
-        audit: {
-          complete: false,
-          findings: [{ path: 'plugins/review/plugin.json', line: 1, message: 'policy signal' }],
-        },
-      };
-    },
-  };
-  const marketplaceClients = {
-    claude: {
-      listMarketplaces: async () => [{ name: 'team', source: 'acme/plugins' }],
-      async installPlugin(id, scope, repository) {
-        calls.push([id, scope, repository]);
-        return 'installed';
-      },
-    },
-  };
-  const lifecycle = createNativePluginInstallationAction({ sourceInspection, marketplaceClients });
-  const ui = renderAction(lifecycle, {
-    operation: 'install',
-    resource,
-    targets: [{ client: 'claude', scope: 'user' }],
-    scope: 'user',
-  });
-
-  await waitForOutput(ui, /\[Install\]/);
-  assert.match(ui.output(), /Audit findings/);
-  assert.match(ui.output(), /policy signal/);
-  ui.stdin.write('\r');
-  await waitForOutput(ui, /Operation completed/);
-  assert.deepEqual(calls, [['review@team', 'user', 'https://github.com/acme/plugins']]);
-  assert.match(ui.output(), /claude user: Complete/);
-  ui.io.unmount();
 });
 
 test('TUI failed review exposes retry through Enter and its failure text', async () => {

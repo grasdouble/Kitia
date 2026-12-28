@@ -27,7 +27,6 @@ const PLUGIN_ENTRY_LIMIT = 2048;
 const SECRET_FILENAME =
   /^(?:\.env(?:\.(?!(?:example|sample|template)$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials\.json|\.netrc|\.npmrc)$/i;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const LINK = /https?:\/\//i;
 const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.DS_Store']);
 const PLUGIN_MANIFESTS = {
   claude: ['.claude-plugin/plugin.json'],
@@ -207,9 +206,8 @@ function containsSecret(path, bytes, text) {
   return mayContainSecret(bytes.toString('latin1')) || mayContainSecret(bytes.toString('utf16le'));
 }
 
-function reviewedFile({ change, bytes, text, size, digest, secret, executable }, path, findings, checkLinks) {
+function reviewedFile({ change, bytes, text, size, digest, secret, executable }, path, findings) {
   if (secret) findings.push({ code: 'secret', path, blocking: true });
-  if (checkLinks && text != null && LINK.test(text)) findings.push({ code: 'link', path, blocking: true });
   return {
     path,
     change,
@@ -719,9 +717,9 @@ function validateUnmanagedDestinations(request, context, files, prefix) {
 function createReview(context, files, marketplaceFile, prefix) {
   const reviewFindings = [];
   const reviewFiles = files.map((file) =>
-    reviewedFile(file, prefix ? `${prefix}/${file.path}` : file.path, reviewFindings, true),
+    reviewedFile(file, prefix ? `${prefix}/${file.path}` : file.path, reviewFindings),
   );
-  if (marketplaceFile) reviewFiles.push(reviewedFile(marketplaceFile, marketplaceFile.path, reviewFindings, false));
+  if (marketplaceFile) reviewFiles.push(reviewedFile(marketplaceFile, marketplaceFile.path, reviewFindings));
   if (context.problem) reviewFindings.push({ code: 'destination', message: context.problem, blocking: true });
   return {
     reviewId: randomUUID(),
