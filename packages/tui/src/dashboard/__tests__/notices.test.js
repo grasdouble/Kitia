@@ -99,3 +99,15 @@ test('the cat sits, licks for a moment after ten seconds or more, and sits again
   t.mock.timers.tick(60_000);
   assert.equal(faces.length, shown);
 });
+
+test('a key with Alt does not start an update of Kitia', async (t) => {
+  const calls = [];
+  const notice = { latest: '2.0.0', manager: 'npm' };
+  const handlers = { dismiss: () => calls.push('later'), requestUpdate: () => calls.push('update') };
+  const offer = await open(t, h(VersionNotice, { ...handlers, installed: '1.0.0', notice }));
+  await offer.press('\x1b[C');
+  for (const key of ['\x1bu', '\x1bU', '\x1b\r', '\x1b ']) await offer.press(key);
+  assert.deepEqual(calls, []);
+  await offer.press('u');
+  assert.deepEqual(calls, ['update']);
+});

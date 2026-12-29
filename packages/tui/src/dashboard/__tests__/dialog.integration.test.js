@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 process.env.FORCE_COLOR = '1';
-const { click, enter, lastFrame, openAdd, openDashboard, press, right, screen, send, waitFor } =
+const { click, enter, escape, ignoresAlt, lastFrame, openAdd, openDashboard, press, right, screen, send, waitFor } =
   await import('../../__tests__/dashboard-harness.js');
 
 const remove = '\x1b[3~';
@@ -73,4 +73,33 @@ test('the shortcuts of a page have a rule and no blank line above them', async (
     assert.match(screen(io)[title - 2], /^ └/);
     assert.match(screen(io)[title + 1], /^ │ ─+ │$/);
   }
+});
+
+test('a key with Alt answers no question, whichever button is chosen, and Escape twice still closes it', async (t) => {
+  const io = await confirming(t);
+  await ignoresAlt(io);
+  await press(io, right);
+  await ignoresAlt(io);
+  await send(io, 'y');
+  await waitFor(io, /CONFIRM PERMANENT REMOVAL/);
+  await ignoresAlt(io);
+  await send(io, `${escape}${escape}`);
+  await waitFor(io, /^(?![\s\S]*CONFIRM PERMANENT)[\s\S]*› {2}local-01/);
+});
+
+test('a key with Alt changes nothing in the install options', async (t) => {
+  const io = await openAdd(t, 160, 50);
+  await send(io, enter);
+  await waitFor(io, /┌─ INSTALL OPTIONS ─/);
+  // The scope, the closed destinations, the open ones, then the button.
+  await ignoresAlt(io);
+  await send(io, '\t');
+  await ignoresAlt(io);
+  await send(io, enter);
+  await ignoresAlt(io);
+  await press(io, '\t');
+  await waitFor(io, /│ VALIDATE │/);
+  await ignoresAlt(io);
+  await send(io, enter);
+  await waitFor(io, /CONFIRM INSTALL/);
 });

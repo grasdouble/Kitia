@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { addCatalogFromPreset, importCatalogConfiguration } from '@grasdouble/kitia-application/catalog-management';
+import { addIndexedPreset, importIndexedCatalogs } from '@grasdouble/kitia-application/catalog-management';
 
 import { createCommandContext } from '../../command-line/context.js';
 
@@ -17,11 +17,11 @@ test('a refused preset or import leaves the CLI registry file unchanged', async 
   const ctx = createCommandContext({ cwd: root, home: root, configDir: root });
   const before = await readFile(file, 'utf8');
 
-  await assert.rejects(addCatalogFromPreset('anthropics', ctx), /already registered/);
+  await assert.rejects(addIndexedPreset('anthropics', ctx), /already registered/);
   const sources = [
     { name: 'Valid', repository: 'https://github.com/acme/valid' },
     { name: 'Invalid', repository: 'notaurl' },
   ];
-  await assert.rejects(importCatalogConfiguration({ catalog_version: 1, sources }, ctx), /HTTPS GitHub URL/);
+  await assert.rejects(importIndexedCatalogs({ catalog_version: 1, sources }, ctx), /HTTPS GitHub URL/);
   assert.equal(await readFile(file, 'utf8'), before);
 });

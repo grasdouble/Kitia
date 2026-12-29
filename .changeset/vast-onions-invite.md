@@ -22,7 +22,7 @@ Keep terminal lists, search, and filters usable with long catalogs
     - Refreshing an unreachable catalog in Manage Catalog shows the error instead of closing the dashboard or discarding it, and Backspace in the removal and export dialogs no longer crashes it.
     - Pressing r on a catalog selection hidden by search no longer refreshes every catalog.
     - Git no longer asks for a username over the dashboard when a catalog repository is private or unreachable.
-    - In the terminal and local Web dashboards, installed Catalog search matches every word, in any order, against scope, catalog, kind, status, description, and issues.
+    - Installed Catalog search matches every word, in any order, against scope, catalog, kind, status, description, and issues.
     - Manage Catalog search matches catalog names and repository URLs, no longer internal identifiers.
     - The final review of an installation, update, or uninstall shows its source, revision, and target folder.
     - A preview that is closed while loading no longer reappears over the next screen or dialog.

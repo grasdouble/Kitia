@@ -11,39 +11,57 @@ import { presentInventory } from '../inventory/entries.js';
 import { InventoryScreen } from '../inventory/screen.js';
 import { SourcePreview } from '../source-inspection/index.js';
 import { RevisionChooser } from '../source-inspection/revisions.js';
-import { Busy, Dialog } from './dialog.js';
+import { Busy } from './dialog.js';
 import { DashboardGuide } from './guide.js';
 import { DashboardTabs } from './navigation.js';
 import { VersionNotice, WorkspaceStop } from './notices.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
-import * as primitives from './primitives.js';
+import { Box as DashboardBox, Enabled, Frame, Overlay, Text } from './primitives.js';
 import { useSettledFrames } from './settled-frames.js';
 import { SizeGate } from './size-gate.js';
-import { Brand, DetailsPane, Workspace } from './workspace.js';
+import { Brand, TitleInterval } from './workspace.js';
 
 function Screen({ frame, children }) {
   useSettledFrames(frame);
   return h(Box, { ref: frame, flexDirection: 'column' }, h(SizeGate, null, children));
 }
 
-export async function launchDashboard(options, createViews) {
-  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr } = options;
-  // Git asks for credentials on the controlling terminal, over the dashboard drawn there.
+// Git asks for credentials on the controlling terminal, over the dashboard drawn there. Returns what allows it again.
+function silenceGitPrompt() {
+  const { GIT_TERMINAL_PROMPT } = process.env;
   process.env.GIT_TERMINAL_PROMPT = '0';
+  return () => {
+    if (GIT_TERMINAL_PROMPT === undefined) delete process.env.GIT_TERMINAL_PROMPT;
+    else process.env.GIT_TERMINAL_PROMPT = GIT_TERMINAL_PROMPT;
+  };
+}
+
+function untilAborted(signal, stop) {
+  if (signal?.aborted) stop();
+  signal?.addEventListener('abort', stop, { once: true });
+  return () => signal?.removeEventListener('abort', stop);
+}
+
+// Runs the dashboard on the given streams until the user leaves or `signal` aborts. Returns the update the user asked
+// for, if any: the caller applies it once it has released what it holds. `titleInterval` is the time between two colors
+// of the title, in milliseconds.
+export async function openDashboard(options, createViews) {
+  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, signal, titleInterval } = options;
+  const allowGitPrompt = silenceGitPrompt();
   const workspace = createDashboardWorkspace(options);
   const extensions = createViews(workspace.context);
   const Dashboard = createDashboard({
-    ...primitives,
+    Box: DashboardBox,
+    Text,
     Busy,
-    Dialog,
+    Enabled,
+    Frame,
+    Overlay,
     Brand,
     Guide: DashboardGuide,
     VersionNotice,
     WorkspaceStop,
-    terminalLayout: true,
     DashboardTabs,
-    Workspace,
-    DetailsPane,
     InventoryScreen,
     presentInventory,
     CatalogList: createCatalogBrowser(),
@@ -58,6 +76,7 @@ export async function launchDashboard(options, createViews) {
   const terminal = stdin.isTTY === true && stdout.isTTY === true;
   const frame = { current: null };
   const pointer = terminal ? createTerminalPointer(stdin, stdout, frame) : undefined;
+  let release;
   try {
     const ui = render(
       h(
@@ -66,11 +85,15 @@ export async function launchDashboard(options, createViews) {
         h(
           Screen,
           { frame },
-          h(Dashboard, {
-            actions: workspace.actions,
-            onExit: () => ui.unmount(),
-            onUpdateRequested: () => ui.unmount(),
-          }),
+          h(
+            TitleInterval,
+            { value: titleInterval },
+            h(Dashboard, {
+              actions: workspace.actions,
+              onExit: () => ui.unmount(),
+              onUpdateRequested: () => ui.unmount(),
+            }),
+          ),
         ),
       ),
       {
@@ -81,14 +104,24 @@ export async function launchDashboard(options, createViews) {
         exitOnCtrlC: false,
         interactive: terminal,
         alternateScreen: terminal,
+        // What the process logs only lands over the dashboard when both use the terminal of the process.
+        patchConsole: stdout === process.stdout,
       },
     );
+    release = untilAborted(signal, () => ui.unmount());
     await ui.waitUntilExit();
   } finally {
+    release?.();
     pointer?.close();
     workspace.close();
+    allowGitPrompt();
   }
-  const apply = workspace.takeUpdate();
+  return workspace.takeUpdate();
+}
+
+export async function launchDashboard(options, createViews) {
+  const { stdout = process.stdout } = options;
+  const apply = await openDashboard(options, createViews);
   if (!apply) return 0;
   stdout.write('Kitia dashboard is closed. Updating Kitia.\n');
   const entry = await apply();

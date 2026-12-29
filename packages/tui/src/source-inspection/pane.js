@@ -3,6 +3,7 @@ import { createElement as h } from 'react';
 
 import { fitText } from '../dashboard/layout.js';
 import { usePointer } from '../dashboard/pointer.js';
+import { safeText } from '../dashboard/safe-text.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
 
 const { semantic } = DASHBOARD_THEME;
@@ -12,7 +13,7 @@ export const paneColumns = 4;
 export const paneRows = 4;
 
 export function PaneLine({ children, ...style }) {
-  return h(Text, { wrap: 'truncate-end', ...style }, children || ' ');
+  return h(Text, { wrap: 'truncate-end', ...style }, safeText(children) || ' ');
 }
 
 // A framed pane. The one that takes the keys is blue, with a mark before its title. `tone` gives a pane that never does

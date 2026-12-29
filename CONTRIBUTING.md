@@ -48,7 +48,7 @@ GitHub Pages regenerates this image too, reusing the app build from the dashboar
 
 The private workspace root (`kitia-workspace`) owns orchestration scripts. The only published npm package is `packages/kitia/` (`@grasdouble/kitia`); its build output is `packages/kitia/dist/`. The private reference package is `app/` (`@grasdouble/kitia-legacy`). The private website package (`web/`, `@grasdouble/kitia-web`) builds to `web/dist/`. Its demo still uses the legacy dashboard source, while its release notes read the public package changelog. Neither requires an app build first.
 
-`packages/web/` contains the local HTTP server and React client shipped with the public Kitia package. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the client into `packages/kitia/dist/local-web/` at build time. The public site and its browser demo do not use this server.
+`packages/web/` contains the local HTTP server and the xterm.js page that show the terminal dashboard in a browser. It does not import the dashboard: `packages/kitia/src/package-entry.mjs` gives the server a function that runs one. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the page into `packages/kitia/dist/local-web/` at build time. The public site and its browser demo do not use this server.
 
 Terminal TypeScript uses static `import` and `export`. NodeNext keeps the entry point and CLI modules as CommonJS `.js` output and emits ESM `.mjs` for `.mts` sources where needed. Use `import()` at intentional lazy boundaries, such as loading the command graph only when running the regular CLI.
 

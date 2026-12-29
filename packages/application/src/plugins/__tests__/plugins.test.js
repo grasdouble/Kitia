@@ -7,11 +7,9 @@ import {
   registerNativeMarketplace,
   refreshNativeMarketplace,
   removeNativeMarketplace,
-  installCatalogPlugin,
-  updateCatalogPlugin,
-  removeCatalogPlugin,
   installCatalogPlugins,
-  prepareCatalogPluginSelections,
+  updateCatalogPlugins,
+  removeCatalogPlugins,
 } from '../index.js';
 
 const listing = (...names) => ({
@@ -78,51 +76,33 @@ test('native marketplace offer browsing delegates to one exact client and regist
   assert.equal(result, offers);
   assert.deepEqual(calls, ['team']);
 });
-test('native marketplace browse separates per-registration offers, empty results, and failures', async () => {
+test('the marketplace listing keeps the offers it could read when another registration fails', async () => {
   const offer = { market: { client: 'claude', name: 'Team' }, plugin: { id: 'Review@Team' } };
-  const registrations = [
-    { client: 'claude', registrationId: 'claude-team', name: 'Team' },
-    { client: 'copilot', registrationId: 'copilot-empty', name: 'Empty' },
-    { client: 'offline', registrationId: 'offline', name: 'Offline' },
-  ];
-  const result = await pluginUseCases.browseRegisteredMarketplaceOffers?.(registrations, {
+  const client = (name, browseOffers) => ({
+    listMarketplaces: async () => [{ registrationId: name, name }],
+    listPlugins: async () => [],
+    browseOffers,
+  });
+  const result = await pluginUseCases.readNativeMarketplaceListing({
     marketplaceClients: new Map([
+      ['claude', client('Team', async () => [offer])],
+      ['copilot', client('Empty', async () => [])],
       [
-        'claude',
-        {
-          listPlugins: async () => [],
-          async browseOffers(name) {
-            assert.equal(name, 'Team');
-            return [offer];
-          },
-        },
-      ],
-      [
-        'copilot',
-        {
-          listPlugins: async () => [],
-          async browseOffers(name) {
-            assert.equal(name, 'Empty');
-            return [];
-          },
-        },
-      ],
-      [
-        'offline',
-        {
-          listPlugins: async () => [],
-          async browseOffers() {
-            throw new Error('offline');
-          },
-        },
+        'omp',
+        client('Offline', async () => {
+          throw new Error('offline');
+        }),
       ],
     ]),
   });
-  assert.deepEqual(result, {
-    offers: [offer],
-    empty: [{ client: 'copilot', registrationId: 'copilot-empty', name: 'Empty' }],
-    unavailable: [{ client: 'offline', registrationId: 'offline', name: 'Offline', error: new Error('offline') }],
-  });
+  assert.deepEqual(
+    result.offers.map(({ market, plugin }) => [market.name, plugin.id]),
+    [['Team', 'Review@Team']],
+  );
+  assert.deepEqual(
+    result.unavailable.map(({ client, name, error }) => [client, name, error.message]),
+    [['omp', 'Offline', 'offline']],
+  );
 });
 
 test('registration returns independent outcomes for each selected client', async () => {
@@ -213,78 +193,28 @@ test('catalog plugin lifecycle requires a current review and separate consent wi
     },
   };
   const target = [{ client: 'claude', scope: 'user' }];
-  await assert.rejects(installCatalogPlugin(resource, review, target, { marketplaceClients }), /consent/);
-  const installed = await installCatalogPlugin(resource, review, target, { marketplaceClients, consent: true });
-  const updated = await updateCatalogPlugin(resource, review, target, { marketplaceClients, consent: true });
-  const removed = await removeCatalogPlugin(resource, review, target, { marketplaceClients, consent: true });
+  await assert.rejects(
+    installCatalogPlugins([{ resource, review, targets: target }], { marketplaceClients }),
+    /consent/,
+  );
+  const installed = await installCatalogPlugins([{ resource, review, targets: target }], {
+    marketplaceClients,
+    consent: true,
+  });
+  const updated = await updateCatalogPlugins([{ resource, review, targets: target }], {
+    marketplaceClients,
+    consent: true,
+  });
+  const removed = await removeCatalogPlugins([{ resource, review, targets: target }], {
+    marketplaceClients,
+    consent: true,
+  });
   assert.deepEqual([installed[0].result, updated[0].result, removed[0].result], ['installed', 'updated', 'removed']);
   assert.deepEqual(calls, [
     ['install', 'review@team', 'user'],
     ['update', 'review@team', 'user'],
     ['remove', 'review@team', 'user'],
   ]);
-});
-
-test('catalog plugin package preparation inspects selected offers and preserves independent scope targets', async () => {
-  const sourceRef = 'a'.repeat(40);
-  const resource = {
-    catalog: 'trusted',
-    kind: 'plugin',
-    id: 'review@team',
-    client: 'claude',
-    sourceRepository: 'https://github.com/acme/plugins',
-    sourceRef,
-    path: 'plugins/review',
-    entry: 'plugin.json',
-  };
-  const inspected = [];
-  const selections = await prepareCatalogPluginSelections(
-    { name: 'Review', offers: [resource] },
-    [
-      { client: 'claude', id: resource.id, scope: 'user' },
-      { client: 'claude', id: resource.id, scope: 'project' },
-    ],
-    {
-      sourceInspection: {
-        async inspect(offer, ref) {
-          inspected.push([offer, ref]);
-          return { audit: { complete: true, findings: [] } };
-        },
-      },
-    },
-  );
-
-  assert.deepEqual(inspected, [[{ ...resource, ref: sourceRef }, sourceRef]]);
-  assert.deepEqual(selections, [
-    {
-      resource: { ...resource, ref: sourceRef },
-      review: { resource: { ...resource, ref: sourceRef }, ref: sourceRef, audit: { complete: true, findings: [] } },
-      targets: [
-        { client: 'claude', scope: 'user' },
-        { client: 'claude', scope: 'project' },
-      ],
-    },
-  ]);
-  await assert.rejects(
-    prepareCatalogPluginSelections({ offers: [resource] }, [{ client: 'copilot', id: resource.id, scope: 'user' }], {
-      sourceInspection: {
-        async inspect() {
-          assert.fail('invalid target must not inspect');
-        },
-      },
-    }),
-    /does not belong to the selected package/,
-  );
-  await assert.rejects(
-    prepareCatalogPluginSelections({ offers: [resource] }, [], {
-      sourceInspection: {
-        async inspect() {
-          assert.fail('empty selection must not inspect');
-        },
-      },
-    }),
-    /one or more installation targets/,
-  );
 });
 
 test('catalog plugin lifecycle rejects stale or conflicting reviews before native operations', async () => {
@@ -307,19 +237,21 @@ test('catalog plugin lifecycle rejects stale or conflicting reviews before nativ
   };
   const target = [{ client: 'copilot', scope: 'user' }];
   const currentReview = { resource, ref: 'b'.repeat(40), audit: { complete: true } };
-  await assert.rejects(
-    installCatalogPlugin(resource, currentReview, target, { marketplaceClients: clients, consent: true }),
-    /stale/,
-  );
+  const refused = async (review) => {
+    const [outcome] = await installCatalogPlugins([{ resource, review, targets: target }], {
+      marketplaceClients: clients,
+      consent: true,
+    });
+    assert.equal(outcome.ok, false);
+    return outcome.error.message;
+  };
+  assert.match(await refused(currentReview), /stale/);
   const conflict = {
     resource: { ...resource, path: 'plugins/other' },
     ref: resource.sourceRef,
     audit: { complete: true },
   };
-  await assert.rejects(
-    installCatalogPlugin(resource, conflict, target, { marketplaceClients: clients, consent: true }),
-    /conflicts/,
-  );
+  assert.match(await refused(conflict), /conflicts/);
 });
 
 test('catalog plugin lifecycle reports per-target failures without stopping later targets', async () => {
@@ -345,16 +277,12 @@ test('catalog plugin lifecycle reports per-target failures without stopping late
       },
     },
   };
-  const result = await installCatalogPlugin(
-    resource,
-    review,
-    [
-      { client: 'omp', scope: 'project' },
-      { client: 'omp', scope: 'user' },
-      { client: 'claude', scope: 'user' },
-    ],
-    { marketplaceClients, consent: true },
-  );
+  const targets = [
+    { client: 'omp', scope: 'project' },
+    { client: 'omp', scope: 'user' },
+    { client: 'claude', scope: 'user' },
+  ];
+  const result = await installCatalogPlugins([{ resource, review, targets }], { marketplaceClients, consent: true });
   assert.deepEqual(
     result.map(({ ok }) => ok),
     [false, true, false],
@@ -432,12 +360,9 @@ test('Copilot Project update calls the client-wide native operation without clai
       },
     },
   };
-  const result = await updateCatalogPlugin(
-    resource,
-    { resource, ref: resource.sourceRef, audit: { complete: false } },
-    [{ client: 'copilot', scope: 'project' }],
-    { marketplaceClients, consent: true },
-  );
+  const review = { resource, ref: resource.sourceRef, audit: { complete: false } };
+  const targets = [{ client: 'copilot', scope: 'project' }];
+  const result = await updateCatalogPlugins([{ resource, review, targets }], { marketplaceClients, consent: true });
 
   assert.deepEqual(
     result.map(({ effectiveScope, ok }) => [effectiveScope, ok]),
@@ -461,43 +386,33 @@ test('registrations and offers carry one source identity, whatever form each cli
   const { registrations } = await discoverNativeMarketplaces(Object.keys(sources), { marketplaceClients });
   const ids = (entries) => entries.map(({ recognizedId }) => recognizedId);
   assert.deepEqual(ids(registrations), Array(3).fill('github:acme/tools'));
-  const { offers } = await pluginUseCases.browseRegisteredMarketplaceOffers(registrations, { marketplaceClients });
+  const { offers } = await pluginUseCases.readNativeMarketplaceListing({ marketplaceClients });
   assert.deepEqual(ids(offers.map(({ market }) => market)), Array(3).fill('github:acme/tools'));
 });
 
-test('browsing lists installed marketplace plugins that are no longer offered, once per client', async () => {
-  const market = { client: 'claude', registrationId: 'tools', name: 'tools', source: 'acme/tools' };
+test('the listing has the installed plugins that are no longer offered, once per client', async () => {
+  const market = { registrationId: 'tools', name: 'tools', source: 'acme/tools' };
   const installed = (id, extra) => ({ client: 'claude', id, marketplace: 'tools', installed: true, ...extra });
-  const marketplaceClients = {
-    claude: {
-      browseOffers: async () => [{ market, plugin: { client: 'claude', id: 'offered@tools', installed: false } }],
-      listPlugins: async () => [
-        installed('offered@tools'),
-        installed('retired@tools', { scope: 'user' }),
-        installed('retired@tools', { scope: 'project' }),
-        installed('other@elsewhere', { marketplace: 'elsewhere' }),
-        installed('inline', { marketplace: 'inline' }),
-      ],
-    },
-    omp: {
-      browseOffers: async () => [],
-      async listPlugins() {
-        throw new Error('config error');
-      },
-    },
+  const claude = {
+    listMarketplaces: async () => [market],
+    browseOffers: async () => [
+      { market: { ...market, client: 'claude' }, plugin: { client: 'claude', id: 'offered@tools', installed: false } },
+    ],
+    listPlugins: async () => [
+      installed('offered@tools'),
+      installed('retired@tools', { scope: 'user' }),
+      installed('retired@tools', { scope: 'project' }),
+      installed('other@elsewhere', { marketplace: 'elsewhere' }),
+      installed('inline', { marketplace: 'inline' }),
+    ],
   };
-  const omp = { client: 'omp', registrationId: 'tools', name: 'tools', source: 'acme/tools' };
-  const result = await pluginUseCases.browseRegisteredMarketplaceOffers([market, omp], { marketplaceClients });
+  const { offers } = await pluginUseCases.readNativeMarketplaceListing({ marketplaceClients: { claude } });
   assert.deepEqual(
-    result.offers.map(({ plugin, market: { name } }) => [plugin.id, plugin.installed, name]),
+    offers.map(({ plugin, market: { name } }) => [plugin.id, plugin.installed, name]),
     [
       ['offered@tools', false, 'tools'],
       ['retired@tools', true, 'tools'],
     ],
-  );
-  assert.deepEqual(
-    result.unavailable.map(({ client, name, error }) => [client, name, error.message]),
-    [['omp', 'Installed plugins unavailable', 'config error']],
   );
 });
 

@@ -14,7 +14,7 @@ export function exportDialog() {
   return { kind: 'export', step: 'confirm', message: '' };
 }
 
-const isSave = (input, key) => key.ctrl && input.toLocaleLowerCase() === 's';
+const isSave = (input, key) => key.ctrl && !key.meta && input.toLocaleLowerCase() === 's';
 const closing = { buttons: [close], hint: 'ENTER / ESC CLOSE' };
 
 function closeResult(_dialog, _input, key, { set }) {

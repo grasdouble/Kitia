@@ -25,7 +25,7 @@ test('catalog presets expose stable identities and basic repository definitions'
   );
 });
 
-test('catalog definitions can be searched and sorted, then added, edited, and removed', () => {
+test('catalog definitions can be searched and sorted', () => {
   const definitions = [
     { id: 'zeta', name: 'Zeta', url: 'https://zeta.example/repo', enabled: true },
     { id: 'alpha', name: 'Alpha', url: 'https://alpha.example/repo', enabled: false },
@@ -37,14 +37,6 @@ test('catalog definitions can be searched and sorted, then added, edited, and re
   assert.deepEqual(
     management.sortCatalogs(definitions).map(({ id }) => id),
     ['alpha', 'zeta'],
-  );
-  const added = management.addCatalog(definitions, { id: 'beta', name: 'Beta', url: 'https://beta.example/repo' });
-  const edited = management.editCatalog(added, 'beta', { name: 'Beta Team' });
-  assert.equal(edited.find(({ id }) => id === 'beta').name, 'Beta Team');
-  const removed = management.removeCatalog(edited, 'beta');
-  assert.deepEqual(
-    removed.map(({ id }) => id),
-    ['zeta', 'alpha'],
   );
   assert.deepEqual(
     definitions.map(({ id }) => id),
@@ -58,17 +50,17 @@ test('a catalog name or repository is registered once, whatever the identifiers 
     { id: 'sha-other', name: 'Other', url: 'https://github.com/acme/other' },
   ];
   const added = { id: 'team-slug', name: 'team ', url: 'https://github.com/acme/new' };
-  assert.throws(() => management.addCatalog(definitions, added), /Catalog already exists: team/);
+  assert.throws(() => management.assertCatalogAvailable(definitions, added), /Catalog already exists: team/);
   assert.throws(
-    () => management.addCatalog(definitions, { ...added, name: 'New', url: 'https://GitHub.com/ACME/Team.git/' }),
+    () =>
+      management.assertCatalogAvailable(definitions, {
+        ...added,
+        name: 'New',
+        url: 'https://GitHub.com/ACME/Team.git/',
+      }),
     /Catalog repository is already registered: ACME\/Team/,
   );
-  assert.throws(() => management.editCatalog(definitions, 'sha-team', { name: 'OTHER' }), /Catalog already exists/);
-  assert.throws(
-    () => management.editCatalog(definitions, 'sha-team', { url: 'https://github.com/acme/other' }),
-    /already registered/,
-  );
-  assert.equal(management.editCatalog(definitions, 'sha-team', { name: 'TEAM' })[0].name, 'TEAM');
+  assert.doesNotThrow(() => management.assertCatalogAvailable(definitions, { ...added, name: 'New' }));
 });
 
 test('edited mappings replace the entries, keeping the identifier of an unchanged path', () => {

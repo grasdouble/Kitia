@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  installCatalogPlugin,
-  installCatalogPlugins,
-  prepareCatalogPluginSelections,
-  removeNativeMarketplace,
-} from '../index.js';
+import { installCatalogPlugins, removeNativeMarketplace } from '../index.js';
 
 const ref = 'a'.repeat(40);
 const origin = 'https://github.com/acme/plugins';
@@ -62,11 +57,11 @@ const offers = Object.keys(supportedScopes).map((client) => ({
 // Installs the plugin for `[client, scope]` targets; `answer` replies to each prompt.
 async function install(targets, native, answer = () => true) {
   const prompts = [];
-  const selections = await prepareCatalogPluginSelections(
-    { name: 'tool', offers },
-    targets.map(([client, scope]) => ({ client, id: 'tool@acme', scope })),
-    { sourceInspection: { inspect: async () => ({ audit: { complete: true, findings: [] } }) } },
-  );
+  const selections = offers.map((resource) => ({
+    resource,
+    review: { resource, ref },
+    targets: targets.filter(([client]) => client === resource.client).map(([client, scope]) => ({ client, scope })),
+  }));
   const outcomes = await installCatalogPlugins(selections, {
     marketplaceClients: native.marketplaceClients,
     consent: true,
@@ -264,7 +259,8 @@ test('declining the native command reports the marketplace that was registered f
 test('an installation that cannot ask for consent does not register a marketplace', async () => {
   const native = nativeClients();
   const resource = offers[0];
-  const outcomes = await installCatalogPlugin(resource, { resource, ref }, [{ client: 'claude', scope: 'user' }], {
+  const targets = [{ client: 'claude', scope: 'user' }];
+  const outcomes = await installCatalogPlugins([{ resource, review: { resource, ref }, targets }], {
     marketplaceClients: native.marketplaceClients,
     consent: true,
   });
@@ -288,23 +284,14 @@ test('a built-in marketplace is never removed, and an unreadable list removes no
 });
 
 test('Copilot reports a GitHub source with a label, which is the catalog repository all the same', async () => {
-  const { resource, review, target } = {
-    resource: {
-      kind: 'plugin',
-      id: 'tool@acme',
-      client: 'copilot',
-      catalog: 'Team',
-      sourceRepository: 'https://github.com/acme/plugins',
-      sourceRef: 'a'.repeat(40),
-    },
-    target: { client: 'copilot', scope: 'user' },
-  };
+  const resource = offers.find(({ client }) => client === 'copilot');
+  const targets = [{ client: 'copilot', scope: 'user' }];
   const installs = [];
   const copilot = {
     listMarketplaces: async () => [{ name: 'acme', source: 'GitHub: acme/plugins' }],
     installPlugin: async (id) => installs.push(id),
   };
-  const [outcome] = await installCatalogPlugin(resource, review ?? { resource, ref: resource.sourceRef }, [target], {
+  const [outcome] = await installCatalogPlugins([{ resource, review: { resource, ref }, targets }], {
     marketplaceClients: { copilot },
     consent: true,
     confirm: async () => true,

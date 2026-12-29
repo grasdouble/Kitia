@@ -183,6 +183,39 @@ test('dashboard lifecycle apply requires confirmation and maintenance actions us
   assert.equal(fetchCalls, 1);
 });
 
+test('a removal of an unmanaged resource needs two confirmations, and refuses files that changed since', async (t) => {
+  const { create, project } = await fixture(t);
+  const { actions } = create();
+  const file = join(project, '.claude/skills/project-only/SKILL.md');
+  const [{ key: id }] = (await actions.inventory({ scope: 'project' })).resources;
+  const review = async () => (await actions.reviewRemoval({ id, scope: 'project' })).token;
+  const confirmed = async () => (await actions.confirmRemoval({ token: await review(), confirmed: true })).token;
+  await assert.rejects(actions.apply({ token: await review(), confirmed: true }), /requires a second confirmation/);
+
+  const cancelled = await confirmed();
+  actions.cancel({ token: cancelled });
+  await assert.rejects(actions.apply({ token: cancelled, confirmed: true }), /Review expired/);
+  assert.equal(await readFile(file, 'utf8'), '# Project only\n');
+
+  const stale = await confirmed();
+  await writeFile(file, 'Preserve changed content\n');
+  await assert.rejects(actions.apply({ token: stale, confirmed: true }));
+  assert.equal(await readFile(file, 'utf8'), 'Preserve changed content\n');
+
+  const token = await confirmed();
+  await actions.apply({ token, confirmed: true });
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+});
+
+test('the first run is told once to a dashboard, and not to the next one', async (t) => {
+  const { create, config } = await fixture(t);
+  const { actions } = create();
+  assert.deepEqual([(await actions.session()).firstRun, (await actions.session()).firstRun], [true, true]);
+  assert.equal(await readFile(join(config, 'onboarding-complete'), 'utf8'), '1\n');
+  assert.equal((await create().actions.session()).firstRun, false);
+  await assert.rejects(actions.inventory({ scope: 'local' }), /Unsupported workspace scope: local/);
+});
+
 test('a review and its application tell each step, and a forced review names the files it replaces', async (t) => {
   const { create, project } = await fixture(t);
   const { actions } = create();

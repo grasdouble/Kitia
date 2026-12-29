@@ -383,8 +383,7 @@ const CatalogList = createCatalogList({
   Filter: CatalogSearch,
   Facet: CatalogFacet,
   Sort: CatalogSort,
-  renderLayout: (_section, _props, _heading, controls, list) =>
-    createElement(CatalogLayout, { controls, options: list.props.children }),
+  Layout: CatalogLayout,
   Option: CatalogOption,
 });
 

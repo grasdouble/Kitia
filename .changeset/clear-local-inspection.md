@@ -11,18 +11,20 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Skill lifecycle dry runs now report concrete file actions instead of delegated GitHub CLI commands. Scripts matching `delegate_install`, `delegate_update`, or GitHub CLI errors must use the reviewed-file results instead. The version-1 JSON envelope is unchanged.
     - Standalone checks use saved catalog content, so unrelated repository commits do not appear as available updates.
     - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and the option does not apply to native plugins.
-    - Review local catalog and marketplace changes from the terminal dashboard or the loopback-only browser interface. Unmanaged file removal requires two confirmations.
-    - Adding or editing a catalog in either dashboard indexes its repository before saving it, so its resources are listed at once; a repository that cannot be read leaves your catalogs unchanged.
-    - Removing a catalog, from the CLI or either dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
-    - Exchange catalog configurations between the CLI and both dashboards in one format. Imports say why each ignored catalog was skipped, and the dashboards also list what was added, refreshed, or failed.
+    - `kitia web` now shows the terminal dashboard in your browser, with the same screens, keys, and mouse, instead of a separate interface. A reload keeps the screen, and the latest page takes over from the previous one. It needs a window that holds 140 columns and 50 rows, and shrinks its font to fit; phones, screen readers, and installing a plugin in several clients at once are no longer supported there.
+    - In the browser, `F5` and `Ctrl+R` reload the page, and a link asks before it opens, showing its full address.
+    - Review local catalog and marketplace changes from the dashboard, in the terminal or in the browser. Unmanaged file removal requires two confirmations.
+    - Adding or editing a catalog in the dashboard indexes its repository before saving it, so its resources are listed at once; a repository that cannot be read leaves your catalogs unchanged.
+    - Removing a catalog, from the CLI or the dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
+    - Exchange catalog configurations between the CLI and the dashboard in one format. Imports say why each ignored catalog was skipped, and the dashboard also lists what was added, refreshed, or failed.
     - Catalogs keep working when Git rewrites repository URLs with `url.<base>.insteadOf`.
-    - See whether a configured catalog is current or behind upstream in both dashboards without changing the saved index.
+    - See whether a configured catalog is current or behind upstream in the dashboard without changing the saved index.
     - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count.
     - Catalog presets are saved as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, and `blender-skills`.
     - Resources from a custom catalog are labelled `name[folder]` in the terminal inventory.
-    - Update all in the terminal starts at once, without a review. It skips a skill with a local change or a blocked audit and says why above the list; the browser interface still shows every file first.
+    - Update all in the terminal starts at once, without a review. It skips a skill with a local change or a blocked audit and says why above the list.
     - Choosing a commit for an installed resource in the terminal inventory goes straight to the update confirmation.
-    - Sort catalogs by indexed resources or tracked installations across Project and User in both dashboards. Unreadable installation inventories make counts partial or unavailable without blocking catalog management.
+    - Sort catalogs by indexed resources or tracked installations across Project and User in the dashboard. Unreadable installation inventories make counts partial or unavailable without blocking catalog management.
     - Inspect source and audit results in a full-screen terminal view, then return to the same selection. Use the source, audit, and file-tree shortcuts to switch panes; page long source files with the arrow or page keys. Review and confirmation dialogs keep the workspace visible behind them.
     - See local descriptions, installation clients, and paths for unmanaged copies. The terminal mascot winks, grooms, and scratches while the dashboard is idle.
     - Switch between the Catalog and Marketplace tabs by keyboard or mouse; use the shortcut panel to reopen the guide or quit. The terminal dashboard shows framed controls, inventory tallies, and a color-coded resource table.
@@ -34,14 +36,14 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - JSON install previews report `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN` when a new destination would use a different revision from the tracked copies.
     - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review. Without write access, a personal fork is created only after you confirm the pull request.
     - A possible secret in the title or description of a pull request blocks it, as in the files. Contributions always go to github.com, and their commit carries your GitHub name and its `noreply` address instead of your local Git identity, hooks, and signature.
-    - Files that contain web addresses can be contributed from the CLI and both dashboards. A possible secret still blocks the proposal, and so does a password in a URL (`https://user:password@host`), also in the title or description of the pull request; placeholders such as `<password>` or `${PASSWORD}` do not.
+    - Files that contain web addresses can be contributed from the CLI and the dashboard. A possible secret still blocks the proposal, and so does a password in a URL (`https://user:password@host`), also in the title or description of the pull request; placeholders such as `<password>` or `${PASSWORD}` do not.
     - Managed skill proposals honor the skill's own ignore rules, keep new hidden files local, and can remove a shipped ignore file from an older installation when its source is verified.
     - Marketplaces registered in several clients share one row, and so do their offers, also for Copilot sources reported as `GitHub: owner/name`. Marketplace offers also list plugins that are installed but no longer offered, and say which clients cannot be read.
     - Declaring a Copilot plugin for a project writes its marketplace in the format that Copilot reads, so the plugin loads in the next session and a second plugin of the same marketplace can be declared.
     - A command that Claude asks to approve from the terminal dashboard is shown in full; you read a long one to its last page before you can approve it, and no longer type its digest.
     - Declaring a Copilot plugin for a project, installing a catalog plugin in Copilot, and contributing a plugin to a marketplace work with every form of GitHub source that a client reports, including `owner/name`.
-    - In the terminal dashboard, Enter no longer approves a plugin change, a pull request for a plugin, a catalog removal, or a marketplace registration, refresh, or removal by itself: Cancel is selected first, so press Y, or an arrow and Enter. Tab and Space accept nothing when you uninstall, update, or overwrite a resource.
-    - Uninstalling a Claude plugin warns that its saved data can be deleted, and declaring a Copilot plugin for a project names the settings file it changes, in the CLI and both dashboards.
+    - In the terminal dashboard, Enter no longer approves a plugin change, a pull request for a plugin, a catalog removal, or a marketplace registration, refresh, or removal by itself: Cancel is selected first, so press Y, or an arrow and Enter. Tab and Space accept nothing when you uninstall, update, or overwrite a resource. A key pressed with Alt, or right after Escape, no longer answers a question or starts an action.
+    - Uninstalling a Claude plugin warns that its saved data can be deleted, and declaring a Copilot plugin for a project names the settings file it changes, in the CLI and the dashboard.
     - Registering a marketplace in the terminal dashboard shows the result for every selected client, including why it failed.
     - Contribution pull requests describe their change by default instead of having an empty body, and those that update a resource or plugin are titled `fix(...)` instead of `feat(...)`.
   - **Technical**

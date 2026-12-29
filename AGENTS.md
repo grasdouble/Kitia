@@ -16,7 +16,7 @@
 
 For work in `packages/*`, follow [development rules](docs/development-rules.md), [change-safety rules](docs/change-safety.md), and [AI agent rules](docs/ai-agent-rules.md).
 
-Both migrations to this architecture are closed. Their plans and trackers are archived under `docs/migrations/_archives_/` as a historical record: do not update them. Open work is in `docs/migrations/`: [local Web alignment](docs/migrations/web-follow-up.md) and [release verification](docs/migrations/release-verification.md).
+Both migrations to this architecture are closed. Their plans and trackers are archived under `docs/migrations/_archives_/` as a historical record: do not update them. Open work is in `docs/migrations/`: [local Web as the terminal dashboard](docs/migrations/web-terminal/tracker.md) and [release verification](docs/migrations/release-verification.md).
 
 The published package is built from `packages/`. Treat implementation code in `app/` and `web/` as read-only. The workspace and format configuration for `packages/*` is in place; change it, package metadata, build wiring, or dispatch entry points only in a task explicitly scoped to that change. Do not delete legacy implementation files.
 

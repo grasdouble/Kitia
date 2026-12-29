@@ -1,4 +1,4 @@
-import { verticalStep } from '../dashboard/dialog-keys.js';
+import { isAltKey, verticalStep } from '../dashboard/dialog-keys.js';
 import { nextFile } from '../source-inspection/file-tree.js';
 import { includeFile, toggleFile } from './flow.js';
 import { canContinue, editText, exclusions, moveInTree, openedFile } from './model.js';
@@ -108,10 +108,11 @@ function reviewChange(review, view, input, key) {
 
 function questionKey(key, flow) {
   if (key.escape) flow.set({ confirming: false, message: '' });
-  else if (key.return) flow.submit();
+  else if (key.return && !isAltKey(key)) flow.submit();
 }
 
 function pageKey(input, key, { review, view, flow }) {
+  if (isAltKey(key)) return;
   const letter = input.toLowerCase();
   if (key.escape) return flow.back();
   if (letter === 'r') return flow.review(false);

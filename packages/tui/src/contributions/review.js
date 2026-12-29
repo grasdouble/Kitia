@@ -222,7 +222,7 @@ function Exclusion({ entry, marked, onPress }) {
         bold: marked,
         wrap: 'truncate-end',
       },
-      marked ? text : fitText(safeText(text), 1_000),
+      marked ? safeText(text) : fitText(safeText(text), 1_000),
     ),
   );
 }

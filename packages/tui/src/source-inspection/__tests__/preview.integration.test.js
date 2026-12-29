@@ -26,9 +26,9 @@ const contents = {
 };
 const base = '.agents/skills/review';
 
-async function openPreview(t, columns = 160) {
+async function openPreview(t, columns = 160, files = contents) {
   const io = await openDashboard(t, columns, 50);
-  for (const [path, text] of Object.entries(contents)) {
+  for (const [path, text] of Object.entries(files)) {
     const file = join(io.root, 'user', base, path);
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, text);
@@ -176,4 +176,11 @@ test('Tab goes from the source to the audit and the tree, and Escape returns to 
   }
   await send(io, escape);
   assert.doesNotMatch(lastFrame(io), /SOURCE TREE/);
+});
+
+test('a file cannot style its line of the audit report nor add a link to it', async (t) => {
+  const name = 'a\x1b]8;;mailto:other\x07b\x1b[8mc.bin';
+  const io = await openPreview(t, 160, { ...contents, [name]: '\0' });
+  assert.match(frame(io), /Skipped/);
+  assert.doesNotMatch(io.chunks.join(''), /\x1b\]8;;mailto|\x1b\[8m/);
 });

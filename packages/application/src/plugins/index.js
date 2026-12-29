@@ -1,7 +1,6 @@
 import { validateInstallationTarget } from '@grasdouble/kitia-domain/installations';
 import { githubMarketplaceRepository, marketplaceSourceId } from '@grasdouble/kitia-domain/plugins';
 
-import { inspectSource } from '../source-inspection/index.js';
 import { createCatalogRegistrations, readablePluginError, reviewRegistrations } from './registrations.js';
 import { reviewCatalogInstall, reviewChange, reviewMarketplaceChange, reviewRegistration } from './reviews.js';
 
@@ -152,27 +151,9 @@ async function applyCatalogPlugins(operation, selections, { marketplaceClients, 
   return outcomes;
 }
 
-async function applyCatalogPlugin(operation, resource, review, targets, dependencies) {
-  if (!dependencies.consent) throw new Error('Explicit plugin lifecycle consent is required.');
-  validatePluginReview(resource, review);
-  return applyCatalogPlugins(operation, [{ resource, review, targets }], dependencies);
-}
-
 // The marketplaces an installation needs registered, and the targets it refuses. Only reads.
 export function reviewCatalogRegistrations(selections, { marketplaceClients }) {
   return reviewRegistrations(catalogEntries(selections), (client) => clientFor(marketplaceClients, client));
-}
-
-export function installCatalogPlugin(resource, review, targets, dependencies) {
-  return applyCatalogPlugin('install', resource, review, targets, dependencies);
-}
-
-export function updateCatalogPlugin(resource, review, targets, dependencies) {
-  return applyCatalogPlugin('update', resource, review, targets, dependencies);
-}
-
-export function removeCatalogPlugin(resource, review, targets, dependencies) {
-  return applyCatalogPlugin('remove', resource, review, targets, dependencies);
 }
 
 export function installCatalogPlugins(selections, dependencies) {
@@ -191,43 +172,6 @@ function normalizeCatalogPluginOffer(offer) {
   const sourceRepository = offer.sourceRepository ?? offer.repository;
   const sourceRef = offer.sourceRef ?? offer.ref;
   return { ...offer, sourceRepository, sourceRef, ref: offer.ref ?? sourceRef };
-}
-
-function groupCatalogTargets(group, targets) {
-  const offers = new Map(
-    group.offers.map((entry) => {
-      const offer = normalizeCatalogPluginOffer(entry);
-      return [JSON.stringify([offer.client, offer.id]), offer];
-    }),
-  );
-  const selected = new Map();
-  for (const target of targets) {
-    const offer = offers.get(JSON.stringify([target.client, target.id]));
-    if (!offer) throw new Error('Catalog plugin target does not belong to the selected package.');
-    validatePluginResource(offer);
-    validateInstallationTarget({ kind: 'plugin', client: target.client, scope: target.scope });
-    const key = JSON.stringify([target.client, target.id]);
-    const scopes = selected.get(key) ?? { offer, scopes: new Set() };
-    scopes.scopes.add(target.scope);
-    selected.set(key, scopes);
-  }
-  return selected.values();
-}
-
-export async function prepareCatalogPluginSelections(group, targets, { sourceInspection }) {
-  if (!Array.isArray(group?.offers) || !Array.isArray(targets) || !targets.length) {
-    throw new Error('Choose a catalog plugin package and one or more installation targets.');
-  }
-  const selections = [];
-  for (const { offer, scopes } of groupCatalogTargets(group, targets)) {
-    const inspected = await inspectSource(offer, { ref: offer.sourceRef, sourceInspection });
-    selections.push({
-      resource: offer,
-      review: { resource: offer, ref: inspected.ref, audit: inspected.audit },
-      targets: [...scopes].map((scope) => ({ client: offer.client, scope })),
-    });
-  }
-  return selections;
 }
 
 // What installing one offer of a catalog plugin changes, in the order of the confirmations. Only reads.
@@ -453,17 +397,9 @@ export function browseNativeMarketplaceOffers(client, name, { marketplaceClients
 async function browseRegistration(registration, marketplaceClients) {
   try {
     const offers = await browseNativeMarketplaceOffers(registration.client, registration.name, { marketplaceClients });
-    return offers.length ? { offers } : { empty: registration };
+    return { offers };
   } catch (error) {
     return { unavailable: { ...registration, error } };
-  }
-}
-
-async function readInstalledPlugins(client, marketplaceClients) {
-  try {
-    return { plugins: (await clientFor(marketplaceClients, client).listPlugins()).filter(isMarketplacePlugin) };
-  } catch (error) {
-    return { unavailable: { client, name: 'Installed plugins unavailable', error } };
   }
 }
 
@@ -491,7 +427,6 @@ async function browseRegistrations(registrations, marketplaceClients) {
   );
   return {
     offers: results.flatMap(({ offers = [] }) => offers),
-    empty: results.flatMap(({ empty = [] }) => empty),
     unavailable: results.flatMap(({ unavailable = [] }) => unavailable),
   };
 }
@@ -503,22 +438,8 @@ function withInstalledOnly(registrations, offers, plugins) {
   }));
 }
 
-// The offers of the registered marketplaces, followed by the plugins that are only installed from them.
-export async function browseRegisteredMarketplaceOffers(registrations, { marketplaceClients }) {
-  const clients = [...new Set(registrations.map(({ client }) => client))];
-  const [browsed, installed] = await Promise.all([
-    browseRegistrations(registrations, marketplaceClients),
-    Promise.all(clients.map((client) => readInstalledPlugins(client, marketplaceClients))),
-  ]);
-  const plugins = installed.flatMap(({ plugins = [] }) => plugins);
-  return {
-    offers: withInstalledOnly(registrations, browsed.offers, plugins),
-    empty: browsed.empty,
-    unavailable: [...browsed.unavailable, ...installed.flatMap(({ unavailable = [] }) => unavailable)],
-  };
-}
-
-// The same offers with the inventory they belong to, which is read once.
+// The offers of the registered marketplaces, followed by the plugins that are only installed from them, with the
+// inventory they belong to, which is read once.
 export async function readNativeMarketplaceListing({ marketplaceClients }) {
   const inventory = await readNativePluginInventory(marketplaceClients);
   const { offers, unavailable } = await browseRegistrations(inventory.marketplaces, marketplaceClients);

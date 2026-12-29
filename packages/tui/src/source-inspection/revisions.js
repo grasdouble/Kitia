@@ -1,7 +1,7 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { createElement as h, useState } from 'react';
 
-import { verticalStep } from '../dashboard/dialog-keys.js';
+import { useAnswerKeys, verticalStep } from '../dashboard/dialog-keys.js';
 import { Busy, DialogFrame, DialogLayout, dialogWidth, useDialogCancel } from '../dashboard/dialog.js';
 import { FailureDialog } from '../dashboard/failure.js';
 import { columnWidths, fitText, tableLine } from '../dashboard/layout.js';
@@ -64,7 +64,7 @@ function RevisionLine({ line, selected, onSelect }) {
 function useRevisionKeys({ revisions, space, onSelect, onBack }) {
   const [selected, setSelected] = useState(0);
   useDialogCancel(onBack);
-  useInput((input, key) => {
+  useAnswerKeys((input, key) => {
     if (key.escape) return onBack();
     if (key.return || (space && input === ' ')) return onSelect(revisions[selected]);
     const step = verticalStep(key);

@@ -1,6 +1,7 @@
-import { Box, Text, useFocus, useFocusManager, useInput } from 'ink';
+import { Box, Text, useFocus, useFocusManager } from 'ink';
 import { createElement as h, Fragment, useContext } from 'react';
 
+import { useAnswerKeys } from '../dashboard/dialog-keys.js';
 import { usePointer } from '../dashboard/pointer.js';
 import { DialogText, useDashboardActive } from '../dashboard/primitives.js';
 import { FieldLabel, SelectField, useSelectMenu } from '../dashboard/select-field.js';
@@ -23,7 +24,7 @@ function ScopeName({ scope, chosen, focused, onChoose }) {
 export function ScopeField({ id, scopes, scope, onChange }) {
   const { isFocused } = useFocus({ id, isActive: useDashboardActive() });
   const { focus } = useFocusManager();
-  useInput(
+  useAnswerKeys(
     (_input, key) => {
       const step = Number(Boolean(key.rightArrow)) - Number(Boolean(key.leftArrow));
       if (step) onChange(scopes[(scopes.indexOf(scope) + step + scopes.length) % scopes.length]);

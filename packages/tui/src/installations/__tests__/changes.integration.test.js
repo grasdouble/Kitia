@@ -9,6 +9,7 @@ import {
   down,
   enter,
   escape,
+  ignoresAlt,
   installOutdated,
   lastFrame,
   openAdd,
@@ -293,6 +294,22 @@ async function openConflict(t) {
   return { io, file };
 }
 
+test('a key with Alt neither starts an update nor overwrites a local change', async (t) => {
+  const io = await openDashboard(t, 160, 80, await options(t));
+  await installOutdated(io, 'skill-01');
+  await waitFor(io, /› +skill-01 .*Update available/);
+  const file = join(io.root, 'user', '.agents', 'skills', 'skill-01', 'SKILL.md');
+  await appendFile(file, 'local edit\n');
+  await send(io, 'u');
+  await waitFor(io, /┌─ CONFIRM UPDATE ─/);
+  await ignoresAlt(io);
+  await send(io, enter);
+  await waitFor(io, /┌─ LOCAL CONFLICT ─/);
+  await send(io, right);
+  await ignoresAlt(io);
+  assert.match(await readFile(file, 'utf8'), /local edit\n$/);
+});
+
 test('a local change is overwritten only after LOCAL CONFLICT, and a later change asks again', async (t) => {
   const { io, file } = await openConflict(t);
   assert.match(
@@ -449,4 +466,21 @@ test('a source that cannot be read is named, with the reason', async (t) => {
   await send(io, enter);
   await press(io, '\x1b[6~', 3);
   assert.match(details(io), /Action failed: Cannot retrieve pinned source file/);
+});
+
+test('U with Alt does not update every skill, from its key nor from its button', async (t) => {
+  const io = await openDashboard(t, 160, 80, await options(t));
+  await installOutdated(io, 'skill-01');
+  await waitFor(io, /│ Update all \(1\) │/);
+  const file = join(io.root, 'user', '.agents', 'skills', 'skill-01', 'SKILL.md');
+  const before = await readFile(file, 'utf8');
+  await send(io, '\x1bU');
+  for (let stop = 0; stop < 12 && !/│› Refresh inventory/.test(lastFrame(io)); stop += 1) await send(io, tab);
+  await send(io, right);
+  assert.match(lastFrame(io), /› Update all \(1\)/);
+  for (const key of ['\x1b\r', '\x1b ']) await send(io, key);
+  assert.equal(await readFile(file, 'utf8'), before);
+  await send(io, 'U');
+  await waitFor(io, /user: /);
+  assert.equal(await readFile(file, 'utf8'), repository['skills/skill-01/SKILL.md']);
 });

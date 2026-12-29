@@ -23,6 +23,7 @@ import {
   useState,
 } from 'react';
 
+import { useAnswerKeys } from './dialog-keys.js';
 import {
   ActiveProvider,
   PageFocus,
@@ -264,7 +265,7 @@ export function useSearching() {
 }
 
 function isInspection(mode) {
-  return mode === 'local' || mode === 'source' || mode === 'history';
+  return mode === 'local' || mode === 'source';
 }
 
 function FullscreenView({ Brand = Heading, version, rows, children }) {
@@ -426,7 +427,8 @@ export function Action({ label, onActivate, shortcut, disabled = false, selected
     enabled: active && listed,
     standalone,
   });
-  useInput(
+  // Some actions change files without a question, such as the update of every skill.
+  useAnswerKeys(
     (input, key) => {
       if (owners?.size) return;
       const chosen = isFocused && !grouped && isActivation(input, key);
@@ -457,8 +459,9 @@ function cutValue(value, width) {
 }
 
 // The label over a framed value. Without a width the control takes the room left in its row.
-export function Control({ label, value, focused, hit, width, arrow }) {
+export function Control({ label, value: given, focused, hit, width, arrow }) {
   const { semantic } = DASHBOARD_THEME;
+  const value = safeText(given);
   const { width: measured } = useBoxMetrics(hit);
   const inner = Math.max(0, (width ?? measured) - framePadding);
   const shown = arrow ? `${cutValue(value, inner - 1)}▾` : fieldEnd(value, inner);

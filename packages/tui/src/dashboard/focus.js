@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 
+import { useAnswerKeys } from './dialog-keys.js';
 import { useKeyboardOwners } from './ownership.js';
 
 const Active = createContext(true);
@@ -101,7 +102,7 @@ function GroupStop({ group }) {
     if (place < 0) setCurrent(actions[Math.min(index.current, actions.length - 1)].id);
     else index.current = place;
   });
-  useInput(
+  useAnswerKeys(
     (input, key) => {
       if (owners?.size || !items.size) return;
       const actions = orderedActions(items);

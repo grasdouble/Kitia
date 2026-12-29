@@ -22,20 +22,12 @@ function catalogEntry(entries, id) {
   return entry;
 }
 
-function warnings({ unavailable }) {
-  // A catalog without an index was saved and never read: say what to do, not which file is missing.
-  return unavailable.map(
-    ({ catalog, error }) =>
-      `${catalog}: ${error.code === 'ENOENT' ? 'Not indexed yet. Refresh this catalog.' : error.message}`,
-  );
-}
-
 // Custom mappings name the folder a resource came from.
 function customCatalogs(definitions) {
   return definitions.filter(({ setup }) => setup === 'custom').map(({ name, entries }) => ({ name, entries }));
 }
 
-// The same failures, for a client that words them itself.
+// The catalogs that could not be read, which the host words itself. One without an index was saved and never read.
 function unavailableCatalogs({ unavailable }) {
   return unavailable.map(({ catalog, error: { code, message } }) => ({
     catalog,
@@ -56,7 +48,6 @@ async function catalogResources(catalogIndex, catalogDefinitions) {
       offers: group.offers.map((offer) => ({ ...offer, key: identity(offer) })),
     })),
     catalogs: customCatalogs(definitions),
-    errors: warnings(snapshot),
   };
 }
 
@@ -114,7 +105,6 @@ export function createDashboardResources({ workspace, resolveRoot, sourceFor }) 
       return {
         resources: await dashboardInventory(resources, snapshot.resources, resolveRoot(scope)),
         catalogs: customCatalogs(definitions),
-        errors: warnings(snapshot),
         unavailable: unavailableCatalogs(snapshot),
       };
     },

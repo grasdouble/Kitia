@@ -20,6 +20,8 @@ export const right = '\x1b[C';
 export const enter = '\r';
 export const escape = '\x1b';
 export const tab = '\t';
+// The keys that answer a question, as terminals send them with Alt. Escape and the key right after it look the same.
+export const altAnswers = ['\x1by', '\x1bY', '\x1b\r', '\x1b ', '\x1b\x1b[C', '\x1b[1;3C', '\x1b[121;3u', '\x1b[13;3u'];
 
 export function ids(prefix, length) {
   return Array.from({ length }, (_, index) => `${prefix}-${String(index + 1).padStart(2, '0')}`);
@@ -178,6 +180,7 @@ export async function openDashboard(
     onboarded = true,
     files = {},
     fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0' }) }),
+    started,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-dashboard-'));
@@ -230,6 +233,7 @@ export async function openDashboard(
   });
   io.completion = completion;
   io.root = root;
+  void started?.(io);
   t.after(async () => {
     await quit(io, completion);
     await rm(root, { recursive: true, force: true });
@@ -263,4 +267,16 @@ export async function openAdd(t, columns, rows, options) {
   await send(io, 'a');
   await waitFor(io, /ADD FROM CATALOG/);
   return io;
+}
+
+// Without the rows of the title, where the mascot moves on its own.
+const still = (io) => screen(io).slice(5);
+
+// Checks that none of these keys, which come with Alt, changes what is on screen.
+export async function ignoresAlt(io, keys = altAnswers) {
+  const before = still(io);
+  for (const key of keys) {
+    await send(io, key);
+    assert.deepEqual(still(io), before, JSON.stringify(key));
+  }
 }

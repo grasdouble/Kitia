@@ -9,7 +9,7 @@ const externals = new Set([...builtinModules, 'ink', 'react', 'react/jsx-runtime
 const aliases = {
   '@grasdouble/kitia-cli/command-line': path('../../cli/src/command-line/index.js'),
   '@grasdouble/kitia-tui/dashboard': path('../../tui/src/dashboard/launch.js'),
-  '@grasdouble/kitia-local-web/server': path('../../web/src/server/dashboard/launch.js'),
+  '@grasdouble/kitia-local-web/server': path('../../web/src/server/terminal/launch.js'),
 };
 
 await build({
@@ -34,10 +34,15 @@ await build({
 await build({
   configFile: false,
   logLevel: 'warn',
-  root: path('../../web/src/client/dashboard/'),
+  root: path('../../web/src/client/terminal/'),
   base: '/',
   publicDir: false,
-  build: { outDir: path('../dist/local-web/'), emptyOutDir: true },
+  build: {
+    outDir: path('../dist/local-web/'),
+    emptyOutDir: true,
+    // xterm.js is part of these files, and its license asks for its notice.
+    rolldownOptions: { output: { comments: { legal: true } } },
+  },
 });
 
 const output = path('../dist/kitia.js');

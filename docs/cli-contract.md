@@ -16,7 +16,7 @@ version-1 report envelope, with the compatibility decisions below:
 - `migrate` remains an explicit maintenance command, including dry run and apply;
   it is now listed in top-level help. There are no historical migrations to apply.
 - `preview` still inspects pinned catalog source; `versions` still reports catalog
-  history. Native marketplace-offer previews stay in TUI and local Web. Installed
+  history. Native marketplace-offer previews stay in the dashboard. Installed
   plugins are inspected through native client inventory, not as arbitrary files.
 - `--json` uses the existing command-specific formats. Discovery returns an array
   with standalone source fields in snake case and native plugin fields in their
@@ -76,7 +76,7 @@ stdout, exits 0, and does not start a dashboard, load configuration, or contact
 the registry. It must appear alone; extra arguments produce a stderr diagnostic,
 empty stdout, and exit 1. No short version flag is introduced. Top-level
 `--help` and `-h` still work without loading configuration and describe the new
-commands. The TUI and local Web still display the current version and check for
+commands. The dashboard still displays the current version and check for
 new releases in their normal interactive flows.
 
 ### Inspecting an installed copy
@@ -89,7 +89,7 @@ kitia inspect instruction .github/instructions/review.instructions.md --target .
 
 `inspect <skill|agent|instruction> <entry-path>` audits the current local bytes
 without configuration, catalog access, or writes. It accepts both managed and
-unmanaged copies. Unlike the dashboard and local Web file trees, CLI inspection
+unmanaged copies. Unlike the file trees of the dashboard, CLI inspection
 requires the exact entry path to identify one copy without an interactive
 selector. Paths use forward slashes and are relative to the selected root. A
 skill entry must be `<directory>/SKILL.md`; agents and instructions are Markdown
@@ -144,7 +144,7 @@ Press `?` in the dashboard to reopen the getting-started guide.
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
 | `dashboard` | Interactive Catalog and Marketplace tabs; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
-| `web [--no-open]` | Start a local browser session to search and inspect inventories and catalog resources |
+| `web [--no-open]` | Show the terminal dashboard in a browser, from a private local session |
 | `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
 | `check` | Report installation state; `--json` returns a versioned report |
 | `doctor` | Read-only diagnostics; network probes require `--network` |
@@ -162,7 +162,7 @@ strict across the complete configured set.
 ### Proposing an unmanaged artifact
 
 Run `kitia contribute <skill|agent|instruction> <id>` with the identifier from
-`kitia check`, or select the unmanaged artifact in the dashboard or local web
+`kitia check`, or select the unmanaged artifact in the dashboard
 inventory. The CLI defaults to project scope; use `--scope user` for the home
 inventory or `--target <dir>` for a different project. Use `--catalog <name>`,
 `--copy <path>`, and `--destination <dir>` to select a configured catalog, a
@@ -218,7 +218,7 @@ it remains unmanaged after merge.
 ### Proposing changes to an installed artifact
 
 Run `kitia contribute <skill|agent|instruction> <id> --installed`, or select
-**Propose local changes** in the dashboard or local web inventory. Use
+**Propose local changes** in the dashboard inventory. Use
 `--scope user` for user skills and agents and `--catalog <name>` to disambiguate
 recorded installations. Kitia selects the only changed copy automatically. If
 multiple copies have eligible changes, or one copy cannot be verified,
@@ -266,41 +266,32 @@ installed copy and project working tree are not changed.
 private, per-launch session URL and attempts to open it in the default browser
 unless `--no-open` is supplied. Keep the URL private. The project is fixed to
 the working directory at launch, and the user scope is the user's home
-directory. Press `Ctrl+C` to stop. The browser inventory supports search,
-kind/catalog/license filters, installation details, and read-only preview and
-audit of installed skills, agents, and instructions. Unmanaged resources are
-shown by default in both scopes. Select **Hide unmanaged** to remove them from
-the list and search results, and **Show unmanaged** to restore them, without
-changing inventory totals.
-**Browse resources**
-searches the configured catalog indexes and opens the pinned source files,
-their entry-file audit, and the GitHub commit history. Catalog previews require
-access to the configured source; previews and revision history read a local Git
-clone of it. Browser installation uses the catalog pin by default; choose a
-commit from **Revisions** to install another revision. Skills and agents default
-to user scope; instructions only support project scope. **Inventory** also
-supports ordinary skill updates to
-the upstream revision, independently of the catalog pin; agents and instructions
-update to the catalog pin. **Revisions** lets you select a commit for an
-explicit replacement. Changing a tracked revision preserves that scope's
-destinations. Review the scope, paths, and revision
-before confirming. Removing unmanaged files requires a second confirmation.
-Install and inventory operations show their progress and refresh the inventory
-after partial results. Retrying a local update conflict requires separate
-consent for the listed files; changed files or mismatched provenance block
-the retry. The **Catalogs** section supports presets and Basic/Custom
-discovery, editing and removing definitions, checking and refreshing indexes,
-and importing or exporting version 1 catalog JSON. Review and select imports
-before writing; duplicates are reported and failed index refreshes leave the
-new definitions configured. Removing a catalog does not uninstall resources.
+directory.
+
+The page shows the terminal dashboard, drawn by the running command: the same
+screens, keys, and mouse as `kitia dashboard`, described below. Everything this
+document says of the dashboard applies to it. What differs is around it:
+
+- **Session:** the dashboard starts with the first page that opens the URL.
+  Reloading or closing the page keeps it running with the same screen. One page
+  shows it at a time: the latest one takes over, and the previous one says so.
+- **End:** leaving the dashboard, with `Q` for example, stops the command. So does
+  `Ctrl+C` in the launch terminal. The page says why it ended.
+- **Reload:** `F5` and `Ctrl+R` reload the page, on every system. The dashboard uses
+  neither.
+- **Links:** a link asks before it opens in a new page. The question names the site
+  and shows the full address, and only `http` and `https` addresses open.
+- **Size:** the font shrinks to keep 140 columns and 50 rows. In a window that is
+  still too small, the dashboard says so, as in a terminal.
+- **Copy and paste:** hold Shift, or Option on macOS, to select text with the
+  mouse. `Ctrl+C` copies the selected text; without a selection it goes to the
+  dashboard, which it leaves. Paste as usual in the browser.
+- **Clipboard export:** uses the clipboard of the machine that runs the command.
+- **Not supported:** phones, screen readers, and a layout that follows the window.
+
 The local HTTP API is internal and not part of the public CLI compatibility
 contract.
 
-The browser shows the running Kitia version and checks for a newer release.
-The **Getting started** guide can be reopened and shares its first-run marker
-with the dashboard. When inventory migration is required, the browser names
-affected scopes and shows the command to run from the launch project; it
-does not migrate on its own. The update notice links to the release notes.
 For an eligible global installation, confirming an update closes the local
 session before invoking the owning package manager. A successful update starts a
 new session in the same project with a fresh private URL. Kitia opens the new URL
@@ -328,7 +319,7 @@ Preview a catalog plugin at its indexed commit with
 A package shared by several clients needs no client selection. If a name refers
 to different packages in the same catalog, select the repository-relative
 package directory with `--path`. The optional `--client` filter is still accepted.
-In the dashboard's **Catalog** tab and local Web's **Browse resources**, select
+In the dashboard's **Catalog** tab, open **Add**, select
 a plugin and choose **Preview / audit** directly. Choose the client only when installing.
 The preview reads the verified package directory, not the native installation
 or a floating branch. Choose **Revisions** from Catalog (`V` in the dashboard)
@@ -369,7 +360,7 @@ command that does not finish within 45 seconds and reports it as an error.
 Kitia catalogs discover supported native marketplace manifests alongside
 standalone skills, agents, and instructions. Catalog add and refresh only
 index metadata. The CLI lists each native offer separately so that scripts can
-select its client and marketplace. The dashboard Add and local Web Browse views group offers that resolve to the same package path and name in the same catalog
+select its client and marketplace. The dashboard's Add view groups offers that resolve to the same package path and name in the same catalog
 revision. The details show each client's installation state, scope, and
 activation, or report that the native inventory is unavailable. Choose a client
 before reviewing an install. Identical names alone do not group packages.
@@ -447,9 +438,8 @@ provided. Repeat `--client` with `marketplace add` to confirm one source for all
 selected clients. Registrations run independently, with one result per client.
 The command exits with status 1 if any selected client could not be registered;
 successful registrations are not rolled back. In the dashboard, manage installed
-packages from **Marketplace**; in local Web, use **Inventory**. Use the dashboard's
-**Marketplace** tab and **Manage Marketplace** subview to manage registrations
-and browse offers. The dashboard and local Web group recognized registrations
+packages from the **Marketplace** tab, and use its **Manage Marketplace** subview to manage registrations
+and browse offers. The dashboard groups recognized registrations
 by source and offers by plugin name within each source. **Add to clients…**
 reuses the source and confirms the whole selection once, with a separate result
 for each client. Other native mutations still target one client at a time.
@@ -483,7 +473,7 @@ policy. Kitia does not run a global install or change an existing user
 activation. A project declaration does not create a separate installed copy or
 pin a version. Repeat the action from each project that needs the plugin.
 
-This works from dashboard Add and local Web Browse. The native
+This works from dashboard Add. The native
 marketplace install route also supports Project for a registered GitHub
 marketplace. To remove a repository activation, remove its `enabledPlugins`
 entry; native uninstall is a separate action on the shared installation.
@@ -555,8 +545,8 @@ tab (`M`), then press `G` for **Manage Marketplace** and `C` on the selected mar
 Choose the registration, a new plugin or an update, the editable directory, and
 the package path or plugin name. The review then shows the changes as patches,
 and offers the pull request on its last page.
-In local Web, select **Contribute plugin** for the marketplace. The dashboard
-uses the displayed suggested PR title and description; the CLI and Web let
+The dashboard
+uses the displayed suggested PR title and description; the CLI lets
 you edit them. A stale package, target, or base requires a new review. Kitia
 opens a pull request using the catalog repository or a verified fork, which it
 creates only after you confirm. The marketplace manifest keeps its layout: a new
@@ -762,7 +752,7 @@ Catalog and Add combine a bordered Search field with outlined Kind,
 Catalog, and License selectors, in that visual order. Rounded outlined action
 buttons use semantic primary, danger, and neutral emphasis. Keyboard navigation
 follows the visible control order, except in installed Catalog (see below). These
-are terminal-rendering conventions, not pixel-identical browser controls.
+are terminal-rendering conventions.
 
 Catalog and Add use joined list/details workspaces. Installed Catalog columns are
 `RESOURCE`, `KIND`, and `STATUS`; Add columns are `RESOURCE`, `KIND`, `CATALOG`,
@@ -808,7 +798,7 @@ command: `Shift+U` updates every skill, `Shift+R` refreshes every catalog or
 reloads the marketplaces, and `Shift+I` imports catalogs in Manage Catalog.
 In Manage Marketplace, `A` registers a source, `+` adds the selected one to other
 clients, `R` refreshes it, `Delete` removes it, and `C` proposes a plugin to it. These
-dashboard navigation changes do not alter CLI commands or local Web navigation.
+dashboard navigation changes do not alter CLI commands.
 `↑`/`↓` wrap from one end of a list to the other in installed Catalog, Add,
 installed plugins, Manage Catalog, and the revision chooser; they stop at the
 ends in Manage Marketplace and marketplace offers. They also move the selection
@@ -824,7 +814,7 @@ only **Terminal too small** with the current and required dimensions and, when
 they fit, how to quit. Keys, clicks, and the wheel are discarded and never
 replayed; `q` or `Ctrl+C` quits. Growing the terminal back restores the screen,
 filters, selection, and any open dialog or editor. Longer lists and details
-scroll. The local Web interface has no size requirement.
+scroll. `kitia web` shrinks its font to keep this size.
 
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
@@ -884,8 +874,11 @@ originating Catalog or Add view. These buttons also work with `Tab` and `Enter`
 or `Space`; `Esc` cancels when no menu is open. Validate and Replace do not
 execute anything until confirmed. After installing, Catalog keeps
 the active filters and selected resource.
+A key pressed with Alt answers no question of the dashboard and starts no action, such as
+updating every resource. Terminals send `Escape`
+followed at once by another key in the same way, so that key is ignored too.
 Update and uninstall confirmations show the tracked destination paths. The final
-review of the dashboard and local Web also names the source catalog, resource,
+review of the dashboard also names the source catalog, resource,
 and repository, the source revision (marked as selected, with the catalog pin
 unchanged, when it was chosen from history), and the target root.
 Instructions remain project-scoped. In Add, `F` enters
@@ -904,7 +897,7 @@ filter also opens a menu under its control with a click, or with `Enter` or
 or an outside click closes it without a change, and `Tab` closes it and moves to
 the next control. Reopening Add restores the query, filters, sort, and selection
 for as long as the dashboard runs.
-Installed Catalog search, in the dashboard and local Web, matches every
+Installed Catalog search matches every
 space-separated term, in any order and ignoring case, against the scope,
 catalog, kind, ID, name, status, description, and issue codes and paths.
 Each installed Catalog filter menu offers only the values that the other filters
@@ -947,7 +940,7 @@ project and user installations without changing their files or refreshing catalo
 The CLI equivalent is a fresh `kitia dashboard --non-interactive` invocation.
 **Update all** below the filters updates only managed skills marked **Update
 available**, regardless of display filters. It covers both scopes in the
-dashboard (`Shift+U`) and the active scope in local web. It does not override
+dashboard (`Shift+U`). It does not override
 local conflicts or refresh catalog indexes. Use `kitia update --available-skills`
 for the CLI equivalent in the project scope, or pass `--scope user` for the
 user scope. `--dry-run --json` produces a plan; `--force` is not supported
@@ -975,8 +968,7 @@ Clipboard export requires the platform clipboard utility (`pbcopy`, `clip`,
 `wl-copy`, or `xclip`).
 The management screen compares each local index's commit with its repository's
 default-branch HEAD; unreachable repositories keep their cached resource
-count, and show `UNKNOWN` in the terminal and `Unavailable` with the reason in
-local Web.
+count, and show `UNKNOWN`.
 Refresh updates metadata indexes only; use `U` in installed Catalog to update
 installed resources.
 
@@ -1021,12 +1013,12 @@ reinterpreted as another kind.
 In Manage Catalog, `A` adds a user catalog by asking for a name, an HTTPS GitHub
 URL, and a setup mode (chosen with `←`/`→`), then, for Custom, a list of kind
 and path entries; each step is checked before the next one. `Delete` removes the
-selected catalog after confirmation. A preset is saved, from the CLI or either
+selected catalog after confirmation. A preset is saved, from the CLI or the
 dashboard, as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, or
 `blender-skills`.
-The terminal and local web dashboards index the repository before saving an added
-or edited catalog, including one added from a preset, and save nothing when that
-fails; the terminal dashboard reports the number of resources indexed. A rename
+The dashboard indexes the repository before saving an added
+or edited catalog, including one added from a preset, and saves nothing when that
+fails; it reports the number of resources indexed. A rename
 drops the index and clone kept under the former name. Removal in a dashboard
 deletes the definition, the index, and Kitia's clone of the repository. Installed
 artifacts from that source stay in place.
@@ -1115,7 +1107,7 @@ later refresh may advance the index. Import does not fetch or install resources.
 [resource collections guide](resource-collections.md).
 
 
-In the dashboard and local web interface, **Refresh** starts a refresh for the
+In the dashboard, **Refresh** starts a refresh for the
 catalog it belongs to, and **Refresh all** is a separate toolbar action.
 `kitia catalog refresh <name>` refreshes one source, and
 `kitia catalog refresh --all` refreshes every user source. A refresh fetches the

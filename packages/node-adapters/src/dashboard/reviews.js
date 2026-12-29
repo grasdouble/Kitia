@@ -133,41 +133,6 @@ function applyingStep({ operation, request: { resource } }) {
   return `${verb} ${resource.id} for ${resource.destinations.join(', ')}...`;
 }
 
-function reviewFingerprint({ sourceRef, expected, expectedExecutable, previous }) {
-  return JSON.stringify([sourceRef, expected, expectedExecutable, previous]);
-}
-
-async function applyBulkItem({ lifecycle, review }) {
-  const id = review.request.resource.id;
-  try {
-    const fresh = await lifecycle.review({ ...review.request, operation: 'update' });
-    if (reviewFingerprint(fresh) !== reviewFingerprint(review)) throw new Error('Installation changed since review.');
-    return { id, ...(await lifecycle.applyReview(fresh)) };
-  } catch (error) {
-    return { id, error: error.message };
-  }
-}
-
-async function applyReviewedBulk(items) {
-  const result = [];
-  for (const item of items) result.push(await applyBulkItem(item));
-  return result;
-}
-
-async function reviewBulk({ scope, resources: selected }, ports) {
-  const { resources } = ports;
-  const { resources: current } = await resources.inventory({ scope });
-  const eligible = current.filter(({ kind, updateAvailable }) => kind === 'skill' && updateAvailable);
-  if (!Array.isArray(selected) || !selected.length || selected.length > eligible.length)
-    throw new Error('No matching skill updates.');
-  const ids = new Set(eligible.map(({ key }) => key));
-  const requests = selected.map(({ id, installedId }) => {
-    if (!ids.delete(installedId)) throw new Error('Skill update is no longer available.');
-    return { id, installedId, scope, operation: 'update' };
-  });
-  return Promise.all(requests.map((request) => prepareLifecycle(request, ports)));
-}
-
 export function createDashboardReviews({ resources, resolveRoot, sourceFor }) {
   const reviews = new Map();
   const unmanagedArtifacts = createStandaloneInstallations();
@@ -176,16 +141,6 @@ export function createDashboardReviews({ resources, resolveRoot, sourceFor }) {
   return {
     // `report` receives each step of a review or of an operation as it starts.
     async review(request, report) {
-      if (request.operation === 'bulk') {
-        const items = await reviewBulk(request, ports);
-        const token = rememberReview(reviews, { apply: () => applyReviewedBulk(items) });
-        return {
-          token,
-          scope: request.scope,
-          resource: { name: `${items.length} skill updates` },
-          paths: items.flatMap(({ review }) => review.paths),
-        };
-      }
       const { lifecycle, review } = await prepareLifecycle(request, ports, report);
       const token = rememberReview(reviews, {
         step: applyingStep(review),

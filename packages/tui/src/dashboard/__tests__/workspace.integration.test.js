@@ -96,3 +96,16 @@ test('an empty list keeps its headings and says so', async (t) => {
   assert.match(lastFrame(io), /│No matching resources\. +│/);
   await press(io, tab);
 });
+
+test('a filter cannot be styled by the value a catalog gives it', async (t) => {
+  const license = 'MIT\x1b[8mz';
+  const resources = [
+    { id: 'one', kind: 'skill', source_path: 'skills/one', description: 'One.', license_status: license },
+  ];
+  const io = await openAdd(t, 160, 50, { resources });
+  await click(io, 'All licenses▾');
+  await press(io, '\x1b[B');
+  await send(io, enter);
+  assert.doesNotMatch(io.chunks.join(''), /\x1b\[8m/);
+  assert.match(lastFrame(io), /│ MIT[^│]*▾ │/);
+});

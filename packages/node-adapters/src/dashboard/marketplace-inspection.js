@@ -42,16 +42,6 @@ function safePackagePath(value) {
   );
 }
 
-function unavailable(offer, reason, ref) {
-  return {
-    offer,
-    ...(ref ? { ref } : {}),
-    files: [],
-    audit: { complete: false, findings: [{ code: 'unverifiable-source', reason }] },
-    issues: [{ market: offer.market, message: reason }],
-  };
-}
-
 function gitOptions(cwd, env, maxBuffer = 1024 * 1024) {
   return { cwd, env, maxBuffer, timeout: 15_000, encoding: 'utf8' };
 }
@@ -447,9 +437,9 @@ async function openMarketplace(registration, market, cwd, env, temporary, fetchR
 // `reason` why there is none.
 async function resolvePackage(marketplace, manifestFile, live, packages) {
   const declaration = declarationFor(marketplace, live.market, live.plugin, manifestFile);
-  if (declaration.reason) return { reason: declaration.reason, ref: marketplace.ref };
+  if (declaration.reason) return { reason: declaration.reason };
   const source = sourcePathFromDeclaration(declaration, live);
-  if (source.reason) return { reason: source.reason, ref: marketplace.ref };
+  if (source.reason) return { reason: source.reason };
   const manifest = declaration.file;
   if (!source.external) return { repository: marketplace, packagePath: source.sourcePath, manifest };
   return { ...(await externalPackageOf(source.external, marketplace, packages)), manifest };
@@ -467,12 +457,11 @@ async function externalPackageOf(external, marketplace, { temporary, fetched, fe
   try {
     repository = await pending;
   } catch (error) {
-    return { reason: error.message, ref: marketplace.ref };
+    return { reason: error.message };
   }
   if (!repository.tree(external.path)) {
     return {
       reason: `The declared package path ${external.path} is not a committed directory in ${repository.source}@${repository.ref}.`,
-      ref: repository.ref,
     };
   }
   return { repository, packagePath: external.path, external: repository.source };
@@ -493,20 +482,6 @@ async function withMarketplace(registration, market, { cwd, env, fetchRemote }, 
     await Promise.allSettled(packages.fetched.values());
     await rm(temporary, { recursive: true, force: true });
   }
-}
-
-export async function inspectNativeMarketplaceOffer(
-  offer,
-  { cwd, env = process.env, marketplaceClients, fetchRepository: fetchRemote = fetchRepository },
-) {
-  const live = await verifyLiveOffer(offer, marketplaceClients);
-  const registration = registrationParts(live.market.source);
-  if (!supportedRegistration(registration)) return unavailable(live, unsupportedMarketplace);
-  const inspect = async (marketplace, manifestFile, packages) => {
-    const { reason, ref, repository, packagePath } = await resolvePackage(marketplace, manifestFile, live, packages);
-    return reason ? unavailable(live, reason, ref) : inspectResolvedPackage(repository, packagePath, live);
-  };
-  return withMarketplace(registration, live.market, { cwd, env, fetchRemote }, inspect);
 }
 
 async function verifyLiveOffers(offers, marketplaceClients) {

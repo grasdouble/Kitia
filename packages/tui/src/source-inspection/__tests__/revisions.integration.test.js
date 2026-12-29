@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  altAnswers,
   click,
   down,
   enter,
@@ -82,6 +83,8 @@ test('V in the inventory replaces the copy with the chosen commit, after a quest
   await waitFor(io, /│ Select a commit to update; the catalog pin remains unchanged\. +│/);
   assert.match(lastFrame(io), /ENTER UPDATE/);
   await press(io, down, 2);
+  assert.match(commits(io)[2], /^› \|.*\|step 14$/);
+  for (const key of altAnswers) await send(io, key);
   assert.match(commits(io)[2], /^› \|.*\|step 14$/);
   await send(io, enter);
   await waitFor(io, /CONFIRM UPDATE/);

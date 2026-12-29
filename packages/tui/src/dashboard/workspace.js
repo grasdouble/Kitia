@@ -29,6 +29,8 @@ const wordmark = [
   '▀▀  ▀▀  ▀▀▀▀    ▀▀    ▀▀▀▀  ▀▀  ▀▀',
 ];
 const mascotWidth = 18;
+// Milliseconds between two colors of the title.
+export const TitleInterval = createContext();
 const JoinedPanels = createContext(false);
 const DetailsBounds = createContext(null);
 // Columns available to the panels; zero until measured or outside a workspace.
@@ -67,11 +69,12 @@ function brandLines(lines, phase, bold) {
 
 export function Brand({ label }) {
   const pose = useMascot();
+  const interval = useContext(TitleInterval) ?? 60;
   const [phase, setPhase] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => setPhase((value) => (value + 1) % titleColors.length), 60);
+    const timer = setInterval(() => setPhase((value) => (value + 1) % titleColors.length), interval);
     return () => clearInterval(timer);
-  }, []);
+  }, [interval]);
   return h(
     Box,
     { gap: 1, flexShrink: 0 },

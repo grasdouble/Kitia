@@ -1,0 +1,11 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+html, body, #terminal { height: 100%; margin: 0; overflow: hidden; }
+body { background: #16181d; color: #fff; }
+.notice { position: fixed; inset: 0; z-index: 10; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1rem; text-align: center; background: rgb(22 24 29 / 88%); }
+.notice p { margin: 0; max-width: 40rem; }
+.notice button { font: inherit; padding: .4rem 1rem; }
+.link { box-sizing: border-box; width: min(40rem, 100% - 2rem); padding: 1rem; border: 1px solid #8a8f98; background: #282c34; color: #fff; }
+.link p { margin: 0 0 1rem; }
+.link .address { max-height: 40vh; overflow: auto; overflow-wrap: anywhere; font-family: monospace; }
+.link a, .link button { display: inline-block; box-sizing: border-box; margin-right: .5rem; padding: .4rem 1rem; border: 1px solid #8a8f98; border-radius: 4px; background: #16181d; color: #fff; font: inherit; text-decoration: none; }
+.link :focus-visible { outline: 2px solid #8bbeb7; }

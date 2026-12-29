@@ -1,7 +1,7 @@
-import { Box, measureElement, Text, useFocus, useFocusManager, useInput } from 'ink';
+import { Box, measureElement, Text, useFocus, useFocusManager } from 'ink';
 import { createElement as h, Fragment, useContext, useLayoutEffect, useRef, useState } from 'react';
 
-import { verticalStep } from './dialog-keys.js';
+import { useAnswerKeys, verticalStep } from './dialog-keys.js';
 import { fitText } from './layout.js';
 import { useKeyboardOwner } from './ownership.js';
 import { usePointer, usePointerLayer } from './pointer.js';
@@ -73,7 +73,7 @@ export function SelectField({ id, label, value, menu }) {
     focus(id);
     menu.toggle();
   });
-  useInput(
+  useAnswerKeys(
     (input, key) => {
       if (menu.isOpen) return menuKey(input, key, menu, () => focus(id));
       if (key.return || input === ' ') menu.toggle();

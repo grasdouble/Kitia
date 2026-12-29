@@ -37,8 +37,7 @@ Unlike an audited standalone installation, native plugin installation is
 not gated by a preview report: the selected client controls installation
 and may use a different revision. Marketplace overrides and external files
 are not part of this package audit. The dashboard requests the audit when
-previewing a plugin from Add or Marketplace; local Web requests it from Browse
-resources.
+previewing a plugin from Add or Marketplace.
 
 See the [native plugin guide](native-plugins.md#preview-versions-and-installation-are-separate)
 for what the indexed commit, version label, and native offer each control.

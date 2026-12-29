@@ -1,4 +1,4 @@
-import { Box, Text as InkText, useApp, useBoxMetrics, useFocus, useFocusManager, useInput } from 'ink';
+import { Box, Text as InkText, useApp, useBoxMetrics, useFocus, useFocusManager } from 'ink';
 import {
   createElement as h,
   Fragment,
@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 
+import { useAnswerKeys } from './dialog-keys.js';
 import { fitText, wrapText } from './layout.js';
 import { useKeyboardOwners, usePanelRows } from './ownership.js';
 import { usePointer } from './pointer.js';
@@ -200,7 +201,7 @@ function DialogButton({ id, label, shortcut, tone, bold, disabled, hidden, onAct
   const { focus } = useFocusManager();
   const { isFocused } = useFocus({ id, isActive: active });
   const hit = usePointer(clickable, onActivate);
-  useInput(
+  useAnswerKeys(
     (input, key) => {
       if (owners?.size) return;
       if (shortcut && input.toLowerCase() === shortcut) return onActivate();
@@ -260,7 +261,7 @@ function QuestionButtons({ buttons, right, start, sideways, space, bounded, mark
   const marked = given ?? chosen;
   const active = useDashboardActive();
   const owners = useKeyboardOwners();
-  useInput(
+  useAnswerKeys(
     (input, key) => {
       if (owners?.size) return;
       const typed = buttons.find(({ shortcut }) => shortcut && input.toLowerCase() === shortcut);
@@ -310,7 +311,7 @@ function useDialogKeys({ kind, onClose, exits, declines }) {
   const leaves = kind === 'options' || exits === 'quit';
   const letters = { q: leaves ? exit : undefined, n: declines ? onClose : undefined };
   useDialogCancel(leaves || exits ? undefined : onClose);
-  useInput((input, key) => {
+  useAnswerKeys((input, key) => {
     const held = [...(owners ?? [])];
     if (key.escape && !held.some(({ handlesEscape }) => handlesEscape)) return onClose?.();
     if (!held.length) letters[input.toLocaleLowerCase()]?.();

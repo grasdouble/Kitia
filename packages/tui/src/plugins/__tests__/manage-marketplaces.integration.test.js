@@ -5,9 +5,11 @@ import {
   down,
   enter,
   escape,
+  ignoresAlt,
   lastFrame,
   openDashboard,
   press,
+  right,
   send,
   tab,
   type,
@@ -163,4 +165,31 @@ test('Enter on the page tab goes back, and Caps Lock changes no letter but the o
   await send(io, enter);
   await waitFor(io, /Refresh inventory/);
   assert.doesNotMatch(lastFrame(io), /MANAGE MARKETPLACES/);
+});
+
+test('a key with Alt neither registers nor removes a marketplace, at any step', async (t) => {
+  const { io, changes } = await openManagement(t, { claude: { markets: ['acme'] }, omp: {} }, /› acme/);
+  await send(io, remove);
+  await waitFor(io, /CONFIRM/);
+  await ignoresAlt(io);
+  await send(io, right);
+  await ignoresAlt(io);
+  await send(io, escape);
+  await send(io, 'a');
+  await waitFor(io, /Marketplace URL, repository or directory/);
+  await type(io, 'new/kit');
+  await ignoresAlt(io);
+  await send(io, enter);
+  await waitFor(io, /› \[ \] Claude Code/);
+  await ignoresAlt(io);
+  await send(io, ' ');
+  await press(io, down, 3);
+  await waitFor(io, /› Continue to review/);
+  await ignoresAlt(io);
+  await send(io, enter);
+  await waitFor(io, /CONFIRM REGISTRATION/);
+  await ignoresAlt(io);
+  assert.deepEqual(await changes(), []);
+  await send(io, 'y');
+  await waitFor(io, /MARKETPLACE REGISTRATION RESULTS/);
 });

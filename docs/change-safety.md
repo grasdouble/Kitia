@@ -4,7 +4,7 @@ For work in `packages/*`, change safety means preventing functional regressions,
 
 ## Target contract and legacy reference
 
-The target contract is authoritative. Use the current TUI as the experience reference for the local Web interface, especially screen structure, information order, filter placement, action placement, and available capability. The CLI has its own target contract and can intentionally add, change, or remove commands. Do not copy every existing interface difference into the new design.
+The target contract is authoritative. The local Web interface shows the TUI itself, so the TUI contract covers its screens. The CLI has its own target contract and can intentionally add, change, or remove commands. Do not copy every existing interface difference into the new design.
 
 Use legacy behavior as evidence for scenarios and existing guarantees, not as an implementation dependency or an automatic specification. Record intentional behavior changes and interface-specific exceptions in the relevant scenario and in `docs/feature-matrix.md` when they affect capability availability.
 
@@ -18,7 +18,7 @@ Use three complementary test levels:
 2. Integration tests for application effects and adapters, including filesystem and native-client mutations.
 3. Contract tests for user-visible CLI, TUI, and local-Web scenarios.
 
-Share scenario definitions for behavior that must match, while testing browser and terminal interactions through their respective renderers. Tests for Web/TUI parity must assert not only the same data and actions but also the same functional screen and relative placement of information, filters, and actions. Pixel-identical snapshots across browser and terminal are not required.
+Test the behavior of the dashboard in the terminal. Test in a real browser what the page adds or could break: access to the session, keys, mouse, colors, size, reload, another page, and the end of the session.
 
 Cover every capability in the current feature matrix that remains in scope: CLI, TUI, and local Web, including applicable artifact types and native plugin workflows. The CLI contract may change, but each change must be a reviewed target decision with tests and release documentation.
 

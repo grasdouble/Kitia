@@ -94,7 +94,11 @@ test('an import indexes the added catalogs and reports the ones it could not rea
   assert.equal(result.refreshFailures[0].name, 'Missing');
   assert.equal((await listed()).length, 2);
   const inventory = await actions.inventory({ scope: 'user' });
-  assert.deepEqual(inventory.errors, ['Missing: Not indexed yet. Refresh this catalog.']);
+  // Saved and never read: the host asks to refresh it.
+  assert.deepEqual(
+    inventory.unavailable.map(({ catalog, missing }) => [catalog, missing]),
+    [['Missing', true]],
+  );
   const registry = JSON.parse(await readFile(join(config, 'catalogSources.json'), 'utf8'));
   assert.deepEqual(await actions.catalogExport(), registry);
 });

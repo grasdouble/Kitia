@@ -5,6 +5,7 @@ import { Busy, useDialogCancel } from '../dashboard/dialog.js';
 import { FailureDialog } from '../dashboard/failure.js';
 import { fitText } from '../dashboard/layout.js';
 import { usePointer } from '../dashboard/pointer.js';
+import { safeText } from '../dashboard/safe-text.js';
 import { ShortcutsPanel, wrapHints } from '../dashboard/shortcuts.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
 import { AuditPane, auditLines, wrapAudit } from './audit-pane.js';
@@ -131,7 +132,7 @@ function PreviewScreen({ resource, inspection, onBack }) {
   return h(
     Box,
     { ref: wheel, flexDirection: 'column', height: size.rows - 5, flexShrink: 0 },
-    h(Text, { bold: true, wrap: 'truncate-end' }, fitText(previewTitle(resource), size.columns)),
+    h(Text, { bold: true, wrap: 'truncate-end' }, fitText(safeText(previewTitle(resource)), size.columns)),
     h(
       Box,
       { height: sizes.height, flexShrink: 0, gap: 1 },

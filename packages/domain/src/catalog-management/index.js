@@ -76,24 +76,3 @@ export function sortCatalogs(definitions) {
       compareText(left.name.toLocaleLowerCase(), right.name.toLocaleLowerCase()) || compareText(left.id, right.id),
   );
 }
-
-export function addCatalog(definitions, definition) {
-  assertCatalogAvailable(definitions, definition);
-  return [...definitions, { ...definition }];
-}
-
-export function editCatalog(definitions, id, changes) {
-  const current = definitions.find((definition) => definition.id === id);
-  if (!current) throw new Error(`Unknown catalog: ${id}`);
-  const edited = { ...current, ...changes };
-  assertCatalogAvailable(
-    definitions.filter((definition) => definition !== current),
-    edited,
-  );
-  return definitions.map((definition) => (definition === current ? edited : definition));
-}
-
-export function removeCatalog(definitions, id) {
-  if (!definitions.some((definition) => definition.id === id)) throw new Error(`Unknown catalog: ${id}`);
-  return definitions.filter((definition) => definition.id !== id);
-}

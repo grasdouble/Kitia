@@ -18,8 +18,10 @@ const {
 const { tmpdir } = require('node:os');
 const { basename, delimiter, dirname, join, relative, resolve } = require('node:path');
 const { after, before, test } = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 
+const { launchBrowser, openTerminal } = require('./browser-terminal.js');
 const { claudeHelp } = require('./claude-help.js');
 
 const packageRoot = resolve(__dirname, '..');
@@ -32,6 +34,7 @@ const bin = join(consumer, 'node_modules', '.bin');
 const shim = join(bin, windows ? 'kitia.cmd' : 'kitia');
 const archive = join(temporary, 'kitia.tgz');
 const installedRoot = join(consumer, 'node_modules/@grasdouble/kitia');
+const installedEntry = join(installedRoot, 'dist/kitia.js');
 const config = join(temporary, 'config');
 const clients = join(temporary, 'clients');
 const clientMisuse = join(temporary, 'client-misuse.jsonl');
@@ -185,7 +188,7 @@ test('installed executable rejects User instruction inspection', () => {
 test('isolated installed executable satisfies the published CLI and JSON schemas', () => {
   execFileSync(process.execPath, ['--test', join(packageRoot, 'test/contract/cli-contract.test.js')], {
     cwd: consumer,
-    env: { ...env, KITIA_CONTRACT_EXECUTABLE: join(installedRoot, 'dist/kitia.js') },
+    env: { ...env, KITIA_CONTRACT_EXECUTABLE: installedEntry },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
 });
@@ -344,68 +347,79 @@ test('packaged scripted install protects audit, local files, and tracked replace
   assert.match(run('install', 'plugin', 'example', '--non-interactive').stderr, /Unknown option.*--non-interactive/);
 });
 
-async function launchWeb(t, cwd = consumer, environment = env) {
-  const child = spawn(process.execPath, [join(installedRoot, 'dist/kitia.js'), 'web', '--no-open'], {
-    cwd,
-    env: environment,
-  });
-  const exit = once(child, 'close');
+// The process has no terminal, and a group of its own: what it starts ends with it.
+async function launchWeb(t, cwd = consumer, environment = env, command = [process.execPath, installedEntry]) {
+  const [file, ...args] = [...command, 'web', '--no-open'];
+  const child = spawn(file, args, { cwd, env: environment, detached: !windows });
+  const web = { child, stdout: '', stderr: '' };
+  child.stdout.on('data', (chunk) => (web.stdout += chunk));
+  child.stderr.on('data', (chunk) => (web.stderr += chunk));
+  web.exit = once(child, 'close').then(([status]) => status);
   t.after(async () => {
-    child.kill();
-    await exit;
+    if (child.exitCode === null && child.signalCode === null) {
+      if (windows) child.kill();
+      else process.kill(-child.pid, 'SIGTERM');
+    }
+    await web.exit;
   });
-  let output = '';
-  for await (const chunk of child.stdout.iterator({ destroyOnReturn: false })) {
-    output += chunk;
-    const match = /Kitia web: (http:\/\/127\.0\.0\.1:\d+\/#[\w-]+)/.exec(output);
-    if (match) return new URL(match[1]);
-  }
-  assert.fail('Packaged Web exited without a loopback session URL.');
+  // The URL of a session that it prints: another one follows an update.
+  web.session = async (index) => {
+    const urls = () => [...web.stdout.matchAll(/^Kitia web: (http:\/\/127\.0\.0\.1:\d+\/#[\w-]+)$/gm)];
+    const deadline = performance.now() + 10_000;
+    while (urls().length <= index && performance.now() < deadline) await delay(20);
+    assert.ok(urls()[index], `Packaged Web printed no loopback session URL: ${web.stdout}${web.stderr}`);
+    return new URL(urls()[index][1]);
+  };
+  web.url = await web.session(0);
+  return web;
 }
 
-test(
-  'installed local Web serves its bundled browser assets and protects scoped review mutations',
-  { timeout: 15_000 },
-  async (t) => {
-    const url = await launchWeb(t);
-    const response = await fetch(url);
-    const html = await response.text();
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-    for (const [, asset] of html.matchAll(/(?:src|href)="(\/assets\/[^\"]+)"/g)) {
-      const fetched = await fetch(new URL(asset, url));
-      assert.equal(fetched.status, 200);
-      assert.match(fetched.headers.get('content-type'), /javascript|css/);
-    }
-    assert.match(html, /\/assets\/[^\"]+\.js/);
-    assert.match(html, /\/assets\/[^\"]+\.css/);
-    const rpc = async (action, payload, override) => {
-      const outcome = await fetch(new URL('/api/dashboard', url), {
-        method: 'POST',
-        headers: {
-          origin: url.origin,
-          authorization: `Bearer ${url.hash.slice(1)}`,
-          'content-type': 'application/json',
-          ...override,
-        },
-        body: JSON.stringify({ action, payload }),
-      });
-      return { status: outcome.status, body: await outcome.json() };
-    };
-    assert.equal((await rpc('session', null, { authorization: 'Bearer invalid' })).status, 401);
-    assert.equal((await rpc('session', null, { origin: 'https://other.invalid' })).status, 403);
-    assert.equal((await rpc('session')).body.version, version);
-    const { body } = await rpc('inventory', { scope: 'project' });
-    const agent = body.resources.find(({ id, managed }) => id === 'project-review' && !managed);
-    assert.ok(agent);
-    const first = await rpc('reviewRemoval', { id: agent.key, scope: 'project' });
-    assert.equal(first.status, 200, first.body.error);
-    const second = await rpc('confirmRemoval', { token: first.body.token, confirmed: true });
-    assert.equal(second.status, 200, second.body.error);
-    await rpc('cancel', { token: second.body.token });
-    assert.ok(existsSync(join(consumer, '.claude/agents/project-review.md')));
-  },
-);
+test('installed Web serves only its assets, and its dashboard only to its own page', { timeout: 15_000 }, async (t) => {
+  const { url } = await launchWeb(t);
+  const response = await fetch(url);
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  const policy = response.headers.get('content-security-policy');
+  assert.match(policy, /default-src 'none'; script-src 'self';/);
+  assert.match(policy, /frame-ancestors 'none'/);
+  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(([, asset]) => asset);
+  assert.deepEqual(assets.map((asset) => asset.split('.').at(-1)).sort(), ['css', 'js']);
+  for (const asset of assets) {
+    const fetched = await fetch(new URL(asset, url));
+    assert.equal(fetched.status, 200);
+    assert.match(fetched.headers.get('content-type'), /javascript|css/);
+  }
+  const post = (path, body, override) =>
+    fetch(new URL(path, url), {
+      method: 'POST',
+      headers: {
+        origin: url.origin,
+        authorization: `Bearer ${url.hash.slice(1)}`,
+        'content-type': 'application/json',
+        ...override,
+      },
+      body: JSON.stringify(body),
+    });
+  const size = { columns: 160, rows: 50 };
+  for (const [operation, body] of Object.entries({ attach: size, input: { keys: ['q'] }, resize: size })) {
+    const path = `/api/terminal/${operation}`;
+    assert.equal((await post(path, body, { authorization: 'Bearer invalid' })).status, 401);
+    assert.equal((await post(path, body, { origin: 'https://other.invalid' })).status, 403);
+  }
+  assert.equal((await post('/api/terminal/attach', { columns: 0, rows: 50 })).status, 400);
+  assert.equal((await post('/api/terminal/input', { viewer: 'other', keys: ['q'] })).status, 409);
+  // The requests of the previous browser interface have no server any more.
+  assert.equal((await post('/api/dashboard', { action: 'session' })).status, 404);
+  assert.equal((await post('/api/plugins/native', {})).status, 404);
+  const attached = await post('/api/terminal/attach', size);
+  assert.equal(attached.status, 200);
+  let output = '';
+  for await (const chunk of attached.body.pipeThrough(new TextDecoderStream())) {
+    output += chunk;
+    if (output.includes('SHORTCUTS')) break;
+  }
+  assert.match(output, /SHORTCUTS/);
+});
 
 function nativeClientFixture(cwd, environment) {
   const commands = put(cwd, 'native-commands.jsonl', '');
@@ -904,7 +918,10 @@ test(
       { send: 't', wait: ['› SOURCE TREE'] },
       { send: '\x1b', wait: inventoryActions },
       { send: '\x1b[3~', wait: 'CONFIRM REMOVE' },
+      // Escape and Y read together are Alt+Y, which answers nothing.
+      { send: '\x1by', wait: 'CONFIRM REMOVE', without: 'PERMANENT', unchanged: true, present: entry },
       { send: 'y', wait: 'CONFIRM PERMANENT REMOVAL', present: entry },
+      { send: '\x1by', wait: 'CONFIRM PERMANENT REMOVAL', unchanged: true, present: entry },
       { send: '\x1b', wait: inventoryActions, without: 'CONFIRM', present: entry },
       { send: '\x1b[3~', wait: 'CONFIRM REMOVE' },
       { send: 'y', wait: 'CONFIRM PERMANENT REMOVAL', present: entry },
@@ -1062,279 +1079,6 @@ test(
       ['plugin', 'install', 'review@team', '--scope', 'user', '--json'],
     ]);
     assertOnlyPluginCommands(native);
-  },
-);
-
-test(
-  'installed browser dashboard drives inventory, reviewed lifecycle and catalog management',
-  { timeout: 40_000 },
-  async (t) => {
-    const { cwd, environment, entry, configDir } = interactiveFixture('browser-journey');
-    writeFileSync(entry, '---\ndescription: Check project changes.\n---\n');
-    const upstream = scriptCatalog(configDir, 'upstream');
-    environment.GIT_ALLOW_PROTOCOL = 'file';
-    // Adding a catalog indexes it: git reads the two added repositories from a local one.
-    const added = join(dirname(cwd), 'added-catalog');
-    put(added, 'skills/review/SKILL.md', '---\nname: review\n---\n');
-    put(added, 'agents/helper.agent.md', '---\nname: helper\n---\n');
-    put(added, 'instructions/rules.instructions.md', '# Rules\n');
-    execFileSync('git', ['init', '-q', added], { env });
-    commitCatalog(added);
-    environment.GIT_CONFIG_COUNT = '2';
-    for (const [index, name] of ['custom-review', 'imported-review'].entries()) {
-      environment[`GIT_CONFIG_KEY_${index}`] = `url.${pathToFileURL(added).href}.insteadOf`;
-      environment[`GIT_CONFIG_VALUE_${index}`] = `https://github.com/acme/${name}`;
-    }
-    const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-    const dialog = page.getByRole('dialog');
-    await page.getByText('Getting started · 1 of 3').waitFor();
-    await button('Next').click();
-    await page.getByText('Getting started · 2 of 3').waitFor();
-    await button('Close guide').click();
-    await button('user-review · agent · unmanaged').waitFor();
-    await page.getByLabel('Scope', { exact: true }).selectOption('project');
-    const local = button('local-review · skill · unmanaged');
-    const details = page.getByRole('region', { name: 'Details' });
-    assert.ok((await details.boundingBox()).x > (await local.boundingBox()).x);
-    await page.setViewportSize({ width: 380, height: 800 });
-    await local.focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await local.getAttribute('aria-pressed'), 'true');
-    const [rowBounds, detailBounds] = await Promise.all([local.boundingBox(), details.boundingBox()]);
-    assert.ok(detailBounds.y >= rowBounds.y + rowBounds.height);
-    assert.equal(await page.locator('.dashboard-resource-meta').getByText('skill · unmanaged').isVisible(), true);
-    await details.getByText('Check project changes.', { exact: true }).waitFor();
-    await details.getByText('Standard', { exact: true }).waitFor();
-    await button('Preview / audit').click();
-    await page.getByText('Installed preview / audit', { exact: true }).waitFor();
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    const review = async () => {
-      await button('Remove unmanaged').click();
-      await button('Continue to final confirmation').click();
-      await button('Permanently remove').waitFor();
-      assert.ok(existsSync(entry));
-    };
-    await review();
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await review();
-    writeFileSync(entry, 'Local edit after review.\n');
-    await button('Permanently remove').click();
-    await dialog.getByRole('alert').waitFor();
-    assert.equal(readFileSync(entry, 'utf8'), 'Local edit after review.\n');
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await review();
-    await button('Permanently remove').click();
-    await dialog.getByText('Complete', { exact: true }).waitFor();
-    assert.equal(existsSync(entry), false);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await button('Add').click();
-    const catalogRow = page.locator('.catalog-resource-select').filter({ hasText: /^review\b/ });
-    await catalogRow.focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await catalogRow.getAttribute('aria-pressed'), 'true');
-    const [catalogBounds, catalogDetails] = await Promise.all([catalogRow.boundingBox(), details.boundingBox()]);
-    assert.ok(catalogDetails.y >= catalogBounds.y + catalogBounds.height);
-    async function reviewInstallation(id, scope) {
-      const row = page
-        .getByRole('listitem')
-        .filter({ has: page.getByRole('button', { name: new RegExp(`^${id}\\b`) }) });
-      await row.getByRole('button', { name: 'Install', exact: true }).click();
-      await dialog.getByLabel('Scope', { exact: true }).selectOption(scope);
-      await dialog.getByRole('button', { name: 'Review installation' }).click();
-      await button('Apply reviewed changes').waitFor();
-    }
-    await reviewInstallation('audited', 'project');
-    assert.equal(await button('Apply reviewed changes').isDisabled(), true);
-    assert.equal(existsSync(join(cwd, '.agents/skills/audited/SKILL.md')), false);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    for (const [id, scope, path] of [
-      ['review', 'project', '.agents/skills/review/SKILL.md'],
-      ['review', 'user', '.agents/skills/review/SKILL.md'],
-      ['helper', 'project', '.github/agents/helper.agent.md'],
-      ['helper', 'user', '.copilot/agents/helper.agent.md'],
-      ['rules', 'project', '.github/instructions/rules.instructions.md'],
-    ]) {
-      const file = join(scope === 'project' ? cwd : environment.HOME, path);
-      await reviewInstallation(id, scope);
-      assert.equal(existsSync(file), false);
-      await button('Apply reviewed changes').click();
-      await dialog.getByText('Complete', { exact: true }).waitFor();
-      assert.ok(existsSync(file));
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    }
-    await button('Back to Catalog').click();
-    const projectSkill = join(cwd, '.agents/skills/review/SKILL.md');
-    const userSkill = join(environment.HOME, '.agents/skills/review/SKILL.md');
-    await page.getByLabel('Scope', { exact: true }).selectOption('project');
-    const originalSkill = readFileSync(projectSkill, 'utf8');
-    const revisions = [
-      ['review', 'skill', 'user', userSkill, 'skills/review/SKILL.md'],
-      ['helper', 'agent', 'project', join(cwd, '.github/agents/helper.agent.md'), 'agents/helper.agent.md'],
-      ['helper', 'agent', 'user', join(environment.HOME, '.copilot/agents/helper.agent.md'), 'agents/helper.agent.md'],
-      [
-        'rules',
-        'instruction',
-        'project',
-        join(cwd, '.github/instructions/rules.instructions.md'),
-        'instructions/rules.instructions.md',
-      ],
-    ].map(([id, kind, scope, file, source]) => ({
-      id,
-      kind,
-      scope,
-      file,
-      source,
-      original: readFileSync(file, 'utf8'),
-    }));
-    const originalRef = execFileSync('git', ['-C', upstream, 'rev-parse', 'HEAD'], { encoding: 'utf8', env }).trim();
-    const updatedSkill = `${originalSkill}\nChanged review skill.\n`;
-    put(upstream, 'skills/review/SKILL.md', updatedSkill);
-    put(upstream, 'skills/review/notes.md', 'New companion file in upstream HEAD.\n');
-    commitCatalog(upstream);
-    await button('Manage Catalog').click();
-    const refreshed = page.waitForResponse((response) => {
-      const request = response.request();
-      return (
-        request.method() === 'POST' &&
-        request.url().endsWith('/api/dashboard') &&
-        request.postDataJSON().action === 'catalogRefreshAll'
-      );
-    });
-    await button('Refresh all catalogs').click();
-    assert.equal((await refreshed).status(), 200);
-    await button('Back to Catalog').click();
-    const companion = join(dirname(projectSkill), 'notes.md');
-    await button('Update all (1)').click();
-    await button('Apply reviewed changes').waitFor();
-    writeFileSync(projectSkill, 'Local conflict after review.\n');
-    await button('Apply reviewed changes').click();
-    await dialog.getByText('Completed with errors', { exact: true }).waitFor();
-    await dialog
-      .getByRole('alert')
-      .getByText(/Installed file was modified|changed since review/i)
-      .waitFor();
-    assert.equal(readFileSync(projectSkill, 'utf8'), 'Local conflict after review.\n');
-    assert.equal(existsSync(companion), false);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    writeFileSync(projectSkill, originalSkill);
-    await button('Refresh inventory').click();
-    await button('Update all (1)').click();
-    await button('Apply reviewed changes').click();
-    await dialog.getByText('Complete', { exact: true }).waitFor();
-    assert.equal(readFileSync(companion, 'utf8'), 'New companion file in upstream HEAD.\n');
-    assert.equal(existsSync(join(dirname(userSkill), 'notes.md')), false);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    const rollback = async (scope) => {
-      await button('Revisions').click();
-      await dialog.getByRole('button', { name: new RegExp(`^${originalRef} ·`) }).click();
-      await button('Install this revision').click();
-      await dialog.getByLabel('Scope', { exact: true }).selectOption(scope);
-      await dialog.getByRole('button', { name: 'Review installation' }).click();
-      await button('Apply reviewed changes').click();
-      await dialog.getByText('Complete', { exact: true }).waitFor();
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    };
-    await page.getByRole('button', { name: /^review · skill ·/ }).click();
-    await rollback('project');
-    assert.equal(readFileSync(projectSkill, 'utf8'), originalSkill);
-    assert.equal(existsSync(companion), false);
-    await button('Update').click();
-    await button('Apply reviewed changes').click();
-    await dialog.getByText('Complete', { exact: true }).waitFor();
-    assert.equal(readFileSync(projectSkill, 'utf8'), updatedSkill);
-    assert.equal(readFileSync(userSkill, 'utf8'), originalSkill);
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await button('Uninstall').click();
-    await button('Apply reviewed changes').waitFor();
-    assert.ok(existsSync(projectSkill));
-    await button('Apply reviewed changes').click();
-    await dialog.getByText('Complete', { exact: true }).waitFor();
-    assert.equal(existsSync(projectSkill), false);
-    assert.ok(existsSync(userSkill));
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    for (const { kind, source } of revisions) {
-      if (kind === 'skill') continue;
-      const file = join(upstream, source);
-      writeFileSync(file, `${readFileSync(file, 'utf8')}\nChanged ${kind}.\n`);
-    }
-    commitCatalog(upstream);
-    const refresh = spawnSync(shim, ['catalog', 'refresh', 'Team Tools'], { cwd, env: environment, encoding: 'utf8' });
-    assert.equal(refresh.status, 0, refresh.stderr || refresh.stdout);
-    await button('Refresh inventory').click();
-    for (const { id, kind, scope, file, source, original } of revisions) {
-      const peer = revisions.find((item) => item.id === id && item.scope !== scope);
-      await page.getByLabel('Scope', { exact: true }).selectOption(scope);
-      const row = page.getByRole('button', { name: new RegExp(`^${id} · ${kind} ·`) });
-      await row.click();
-      assert.match(
-        await details.textContent(),
-        /Update available/i,
-        `${id} (${scope}): ${await details.textContent()}`,
-      );
-      await button('Update').click();
-      await button('Apply reviewed changes').click();
-      await dialog.getByText('Complete', { exact: true }).waitFor();
-      const expected =
-        kind === 'instruction' ? `${original}\nChanged instruction.\n` : readFileSync(join(upstream, source), 'utf8');
-      assert.equal(readFileSync(file, 'utf8'), expected);
-      if (peer) assert.equal(readFileSync(peer.file, 'utf8'), peer.original);
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await rollback(scope);
-      assert.equal(readFileSync(file, 'utf8'), original);
-    }
-    assert.equal(existsSync(join(dirname(userSkill), 'notes.md')), false);
-    assert.equal(existsSync(projectSkill), false);
-    await button('Manage Catalog').click();
-    await button('Add from preset').click();
-    await page.getByLabel('Catalog preset', { exact: true }).waitFor();
-    await button('Cancel').click();
-    await button('Add catalog').click();
-    const setup = page.getByRole('form', { name: 'Catalog setup' });
-    await setup.getByLabel('Catalog ID').fill('custom-review');
-    await setup.getByLabel('Catalog name').fill('Custom Review');
-    await setup.getByLabel('Repository URL').fill('https://github.com/acme/custom-review');
-    await setup.getByLabel('Setup').selectOption('custom');
-    for (const [label, value] of [
-      ['Skill paths', 'skills/review'],
-      ['Agent paths', 'agents'],
-      ['Instruction paths', 'instructions'],
-    ]) {
-      await setup.getByLabel(label).fill(value);
-    }
-    await button('Save catalog').click();
-    const customCatalog = page.getByRole('listitem').filter({ hasText: 'Custom Review' });
-    await customCatalog.getByRole('button', { name: 'Edit', exact: true }).click();
-    await setup.getByLabel('Catalog name').fill('Custom Review Updated');
-    await button('Save changes').click();
-    await page.getByText('Catalog Custom Review Updated updated.', { exact: true }).waitFor();
-    await button('Export configuration').click();
-    const exported = page.getByRole('link', { name: /Download/ });
-    const exportedPath = await exported.getAttribute('href');
-    const exportedConfiguration = JSON.parse(decodeURIComponent(exportedPath.slice(exportedPath.indexOf(',') + 1)));
-    const custom = exportedConfiguration.sources.find(({ name }) => name === 'Custom Review Updated');
-    assert.deepEqual(custom.entries, [
-      { kind: 'skill', path: 'skills/review' },
-      { kind: 'agent', path: 'agents' },
-      { kind: 'instruction', path: 'instructions' },
-    ]);
-    await button('Close').click();
-    await button('Import configuration').click();
-    const json = page.getByLabel('Catalog configuration JSON');
-    await json.fill('{');
-    await button('Review import').click();
-    await page.getByRole('region', { name: 'Import catalog configuration' }).getByRole('alert').waitFor();
-    const second = { name: 'Imported Review', repository: 'https://github.com/acme/imported-review' };
-    await json.fill(JSON.stringify({ catalog_version: 1, sources: [custom, second] }));
-    await button('Review import').click();
-    await page.getByRole('checkbox', { name: /Custom Review Updated/ }).waitFor();
-    assert.equal(await page.getByRole('checkbox', { name: /Custom Review Updated/ }).isDisabled(), true);
-    await button('Import selected catalogs').click();
-    await page.getByText('Imported 1, ignored 1, refreshed 1, refresh failed 0.', { exact: true }).waitFor();
-    const imported = page.getByRole('listitem').filter({ hasText: 'Imported Review' });
-    await imported.getByRole('button', { name: 'Remove', exact: true }).click();
-    await imported.waitFor({ state: 'detached' });
-    assert.ok(existsSync(userSkill));
-    assert.deepEqual(failures, []);
   },
 );
 
@@ -1774,21 +1518,6 @@ test(
   },
 );
 
-async function openBrowserDashboard(t, cwd, environment, sessionUrl) {
-  const { chromium } = require('playwright');
-  const browser = await chromium.launch(
-    process.env.KITIA_BROWSER_CHANNEL ? { channel: process.env.KITIA_BROWSER_CHANNEL } : {},
-  );
-  t.after(() => browser.close());
-  const url = sessionUrl ?? (await launchWeb(t, cwd, environment));
-  const page = await browser.newPage();
-  page.setDefaultTimeout(4_000);
-  const failures = [];
-  page.on('pageerror', (error) => failures.push(error.message));
-  await page.goto(url.href);
-  return { page, button: (name) => page.getByRole('button', { name, exact: true }), failures };
-}
-
 function catalogFreshnessFixture(name) {
   const { cwd, environment, configDir } = interactiveFixture(name);
   const upstream = scriptCatalog(configDir, 'upstream');
@@ -1808,21 +1537,6 @@ function catalogFreshnessFixture(name) {
     },
   };
 }
-
-test('installed browser dashboard checks catalog freshness without refreshing', { timeout: 20_000 }, async (t) => {
-  const fixture = catalogFreshnessFixture('browser-catalog-freshness');
-  const { page, button, failures } = await openBrowserDashboard(t, fixture.cwd, fixture.environment);
-  await button('Close guide').click();
-  await button('Manage Catalog').click();
-  await page.getByRole('button', { name: /^Team Tools · .* · current · 4 resources/ }).waitFor();
-  fixture.assertIndexUnchanged();
-  fixture.advance();
-  await button('Back to Catalog').click();
-  await button('Manage Catalog').click();
-  await page.getByRole('button', { name: /^Team Tools · .* · outdated · 4 resources/ }).waitFor();
-  fixture.assertIndexUnchanged();
-  assert.deepEqual(failures, []);
-});
 
 test('installed Ink dashboard checks catalog freshness without refreshing', { skip: windows, timeout: 20_000 }, () => {
   const fixture = catalogFreshnessFixture('pty-catalog-freshness');
@@ -1876,23 +1590,6 @@ function catalogCountsFixture(name) {
   return { cwd, environment };
 }
 
-test('installed browser dashboard counts and sorts tracked catalog copies', { timeout: 20_000 }, async (t) => {
-  const { cwd, environment } = catalogCountsFixture('browser-catalog-counts');
-  const { page, button } = await openBrowserDashboard(t, cwd, environment);
-  await button('Close guide').click();
-  await button('Manage Catalog').click();
-  const rows = page.getByRole('button', { name: /^(Team Tools|Alpha Empty) · .* resources · .* installed/ });
-  const labels = async () => (await rows.allTextContents()).map((label) => label.split(' · ')[0]);
-  await rows.last().waitFor();
-  assert.deepEqual(await labels(), ['Alpha Empty', 'Team Tools']);
-  assert.match(await rows.last().textContent(), /4 resources · 2 installed/);
-  assert.match(await rows.first().textContent(), /0 resources · 0 installed/);
-  for (const sort of ['resources', 'installed']) {
-    await page.getByRole('combobox', { name: /^Sort by/ }).selectOption(sort);
-    assert.deepEqual(await labels(), ['Team Tools', 'Alpha Empty']);
-  }
-});
-
 test('installed Ink dashboard counts and sorts tracked catalog copies', { skip: windows, timeout: 20_000 }, () => {
   const { cwd, environment } = catalogCountsFixture('pty-catalog-counts');
   const team = 'Team Tools +4 +2 +UP TO DATE';
@@ -1929,38 +1626,6 @@ function catalogCountFailureFixture(name) {
   commitCatalog(upstream);
   return { cwd, environment, userLock };
 }
-
-test(
-  'installed browser catalog manager stays usable with malformed installation locks',
-  { timeout: 20_000 },
-  async (t) => {
-    const { cwd, environment, userLock } = catalogCountFailureFixture('browser-catalog-count-error');
-    const { page, button } = await openBrowserDashboard(t, cwd, environment);
-    await button('Close guide').click();
-    await button('Manage Catalog').click();
-    await page
-      .getByRole('alert')
-      .filter({ hasText: /Installation counts are partial:.*User/ })
-      .waitFor();
-    const team = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^Team Tools ·/ }) });
-    await team.getByRole('button', { name: /outdated · 4 resources · 1 installed \(partial\)/ }).waitFor();
-    await button('Add catalog').click();
-    await page.getByRole('form', { name: 'Catalog setup' }).waitFor();
-    await button('Cancel').click();
-    await team.getByRole('button', { name: 'Edit', exact: true }).click();
-    assert.equal(await page.getByLabel('Catalog name').inputValue(), 'Team Tools');
-    await button('Cancel').click();
-    const projectLock = put(cwd, catalogLockPath, malformedCatalogLock);
-    await team.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await page
-      .getByRole('alert')
-      .filter({ hasText: /Installation counts are unavailable:.*Project.*User/ })
-      .waitFor();
-    await team.getByRole('button', { name: /current · 4 resources · installed count unavailable/ }).waitFor();
-    assert.equal(readFileSync(userLock, 'utf8'), malformedCatalogLock);
-    assert.equal(readFileSync(projectLock, 'utf8'), malformedCatalogLock);
-  },
-);
 
 test(
   'installed Ink catalog manager stays usable with a malformed installation lock',
@@ -2066,161 +1731,6 @@ if (args[0] === 'api' && args[1] === 'user') {
     execFileSync(gitExecutable, ['--git-dir', remote, ...args], { encoding: 'utf8', env: environment });
   return { git, commands, upstream, remote };
 }
-
-test(
-  'installed Web previews, rejects a stale review, and submits a fresh standalone contribution',
-  { skip: windows, timeout: 50_000 },
-  async (t) => {
-    const { cwd, entry, environment, configDir } = interactiveFixture('browser-contribution');
-    put(configDir, 'onboarding-complete', '1\n');
-    const { git, commands } = contributionFixture(cwd, environment, configDir);
-    const managedCopies = [
-      ['skill', 'review', 'user', '.agents/skills/review/SKILL.md', 'skills/review/SKILL.md'],
-      ['agent', 'helper', 'project', '.github/agents/helper.agent.md', 'agents/helper.agent.md'],
-      ['agent', 'helper', 'user', '.copilot/agents/helper.agent.md', 'agents/helper.agent.md'],
-      [
-        'instruction',
-        'rules',
-        'project',
-        '.github/instructions/rules.instructions.md',
-        'instructions/rules.instructions.md',
-      ],
-    ].map(([kind, id, scope, copy, mapped]) => {
-      execFileSync(shim, ['install', kind, id, '--scope', scope, '--non-interactive'], { cwd, env: environment });
-      const file = join(scope === 'user' ? environment.HOME : cwd, copy);
-      const body = `Managed ${scope} ${kind} edit.\n`;
-      const installed = `${readFileSync(file, 'utf8')}\n${body}`;
-      writeFileSync(file, installed);
-      return { kind, id, scope, file, mapped, body, installed };
-    });
-    const unmanagedCopies = [
-      ['skill', 'user-skill', 'user', '.agents/skills/user-skill/SKILL.md', 'skills/user-skill/SKILL.md'],
-      ['agent', 'project-agent', 'project', '.github/agents/project-agent.agent.md', 'agents/project-agent.agent.md'],
-      ['agent', 'user-review', 'user', '.claude/agents/user-review.md', 'agents/user-review.md'],
-      [
-        'instruction',
-        'project-rule',
-        'project',
-        '.github/instructions/project-rule.instructions.md',
-        'instructions/project-rule.instructions.md',
-      ],
-    ].map(([kind, id, scope, copy, mapped]) => {
-      const contents = `# Unmanaged ${scope} ${kind}\n`;
-      const file = put(scope === 'user' ? environment.HOME : cwd, copy, contents);
-      return { kind, id, scope, file, mapped, contents };
-    });
-    const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-    await page.getByLabel('Scope', { exact: true }).selectOption('project');
-    const submit = button('Submit pull request');
-    const alert = page.getByRole('alert');
-    const review = async () => {
-      await button('local-review · skill · unmanaged').click();
-      await button('Contribute').click();
-      const form = page.getByRole('form', { name: 'Select contribution' });
-      await form.getByLabel('Catalog', { exact: true }).fill('Team Tools');
-      await button('Review contribution').click();
-      await submit.or(alert).first().waitFor();
-      assert.equal(await alert.count(), 0, (await alert.allTextContents()).join('\n'));
-    };
-    await review();
-    await button('Preview only').click();
-    await page.getByText('Preview only · no remote changes', { exact: true }).waitFor();
-    assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
-    writeFileSync(entry, '# Changed after preview\nSee https://example.com/docs\n');
-    await submit.click();
-    await page.getByText('Not submitted: stale-review', { exact: true }).waitFor();
-    assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
-    await button('Back').click();
-    await review();
-    await submit.click();
-    await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
-    const pulls = readFileSync(commands, 'utf8')
-      .trim()
-      .split('\n')
-      .map(JSON.parse)
-      .filter(([command]) => command === 'pr');
-    assert.equal(pulls.length, 1);
-    const [pr] = pulls;
-    assert.deepEqual(pr.slice(0, 6), ['pr', 'create', '--repo', 'acme/tools', '--base', 'main']);
-    const branch = pr[pr.indexOf('--head') + 1];
-    const file = git('ls-tree', '-r', '--name-only', branch)
-      .split('\n')
-      .find((path) => path.endsWith('local-review/SKILL.md'));
-    assert.ok(file);
-    assert.equal(git('show', `${branch}:${file}`), '# Changed after preview\nSee https://example.com/docs\n');
-    await button('Back').click();
-    await button('Add').click();
-    const managed = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^review\b/ }) });
-    await managed.getByRole('button', { name: 'Install', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Scope', { exact: true }).selectOption('project');
-    await button('Review installation').click();
-    await button('Apply reviewed changes').click();
-    await dialog.getByText('Complete', { exact: true }).waitFor();
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await button('Back to Catalog').click();
-    const installed = join(cwd, '.agents/skills/review/SKILL.md');
-    const edit = `${readFileSync(installed, 'utf8')}\nManaged local edit.\n`;
-    writeFileSync(installed, edit);
-    const lockPath = join(cwd, '.agents/kitia-lock.json');
-    const beforeLockEdit = readFileSync(lockPath, 'utf8');
-    const lock = JSON.parse(beforeLockEdit);
-    lock.sources['Team Tools'].skills.review.files['.agents/skills/review/SKILL.md'].sha256 = '0'.repeat(64);
-    writeFileSync(lockPath, JSON.stringify(lock));
-    await page.getByRole('button', { name: /^review · skill ·/ }).click();
-    await button('Propose local changes').click();
-    await page
-      .getByRole('form', { name: 'Select contribution' })
-      .getByLabel('Catalog', { exact: true })
-      .fill('Team Tools');
-    await button('Review contribution').click();
-    await alert.waitFor();
-    assert.match(await alert.textContent(), /Installed baseline does not match the pinned catalog source/);
-    assert.equal(git('branch', '--list', 'kitia/contribute-*').trim(), branch);
-    writeFileSync(lockPath, beforeLockEdit);
-    await button('Review contribution').click();
-    await submit.or(alert).first().waitFor();
-    assert.equal(await alert.count(), 0, (await alert.allTextContents()).join('\n'));
-    await submit.click();
-    await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
-    const managedPull = readFileSync(commands, 'utf8')
-      .trim()
-      .split('\n')
-      .map(JSON.parse)
-      .findLast(([command]) => command === 'pr');
-    const managedBranch = managedPull[managedPull.indexOf('--head') + 1];
-    assert.notEqual(managedBranch, branch);
-    assert.equal(git('show', `${managedBranch}:skills/review/SKILL.md`), edit);
-    for (const { kind, id, scope, file, mapped, body, contents, installed = contents } of [
-      ...managedCopies,
-      ...unmanagedCopies,
-    ]) {
-      await button('Back').click();
-      await page.getByLabel('Scope', { exact: true }).selectOption(scope);
-      await page.getByRole('button', { name: new RegExp(`^${id} · ${kind} ·`) }).click();
-      await button(body ? 'Propose local changes' : 'Contribute').click();
-      await page
-        .getByRole('form', { name: 'Select contribution' })
-        .getByLabel('Catalog', { exact: true })
-        .fill('Team Tools');
-      await button('Review contribution').click();
-      await submit.or(alert).first().waitFor();
-      assert.equal(await alert.count(), 0, (await alert.allTextContents()).join('\n'));
-      await submit.click();
-      await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
-      const published = readFileSync(commands, 'utf8')
-        .trim()
-        .split('\n')
-        .map(JSON.parse)
-        .findLast(([command]) => command === 'pr');
-      const head = published[published.indexOf('--head') + 1];
-      assert.equal(git('diff', '--name-only', 'main', head).trim(), mapped);
-      assert.equal(git('show', `${head}:${mapped}`), body ? `${git('show', `main:${mapped}`)}\n${body}` : contents);
-      assert.equal(readFileSync(file, 'utf8'), installed);
-    }
-    assert.deepEqual(failures, []);
-  },
-);
 
 const standaloneContributionScopes = [
   [
@@ -2460,7 +1970,7 @@ for (const historical of [false, true]) {
   test(
     `installed CLI reviews managed skill ${historical ? 'historical ignore deletion' : 'local ignore rules'}`,
     { skip: windows, timeout: 40_000 },
-    async (t) => {
+    () => {
       const { cwd, environment, configDir } = interactiveFixture(`managed-skill-rules-${historical}`);
       put(configDir, 'onboarding-complete', '1\n');
       const folder = '.agents/skills/review';
@@ -2563,17 +2073,22 @@ for (const historical of [false, true]) {
           currentRecord[field] = original;
         }
         writeFileSync(lockPath, JSON.stringify(currentLock));
-        const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-        await page.getByLabel('Scope', { exact: true }).selectOption('project');
-        await page.getByRole('button', { name: /^review · skill ·/ }).click();
-        await button('Propose local changes').click();
-        await page
-          .getByRole('form', { name: 'Select contribution' })
-          .getByLabel('Catalog', { exact: true })
-          .fill('Team Tools');
-        await button('Review contribution').click();
-        await button('Submit pull request').click();
-        await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
+        driveDashboard(
+          [
+            { wait: 'user-review' },
+            { send: '2', wait: 'local-review', tableRow: 'review' },
+            { wait: ['›  review'], then: '', current: true },
+            { paged: ['Propose local changes'], click: 'Propose local changes' },
+            { wait: ['Choose what to publish', 'Team Tools ▾', '│ REVIEW FILES │'] },
+            { send: '\x1b[Z' },
+            { send: '\r', wait: ['Review your proposal', '│ CONTINUE │'] },
+            { send: 's', wait: ['Confirm publication', '│ CREATE PR │'] },
+            { send: '\r', wait: ['PULL REQUEST CREATED', 'https://github.com/acme/tools/pull/42'] },
+            { send: '\x1b', wait: ['INSTALLED RESOURCES'] },
+            { send: 'q' },
+          ],
+          { cwd, environment },
+        );
         const pulls = readFileSync(commands, 'utf8')
           .trim()
           .split('\n')
@@ -2606,7 +2121,6 @@ for (const historical of [false, true]) {
           assert.equal(refused.status, 1);
           assert.match(refused.stderr, /Installed baseline does not match the upstream file/);
         }
-        assert.deepEqual(failures, []);
         return;
       } else {
         execFileSync('git', ['init', '--quiet', cwd], { env: environment });
@@ -2646,43 +2160,6 @@ for (const historical of [false, true]) {
     },
   );
 }
-
-for (const client of ['claude', 'copilot', 'omp'])
-  test(
-    `installed Web submits a new ${client} plugin without running native lifecycle actions`,
-    { skip: windows, timeout: 25_000 },
-    async (t) => {
-      const fixture = nativeAddContributionFixture(`browser-native-add-${client}`, client);
-      const { cwd, environment, git } = fixture;
-      const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-      await button('Marketplace').click();
-      await button('Manage Marketplace').click();
-      await button(`Contribute plugin to team (${client})`).click();
-      await page.getByLabel('Local package directory', { exact: true }).fill('proposal-plugin');
-      await page.getByLabel('Package destination', { exact: true }).fill('plugins/proposal');
-      const submit = button('Submit pull request');
-      const alert = page.getByRole('alert');
-      if (client === 'claude') {
-        const sensitive = put(cwd, 'proposal-plugin/.npmrc', 'registry=fixture.invalid\n');
-        await button('Review contribution').click();
-        await alert.getByText('Contribution review contains blocked findings').waitFor();
-        assert.equal(await submit.count(), 0);
-        assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
-        assert.doesNotMatch(readFileSync(fixture.commands, 'utf8'), /"pr"/);
-        rmSync(sensitive);
-      }
-      await button('Review contribution').click();
-      await submit.or(alert).first().waitFor();
-      assert.equal(await alert.count(), 0, (await alert.allTextContents()).join('\n'));
-      await button('Preview only').click();
-      await page.getByText('Preview only · no remote changes', { exact: true }).waitFor();
-      assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
-      await submit.click();
-      await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
-      assertPublishedNativeAdd(fixture);
-      assert.deepEqual(failures, []);
-    },
-  );
 
 function servePinnedPackage(cwd, environment, git) {
   const ref = git('rev-parse', 'main').trim();
@@ -2804,36 +2281,6 @@ function assertPublishedNativeUpdate(fixture) {
   assert.equal(git('show', `${branch}:${manifestPath}`), git('show', `main:${manifestPath}`));
   assert.equal(git('show', 'main:plugin/README.md'), '# Released\n');
 }
-
-for (const client of ['claude', 'copilot', 'omp'])
-  test(
-    `installed Web submits a native plugin update without changing its ${client} registration`,
-    { skip: windows, timeout: 25_000 },
-    async (t) => {
-      const fixture = nativeUpdateContributionFixture(`browser-native-update-${client}`, client);
-      const { cwd, environment, git } = fixture;
-      const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-      await button('Marketplace').click();
-      await button('Manage Marketplace').click();
-      await button(`Contribute plugin to team (${client})`).click();
-      await page
-        .getByRole('form', { name: 'Select contribution' })
-        .locator('select[name="mode"]')
-        .selectOption('update');
-      await page.getByLabel('Plugin name', { exact: true }).fill('review');
-      await page.getByLabel('Local package directory', { exact: true }).fill('proposal-plugin');
-      await button('Review contribution').click();
-      const submit = button('Submit pull request');
-      const alert = page.getByRole('alert');
-      await submit.or(alert).first().waitFor();
-      assert.equal(await alert.count(), 0, (await alert.allTextContents()).join('\n'));
-      assert.equal(git('branch', '--list', 'kitia/contribute-*'), '');
-      await submit.click();
-      await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
-      assertPublishedNativeUpdate(fixture);
-      assert.deepEqual(failures, []);
-    },
-  );
 
 for (const client of ['claude', 'copilot', 'omp'])
   for (const mode of ['add', 'update'])
@@ -3009,25 +2456,6 @@ test('installed Ink creates a fork only after the last question', { skip: window
   assertPublished();
 });
 
-test('installed Web creates a fork only after Submit', { skip: windows, timeout: 30_000 }, async (t) => {
-  const { cwd, environment, published, assertPublished } = forkFixture('browser-fork');
-  const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-  await page.getByLabel('Scope', { exact: true }).selectOption('project');
-  await button('local-review · skill · unmanaged').click();
-  await button('Contribute').click();
-  const form = page.getByRole('form', { name: 'Select contribution' });
-  await form.getByLabel('Catalog', { exact: true }).fill('Team Tools');
-  await button('Review contribution').click();
-  await page.getByText('Push repository: https://github.com/me/tools.git · public · fork will be created').waitFor();
-  await button('Preview only').click();
-  await page.getByText('Preview only · no remote changes', { exact: true }).waitFor();
-  assert.deepEqual(published(), nothingPublished);
-  await button('Submit pull request').click();
-  await page.getByText('Pull request created: https://github.com/acme/tools/pull/42', { exact: true }).waitFor();
-  assertPublished();
-  assert.deepEqual(failures, []);
-});
-
 test('installed executable blocks standalone and native proposals with credential artifacts', { skip: windows }, () => {
   const standalone = interactiveFixture('cli-blocked-secret');
   put(standalone.configDir, 'onboarding-complete', '1\n');
@@ -3180,76 +2608,6 @@ test('installed executable keeps a built-in marketplace', { skip: windows, timeo
 });
 
 test(
-  'installed Web applies Copilot Project/User and Oh My Pi Project/User actions to their exact targets',
-  { skip: windows, timeout: 35_000 },
-  async (t) => {
-    const { cwd, environment, configDir } = interactiveFixture('other-native-browser');
-    put(configDir, 'onboarding-complete', '1\n');
-    const native = otherNativeClientFixture(cwd, environment);
-    const { copilot, omp, commands } = native;
-    const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-    const activate = async (label, expected) => {
-      const mutation = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === '/api/plugins/native' && response.request().method() === 'POST',
-      );
-      const consent = page.waitForEvent('dialog');
-      const clicked = button(label).click();
-      const confirmation = await consent;
-      await confirmation.accept();
-      await clicked;
-      assert.match(confirmation.message(), expected);
-      const response = await mutation;
-      assert.ok(response.ok(), await response.text());
-    };
-    const openOffer = async (id, client) => button(`${id} · ${client}`).click();
-    const scope = page.getByLabel('Install scope', { exact: true });
-    await button('Marketplace').click();
-    await button('Add').click();
-    await openOffer(copilot.id, 'copilot');
-    await scope.selectOption('project');
-    await activate('install', /install .* for copilot: project/);
-    const settings = join(cwd, '.github/copilot/settings.json');
-    const declaration = JSON.parse(readFileSync(settings, 'utf8'));
-    assert.equal(declaration.enabledPlugins[copilot.id], true);
-    assert.equal(readFileSync(commands, 'utf8'), '');
-    // Copilot Project activation is removed via repository settings, not by native uninstall.
-    delete declaration.enabledPlugins[copilot.id];
-    writeFileSync(settings, JSON.stringify(declaration));
-    await scope.selectOption('user');
-    await activate('install', /install .* for copilot: user/);
-    await button('uninstall').waitFor();
-    assert.equal(readFileSync(copilot.state, 'utf8'), 'user');
-    await activate('uninstall', /uninstall .* for copilot/);
-    await button('install').waitFor();
-    assert.equal(existsSync(copilot.state), false);
-    await openOffer(omp.id, 'omp');
-    for (const target of ['project', 'user']) {
-      await scope.selectOption(target);
-      await activate('install', new RegExp(`install .* for omp: ${target}`));
-      await button('uninstall').waitFor();
-      assert.equal(readFileSync(omp.state, 'utf8'), target);
-      await activate('update', new RegExp(`update .* for omp: ${target}`));
-      await activate('uninstall', new RegExp(`uninstall .* for omp: ${target}`));
-      await button('install').waitFor();
-      assert.equal(existsSync(omp.state), false);
-    }
-    assert.deepEqual(readFileSync(commands, 'utf8').trim().split('\n').map(JSON.parse), [
-      ['copilot', 'plugin', 'install', copilot.id],
-      ['copilot', 'plugin', 'uninstall', copilot.id],
-      ['omp', 'plugin', 'install', omp.id, '--scope', 'project'],
-      ['omp', 'plugin', 'upgrade', omp.id, '--scope', 'project'],
-      ['omp', 'plugin', 'uninstall', omp.id, '--scope', 'project'],
-      ['omp', 'plugin', 'install', omp.id, '--scope', 'user'],
-      ['omp', 'plugin', 'upgrade', omp.id, '--scope', 'user'],
-      ['omp', 'plugin', 'uninstall', omp.id, '--scope', 'user'],
-    ]);
-    assertOnlyPluginCommands(native);
-    assert.deepEqual(failures, []);
-  },
-);
-
-test(
   'installed Ink declares Copilot Project activation and applies Oh My Pi scope consent',
   { skip: windows, timeout: 45_000 },
   () => {
@@ -3347,7 +2705,7 @@ function updateManager({ manager, exitCode }, cwd, environment, commands) {
   process.exitCode = ${exitCode};`;
   if (manager === 'npm') {
     const inspected = `if (args.join(' ') === 'root --global') console.log(${JSON.stringify(join(consumer, 'node_modules'))});`;
-    return { entry: join(installedRoot, 'dist/kitia.js'), answer: `${inspected}\nelse {\n  ${record}\n}` };
+    return { entry: installedEntry, answer: `${inspected}\nelse {\n  ${record}\n}` };
   }
   const { command, entry } = installWithPnpm(cwd, environment);
   const [file, ...first] = command;
@@ -3432,8 +2790,8 @@ for (const [manager, command] of Object.entries(globalUpdates)) {
 
   test(
     `installed executable reports a failed global ${manager} update as a failure`,
-    { skip: windows, timeout: 40_000 },
-    async () => {
+    { skip: windows, timeout: 60_000 },
+    async (t) => {
       const { cwd, environment, configDir } = interactiveFixture(`failed-self-update-${manager}`);
       put(configDir, 'onboarding-complete', '1\n');
       const { commands, launches, entry } = updateFixture(cwd, environment, { manager, exitCode: 7 });
@@ -3451,31 +2809,15 @@ for (const [manager, command] of Object.entries(globalUpdates)) {
       assert.ok(dashboard.includes(failure), dashboard);
       assert.doesNotMatch(dashboard, success);
 
-      const child = spawn(entry, ['web', '--no-open'], { cwd, env: environment });
-      const exit = once(child, 'close');
-      let stdout = '';
-      let stderr = '';
-      child.stderr.on('data', (chunk) => (stderr += chunk));
-      const url = await new Promise((opened) => {
-        child.stdout.on('data', (chunk) => {
-          stdout += chunk;
-          const session = /^Kitia web: (\S+)$/m.exec(stdout);
-          if (session) opened(new URL(session[1]));
-        });
-      });
-      const requested = await fetch(new URL('/api/dashboard', url), {
-        method: 'POST',
-        headers: {
-          origin: url.origin,
-          authorization: `Bearer ${url.hash.slice(1)}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ action: 'requestUpdate' }),
-      });
-      assert.equal(requested.status, 200, await requested.text());
-      const [status] = await exit;
-      assert.deepEqual([status, stderr], [1, `${failure}\n`]);
-      assert.doesNotMatch(stdout, success);
+      const web = await launchWeb(t, cwd, environment, [entry]);
+      const terminal = await openTerminal(await launchBrowser(t), web.url);
+      await terminal.wait(['NEW VERSION AVAILABLE', '│ UPDATE │']);
+      await terminal.click('│ UPDATE │');
+      await terminal.notice('Kitia is updating');
+      assert.equal(await web.exit, 1);
+      // Ink shows the cursor of the launch terminal again when the process ends.
+      assert.equal(web.stderr.replace('\x1b[?25h', ''), `${failure}\n`);
+      assert.doesNotMatch(web.stdout, success);
 
       // One update attempt per interface, and no restart after any of them.
       assert.deepEqual(readFileSync(commands, 'utf8').trim().split('\n').map(JSON.parse), [command, command, command]);
@@ -3486,182 +2828,316 @@ for (const [manager, command] of Object.entries(globalUpdates)) {
       ]);
     },
   );
+
+  test(
+    `installed Web updates through its global ${manager} and starts a fresh session without a browser`,
+    { skip: windows, timeout: 40_000 },
+    async (t) => {
+      const { cwd, environment, configDir } = interactiveFixture(`browser-self-update-${manager}`);
+      put(configDir, 'onboarding-complete', '1\n');
+      const { commands, launches, entry } = updateFixture(cwd, environment, { manager });
+      const web = await launchWeb(t, cwd, environment, [entry]);
+      const context = await launchBrowser(t);
+      const terminal = await openTerminal(context, web.url);
+      await terminal.wait(['NEW VERSION AVAILABLE', '│ UPDATE │']);
+      assert.equal(readFileSync(commands, 'utf8'), '');
+      await terminal.click('│ UPDATE │');
+      await terminal.notice('Kitia is updating');
+      const fresh = await web.session(1);
+      assert.notEqual(fresh.hash, web.url.hash);
+      if (fresh.port !== web.url.port) await assert.rejects(fetch(web.url));
+      const restarted = await openTerminal(context, fresh);
+      await restarted.wait(['Available: 998.0.0', '│ LATER │']);
+      assert.deepEqual(readFileSync(launches, 'utf8').trim().split('\n').map(JSON.parse), [
+        ['web', '--no-open'],
+        ['web', '--no-open'],
+      ]);
+      assert.deepEqual(readFileSync(commands, 'utf8').trim().split('\n').map(JSON.parse), [command]);
+      assert.deepEqual([...terminal.failures, ...restarted.failures], []);
+    },
+  );
 }
 
-async function* webSessions(stdout) {
-  let pending = '';
-  for await (const chunk of stdout) {
-    pending += chunk;
-    const lines = pending.split('\n');
-    pending = lines.pop();
-    for (const line of lines) {
-      const match = /^Kitia web: (http:\/\/127\.0\.0\.1:\d+\/#[\w-]+)$/.exec(line);
-      if (match) yield new URL(match[1]);
-    }
-  }
+async function untilExists(file, expected) {
+  const deadline = performance.now() + 5_000;
+  while (existsSync(file) !== expected && performance.now() < deadline) await delay(20);
+  assert.equal(existsSync(file), expected, file);
 }
 
 test(
-  'installed Web updates via its owning global manager and starts a fresh no-open session',
-  { skip: windows, timeout: 25_000 },
+  'installed Web is the terminal dashboard, with its keyboard, mouse and colors',
+  { skip: windows, timeout: 40_000 },
   async (t) => {
-    const { cwd, environment, configDir } = interactiveFixture('browser-self-update');
-    put(configDir, 'onboarding-complete', '1\n');
-    const { commands, launches } = updateFixture(cwd, environment);
-    const entry = join(installedRoot, 'dist/kitia.js');
-    const child = spawn(process.execPath, [entry, 'web', '--no-open'], { cwd, env: environment, detached: true });
-    const exit = once(child, 'close');
-    t.after(async () => {
-      if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGTERM');
-      await exit;
-    });
-    const sessions = webSessions(child.stdout);
-    const initial = (await sessions.next()).value;
-    assert.ok(initial, 'installed Web must publish the initial session');
-    const { button, failures } = await openBrowserDashboard(t, cwd, environment, initial);
-    await button('Update').waitFor();
-    assert.equal(readFileSync(commands, 'utf8'), '');
-    const restarted = sessions.next();
-    await button('Update').click();
-    const fresh = (await restarted).value;
-    assert.ok(fresh, 'installed Web must publish a restarted session');
-    assert.notEqual(fresh.hash, initial.hash);
-    assert.deepEqual(readFileSync(launches, 'utf8').trim().split('\n').map(JSON.parse), [
-      ['web', '--no-open'],
-      ['web', '--no-open'],
-    ]);
-    assert.equal((await fetch(fresh)).status, 200);
-    if (fresh.port !== initial.port) await assert.rejects(fetch(initial));
-    assert.deepEqual(readFileSync(commands, 'utf8').trim().split('\n').map(JSON.parse), [
-      ['install', '--global', '@grasdouble/kitia@latest'],
-    ]);
-    assert.deepEqual(failures, []);
+    const { cwd, environment, entry, configDir } = interactiveFixture('browser-journey');
+    scriptCatalog(configDir, 'upstream');
+    environment.GIT_ALLOW_PROTOCOL = 'file';
+    put(cwd, '.claude/agents/wide.md', '---\ndescription: A cat 🐈 and 日本語. 👨‍👩‍👧 🇫🇷\n---\n');
+    const web = await launchWeb(t, cwd, environment);
+    const terminal = await openTerminal(await launchBrowser(t), web.url);
+    const { page, press, wait, click } = terminal;
+    await wait(['1/3 · CATALOG', 'PROJECT', 'USER', 'UPDATES']);
+    await press('ArrowRight');
+    await wait('2/3 · ADD');
+    await press('Escape');
+    await wait('user-review', '2/3 · ADD');
+    await click('Project │');
+    await wait('›  wide');
+
+    // The server has no terminal: the title still has its gradient, and the selected row its color.
+    const styles = await page.locator('.xterm-rows span').evaluateAll((spans) => ({
+      title: new Set(spans.filter((span) => span.textContent.includes('█')).map((span) => span.style.color)).size,
+      selected: getComputedStyle(spans.find((span) => span.textContent.includes('›  wide'))).backgroundColor,
+    }));
+    assert.ok(styles.title > 4, `${styles.title} colors in the title`);
+    assert.equal(styles.selected, 'rgb(77, 127, 179)');
+
+    // Characters that take two columns do not move the border after them.
+    await wait(['›  wide', 'A cat 🐈 and 日本語. 👨‍👩‍👧 🇫🇷']);
+    const borders = await page.locator('.xterm-rows > div').evaluateAll((rows) =>
+      rows
+        .filter((row) => /A cat|KIND +STATUS/.test(row.textContent.replaceAll('\u00a0', ' ')))
+        .map((row) => {
+          const spans = [...row.querySelectorAll('span')].filter((span) => span.textContent.includes('│'));
+          const node = spans.at(-1).lastChild;
+          const range = document.createRange();
+          range.setStart(node, node.data.lastIndexOf('│'));
+          range.setEnd(node, node.data.lastIndexOf('│') + 1);
+          return Math.round(range.getBoundingClientRect().left);
+        }),
+    );
+    assert.equal(borders.length, 2);
+    assert.equal(borders[0], borders[1]);
+    await press('ArrowDown');
+    await wait('›  local-review');
+
+    await press('Delete');
+    await wait('CONFIRM REMOVE');
+    await press('y');
+    await wait('CONFIRM PERMANENT REMOVAL');
+    assert.ok(existsSync(entry));
+
+    // A key typed before the page shows the question again does not answer it.
+    const { promise: typed, resolve: show } = Promise.withResolvers();
+    await page.route('**/api/terminal/attach', (route) => typed.then(() => route.continue()));
+    await page.reload();
+    await press('y');
+    show();
+    await wait('CONFIRM PERMANENT REMOVAL');
+    assert.ok(existsSync(entry));
+    await press('Escape');
+    await wait('›  local-review', 'CONFIRM');
+    assert.ok(existsSync(entry));
+    await press('Delete');
+    await wait('CONFIRM REMOVE');
+    await press('y');
+    await wait('CONFIRM PERMANENT REMOVAL');
+    await press('y');
+    await wait('›  wide', 'local-review');
+    await untilExists(entry, false);
+
+    await press('a');
+    await wait(['ADD FROM CATALOG', '4 results']);
+    await press('f');
+    await wait('› Search');
+    await page.evaluate(() => navigator.clipboard.writeText('helper'));
+    await press('ControlOrMeta+V');
+    await wait(['1 results', '›  helper']);
+    await press('Escape');
+    await wait('4 results');
+    await click('helper ');
+    await wait('›  helper');
+    await page.mouse.wheel(0, 100);
+    await wait('›  rules');
+    await page.mouse.wheel(0, -100);
+    await wait('›  helper');
+    await click('Install resource');
+    await wait(['INSTALL OPTIONS', '[User] [Project]', '│ VALIDATE │']);
+    await click('[Project]');
+    await click('│ VALIDATE │');
+    const installed = join(cwd, '.github/agents/helper.agent.md');
+    await wait(['CONFIRM INSTALL', 'Install agent:helper?', '│ INSTALL │']);
+    assert.equal(existsSync(installed), false);
+    await click('│ INSTALL │');
+    await wait('ADD FROM CATALOG', 'CONFIRM INSTALL');
+    await untilExists(installed, true);
+    assert.deepEqual(terminal.failures, []);
   },
 );
 
 test(
-  'installed browser dashboard verifies native offers and requires exact scoped consent',
+  'installed Web keeps its dashboard through a reload, another page and a window that is too small',
   { skip: windows, timeout: 40_000 },
   async (t) => {
-    const { cwd, environment, configDir } = interactiveFixture('native-browser-journey');
+    const { cwd, environment, configDir } = interactiveFixture('browser-pages');
     put(configDir, 'onboarding-complete', '1\n');
-    const native = nativeClientFixture(cwd, environment);
-    scriptCatalog(configDir, 'acme/tools', [{ client: 'claude', id: 'review@team', marketplace: 'team' }]);
-    const { page, button, failures } = await openBrowserDashboard(t, cwd, environment);
-    await button('Marketplace').click();
-    await page.getByRole('heading', { name: 'Installed native plugins' }).waitFor();
-    await button('Add').click();
-    await page.getByRole('heading', { name: 'Available plugin offers' }).waitFor();
-    await button('review@team · claude').click();
-    await page.getByLabel('Install scope', { exact: true }).selectOption('project');
-    await button('Inspect').click();
-    const outcome = page.getByText(/^(?:Source inspection (?:in)?complete|Inspection failed:)/).first();
-    await outcome.waitFor();
-    assert.equal(await outcome.textContent(), 'Source inspection complete');
-    await page.getByText(native.ref, { exact: false }).waitFor();
-    writeFileSync(native.manifest, JSON.stringify({ name: 'team', owner: { name: 'Fixture' }, plugins: [] }));
-    commitCatalog(native.root);
-    await button('Inspect').click();
-    await page.getByText('Source inspection incomplete', { exact: true }).waitFor();
-    assert.equal(readFileSync(native.commands, 'utf8'), '');
-    const install = button('install');
-    const consent = page.waitForEvent('dialog', { timeout: 4_000 });
-    const attempt = install.click();
-    const prompt = await consent;
-    await prompt.dismiss();
-    await attempt;
-    assert.match(prompt.message(), /install review@team for claude: project/);
-    assert.equal(readFileSync(native.commands, 'utf8'), '');
-    writeFileSync(native.blocked, 'reject');
-    page.once('dialog', (prompt) => prompt.accept());
-    await install.click();
-    await page.getByText('Fixture declined the requested native action', { exact: false }).waitFor();
-    assert.equal(existsSync(native.installed), false);
-    rmSync(native.blocked);
-    page.once('dialog', (prompt) => prompt.accept());
-    await install.click();
-    await button('uninstall').waitFor();
-    assert.equal(await install.count(), 0);
-    assert.ok(existsSync(native.installed));
-    page.once('dialog', (prompt) => prompt.accept());
-    await button('uninstall').click();
-    await install.waitFor();
-    assert.equal(existsSync(native.installed), false);
-    for (const scope of ['user', 'local']) {
-      await page.getByLabel('Install scope', { exact: true }).selectOption(scope);
-      page.once('dialog', (confirmation) => confirmation.accept());
-      await install.click();
-      await button('uninstall').waitFor();
-      assert.equal(readFileSync(native.installed, 'utf8'), scope);
-      page.once('dialog', (confirmation) => confirmation.accept());
-      await button('uninstall').click();
-      await install.waitFor();
+    const web = await launchWeb(t, cwd, environment);
+    const context = await launchBrowser(t);
+    const first = await openTerminal(context, web.url);
+    await first.wait('user-review');
+    await first.press('f');
+    await first.page.keyboard.type('user-rev');
+    const searched = ['│ user-rev', '›  user-review', '1 results'];
+    await first.wait(searched);
+
+    // They are for the page, not for the dashboard, which would write or erase in the search.
+    for (const key of ['F5', 'Control+R']) {
+      const reloaded = first.page.waitForEvent('load');
+      await first.press(key);
+      await reloaded;
+      await first.wait(searched);
     }
-    assert.equal(existsSync(native.installed), false);
-    const commands = readFileSync(native.commands, 'utf8').trim().split('\n').map(JSON.parse);
-    assert.deepEqual(
-      commands,
-      [
-        ['install', 'project'],
-        ['install', 'project'],
-        ['uninstall', 'project'],
-        ['install', 'user'],
-        ['uninstall', 'user'],
-        ['install', 'local'],
-        ['uninstall', 'local'],
-      ].map(([verb, scope]) => ['plugin', verb, 'review@team', '--scope', scope, '--json']),
-    );
-    await button('Manage Marketplace').click();
-    await page.getByRole('heading', { name: 'Native marketplaces' }).waitFor();
-    const refresh = button('Refresh Claude');
-    const remove = button('Remove Claude');
-    const respond = async (control, pattern, accept) => {
-      let message;
-      page.once('dialog', async (confirmation) => {
-        message = confirmation.message();
-        if (accept) await confirmation.accept();
-        else await confirmation.dismiss();
-      });
-      await control.click();
-      assert.match(message, pattern);
+    // Its keys and mouse reach the same screen.
+    await first.page.keyboard.type('i');
+    await first.wait('│ user-revi');
+    await first.press('Escape');
+    await first.click('Project │');
+    await first.wait('›  local-review');
+
+    // The font gives room to the dashboard in the windows of a small laptop.
+    for (const viewport of [
+      { width: 1280, height: 632 },
+      { width: 1366, height: 650 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await first.page.setViewportSize(viewport);
+      await first.wait(['›  local-review', 'SHORTCUTS'], 'Terminal too small');
+    }
+    await first.page.setViewportSize({ width: 500, height: 400 });
+    await expectSmall(first);
+    await first.page.setViewportSize({ width: 1440, height: 900 });
+    await first.wait(['›  local-review', 'SHORTCUTS'], 'Terminal too small');
+
+    const second = await openTerminal(context, web.url);
+    await second.page.setViewportSize({ width: 1600, height: 1000 });
+    await second.wait('›  local-review');
+    await first.notice('Kitia is open in another page.');
+    await second.press('1');
+    await second.wait('›  user-review');
+    await first.page.getByRole('button', { name: 'Use it here' }).click();
+    await second.notice('Kitia is open in another page.');
+    await first.wait('›  user-review');
+    await first.press('2');
+    await first.wait('›  local-review');
+    assert.deepEqual([...first.failures, ...second.failures], []);
+  },
+);
+
+test(
+  'installed Web asks before it opens the source of a resource, and shows its real address',
+  { skip: windows, timeout: 40_000 },
+  async (t) => {
+    const { cwd, environment, configDir } = interactiveFixture('browser-link');
+    put(configDir, 'onboarding-complete', '1\n');
+    const path = '.agents/skills/linked/SKILL.md';
+    const contents = '---\nname: linked\n---\n';
+    put(environment.HOME, path, contents);
+    const record = {
+      files: { [path]: { sha256: createHash('sha256').update(contents).digest('hex'), executable: false } },
+      installed_skill_trees: { [path]: 'b'.repeat(40) },
+      source_repository: 'acme/tools',
+      source_path: 'skills/linked',
+      source_ref: 'b'.repeat(40),
     };
-    await respond(
-      remove,
-      /Claude can uninstall plugins and delete their saved data\.\s+Remove team \(claude\)\?/,
-      false,
-    );
-    assert.equal(readFileSync(native.commands, 'utf8').trim().split('\n').length, commands.length);
-    const refreshed = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === '/api/plugins/marketplaces' && response.request().method() === 'GET',
-    );
-    await respond(refresh, /Refresh team \(claude\)/, true);
-    assert.equal((await refreshed).status(), 200);
-    await respond(
-      remove,
-      /Claude can uninstall plugins and delete their saved data\.\s+Remove team \(claude\)\?/,
-      true,
-    );
-    await remove.waitFor({ state: 'detached' });
-    const discovered = page.getByRole('listitem').filter({ hasText: /team.*unregistered/i });
-    await discovered.getByLabel('Select Claude', { exact: true }).check();
-    await respond(
-      discovered.getByRole('button', { name: 'Register selected clients' }),
-      /Register team for claude/,
-      true,
-    );
-    await remove.waitFor();
-    const registration = readFileSync(native.commands, 'utf8')
-      .trim()
-      .split('\n')
-      .slice(commands.length)
-      .map(JSON.parse);
-    assert.deepEqual(registration, [
-      ['plugin', 'marketplace', 'update', 'team', '--json'],
-      ['plugin', 'marketplace', 'remove', 'team', '--scope', 'user', '--json'],
-      ['plugin', 'marketplace', 'add', 'acme/tools', '--scope', 'user', '--json'],
-    ]);
-    assertOnlyPluginCommands(native);
-    assert.deepEqual(failures, []);
+    const lock = { lock_version: 1, catalog: 'grasdouble/Kitia', sources: { Tools: { skills: { linked: record } } } };
+    put(environment.HOME, '.agents/kitia-lock.json', JSON.stringify(lock));
+    const web = await launchWeb(t, cwd, environment);
+    const context = await launchBrowser(t);
+    const requests = [];
+    await context.route('https://github.com/**', async (route) => {
+      requests.push(await route.request().allHeaders());
+      await route.fulfill({ contentType: 'text/html', body: '<title>Source</title>' });
+    });
+    const terminal = await openTerminal(context, web.url);
+    const address = 'https://github.com/acme/tools';
+    await terminal.wait('user-review');
+    await terminal.click('linked ');
+    await terminal.wait('›  linked');
+    await terminal.press('PageDown');
+    await terminal.wait(address);
+    const { page } = terminal;
+    const question = page.getByRole('dialog', { name: 'Open a link' });
+    const follow = async () => {
+      const { left, y } = await terminal.locate(address);
+      // The terminal looks for a link in each cell that the pointer enters.
+      await page.mouse.move(left + 40, y);
+      await page.mouse.move(left + 6, y);
+      await page.mouse.down();
+      await page.mouse.up();
+      await question.waitFor();
+      assert.deepEqual(await question.locator('p').allTextContents(), ['Open this page on github.com?', address]);
+    };
+    // The keys answer the question, not the dashboard behind it.
+    await follow();
+    await terminal.press('q', 'Escape');
+    await question.waitFor({ state: 'detached' });
+    await terminal.wait('›  linked');
+    assert.equal(context.pages().length, 1);
+    await follow();
+    // Longer than a browser lets a page open another one after a click.
+    await delay(6_000);
+    const opened = context.waitForEvent('page');
+    await question.getByRole('link', { name: 'Open' }).click();
+    const source = await opened;
+    await source.waitForLoadState();
+    assert.equal(source.url(), address);
+    assert.equal(await source.evaluate(() => window.opener), null);
+    assert.deepEqual([requests.length, requests[0].referer], [1, undefined]);
+    // The dashboard has the keyboard again.
+    await page.bringToFront();
+    await terminal.press('d');
+    await terminal.wait('›  linked', 'DETAILS');
+    assert.deepEqual(terminal.failures, []);
+  },
+);
+
+// The message is the whole screen, above the rows where the title is otherwise.
+async function expectSmall({ lines }) {
+  const deadline = performance.now() + 5_000;
+  while ((await lines())[0] !== 'Terminal too small' && performance.now() < deadline) await delay(50);
+  const [title, , required] = await lines();
+  assert.deepEqual([title, required], ['Terminal too small', 'Required: 140 × 50']);
+}
+
+test(
+  'installed Web copies with Ctrl+C, and stops when the dashboard is left',
+  { skip: windows, timeout: 30_000 },
+  async (t) => {
+    const { cwd, environment, configDir } = interactiveFixture('browser-quit');
+    put(configDir, 'onboarding-complete', '1\n');
+    const web = await launchWeb(t, cwd, environment);
+    const terminal = await openTerminal(await launchBrowser(t), web.url);
+    await terminal.wait('user-review');
+    await terminal.select('user-review');
+    await terminal.press('Control+C');
+    const deadline = performance.now() + 3_000;
+    const clipboard = () => terminal.page.evaluate(() => navigator.clipboard.readText());
+    while ((await clipboard()) !== 'user-review' && performance.now() < deadline) await delay(50);
+    assert.equal(await clipboard(), 'user-review');
+    await terminal.press('2');
+    await terminal.wait('›  local-review');
+    await terminal.press('Control+C');
+    await terminal.notice('Kitia is closed.');
+    assert.equal(await web.exit, 0);
+    assert.equal(web.stderr.replace('\x1b[?25h', ''), '');
+    await assert.rejects(fetch(web.url));
+    assert.deepEqual(terminal.failures, []);
+  },
+);
+
+test(
+  'installed Web stops with Ctrl+C in the launch terminal, with and without a page',
+  { skip: windows, timeout: 30_000 },
+  async (t) => {
+    const { cwd, environment, configDir } = interactiveFixture('browser-interrupt');
+    put(configDir, 'onboarding-complete', '1\n');
+    const unopened = await launchWeb(t, cwd, environment);
+    unopened.child.kill('SIGINT');
+    assert.equal(await unopened.exit, 0);
+    const web = await launchWeb(t, cwd, environment);
+    const terminal = await openTerminal(await launchBrowser(t), web.url);
+    await terminal.wait('user-review');
+    web.child.kill('SIGINT');
+    await terminal.notice('Kitia was stopped in the launch terminal.');
+    assert.equal(await web.exit, 0);
   },
 );

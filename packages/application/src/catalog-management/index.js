@@ -1,13 +1,10 @@
 import {
   CATALOG_PRESETS,
-  addCatalog as addDefinition,
   assertCatalogAvailable,
   catalogChanges,
   catalogConflictReason,
   catalogSource,
-  editCatalog as editDefinition,
   registryCatalog,
-  removeCatalog as removeDefinition,
   searchCatalogs,
   sortCatalogs,
 } from '@grasdouble/kitia-domain/catalog-management';
@@ -33,31 +30,6 @@ export async function listCatalogs({ query = '' } = {}, { catalogDefinitions }) 
   return { catalogs: sortCatalogs(searchCatalogs(definitions, query)), unavailable };
 }
 
-export async function addCatalog(definition, { catalogDefinitions }) {
-  const { definitions } = await definitionsFrom(catalogDefinitions);
-  const next = addDefinition(definitions, definition);
-  await catalogDefinitions.add(definition);
-  return next;
-}
-
-export async function editCatalog(id, changes, { catalogDefinitions }) {
-  const { definitions } = await definitionsFrom(catalogDefinitions);
-  const applied = catalogChanges(
-    definitions.find((definition) => definition.id === id),
-    changes,
-  );
-  const next = editDefinition(definitions, id, applied);
-  await catalogDefinitions.edit(id, applied);
-  return next;
-}
-
-export async function removeCatalog(id, { catalogDefinitions }) {
-  const { definitions } = await definitionsFrom(catalogDefinitions);
-  const next = removeDefinition(definitions, id);
-  await catalogDefinitions.remove(id);
-  return next;
-}
-
 export async function refreshCatalog(id, { catalogDefinitions, catalogIndex }) {
   const { definitions } = await definitionsFrom(catalogDefinitions);
   if (!definitions.some((definition) => definition.id === id)) throw new Error(`Unknown catalog: ${id}`);
@@ -76,14 +48,6 @@ function presetDefinition(id, presets = CATALOG_PRESETS) {
   // A preset is saved under its catalog name, which can differ from the name it is offered under.
   const { catalogName = preset.name, ...definition } = preset;
   return { ...definition, name: catalogName, setup: preset.setup ?? 'basic' };
-}
-
-export async function addCatalogFromPreset(id, { catalogDefinitions, catalogPresets }) {
-  const definition = presetDefinition(id, catalogPresets);
-  const { definitions } = await definitionsFrom(catalogDefinitions);
-  const next = addDefinition(definitions, definition);
-  await catalogDefinitions.add(definition);
-  return next;
 }
 
 export async function getCatalogStatuses({ query = '' } = {}, { catalogDefinitions, catalogIndex }) {
@@ -106,7 +70,7 @@ export async function exportCatalogConfiguration(_request = {}, { catalogDefinit
   return registryDocument(definitions);
 }
 
-export async function importCatalogConfiguration(document, { catalogDefinitions, catalogIdForName }) {
+async function importCatalogConfiguration(document, { catalogDefinitions, catalogIdForName }) {
   if (document?.catalog_version !== 1 || !Array.isArray(document.sources)) {
     throw new Error('Unsupported catalog configuration');
   }

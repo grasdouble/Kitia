@@ -5,6 +5,7 @@ import { createElement as h, useId, useState } from 'react';
 import { FacetControl } from '../catalogs/facet-menu.js';
 import { InventorySummary, PageShortcuts } from '../dashboard/chrome.js';
 import { SelectionDetails } from '../dashboard/details.js';
+import { isAltKey } from '../dashboard/dialog-keys.js';
 import { useAnimationFrame } from '../dashboard/dialog.js';
 import { ActionStop, ListStop } from '../dashboard/focus.js';
 import { sortWidth } from '../dashboard/layout.js';
@@ -295,7 +296,7 @@ export function CatalogScreen(props) {
     (input, key) => {
       if (dialog) return dialogInput(dialog, input, key, context);
       // A focused search field owns the keys.
-      if (owners?.size || key.ctrl) return;
+      if (owners?.size || key.ctrl || isAltKey(key)) return;
       commands[commandFor(input, key)]?.();
     },
     { isActive: props.active ?? true },

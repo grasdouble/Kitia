@@ -23,7 +23,7 @@ import { createDashboardResources } from './resources.js';
 import { createDashboardReviews } from './reviews.js';
 
 export { restartDashboardCommand } from './maintenance.js';
-export { createDashboardMarketplace, dashboardNativeClients } from './marketplaces.js';
+export { createDashboardMarketplace } from './marketplaces.js';
 
 function addInstalledCounts(counts, resources) {
   for (const { catalog } of resources) {

@@ -1,6 +1,7 @@
 import { Text, useInput } from 'ink';
 import { createElement as h, useState } from 'react';
 
+import { isAltKey } from '../dashboard/dialog-keys.js';
 import { Dialog, dialogWidth } from '../dashboard/dialog.js';
 import { useKeyboardOwner } from '../dashboard/ownership.js';
 import { safeText } from '../dashboard/safe-text.js';
@@ -34,8 +35,8 @@ export function TextDialog({ title, heading, label, submitLabel = 'Continue', on
   // Every letter goes to the text; Escape still closes.
   useKeyboardOwner(true, { handlesEscape: false });
   useInput((input, key) => {
-    if (key.return) submit();
-    else if (!key.escape && !key.tab) setValue((current) => edited(current, input, key));
+    if (key.return) return isAltKey(key) ? undefined : submit();
+    if (!key.escape && !key.tab) setValue((current) => edited(current, input, key));
   });
   return h(
     Dialog,

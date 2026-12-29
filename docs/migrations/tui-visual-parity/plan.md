@@ -122,6 +122,8 @@ Run the formatter and fix commands only on the files of the current lot. When a 
 
 ## Shared React code and the Web
 
+**Since 2026-12-29** the local Web shows the TUI itself, and its own client was removed with the `terminalLayout` option and the shared code that only it used. The rest of this section, and the Web tests that the lots name, are the record of how this plan was carried out.
+
 `packages/react-ui` serves both the TUI and the local Web. The Web must not change because of this plan.
 
 - The factories (`createDashboard`, `createInstallOptions`, `createReviewDialog` and others) receive their primitives from the host. `packages/tui/src/dashboard/index.js` is the place where the terminal passes its own.

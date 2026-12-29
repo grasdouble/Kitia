@@ -6,10 +6,12 @@ import { Box, render } from 'ink';
 import { createElement as h } from 'react';
 
 import {
+  altAnswers,
   click,
   down,
   enter,
   escape,
+  ignoresAlt,
   lastFrame,
   press,
   send,
@@ -97,18 +99,24 @@ function mount(t, { request = unmanaged, ...changes } = {}) {
   const io = { stdin, stdout, chunks, world, calls: actions.calls, left: 0 };
   const root = { current: null };
   const pointer = createTerminalPointer(stdin, stdout, root);
-  const page = h(ContributionScreen, { actions, request, onBack: () => (io.left += 1) });
-  const instance = render(
-    h(PointerProvider, { value: pointer.regions }, h(Box, { ref: root, flexDirection: 'column' }, h(Frame, {}, page))),
-    {
-      stdin: pointer.input,
-      stdout,
-      stderr: output(() => {}),
-      interactive: true,
-      patchConsole: false,
-      exitOnCtrlC: false,
-    },
-  );
+  // Like the dashboard, each render gives another function to leave with.
+  const tree = () => {
+    const page = h(ContributionScreen, { actions, request, onBack: () => (io.left += 1) });
+    return h(
+      PointerProvider,
+      { value: pointer.regions },
+      h(Box, { ref: root, flexDirection: 'column' }, h(Frame, {}, page)),
+    );
+  };
+  const instance = render(tree(), {
+    stdin: pointer.input,
+    stdout,
+    stderr: output(() => {}),
+    interactive: true,
+    patchConsole: false,
+    exitOnCtrlC: false,
+  });
+  io.rerender = () => instance.rerender(tree());
   t.after(() => {
     instance.unmount();
     pointer.close();
@@ -354,4 +362,54 @@ test('a wait takes no key but Escape', async (t) => {
   resolve();
   await waitFor(io, /│ REVIEW FILES │/);
   assert.equal(io.calls.directories.length, 1);
+});
+
+test('a dashboard that draws again keeps the review, and Escape goes back one step', async (t) => {
+  const io = await openReview(t);
+  io.rerender();
+  await send(io, down);
+  shows(io, '2 / 3 Review your proposal');
+  assert.equal(io.calls.reviews.length, 1);
+  await send(io, escape);
+  shows(io, '1 / 3 Choose what to publish');
+  assert.equal(io.left, 0);
+  io.rerender();
+  await send(io, escape);
+  assert.equal(io.left, 1);
+});
+
+test('the name of an excluded file cannot style the terminal nor add a link to it', async (t) => {
+  const name = 'zz\x1b]8;;mailto:other\x07b\x1b[8mc';
+  const io = await openReview(t, { files: [...files, file(name, 'x')] });
+  await send(io, '/');
+  await type(io, 'zz');
+  await send(io, enter);
+  await send(io, ' ');
+  await send(io, 'x');
+  shows(io, '2 excluded files', '› [Manual]');
+  assert.doesNotMatch(io.chunks.join(''), /\x1b\]8;|\x1b\[8m/);
+});
+
+test('a key with Alt neither chooses, excludes nor publishes, and still edits a text as before', async (t) => {
+  const io = mount(t);
+  const ignores = (...keys) => ignoresAlt(io, [...altAnswers, ...keys]);
+  await waitFor(io, /│ REVIEW FILES │/);
+  await ignores('\x1b[1;3B');
+  await send(io, shiftTab);
+  await ignores();
+  await send(io, enter);
+  await waitFor(io, /Review your proposal/);
+  await ignores('\x1bs', '\x1b[1;3B');
+  await send(io, 'b');
+  await send(io, '\x1b\r');
+  await type(io, 'More');
+  await send(io, '\x1bs');
+  shows(io, 'More▏');
+  await send(io, escape);
+  await send(io, 's');
+  await waitFor(io, /Confirm publication/);
+  await ignores();
+  assert.deepEqual(io.calls.submissions, []);
+  await send(io, enter);
+  assert.equal(io.calls.submissions[0].args[0].body, 'Adds tidy.\nMore');
 });

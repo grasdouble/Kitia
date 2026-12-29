@@ -408,3 +408,75 @@ test('the selection, search and sort stay while other pages are visited', async 
   const second = await open(t, { catalogs: [alpha, zulu] }, Screen);
   assert.match(second.frame(), /›  Zulu/);
 });
+
+const altEnter = '\x1b\r';
+const altSpace = '\x1b ';
+
+test('a key with Alt neither removes, adds, exports nor imports a catalog', async (t) => {
+  const calls = [];
+  const called = (name) => () => (calls.push(name), {});
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onRemove: called('remove'),
+    onAddPreset: called('preset'),
+    onExportConfiguration: called('export'),
+    onCopyConfiguration: async () => {},
+    onImportConfiguration: called('import'),
+  });
+  const ignores = async (...keys) => {
+    const before = screen.frame();
+    for (const key of keys) {
+      await screen.send(key);
+      assert.equal(screen.frame(), before, JSON.stringify(key));
+    }
+  };
+  await screen.send(remove);
+  await ignores(altEnter, altSpace);
+  await screen.send(enter, right);
+  await ignores('\x1by', '\x1bY', altEnter, altSpace, '\x1b\x1b[D');
+  await screen.send(escape, escape, 'p');
+  await ignores(altEnter, altSpace, '\x1b\x1b[B');
+  await screen.send(escape, 'x');
+  await ignores(altEnter, altSpace);
+  await screen.send(escape, 'I', JSON.stringify({ catalog_version: 1, sources: [team] }));
+  await ignores(`\x1b${save}`);
+  await screen.send(save);
+  await ignores(`\x1b${save}`, altEnter, altSpace);
+  assert.deepEqual(calls, []);
+  await screen.send(save);
+  assert.deepEqual(calls, ['import']);
+});
+
+test('a key with Alt does not move the wizard on, and its text fields take the same keys as before', async (t) => {
+  const calls = [];
+  const screen = await open(t, { catalogs: [], onAdd: (definition) => (calls.push(definition), {}) });
+  await screen.send('a', ...typed('Team'), '\x1bx');
+  assert.match(screen.frame(), /Catalog name: Team▏/);
+  await screen.send(altEnter);
+  assert.match(screen.frame(), /Catalog name: Team▏/);
+  await screen.send('s', '\x1b\x7f', enter, ...typed(team.repository), enter);
+  assert.match(screen.frame(), /Choose catalog setup:/);
+  await screen.send('\x1b\x1b[C', altEnter);
+  assert.match(screen.frame(), /Choose catalog setup:/);
+  await screen.send(enter);
+  assert.deepEqual(calls, [{ name: 'Team', url: team.repository, setup: 'basic', entries: [] }]);
+});
+
+test('Enter with Alt is still a line of the pasted configuration', async (t) => {
+  const screen = await open(t, { catalogs: [] });
+  await screen.send('I', '{', altEnter, '}');
+  assert.match(screen.frame(), /│ \{ [\s\S]*│ \} /);
+});
+
+test('R with Alt refreshes no catalog', async (t) => {
+  const calls = [];
+  const screen = await open(t, {
+    catalogs: [alpha],
+    onRefresh: (id) => (calls.push(id), {}),
+    onRefreshAll: () => (calls.push('all'), {}),
+  });
+  await screen.send('\x1br', '\x1bR');
+  assert.deepEqual(calls, []);
+  await screen.send('r');
+  assert.deepEqual(calls, ['alpha']);
+});

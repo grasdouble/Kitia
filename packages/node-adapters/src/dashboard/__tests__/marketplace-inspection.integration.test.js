@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { inspectNativeMarketplaceOffer, inspectNativeMarketplaceOffers } from '../marketplace-inspection.js';
+import { inspectNativeMarketplaceOffers } from '../marketplace-inspection.js';
 
 function git(root, ...args) {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
@@ -55,6 +55,12 @@ function liveOffer(project, source = 'Local: .', plugin = {}) {
   return { offer, marketplaceClients };
 }
 
+// The package of one offer, or the reason why it cannot be inspected.
+async function inspectOffer(offer, options) {
+  const { inspection, offer: verified, issues } = await inspectNativeMarketplaceOffers([offer], options);
+  return { ...inspection, verified, reason: issues[0]?.message };
+}
+
 const localMarketplaceFiles = {
   '.claude-plugin/marketplace.json': JSON.stringify({
     name: 'team',
@@ -98,7 +104,7 @@ test('pins a GitHub marketplace registration to the fetched commit before resolv
     return { directory, source: `github.com/${repositoryName}`, ref: expectedRef, tree, manifest };
   };
 
-  const preview = await inspectNativeMarketplaceOffer(offer, {
+  const preview = await inspectOffer(offer, {
     cwd: project,
     marketplaceClients,
     fetchRepository,
@@ -120,12 +126,12 @@ test('verifies the live registration and offer against a committed repository-re
   git(project, 'replace', ref, alternate);
   const { offer, marketplaceClients } = liveOffer(project);
 
-  const preview = await inspectNativeMarketplaceOffer(offer, { cwd: project, marketplaceClients });
+  const preview = await inspectOffer(offer, { cwd: project, marketplaceClients });
 
   assert.equal(preview.ref, ref);
-  assert.equal(preview.offer.market.registrationId, 'claude-team');
-  assert.equal(preview.offer.market.client, 'claude');
-  assert.equal(preview.offer.plugin.id, 'review@team');
+  assert.equal(preview.verified.market.registrationId, 'claude-team');
+  assert.equal(preview.verified.market.client, 'claude');
+  assert.equal(preview.verified.plugin.id, 'review@team');
   assert.equal(preview.audit.complete, true);
   assert.deepEqual(JSON.parse(preview.files.find(({ path }) => path.endsWith('plugin.json')).contents), {
     name: 'review',
@@ -141,7 +147,7 @@ test('inspects the declared nested marketplace package, never a package at the r
     ...Object.fromEntries(Object.entries(localMarketplaceFiles).map(([file, value]) => [`nested/${file}`, value])),
   });
   const { offer, marketplaceClients } = liveOffer(project, join(await realpath(project), 'nested'));
-  const preview = await inspectNativeMarketplaceOffer(offer, { cwd: project, marketplaceClients });
+  const preview = await inspectOffer(offer, { cwd: project, marketplaceClients });
   assert.equal(preview.ref, ref);
   assert.equal(preview.audit.complete, true);
   const manifest = preview.files.find(({ path }) => path.endsWith('plugin.json'));
@@ -163,15 +169,17 @@ test('refuses changed registrations, missing live offers, and ambiguous manifest
     }),
   });
   const { offer, marketplaceClients } = liveOffer(project);
-  const ambiguous = await inspectNativeMarketplaceOffer(offer, { cwd: project, marketplaceClients });
-  assert.equal(ambiguous.audit.complete, false);
-  assert.equal(ambiguous.audit.findings[0].code, 'unverifiable-source');
+  const ambiguous = await inspectOffer(offer, { cwd: project, marketplaceClients });
+  assert.equal(ambiguous.files, undefined);
+  assert.match(ambiguous.reason, /does not declare|ambiguous/);
 
   marketplaceClients.claude.browseOffers = async () => [];
-  await assert.rejects(
-    () => inspectNativeMarketplaceOffer(offer, { cwd: project, marketplaceClients }),
-    /offer changed or is ambiguous/,
-  );
+  const refused = async () => {
+    const { files, reason } = await inspectOffer(offer, { cwd: project, marketplaceClients });
+    assert.equal(files, undefined);
+    return reason;
+  };
+  assert.match(await refused(), /offer changed or is ambiguous/);
   marketplaceClients.claude.listMarketplaces = async () => [
     {
       registrationId: 'claude-team',
@@ -179,10 +187,7 @@ test('refuses changed registrations, missing live offers, and ambiguous manifest
       source: 'Local: changed',
     },
   ];
-  await assert.rejects(
-    () => inspectNativeMarketplaceOffer(offer, { cwd: project, marketplaceClients }),
-    /registration changed or is ambiguous/,
-  );
+  assert.match(await refused(), /registration changed or is ambiguous/);
 });
 
 test('refuses traversal in an external git-subdir declaration without fetching it', async (t) => {
@@ -212,7 +217,7 @@ test('refuses traversal in an external git-subdir declaration without fetching i
   });
   let fetches = 0;
 
-  const preview = await inspectNativeMarketplaceOffer(offer, {
+  const preview = await inspectOffer(offer, {
     cwd: project,
     marketplaceClients,
     async fetchRepository() {
@@ -221,8 +226,8 @@ test('refuses traversal in an external git-subdir declaration without fetching i
     },
   });
 
-  assert.equal(preview.audit.complete, false);
-  assert.match(preview.audit.findings[0].reason, / a full commit SHA and a valid package path\.$/);
+  assert.equal(preview.files, undefined);
+  assert.match(preview.reason, / a full commit SHA and a valid package path\.$/);
   assert.equal(fetches, 0);
 });
 
@@ -287,7 +292,7 @@ test('verifies full-SHA GitHub url and git-subdir packages without executing pac
       return { directory, source: `github.com/${repositoryName}`, ref, tree: directoryTree };
     };
 
-    const preview = await inspectNativeMarketplaceOffer(offer, {
+    const preview = await inspectOffer(offer, {
       cwd: localRoot,
       marketplaceClients,
       fetchRepository,

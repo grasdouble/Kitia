@@ -32,7 +32,7 @@ flowchart TD
   WebClient --> ReactUI
 ```
 
-This graph shows permitted internal dependencies. `domain`, `application`, and `react-ui` have no direct Node built-in dependencies; `application` owns use cases and port contracts and depends on domain. `node-adapters` implements each shared Node I/O port once. CLI, TUI, and the Web server composition root assemble those implementations; interface-specific terminal and browser interaction remains local. The `web` package has separate Node server and browser client entry graphs. `domain`, `application`, `react-ui`, and `web/client` must not import `node-adapters` or Node built-ins. Shared React component source receives renderer primitives from the TUI and Web client. CLI, TUI, and Web must not depend on one another.
+This graph shows permitted internal dependencies. `domain`, `application`, and `react-ui` have no direct Node built-in dependencies; `application` owns use cases and port contracts and depends on domain. `node-adapters` implements each shared Node I/O port once. CLI, TUI, and the Web server composition root assemble those implementations; interface-specific terminal and browser interaction remains local. The `web` package has separate Node server and browser client entry graphs. `domain`, `application`, `react-ui`, and `web/client` must not import `node-adapters` or Node built-ins. `react-ui` holds the state of the dashboard and receives the components that draw it from the TUI, its only host. CLI, TUI, and Web must not depend on one another. `kitia web` shows the TUI all the same: `packages/kitia`, the composition point, gives the Web server a function that runs a dashboard on the streams it receives.
 
 Only the user-facing Kitia package is published. All other packages under `packages/*` are private workspace packages. The published distributable must include the code from private packages; it must not rely on private runtime dependencies that are unavailable from npm.
 
@@ -64,8 +64,7 @@ Prefer named predicates and small decision functions to nested conditional trees
 
 ## Cross-interface behavior
 
-The TUI is the experience reference for the local Web interface. Shared React source should keep screens, information order, filters, actions, and their functional locations aligned. Browser layout may adapt to viewport and accessibility requirements, but must not silently move a capability to a different screen or region. Use the same capability scenario for both renderers and test each renderer with its native interaction model.
-Accessibility IDs used by relationships such as `aria-labelledby` and `htmlFor` must be unique for each rendered component instance in hosts that implement those relationships. Shared React components should generate instance-scoped IDs with `useId` and pass them through injected primitives; DOM hosts must bind each reference to its intended heading or control. Hosts that do not implement ID-based relationships may ignore those props. Tests must render multiple instances together and assert that each DOM relationship resolves to its own target without duplicate IDs.
+The local Web interface shows the TUI itself, drawn by xterm.js. Build a screen, an action, or a text once, in the TUI. `packages/web` owns only what surrounds it: the session, its transport, and the page. Test the dashboard through the TUI, and in the browser only what the page adds or could break: access, keys, mouse, colors, size, reload, another page, and the end of the session.
 
 The CLI keeps its own interaction contract and may add, change, or remove commands when target scenarios justify it. Such changes must be intentional, tested, documented, and versioned. All three interfaces must use the same applicable domain rules and application use cases.
 

@@ -1,7 +1,7 @@
-import { Text, useInput } from 'ink';
+import { Text } from 'ink';
 import { createElement as h, useContext, useMemo, useState } from 'react';
 
-import { verticalStep } from '../dashboard/dialog-keys.js';
+import { useAnswerKeys, verticalStep } from '../dashboard/dialog-keys.js';
 import { Dialog, DialogOption, dialogWidth } from '../dashboard/dialog.js';
 import { fitText, wrapText } from '../dashboard/layout.js';
 import { DialogText, usePageTop } from '../dashboard/primitives.js';
@@ -67,7 +67,7 @@ function useReview({ lines, panel, action }) {
     move(step);
     if (!panel) mark(false);
   };
-  useInput((_input, key) => {
+  useAnswerKeys((_input, key) => {
     const step = pageStep(key);
     if (step) turn(step);
     else if (marksOther(key)) mark(!marked && Boolean(panel || (action && pages.last)));
@@ -133,7 +133,7 @@ function choiceStep(key) {
 export function ChoiceDialog({ title, prompt, cut, options, note, keys, onChoose, onClose }) {
   const [index, mark] = useState(0);
   const width = useTextWidth() - 2;
-  useInput((input, key) => {
+  useAnswerKeys((input, key) => {
     const step = choiceStep(key);
     if (step) return mark((index + step + options.length) % options.length);
     if (key.return || input === ' ') onChoose(index);

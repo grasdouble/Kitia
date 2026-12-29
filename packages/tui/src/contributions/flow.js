@@ -187,9 +187,12 @@ export function useContribution({ actions, request, onBack }) {
   const [state, setState] = useState(initialState);
   const current = useRef(state);
   current.current = state;
+  // Another function to leave with, which each render of the dashboard gives, is not another contribution.
+  const leave = useRef(onBack);
+  leave.current = onBack;
   const flow = useMemo(
-    () => createFlow({ read: () => current.current, setState, actions, request, onBack }),
-    [actions, request, onBack],
+    () => createFlow({ read: () => current.current, setState, actions, request, onBack: () => leave.current() }),
+    [actions, request],
   );
   useEffect(() => {
     flow.load();

@@ -370,3 +370,26 @@ test('installed inspection refuses traversal and symbolic links', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('installed inspection stops at its total size, and reports the files it left out', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-inspection-budget-'));
+  try {
+    const paths = ['skills/review/01.md', 'skills/review/02.md', 'skills/review/03.md'];
+    const contents = 'x'.repeat(768 * 1024);
+    await mkdir(join(root, 'skills', 'review'), { recursive: true });
+    await Promise.all(paths.map((path) => writeFile(join(root, path), contents)));
+    const { files, audit } = await createSourceInspection({}).inspectInstalled(
+      { id: 'review', kind: 'skill', path: 'skills/review', entry: '01.md', localPaths: paths },
+      { scope: 'project', root },
+    );
+    assert.deepEqual(
+      files.map((file) => file.contents.length === contents.length),
+      [true, true, false],
+    );
+    assert.equal(files[2].contents, '[File is beyond the local inspection budget.]');
+    assert.equal(audit.complete, false);
+    assert.deepEqual(audit.skipped, [{ path: paths[2], reason: 'exceeds the 2097152 byte total audit limit' }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

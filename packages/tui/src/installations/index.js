@@ -1,6 +1,8 @@
 import { createInstallationReview } from '@grasdouble/kitia-react-ui/installations';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { createElement, useEffect, useState } from 'react';
+
+import { useAnswerKeys } from '../dashboard/dialog-keys.js';
 
 const InstallationReview = createInstallationReview({
   Section: ({ children }) => createElement(Box, { flexDirection: 'column' }, children),
@@ -39,7 +41,7 @@ function handleReviewInput(props, input, key) {
 }
 
 function InstallationReviewScreen(props) {
-  useInput((input, key) => handleReviewInput(props, input, key));
+  useAnswerKeys((input, key) => handleReviewInput(props, input, key));
   return createElement(InstallationReview, props);
 }
 

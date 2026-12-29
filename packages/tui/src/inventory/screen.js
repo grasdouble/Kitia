@@ -108,12 +108,7 @@ function resourceActions(resource, operations) {
     ],
     ['remove', unmanaged ? 'Remove' : 'Uninstall', undefined, removal(resource, operations), 'danger'],
     ['preview', 'Preview / audit', 'p', run(resource, operations.preview)],
-    [
-      'contribute',
-      unmanaged ? 'Contribute' : 'Propose local changes',
-      undefined,
-      run(resource && operations.contribute, operations.contribute),
-    ],
+    ['contribute', unmanaged ? 'Contribute' : 'Propose local changes', undefined, run(resource, operations.contribute)],
     ['revision', 'Revisions', 'v', run(resource?.sourceKey, operations.history)],
   ];
 }

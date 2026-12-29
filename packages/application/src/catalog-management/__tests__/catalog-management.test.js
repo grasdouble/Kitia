@@ -3,28 +3,14 @@ import test from 'node:test';
 
 import * as management from '../index.js';
 
-test('application catalog management persists source changes and refreshes independently with counts', async () => {
+test('a refresh of all catalogs goes on after a failure, and counts what each one changed', async () => {
   const calls = [];
-  let definitions = [
-    { id: 'one', name: 'One', url: 'one' },
-    { id: 'two', name: 'Two', url: 'two' },
-  ];
   const catalogDefinitions = {
-    async list() {
-      return definitions;
-    },
-    async add(definition) {
-      definitions = [...definitions, definition];
-      return definitions;
-    },
-    async edit(id, changes) {
-      definitions = definitions.map((item) => (item.id === id ? { ...item, ...changes } : item));
-      return definitions;
-    },
-    async remove(id) {
-      definitions = definitions.filter((item) => item.id !== id);
-      return definitions;
-    },
+    list: async () => [
+      { id: 'one', name: 'One', url: 'one' },
+      { id: 'two', name: 'Two', url: 'two' },
+      { id: 'three', name: 'Third', url: 'three' },
+    ],
   };
   const catalogIndex = {
     async refresh(id) {
@@ -38,8 +24,6 @@ test('application catalog management persists source changes and refreshes indep
     (await management.listCatalogs({ query: 'on' }, { catalogDefinitions })).catalogs.map(({ id }) => id),
     ['one'],
   );
-  await management.addCatalog({ id: 'three', name: 'Three', url: 'three' }, { catalogDefinitions });
-  await management.editCatalog('three', { name: 'Third' }, { catalogDefinitions });
   const refreshed = await management.refreshAllCatalogs({}, { catalogDefinitions, catalogIndex });
   assert.deepEqual(calls, ['one', 'two', 'three']);
   assert.deepEqual(refreshed.counts, { succeeded: 2, failed: 1, added: 4, updated: 2, removed: 0 });
@@ -48,11 +32,6 @@ test('application catalog management persists source changes and refreshes indep
     { catalog: 'one', added: 2, updated: 1, removed: 0 },
     { catalog: 'three', added: 2, updated: 1, removed: 0 },
   ]);
-  await management.removeCatalog('three', { catalogDefinitions });
-  assert.deepEqual(
-    definitions.map(({ id }) => id),
-    ['one', 'two'],
-  );
 });
 
 test('refreshing one catalog reports its indexed resource counts', async () => {
@@ -80,44 +59,12 @@ test('one refresh and a refresh of all report the indexed resources', async () =
   assert.equal((await management.refreshAllCatalogs({}, ports)).results[0].resources, 4);
 });
 
-test('default presets add a normalized catalog definition without preset injection', async () => {
-  const definitions = [];
-  await management.addCatalogFromPreset('anthropics', {
-    catalogDefinitions: {
-      async list() {
-        return definitions;
-      },
-      async add(definition) {
-        definitions.push(definition);
-      },
-    },
-  });
-  assert.deepEqual(definitions, [
-    {
-      id: 'anthropics',
-      name: 'Anthropics',
-      url: 'https://github.com/anthropics/skills',
-      setup: 'basic',
-      entries: [],
-    },
-  ]);
-});
-
-test('preset setup, custom mappings, freshness, and versioned configuration preserve conflicts', async () => {
-  let definitions = [{ id: 'existing', name: 'Existing', url: 'https://github.com/example/repo' }];
+test('the statuses do not refresh the catalogs, which are exported in the order they were added', async () => {
   const catalogDefinitions = {
-    async list() {
-      return definitions;
-    },
-    async add(item) {
-      definitions = [...definitions, item];
-    },
-    async edit(id, changes) {
-      definitions = definitions.map((item) => (item.id === id ? { ...item, ...changes } : item));
-    },
-    async remove(id) {
-      definitions = definitions.filter((item) => item.id !== id);
-    },
+    list: async () => [
+      { id: 'existing', name: 'Existing', url: 'https://github.com/example/repo' },
+      { id: 'community', name: 'Community', url: 'https://community.test/catalog' },
+    ],
   };
   let refreshes = 0;
   const catalogIndex = {
@@ -129,15 +76,6 @@ test('preset setup, custom mappings, freshness, and versioned configuration pres
       return { added: 0, updated: 0, removed: 0 };
     },
   };
-  const presets = [
-    { id: 'community', name: 'Community', url: 'https://community.test/catalog', discoveryPath: 'catalog' },
-  ];
-  await management.addCatalogFromPreset('community', { catalogDefinitions, catalogPresets: presets });
-  await management.editCatalog(
-    'community',
-    { setup: 'custom', mappings: { skill: 'skills', agent: 'agents' } },
-    { catalogDefinitions },
-  );
   const statuses = await management.getCatalogStatuses({}, { catalogDefinitions, catalogIndex });
   assert.deepEqual(
     statuses.catalogs.map(({ id }) => id),
@@ -154,21 +92,8 @@ test('preset setup, custom mappings, freshness, and versioned configuration pres
     mode: 'basic',
     entries: [],
   });
-  const imported = await management.importCatalogConfiguration(
-    registry(
-      { name: 'Other', repository: 'https://github.com/example/repo' },
-      { name: 'New', repository: 'https://github.com/new/repo' },
-    ),
-    { catalogDefinitions, catalogIdForName },
-  );
-  assert.deepEqual(
-    imported.added.map(({ name }) => name),
-    ['New'],
-  );
-  assert.deepEqual(imported.ignored, [
-    { name: 'Other', reason: 'Repository already registered as another catalog (example/repo).' },
-  ]);
 });
+
 test('catalog status failures stay unavailable and invalid configuration versions are rejected', async () => {
   const result = await management.getCatalogStatuses(
     {},
@@ -193,7 +118,7 @@ test('catalog status failures stay unavailable and invalid configuration version
     error: 'network down',
   });
   await assert.rejects(
-    management.importCatalogConfiguration(
+    management.importIndexedCatalogs(
       { catalog_version: 2, sources: [] },
       {
         catalogDefinitions: {
@@ -226,6 +151,7 @@ function recordedDefinitions(definitions = []) {
         writes.push(['edit', id, changes]);
       },
     },
+    catalogFiles: { index: async () => ({ resources: 1 }), release: async () => {}, forget: async () => {} },
   };
 }
 
@@ -237,7 +163,7 @@ test('an import with one invalid catalog saves none of them', async () => {
     { name: 'Valid', repository: 'https://github.com/acme/valid' },
     { name: 'Invalid', repository: 'notaurl' },
   );
-  await assert.rejects(management.importCatalogConfiguration(document, ports), /HTTPS GitHub URL/);
+  await assert.rejects(management.importIndexedCatalogs(document, ports), /HTTPS GitHub URL/);
   assert.deepEqual(ports.writes, []);
 });
 
@@ -247,12 +173,14 @@ test('an import ignores a configured name or repository, however it is written, 
     { name: 'Copy', repository: 'https://github.com/Acme/Team.git' },
     { name: 'team', repository: 'https://github.com/acme/elsewhere' },
   );
-  assert.deepEqual(await management.importCatalogConfiguration(document, ports), {
+  assert.deepEqual(await management.importIndexedCatalogs(document, ports), {
     added: [],
     ignored: [
       { name: 'Copy', reason: 'Repository already registered as another catalog (Acme/Team).' },
       { name: 'team', reason: 'Catalog name already exists.' },
     ],
+    refreshed: [],
+    refreshFailures: [],
   });
   assert.deepEqual(ports.writes, []);
 });
@@ -378,7 +306,7 @@ test('an import indexes what it adds and keeps the catalogs whose index fails', 
 
 test('an edit saves the form mappings as entries', async () => {
   const ports = recordedDefinitions([{ ...team, setup: 'custom', entries: [{ kind: 'skill', path: 'skills' }] }]);
-  await management.editCatalog('sha-team', { setup: 'custom', mappings: { skill: 'moved', agent: '' } }, ports);
+  await management.editIndexedCatalog('sha-team', { setup: 'custom', mappings: { skill: 'moved', agent: '' } }, ports);
   assert.deepEqual(ports.writes, [
     ['edit', 'sha-team', { setup: 'custom', entries: [{ kind: 'skill', path: 'moved' }] }],
   ]);
@@ -386,6 +314,6 @@ test('an edit saves the form mappings as entries', async () => {
 
 test('a preset whose repository is already registered is refused before saving', async () => {
   const ports = recordedDefinitions([{ id: 'sha', name: 'Mine', url: 'https://github.com/anthropics/skills' }]);
-  await assert.rejects(management.addCatalogFromPreset('anthropics', ports), /already registered/);
+  await assert.rejects(management.addIndexedPreset('anthropics', ports), /already registered/);
   assert.deepEqual(ports.writes, []);
 });

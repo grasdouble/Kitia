@@ -4,7 +4,7 @@ import { createElement as h, useMemo } from 'react';
 import { ContributionScreen, createTuiContributionActions } from '../contributions/index.js';
 import { CatalogPluginInstall } from '../plugins/install.js';
 import { createMarketplacePage } from '../plugins/marketplace.js';
-import { launchDashboard } from './index.js';
+import { launchDashboard, openDashboard } from './index.js';
 
 function createViews(context) {
   const ports = createDashboardMarketplace(context);
@@ -24,4 +24,9 @@ function contributionRequest({ kind, id, managed, catalog }, scope) {
 
 export function runDashboard(options) {
   return launchDashboard(options, createViews);
+}
+
+// For a host that draws the dashboard elsewhere than on the terminal of the process, and applies the update itself.
+export function runDashboardSession(options) {
+  return openDashboard(options, createViews);
 }

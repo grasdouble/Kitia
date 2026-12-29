@@ -1,6 +1,13 @@
 # Deferred local Web alignment plan
 
-**Status:** Deferred. No local Web acceptance is implied. This document is the standalone backlog and acceptance record for deferred local Web work.
+**Status:** Superseded on 2026-12-29. `kitia web` now shows the [terminal dashboard itself](web-terminal/plan.md), so there is nothing left to align. The rest of this document is the record of the previous browser interface, whose code was removed once the user had validated the new one: the files it names no longer exist.
+
+**What remains, now followed in the [tracker](web-terminal/tracker.md):**
+
+- **W05 and W09, real native clients:** no run with real Claude Code, Copilot CLI, or Oh My Pi is recorded, in the terminal or in the browser. See [release verification](release-verification.md).
+- **Acceptance by the user** from an installed package, in the browsers and systems listed in the tracker.
+
+W01 to W04, W06 to W08, and W10 to W14 no longer apply: their screens and routes are not reachable. Nor do the differences to keep, which the user agreed to lose. The [shared changes](#shared-changes-that-already-apply-to-the-local-web) are covered by the terminal dashboard.
 
 **Accepted TUI comparison baseline:** Updated on 2026-12-29, after the [TUI parity work](tui-visual-parity/tracker.md), in which the user answered every open decision. It replaces commit `18744bd`, recorded on 2026-12-27 when the user closed the TUI and CLI scope. No visual review by the user is recorded.
 

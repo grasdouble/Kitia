@@ -1,10 +1,7 @@
 import { marketplaceSourceId } from '@grasdouble/kitia-domain/plugins';
 
 import { createNativeMarketplaceClients } from '../plugins/index.js';
-import { createSourceInspection } from '../source-inspection/index.js';
-import { inspectNativeMarketplaceOffer, inspectNativeMarketplaceOffers } from './marketplace-inspection.js';
-
-export const dashboardNativeClients = ['claude', 'copilot', 'omp'];
+import { inspectNativeMarketplaceOffers } from './marketplace-inspection.js';
 
 async function discoveredSources(catalogIndex) {
   const snapshot = await catalogIndex.read();
@@ -26,21 +23,13 @@ async function discoveredSources(catalogIndex) {
 }
 
 export function createDashboardMarketplace(context) {
-  const { cwd, env, signal, catalogIndex, sourceFor } = context;
+  const { cwd, env, signal, catalogIndex } = context;
   const marketplaceClients = createNativeMarketplaceClients({ cwd, env, signal });
-  const nativeSource = createSourceInspection({});
   const sourceInspection = {
-    inspect(offer, ref) {
-      const port = offer.catalog ? sourceFor(offer) : nativeSource;
-      return port.inspect(offer, ref);
-    },
-    inspectMarketplaceOffer(offer) {
-      return inspectNativeMarketplaceOffer(offer, { cwd, env, marketplaceClients });
-    },
     inspectMarketplaceOffers(offers, pin) {
       return inspectNativeMarketplaceOffers(offers, { cwd, env, marketplaceClients, pin });
     },
   };
   const discoverSources = () => discoveredSources(catalogIndex);
-  return { marketplaceClients, sourceInspection, discoverSources, clients: dashboardNativeClients };
+  return { marketplaceClients, sourceInspection, discoverSources };
 }

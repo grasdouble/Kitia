@@ -5,60 +5,110 @@ import { JSDOM } from 'jsdom';
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { createDashboard, createMarketplaceDashboard } from '../index.js';
+import { createDashboard } from '../index.js';
 
+const names = (inventory) => inventory?.resources.map(({ id }) => id).join() ?? '';
+const button = (label, onClick) => h('button', { key: label, onClick }, label);
+const section = ({ children }) => h('section', null, children);
+
+// A host that shows what each component is given, with a button for each thing the user can do there.
 const components = {
-  Box: ({ children }) => h('section', null, children),
+  Box: section,
+  Frame: section,
+  Overlay: section,
   Text: 'p',
-  Heading: 'h2',
-  Field: ({ label, value, onChange }) =>
-    h('input', { 'aria-label': label, defaultValue: value, onInput: (event) => onChange(event.target.value) }),
-  Select: ({ label, value, options, onChange }) =>
-    h(
-      'select',
-      { 'aria-label': label, value, onChange: (event) => onChange(event.target.value) },
-      options.map(({ value, label }) => h('option', { key: value, value }, label)),
-    ),
-  Action: ({ label, disabled, onActivate }) => h('button', { disabled, onClick: onActivate }, label),
+  Busy: 'p',
   Enabled: ({ active, children }) => h('section', { inert: !active }, children),
-  Dialog: ({ title, subtitle, closeLabel = 'Cancel', onClose, children }) =>
+  Brand: ({ label }) => h('h1', null, label),
+  DashboardTabs: ({ page, installed, onCatalog, onMarketplace, onGuide }) =>
     h(
-      'section',
-      { role: 'dialog' },
-      h('h2', null, title),
-      subtitle,
-      children,
-      onClose && h('button', { onClick: onClose }, closeLabel),
+      'nav',
+      null,
+      `on ${page}, ${installed} installed`,
+      button('Catalog', onCatalog),
+      button('Marketplace', onMarketplace),
+      button('Guide', onGuide),
     ),
-  CatalogManager: ({ catalogs, onAddPreset }) =>
+  Guide: ({ step, onStep, onClose }) =>
+    h(
+      'aside',
+      null,
+      `guide ${step + 1}`,
+      button('Next', () => onStep(step + 1)),
+      button('Finish', onClose),
+    ),
+  VersionNotice: ({ notice, requestUpdate, dismiss }) =>
+    h('aside', null, `version ${notice.latest}`, button('Update Kitia', requestUpdate), button('Later', dismiss)),
+  WorkspaceStop: ({ phase, error, outdated }) =>
+    h('p', null, `stop: ${phase} ${error?.message ?? outdated?.map(({ label }) => label) ?? ''}`),
+  presentInventory: (inventory) => inventory,
+  InventoryScreen: ({ go, reload, setFilter, message, refreshError, operations, resource, visible, ...model }) =>
     h(
       'section',
       null,
-      catalogs.map(({ name }) => name).join(', '),
-      h('button', { onClick: () => onAddPreset('trusted') }, 'Use preset'),
+      `${model.scope}: ${names(model.current)} / ${names(model.other)} ${refreshError?.message ?? ''} ${message}`,
+      h('output', null, visible.map(({ name }) => name).join()),
+      h('input', {
+        onInput: ({ target }) => setFilter((filter) => ({ ...filter, query: target.value })),
+      }),
+      button('Add', () => go('browse')),
+      button('Manage Catalog', () => go('catalogs')),
+      button('Refresh', reload),
+      button('Project', () => model.switchScope('project')),
+      button('Preview', () => operations.preview(resource)),
+      button('Revisions', () => operations.history(resource)),
+      button('Uninstall', () => operations.change('uninstall', resource)),
     ),
-  CatalogList: ({ resources, onSelect, onInstall }) =>
-    resources.map((resource) =>
-      h(
-        'section',
-        { key: resource.key },
-        h('button', { onClick: () => onSelect(resource.key, resource) }, resource.name),
-        h('button', { onClick: () => onInstall(resource) }, `Install ${resource.name}`),
-      ),
-    ),
-  Inspection: ({ title, revisions, onRevisionSelect, files }) =>
+  CatalogList: ({ resources, pluginInventory, operations, onInstall }) =>
     h(
       'section',
       null,
-      title,
-      files?.map(({ contents }) => contents).join(' '),
-      revisions?.map(({ ref }) => h('button', { key: ref, onClick: () => onRevisionSelect(ref) }, `Revision ${ref}`)),
+      `${resources[0].name}: ${pluginInventory?.clients}`,
+      button('Install', () => onInstall(resources[0])),
+      button('Browse revisions', () => operations.browseHistory(resources[0])),
+      button('Plugin revisions', () => operations.browseHistory({ name: 'Kit', offers: [{ key: 'kit' }] })),
     ),
-  Contribution: ({ resource, onBack }) =>
-    h('button', { onClick: onBack }, `Back from ${resource.name ?? resource.marketplace}`),
+  CatalogManager: ({ catalogs, onAddPreset, inventory }) =>
+    h(
+      'section',
+      null,
+      `catalogs: ${catalogs.map(({ name }) => name).join()} for ${inventory.user.length}`,
+      button('Use preset', () => onAddPreset('trusted')),
+    ),
+  Marketplace: () => h('p', null, 'marketplace'),
+  SourcePreview: ({ dialog, onBack }) =>
+    h(
+      'aside',
+      null,
+      `${dialog.mode} preview: ${dialog.error?.message ?? dialog.inspection?.files[0].contents ?? 'loading'}`,
+      button('Close', onBack),
+    ),
+  RevisionChooser: ({ revisions = [], updates, onSelect, onBack }) =>
+    h(
+      'aside',
+      null,
+      `revisions${updates ? ' to update' : ''}`,
+      revisions.map(({ ref }) => button(ref, () => onSelect(ref))),
+      button('Close', onBack),
+    ),
+  InstallOptions: ({ resource, ref = 'pin', initialScope, roots, onClose }) =>
+    h('aside', null, `install ${resource.name}@${ref} in ${roots[initialScope]}`, button('Close', onClose)),
+  ChangeDialog: ({ change: { operation, resource, payload }, onDone, onFailed, onClose }) =>
+    h(
+      'aside',
+      null,
+      `${operation} ${resource.name}@${payload.ref ?? 'latest'} from ${payload.id}`,
+      button('Apply', () => onDone(`${operation} done`)),
+      button('Fail', () => onFailed(`${operation} failed`)),
+      button('Close', onClose),
+    ),
+  BulkUpdate: () => null,
+  NativeInstall: () => null,
+  Contribution: () => null,
+  pluginInventory: async () => ({ clients: 'three clients' }),
 };
 
-async function host(t, Component, props) {
+async function host(t, actions, extra) {
   const dom = new JSDOM('<div id="root"></div>');
   const { window } = dom;
   const previous = {
@@ -76,19 +126,20 @@ async function host(t, Component, props) {
   const text = () => document.body.textContent;
   const click = async (label) => {
     const buttons = [...document.querySelectorAll('button')].filter(
-      (button) => !button.closest('[inert]') && button.textContent === label,
+      (element) => !element.closest('[inert]') && element.textContent === label,
     );
     assert.equal(buttons.length, 1, JSON.stringify({ label, text: text() }));
     await act(async () => buttons[0].click());
   };
-  const set = async (selector, value, type) => {
-    const field = document.querySelector(selector);
-    assert.ok(field, selector);
-    field.value = value;
-    await act(async () => field.dispatchEvent(new window.Event(type, { bubbles: true })));
+  const search = async (query) => {
+    const field = document.querySelector('input');
+    field.value = query;
+    await act(async () => field.dispatchEvent(new window.Event('input', { bubbles: true })));
+    return document.querySelector('output').textContent;
   };
-  await act(async () => root.render(h(Component, props)));
-  return { text, click, set };
+  const Dashboard = createDashboard({ ...components, ...extra });
+  await act(async () => root.render(h(Dashboard, { actions })));
+  return { text, click, search };
 }
 
 const local = {
@@ -117,394 +168,179 @@ const managed = {
 };
 const source = { key: 'source', kind: 'skill', id: 'review', name: 'Review source', catalog: 'Team' };
 
-function workspaceFixture() {
-  const requests = [];
+function workspaceActions(changes) {
   const installed = { project: [local], user: [managed] };
-  const baseReview = (scope, resource, token) => ({
-    token,
-    scope,
-    resource,
-    paths: resource.paths ?? [],
-    audit: { complete: true, findings: [] },
-  });
-  let stale = true;
-  let accepted;
   return {
-    requests,
-    actions: {
-      session: async () => ({ version: '1.2.3', roots: { project: '/project', user: '/user' }, firstRun: true }),
-      inventory: async ({ scope }) => ({ resources: installed[scope], errors: [] }),
-      migrations: async () => [{ label: 'Project', state: 'required' }],
-      checkVersion: async () => ({ status: 'update', latest: '2.0.0', manager: 'npm' }),
-      requestUpdate: async () => {
-        throw new Error('Installer unavailable');
-      },
-      localInspection: async ({ id }) => ({ files: [{ contents: `Preview ${id}` }], audit: { complete: true } }),
-      sourceInspection: async ({ ref = 'pin' }) => ({
-        ref,
-        files: [{ contents: `Source at ${ref}` }],
-        audit: { complete: true },
-      }),
-      history: async () => [{ ref: 'old' }],
-      browse: async () => ({ resources: [source], pluginGroups: [], errors: [] }),
-      catalogs: async () => ({ catalogs: [{ name: requests.includes('trusted') ? 'Trusted preset' : 'Team' }] }),
-      catalogPreset: async ({ id }) => {
-        requests.push(id);
-      },
-      review: async (request) => {
-        requests.push(request);
-        return baseReview(request.scope, source, request.operation);
-      },
-      reviewRemoval: async ({ scope }) => baseReview(scope, local, 'initial'),
-      confirmRemoval: async ({ token, confirmed }) => {
-        assert.deepEqual({ token, confirmed }, { token: 'initial', confirmed: true });
-        return baseReview('project', local, 'final');
-      },
-      apply: async ({ token, confirmed }) => {
-        assert.equal(confirmed, true);
-        if (token === 'final' && stale) {
-          stale = false;
-          throw new Error('Files changed; review again');
-        }
-        if (token === 'final') installed.project = [];
-        if (token === 'install') {
-          accepted = requests.findLast(({ operation }) => operation === 'install');
-          installed[accepted.scope] = [
-            ...installed[accepted.scope],
-            { ...managed, key: 'new', name: 'New installation' },
-          ];
-        }
-      },
-      cancel: async ({ token }) => {
-        requests.push(`cancel:${token}`);
-      },
-    },
+    session: async () => ({ version: '1.2.3', roots: { project: '/project', user: '/user' }, firstRun: false }),
+    inventory: async ({ scope }) => ({ resources: installed[scope] }),
+    migrations: async () => [{ label: 'Home', state: 'current' }],
+    availableVersion: async () => undefined,
+    checkVersion: async () => ({ status: 'current' }),
+    localInspection: async ({ id }) => ({ files: [{ contents: `files of ${id}` }] }),
+    sourceInspection: async ({ id, ref }) => ({ files: [{ contents: `${id} at ${ref}` }] }),
+    history: async () => [{ ref: 'old' }],
+    browse: async () => ({ resources: [source], pluginGroups: [], catalogs: [] }),
+    listedCatalogs: async () => undefined,
+    catalogs: async () => ({ catalogs: [{ name: 'Team' }] }),
+    ...changes,
   };
 }
 
-test('dashboard keeps scope, revisions, and reviewed changes distinct across guide and catalog navigation', async (t) => {
-  const { actions, requests } = workspaceFixture();
-  const Dashboard = createDashboard(components);
-  const { text, click, set } = await host(t, Dashboard, { actions });
-  assert.match(text(), /Getting started · 1 of 3/);
-  assert.match(text(), /Project inventory requires attention/);
+test('the first run opens the guide over the pages it presents, then goes back to the inventory', async (t) => {
+  const actions = workspaceActions({ session: async () => ({ roots: {}, firstRun: true }) });
+  const { text, click } = await host(t, actions);
+  assert.match(text(), /on inventory, 2 installed[\s\S]*guide 1/);
   await click('Next');
+  assert.match(text(), /on browse[\s\S]*Review source[\s\S]*guide 2/);
   await click('Next');
-  await click('Finish guide');
-  await click('Update');
+  assert.match(text(), /on catalogs[\s\S]*guide 3/);
+  await click('Finish');
+  assert.match(text(), /on inventory/);
+  assert.doesNotMatch(text(), /guide/);
+});
+
+test('an update of Kitia that cannot start says why, and leaves the dashboard open', async (t) => {
+  const actions = workspaceActions({
+    checkVersion: async () => ({ status: 'update', latest: '2.0.0', manager: 'npm' }),
+    requestUpdate: async () => {
+      throw new Error('Installer unavailable');
+    },
+  });
+  const { text, click } = await host(t, actions);
+  assert.match(text(), /version 2\.0\.0/);
+  await click('Update Kitia');
   assert.match(text(), /Installer unavailable/);
-  await click('Revisions');
-  await click('Revision old');
-  assert.match(text(), /Source at old/);
-  await click('Install this revision');
-  assert.match(text(), /Target: \/user/);
-  await click('Cancel');
-  await click('Hide unmanaged');
-  await set('select[aria-label="Scope"]', 'project', 'change');
-  assert.match(text(), /Project: 1 · User: 1 · Updates: 0.*No installed artifacts match/s);
-  await click('Show unmanaged');
-  await click('Preview / audit');
-  assert.match(text(), /Preview local/);
-  await click('Cancel');
-  for (const [cancel, fail] of [
-    [true, false],
-    [false, true],
-    [false, false],
-  ]) {
-    await click('Remove unmanaged');
-    assert.match(text(), /Continue to final confirmation/);
-    await click('Continue to final confirmation');
-    assert.match(text(), /Permanently remove/);
-    if (!cancel) await click('Permanently remove');
-    if (fail) assert.match(text(), /Files changed; review again/);
-    await click('Cancel');
-  }
-  assert.match(text(), /Project: 0 · User: 1/);
-  assert.ok(requests.includes('cancel:final'));
+  assert.doesNotMatch(text(), /version 2\.0\.0/);
   await click('Add');
-  await click('Review source');
-  await click('Preview / audit');
-  assert.match(text(), /Source at pin/);
-  await click('Cancel');
-  await click('Install Review source');
-  await set('[role="dialog"] select[aria-label="Scope"]', 'project', 'change');
-  await click('claude');
-  await click('Review installation');
-  await click('Apply reviewed changes');
-  await click('Cancel');
-  assert.deepEqual(requests.find(({ operation }) => operation === 'install').destinations, ['standard', 'claude']);
-  await click('Back to Catalog');
-  assert.match(text(), /New installation/);
-  await click('Manage Catalog');
-  await click('Use preset');
-  assert.match(text(), /Trusted preset/);
-});
-
-test('marketplace loads scoped installed plugins, browses registered offers and opens the contribution selector', async (t) => {
-  const registration = {
-    name: 'Team',
-    registrationId: 'Team',
-    client: 'claude',
-    source: 'acme/team',
-    recognizedId: 'github:acme/team',
-  };
-  const copilotRegistration = {
-    recognizedId: 'github:acme/team',
-    name: 'team',
-    registrationId: 'team',
-    client: 'copilot',
-    source: 'https://github.com/acme/team.git',
-  };
-  let marketplaceReads = 0;
-  const Marketplace = createMarketplaceDashboard(
-    {
-      ...components,
-      Manager: ({ data }) => h('h3', null, `Manage ${data.registrations[0].name}`),
-      NativeInventory: ({ plugins }) => h('h3', null, `Installed ${plugins.map(({ id }) => id).join(', ')}`),
-    },
-    {
-      marketplaces: async () => {
-        marketplaceReads += 1;
-        return { registrations: [registration, copilotRegistration] };
-      },
-      inventory: async () => ({
-        plugins: [
-          { id: 'project-plugin', scope: 'project' },
-          { id: 'local-plugin', scope: 'local' },
-          { id: 'managed-plugin', scope: 'managed' },
-        ],
-      }),
-      offers: async (registrations) => {
-        assert.deepEqual(registrations, [registration, copilotRegistration]);
-        return {
-          offers: [
-            { market: registration, plugin: { id: 'review@team', client: 'claude', marketplace: 'team' } },
-            { market: copilotRegistration, plugin: { id: 'review@team', client: 'copilot', marketplace: 'team' } },
-            { market: copilotRegistration, plugin: { id: 'check@team', client: 'copilot', marketplace: 'team' } },
-          ],
-        };
-      },
-      OfferInstall: ({ offer, scope }) =>
-        h('p', null, `Install ${offer.plugin.id} via ${offer.market.client} in ${scope}`),
-    },
-  );
-  const { text, click, set } = await host(t, Marketplace, { scope: 'project', switchScope: () => {}, active: true });
-  assert.match(text(), /Installed project-plugin, local-plugin/);
-  assert.doesNotMatch(text(), /managed-plugin/);
-  await click('Add');
-  await click('review · Team · claude, copilot');
-  assert.match(text(), /Install review@team via claude in project/);
-  await set(
-    'select[aria-label="Plugin offer"]',
-    JSON.stringify(['copilot', 'review@team', 'team', copilotRegistration.source]),
-    'change',
-  );
-  assert.match(text(), /Install review@team via copilot in project/);
-  await set('select[aria-label="Client"]', 'copilot', 'change');
-  assert.doesNotMatch(text(), /review · Team · claude, copilot|Install review@team via claude/);
-  await click('check@team · copilot');
-  assert.match(text(), /Install check@team via copilot in project/);
-  await click('Back to Marketplace');
-  await click('Manage Marketplace');
-  assert.match(text(), /Manage Team/);
-  await click('Contribute plugin to Team (claude)');
-  await click('Back from Team');
-  assert.match(text(), /Manage Team/);
-  assert.equal(marketplaceReads, 1);
-});
-
-test('an offer installs from its marketplace, not from the external source of its package', async (t) => {
-  const market = { name: 'team', registrationId: 'team', client: 'copilot', source: 'github/awesome-copilot' };
-  const plugin = {
-    id: 'review@team',
-    client: 'copilot',
-    marketplace: 'team',
-    provenance: 'https://github.com/other/review',
-  };
-  const Marketplace = createMarketplaceDashboard(
-    { ...components, NativeInventory: () => null },
-    {
-      marketplaces: async () => ({ registrations: [market] }),
-      inventory: async () => ({ plugins: [] }),
-      offers: async () => ({ offers: [{ market, plugin }] }),
-      OfferInstall: ({ plugins }) => h('p', null, `Marketplace of the offer: ${plugins[0].sourceRepository}`),
-    },
-  );
-  const { text, click } = await host(t, Marketplace, { scope: 'project', switchScope: () => {}, active: true });
-  await click('Add');
-  assert.match(text(), /Marketplace of the offer: github\/awesome-copilot/);
+  assert.match(text(), /on browse/);
 });
 
 test('inventory search matches every term, in any order, against the metadata of a resource', async (t) => {
-  const { actions } = workspaceFixture();
   const issues = [{ code: 'UPDATE_AVAILABLE', paths: ['.agents/skills/review/SKILL.md'] }];
   const outdated = { ...managed, status: 'current', issues };
-  const Dashboard = createDashboard(components);
-  const { set } = await host(t, Dashboard, {
-    actions: {
-      ...actions,
-      session: async () => ({ roots: {} }),
-      inventory: async ({ scope }) => ({ resources: scope === 'user' ? [outdated, local] : [], errors: [] }),
-    },
+  const actions = workspaceActions({
+    inventory: async ({ scope }) => ({ resources: scope === 'user' ? [outdated, local] : [] }),
   });
-  const found = async (query) => {
-    await set('input[aria-label="Search"]', query, 'input');
-    return [...document.querySelectorAll('button')]
-      .map((button) => button.textContent)
-      .filter((label) => label.includes(' · '))
-      .map((label) => label.split(' · ')[0]);
-  };
-
-  assert.deepEqual(await found('  review   user '), ['Managed review', 'Local review']);
-  assert.deepEqual(await found('available team'), ['Managed review']);
-  assert.deepEqual(await found('skill unmanaged local'), ['Local review']);
-  assert.deepEqual(await found('update_available skills/review'), ['Managed review']);
-  assert.deepEqual(await found('review nothing'), []);
+  const { search } = await host(t, actions);
+  // Unmanaged copies come first.
+  assert.equal(await search('  review   user '), 'Local review,Managed review');
+  assert.equal(await search('available team'), 'Managed review');
+  assert.equal(await search('skill unmanaged local'), 'Local review');
+  assert.equal(await search('update_available skills/review'), 'Managed review');
+  assert.equal(await search('review nothing'), '');
 });
 
 const latePreviews = {
-  resolve: { files: [{ contents: 'Stale preview' }], audit: { complete: true } },
+  resolve: { files: [{ contents: 'Stale preview' }] },
   reject: new Error('Stale failure'),
 };
 
 for (const [settle, value] of Object.entries(latePreviews)) {
   test(`a closed preview that ${settle}s late leaves the newer dialog in place`, async (t) => {
-    const { actions } = workspaceFixture();
     const late = Promise.withResolvers();
-    const Dashboard = createDashboard(components);
-    const { text, click } = await host(t, Dashboard, {
-      actions: { ...actions, session: async () => ({ roots: { user: '/user' } }), localInspection: () => late.promise },
-    });
-    await click('Later');
-    await click('Preview / audit');
-    await click('Cancel');
-    await click('Update');
-    assert.match(text(), /Apply reviewed changes/);
+    const { text, click } = await host(t, workspaceActions({ localInspection: () => late.promise }));
+    await click('Preview');
+    assert.match(text(), /local preview: loading/);
+    await click('Close');
+    await click('Uninstall');
     await act(async () => late[settle](value));
-    assert.match(text(), /Apply reviewed changes/);
+    assert.match(text(), /uninstall Managed review@latest from managed/);
     assert.doesNotMatch(text(), /Stale/);
   });
 }
 
-test('the final review names its source, revision, and target', async (t) => {
-  const { actions } = workspaceFixture();
-  const pinned = 'a'.repeat(40);
-  const chosen = 'b'.repeat(40);
-  const reviewed = { ...source, sourceRepository: 'org/tools', sourceRef: pinned };
-  const Dashboard = createDashboard(components);
-  const { text, click } = await host(t, Dashboard, {
-    actions: {
-      ...actions,
-      session: async () => ({ roots: { user: '/home/sample' } }),
-      history: async () => [{ ref: chosen }],
-      review: async ({ scope, ref = pinned }) => ({
-        token: 'reviewed',
-        scope,
-        ref,
-        resource: reviewed,
-        paths: managed.paths,
-        audit: { complete: true, findings: [] },
-      }),
+test('a chosen revision updates the installed copy, installs the resource or previews the plugin', async (t) => {
+  const { text, click } = await host(t, workspaceActions());
+  await click('Revisions');
+  assert.match(text(), /revisions to update/);
+  await click('old');
+  assert.match(text(), /update Managed review@old from source/);
+  await click('Close');
+  await click('Add');
+  await click('Browse revisions');
+  assert.doesNotMatch(text(), /to update/);
+  await click('old');
+  assert.match(text(), /install Review source@old in \/user/);
+  await click('Close');
+  await click('Plugin revisions');
+  await click('old');
+  assert.match(text(), /source preview: kit at old/);
+});
+
+test('a change waits for the resources to be read again before it is told, and a failure keeps its dialog', async (t) => {
+  let reread;
+  const { inventory } = workspaceActions();
+  const { text, click } = await host(
+    t,
+    workspaceActions({
+      inventory: async (request) => {
+        await reread?.promise;
+        return inventory(request);
+      },
+    }),
+  );
+  await click('Uninstall');
+  await click('Fail');
+  assert.match(text(), /uninstall failed[\s\S]*uninstall Managed review/);
+  reread = Promise.withResolvers();
+  await click('Apply');
+  assert.doesNotMatch(text(), /uninstall done/);
+  assert.match(text(), /uninstall Managed review/);
+  await act(async () => reread.resolve());
+  assert.match(text(), /uninstall done/);
+  assert.doesNotMatch(text(), /uninstall Managed review/);
+});
+
+test('a change of the catalogs reads them again, with the tallies of the installed resources', async (t) => {
+  const added = [];
+  const actions = workspaceActions({
+    catalogs: async () => ({ catalogs: [{ name: 'Team' }, ...added], installedCountUnavailableScopes: ['project'] }),
+    catalogPreset: async ({ id }) => added.push({ name: id }),
+  });
+  const { text, click } = await host(t, actions);
+  await click('Manage Catalog');
+  assert.match(text(), /catalogs: Team for 1/);
+  assert.match(text(), /counts are partial: could not read the Project installation inventory/);
+  await click('Use preset');
+  assert.match(text(), /catalogs: Team,trusted for 1/);
+});
+
+test('the catalogs and the plugin clients are read with the workspace, before Add opens', async (t) => {
+  const read = [];
+  const { browse } = workspaceActions();
+  const actions = workspaceActions({
+    browse: () => {
+      read.push('catalogs');
+      return browse();
     },
   });
-
-  await click('Later');
-  await click('Update');
-  assert.match(text(), /Source: Team · skill:review · org\/tools/);
-  assert.ok(text().includes(`Revision: ${pinned}`), text());
-  assert.ok(text().includes('Target: /home/sample'), text());
-  await click('Cancel');
-  await click('Revisions');
-  await click(`Revision ${chosen}`);
-  await click('Install this revision');
-  await click('Review installation');
-  assert.ok(text().includes(`Selected revision: ${chosen} (catalog pin unchanged)`), text());
-});
-
-test('offers tell which clients cannot be read, and a plugin that is only installed cannot be installed again', async (t) => {
-  const market = { name: 'team', registrationId: 'team', client: 'claude', source: 'acme/team' };
-  const plugin = { id: 'retired@team', client: 'claude', marketplace: 'team', installed: true, operations: ['update'] };
-  const Marketplace = createMarketplaceDashboard(
-    { ...components, NativeInventory: () => null },
-    {
-      marketplaces: async () => ({
-        registrations: [market],
-        unavailable: [{ client: 'omp', error: new Error('omp is not installed') }],
-      }),
-      inventory: async () => ({ plugins: [] }),
-      offers: async () => ({ offers: [{ market, plugin }] }),
-      OfferInstall: () => h('p', null, 'Install form'),
-    },
-  );
-  const { text, click } = await host(t, Marketplace, { scope: 'project', switchScope: () => {}, active: true });
-  await click('Add');
-  assert.match(text(), /Client \/ marketplace issues \(1\)/);
-  assert.match(text(), /omp: Marketplaces unavailable · omp is not installed/);
-  assert.match(text(), /retired@team/);
-  assert.doesNotMatch(text(), /Install form|Install plugin/);
-});
-
-// A terminal host that shows what it is given: the scope, the resources of both, and what stops the dashboard.
-function terminalComponents(extra) {
-  const names = (inventory) => inventory.resources.map(({ id }) => id).join();
-  return {
-    ...components,
-    terminalLayout: true,
-    WorkspaceStop: ({ phase, error, outdated }) =>
-      h('p', null, `stop: ${phase} ${error?.message ?? outdated?.map(({ label }) => label) ?? ''}`),
-    InventoryScreen: ({ go, reload, scope, switchScope, current, other, refreshError }) =>
-      h(
-        'section',
-        null,
-        `${scope}: ${names(current)} / ${names(other)} ${refreshError?.message ?? ''}`,
-        h('button', { onClick: () => go('browse') }, 'Add'),
-        h('button', { onClick: reload }, 'Refresh'),
-        h('button', { onClick: () => switchScope('project') }, 'Project'),
-      ),
-    CatalogList: ({ resources, pluginInventory }) => h('p', null, `${resources[0].name}: ${pluginInventory.clients}`),
-    ...extra,
-  };
-}
-
-const quietActions = (actions) => ({
-  ...actions,
-  session: async () => ({ roots: {}, firstRun: false }),
-  checkVersion: async () => ({}),
-  migrations: async () => [{ label: 'Home', state: 'current' }],
-});
-
-test('a terminal reads the catalogs and the plugin clients with the workspace, before Add opens', async (t) => {
-  const { actions } = workspaceFixture();
-  const read = [];
   const pluginInventory = async () => {
     read.push('plugins');
     return { clients: 'three clients' };
   };
-  const browse = async () => {
-    read.push('catalogs');
-    return actions.browse();
-  };
-  const Dashboard = createDashboard(terminalComponents({ pluginInventory }));
-  const page = await host(t, Dashboard, { actions: { ...quietActions(actions), browse } });
+  const page = await host(t, actions, { pluginInventory });
   assert.deepEqual(read, ['catalogs', 'plugins']);
   await page.click('Add');
   assert.match(page.text(), /Review source: three clients/);
   assert.equal(read.length, 2);
 });
 
-test('a terminal waits for its first workspace, and keeps it while a refresh runs or fails', async (t) => {
-  const { actions } = workspaceFixture();
+test('the dashboard waits for its first workspace, and keeps it while a refresh runs or fails', async (t) => {
   const reads = [];
-  const browse = () => {
-    const read = Promise.withResolvers();
-    reads.push(read);
-    return read.promise;
-  };
+  const { browse } = workspaceActions();
+  const page = await host(
+    t,
+    workspaceActions({
+      browse: () => {
+        const read = Promise.withResolvers();
+        reads.push(read);
+        return read.promise;
+      },
+    }),
+  );
   const settle = (index, method, value) => act(async () => reads[index][method](value));
-  const Dashboard = createDashboard(terminalComponents());
-  const page = await host(t, Dashboard, { actions: { ...quietActions(actions), browse } });
   assert.match(page.text(), /stop: loading/);
-  await settle(0, 'resolve', await actions.browse());
+  await settle(0, 'resolve', await browse());
   assert.doesNotMatch(page.text(), /stop:/);
   assert.match(page.text(), /user: review \/ local/);
   // Both scopes are read already.
@@ -519,20 +355,16 @@ test('a terminal waits for its first workspace, and keeps it while a refresh run
   assert.match(page.text(), /project: local \/ review Bad catalogs/);
 });
 
-test('a terminal stops when its first workspace fails', async (t) => {
-  const { actions } = workspaceFixture();
-  const Dashboard = createDashboard(terminalComponents());
+test('the dashboard stops when its first workspace fails', async (t) => {
   const browse = async () => {
     throw new Error('Bad catalogs');
   };
-  const failed = await host(t, Dashboard, { actions: { ...quietActions(actions), browse } });
+  const failed = await host(t, workspaceActions({ browse }));
   assert.match(failed.text(), /stop: failed Bad catalogs/);
 });
 
-test('a terminal stops when an inventory needs a migration', async (t) => {
-  const { actions } = workspaceFixture();
-  const Dashboard = createDashboard(terminalComponents());
+test('the dashboard stops when an inventory needs a migration', async (t) => {
   const migrations = async () => [{ label: 'Home', state: 'required' }];
-  const outdated = await host(t, Dashboard, { actions: { ...quietActions(actions), migrations } });
+  const outdated = await host(t, workspaceActions({ migrations }));
   assert.match(outdated.text(), /stop: outdated Home/);
 });

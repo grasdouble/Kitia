@@ -1,17 +1,4 @@
-import { createElement, Fragment, useId } from 'react';
-
-function resourceLabel(resource) {
-  return `${resource.name} · ${resource.kind} · ${resource.catalog}`;
-}
-
-function pluginLabel(group) {
-  const clients = group.offers.map(({ client }) => client).join(', ');
-  return `${group.name} · plugin · ${clients}`;
-}
-
-function matches(label, filter) {
-  return label.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase());
-}
+import { createElement } from 'react';
 
 function licenseValues(resource) {
   return [resource.licenseStatus, resource.licenseSpdx].filter((value) => typeof value === 'string' && value);
@@ -93,36 +80,10 @@ export const catalogSortChoices = [
   { value: 'catalog', label: 'Catalog' },
 ];
 
-function rowCatalog({ resource }) {
-  return resource.catalog ?? resource.offers[0]?.catalog ?? '';
-}
-
-function orderCatalogRows(rows, sort) {
-  if (sort === 'name') rows.sort((a, b) => a.resource.name.localeCompare(b.resource.name));
-  if (sort === 'catalog') rows.sort((a, b) => rowCatalog(a).localeCompare(rowCatalog(b)));
-  return rows;
-}
-
-// The rows with the text of the filter in their label. A client may search and order them in its own way.
-function arrangeRows(rows, { filter, sort }) {
-  return orderCatalogRows(
-    rows.filter(({ label }) => matches(label, filter)),
-    sort,
-  );
-}
-
-function defaultLayout(Section, props, heading, controls, list) {
-  return createElement(Section, props, heading, controls, list);
-}
-
 export function createCatalogList(primitives) {
-  const { Section = Fragment, Heading = Fragment, Filter, Facet, Sort, List = Fragment, Option } = primitives;
-  const Controls = primitives.Controls ?? Fragment;
-  const renderLayout = primitives.renderLayout ?? defaultLayout;
+  const { Layout, Controls, Filter, Facet, Sort, Option } = primitives;
 
   return function CatalogList({
-    title,
-    className,
     filter,
     onFilterChange,
     catalogFilter = '',
@@ -142,11 +103,9 @@ export function createCatalogList(primitives) {
     onSelect,
     onInstall,
     canInstall,
-    getInstalledStatus,
     selected,
-    arrange = arrangeRows,
+    arrange,
   }) {
-    const id = useId();
     const { catalogs, kinds, licenses, tags, statuses } = catalogFacetOptions(resources, pluginGroups);
     const filters = {
       catalog: catalogFilter,
@@ -158,20 +117,17 @@ export function createCatalogList(primitives) {
     const rows = [
       ...resources
         .filter((resource) => matchesResource(resource, filters))
-        .map((resource) => ({ id: resource.id, label: resourceLabel(resource), resource })),
+        .map((resource) => ({ id: resource.id, resource })),
       ...pluginGroups
         .filter((group) => matchesOfferGroup(group, filters))
-        .map((group) => ({ id: group.id, label: pluginLabel(group), resource: group })),
+        .map((group) => ({ id: group.id, resource: group })),
     ];
 
-    return renderLayout(
-      Section,
-      { 'aria-labelledby': `${id}-heading`, className },
-      createElement(Heading, { id: `${id}-heading`, children: title }),
-      createElement(
+    return createElement(Layout, {
+      controls: createElement(
         Controls,
         null,
-        createElement(Filter, { id: `${id}-filter`, value: filter, onChange: onFilterChange }),
+        createElement(Filter, { value: filter, onChange: onFilterChange }),
         createElement(Facet, {
           label: 'Catalog',
           value: catalogFilter,
@@ -202,24 +158,17 @@ export function createCatalogList(primitives) {
           options: statuses,
           onChange: onStatusFilterChange,
         }),
-        Sort ? createElement(Sort, { value: sort, options: catalogSortChoices, onChange: onSortChange }) : null,
+        createElement(Sort, { value: sort, options: catalogSortChoices, onChange: onSortChange }),
       ),
-      createElement(
-        List,
-        null,
-        arrange(rows, { filter, sort }).map(({ id: rowId, label, resource }) =>
-          createElement(Option, {
-            key: JSON.stringify([resource.kind, resource.catalog, rowId]),
-            id: rowId,
-            label,
-            resource,
-            installed: getInstalledStatus?.(resource) ?? resource.installed ?? false,
-            selected: resource === selected,
-            onSelect: () => onSelect(rowId, resource),
-            onInstall: onInstall && (canInstall?.(resource) ?? true) ? () => onInstall(resource) : undefined,
-          }),
-        ),
+      options: arrange(rows, { filter, sort }).map(({ id, resource }) =>
+        createElement(Option, {
+          key: JSON.stringify([resource.kind, resource.catalog, id]),
+          resource,
+          selected: resource === selected,
+          onSelect: () => onSelect(id, resource),
+          onInstall: onInstall && (canInstall?.(resource) ?? true) ? () => onInstall(resource) : undefined,
+        }),
       ),
-    );
+    });
   };
 }

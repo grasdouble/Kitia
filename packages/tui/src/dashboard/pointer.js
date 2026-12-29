@@ -13,7 +13,9 @@ const prefix = '\x1b[<';
 const report = /^\x1b\[<(\d{1,5});(\d{1,5});(\d{1,5})([Mm])/;
 const partialReport = /^\x1b\[<\d{0,5}(?:;\d{0,5}){0,2}$/;
 // The keys in a text: an escape sequence, a key with Alt, an erase, or a run of plain text, which a paste keeps whole.
-const keyPresses = /\x1b\[\[[A-E]|\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[ -~]|\x1b[^\x1b[O]|[\x7f\b]|\x1b?[^\x1b\x7f\b]+|\x1b/gu;
+// Some terminals send Alt with an arrow as an Escape before its sequence: the two stay together.
+const keyPresses =
+  /\x1b?\x1b\[\[[A-E]|\x1b?\x1b\[[0-?]*[ -/]*[@-~]|\x1b?\x1bO[ -~]|\x1b[^\x1b[O]|[\x7f\b]|\x1b?[^\x1b\x7f\b]+|\x1b/gu;
 
 export const PointerProvider = Pointer.Provider;
 export const PointerClip = Clip.Provider;

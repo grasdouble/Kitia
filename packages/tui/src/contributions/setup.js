@@ -1,6 +1,6 @@
 import { createElement as h, useRef } from 'react';
 
-import { verticalStep } from '../dashboard/dialog-keys.js';
+import { isAltKey, verticalStep } from '../dashboard/dialog-keys.js';
 import { fitText } from '../dashboard/layout.js';
 import { SelectMenu } from '../dashboard/select-field.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
@@ -69,6 +69,7 @@ const activates = (input, key, { field }) =>
   key.return || input === ' ' || (verticalStep(key) > 0 && fields.includes(field));
 
 export function setupKey(input, key, state, act) {
+  if (isAltKey(key)) return;
   if (key.tab) return act.focus(nextField(state, key.shift));
   if (state.menu) return menuKey(input, key, act, state);
   if (key.escape) return act.leave();
