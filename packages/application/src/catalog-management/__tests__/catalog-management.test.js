@@ -275,6 +275,13 @@ test('a renamed catalog leaves no index under its former name', async () => {
   assert.deepEqual(ports.events, ['release id-crew', `index Crew ${registered.url}`, 'save id-team', 'forget id-team']);
 });
 
+test('a rename that only changes the case keeps the index and the clone', async () => {
+  const ports = indexedPorts([registered]);
+  const result = await management.editIndexedCatalog('id-team', { name: 'TEAM' }, ports);
+  assert.deepEqual(result, { catalog: 'TEAM', resources: 3 });
+  assert.deepEqual(ports.events, [`index TEAM ${registered.url}`, 'save id-team']);
+});
+
 test('an edit that keeps the name and repository keeps its clone', async () => {
   const ports = indexedPorts([registered]);
   await management.editIndexedCatalog('id-team', { setup: 'custom', mappings: { skill: 'skills' } }, ports);

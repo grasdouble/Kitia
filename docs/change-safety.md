@@ -1,12 +1,12 @@
 # Change Safety Rules
 
-For work in `packages/*`, change safety means preventing functional regressions, including regressions from the legacy behavior these packages replaced. It is distinct from adding new application security features. Existing security guarantees in the legacy implementation remain part of the target behavior and must not be weakened.
+For work in `packages/*`, change safety means preventing functional regressions, including regressions from the legacy behavior these packages replaced. It is distinct from adding new application security features. The security guarantees that the legacy implementation had remain part of the target behavior and must not be weakened.
 
 ## Target contract and legacy reference
 
 The target contract is authoritative. The local Web interface shows the TUI itself, so the TUI contract covers its screens. The CLI has its own target contract and can intentionally add, change, or remove commands. Do not copy every existing interface difference into the new design.
 
-Use legacy behavior as evidence for scenarios and existing guarantees, not as an implementation dependency or an automatic specification. Record intentional behavior changes and interface-specific exceptions in the relevant scenario and in `docs/feature-matrix.md` when they affect capability availability.
+The legacy implementation was [removed](adr/0002-remove-legacy-application.md) and can be read at the local Git tag `legacy-app-final`. Use legacy behavior as evidence for scenarios and existing guarantees, not as an implementation dependency or an automatic specification. Record intentional behavior changes and interface-specific exceptions in the relevant scenario and in `docs/feature-matrix.md` when they affect capability availability.
 
 The public website and its simulated terminal demo are out of scope for these rules. “Web” in acceptance criteria means the packaged local Web interface in Kitia, not the root `web/` site.
 
@@ -59,4 +59,4 @@ Exercise the packed artifact outside the workspace before a release. Run the pac
 
 ## Security scanning scope
 
-CI checks for newly introduced secrets and vulnerabilities. New findings block the change; pre-existing findings in untouched legacy code are recorded separately and are not silently attributed to the new packages. Preserve current security behavior in the new target contract. Any exception to a new finding requires an explicit, reviewed rationale.
+CI checks for newly introduced secrets and vulnerabilities. New findings block the change; pre-existing findings in untouched code are recorded separately and are not silently attributed to the new packages. Preserve current security behavior in the new target contract. Any exception to a new finding requires an explicit, reviewed rationale.

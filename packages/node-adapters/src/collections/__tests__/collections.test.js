@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { verify } from 'node:crypto';
-import { mkdtemp, readFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, readFile, readdir, mkdir, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -56,4 +57,38 @@ test('rolls back catalog definitions when a staged pinned index cannot publish',
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('a publication that cannot be rolled back keeps the previous registry and says where', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-collection-recovery-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const definitionsFile = join(root, 'catalogs.json');
+  const original = '[{"id":"old"}]\r\n';
+  await writeFile(definitionsFile, original);
+  const { rename } = fs;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (from.endsWith('.backup')) throw new Error('injected restoration failure');
+    if (to.endsWith('team-tools.json')) throw new Error('injected publication failure');
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const adapter = createCollectionAdapter({ catalogDefinitionsFile: definitionsFile, indexDirectory: root });
+  let backup;
+  await assert.rejects(
+    adapter.collectionPublisher.publish({
+      definitions: [{ id: 'team-tools', name: 'Team Tools' }],
+      indexes: [{ id: 'team-tools', index: { catalog_name: 'Team Tools', resources: [] } }],
+    }),
+    ({ message }) => {
+      assert.match(message, /injected publication failure.*injected restoration failure/);
+      backup = message.match(/backup: (.+)$/)?.[1];
+      return true;
+    },
+  );
+  assert.equal(await readFile(backup, 'utf8'), original);
+  assert.deepEqual((await readdir(root)).map((name) => join(root, name)).sort(), [backup, definitionsFile].sort());
 });

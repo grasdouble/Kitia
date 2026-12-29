@@ -9,7 +9,7 @@ Every assigned task must state:
 - the package and capability being changed;
 - allowed source paths and directly related test paths;
 - the target behavior and applicable interfaces;
-- package and legacy dependency boundaries;
+- package dependency boundaries;
 - acceptance scenarios and edge cases;
 - scoped verification commands;
 - the functional assertion and command expected to produce RED;
@@ -21,15 +21,15 @@ Do not silently expand the task. If another package, interface, rule, threshold,
 
 When work is split into iterations, run them sequentially, one at a time, and record each one before starting the next. For each iteration, record its starting SHA, the implementation worker session name, and acceptance evidence in the document that owns the work under `docs/migrations/`. When no document owns the work, put them in the final report.
 
-## Legacy is a read-only reference
+## The website is read-only, and legacy is only a reference
 
-Do not modify implementation files in `app/` or the public website in `web/`, and do not import or re-export their source from `packages/*`. This includes relative and aliased imports, type-only imports, dynamic imports, and re-exports. Read `app/` code/tests only to discover CLI, TUI, and packaged local-Web behavior; the public website is out of scope for `packages/*` work and is not a behavior reference.
+Do not modify implementation files of the public website in `web/`, and do not import or re-export its source from `packages/*`. This includes relative and aliased imports, type-only imports, dynamic imports, and re-exports. The website is out of scope for `packages/*` work and is not a behavior reference. The legacy application was [removed](adr/0002-remove-legacy-application.md): read it at the local Git tag `legacy-app-final`, only to discover past CLI, TUI, and packaged local-Web behavior, and do not restore it in the tree.
 
 Keep the Node/browser boundary explicit: shared Node I/O belongs in `node-adapters`, and the CLI, TUI, and Web server composition roots assemble those adapters. `domain`, `application`, `react-ui`, and `web/client` may not import `node-adapters` or Node built-ins. Web server and browser client tests must be checked as separate module graphs. CI fixtures must prove these forbidden imports fail for ordinary, type-only, dynamic, and re-export forms.
 
 Do not solve a task by copying a legacy module into a new package. Extract the target behavior as an explicit scenario, write the test first, and implement it using the agreed package and capability boundaries. Duplication reports are review signals; they do not replace behavioral reasoning.
 
-Only a task explicitly scoped to that change may touch legacy package metadata, build wiring, or dispatch entry points. It must leave the legacy implementation files intact and meet packed-artifact acceptance criteria.
+Only a task explicitly scoped to that change may touch package metadata, build wiring, or dispatch entry points. It must meet packed-artifact acceptance criteria.
 
 ## TDD and verification
 

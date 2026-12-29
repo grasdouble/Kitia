@@ -183,6 +183,28 @@ test('dashboard lifecycle apply requires confirmation and maintenance actions us
   assert.equal(fetchCalls, 1);
 });
 
+test('a version that cannot be compared is not offered, and a registry failure is told apart', async (t) => {
+  const { create } = await fixture(t);
+  const published = async () => ({ ok: true, json: async () => ({ version: '5.3.3' }) });
+  for (const [version, fetch, status] of [
+    ['5.3.3', published, 'current'],
+    ['6.0.0', published, 'current'],
+    ['unknown', published, 'current'],
+    ['5.3.2', async () => ({ ok: false }), 'unavailable'],
+    [
+      '5.3.2',
+      async () => {
+        throw new Error('offline');
+      },
+      'unavailable',
+    ],
+  ]) {
+    const { actions } = create({ version, fetch });
+    assert.equal((await actions.checkVersion()).status, status, version);
+    await assert.rejects(actions.requestUpdate(), /Update with your original installer/);
+  }
+});
+
 test('a removal of an unmanaged resource needs two confirmations, and refuses files that changed since', async (t) => {
   const { create, project } = await fixture(t);
   const { actions } = create();

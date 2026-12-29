@@ -1,6 +1,6 @@
 # Development Rules for the Package Architecture
 
-These rules apply to code under `packages/*`. The legacy implementation in `app/` and the public website in root `web/` are read-only; only `app/` is a behavior reference for the CLI, TUI, and packaged local Web interface. The public website is out of scope for these rules. Only a task explicitly scoped to that change may touch package metadata, build wiring, or dispatch entry points, and it must not rewrite or delete legacy implementation files.
+These rules apply to code under `packages/*`. The public website in root `web/` is read-only and out of scope for these rules. Only a task explicitly scoped to that change may touch package metadata, build wiring, or dispatch entry points. The legacy implementation that these packages replaced was [removed](adr/0002-remove-legacy-application.md); its last commit has the local Git tag `legacy-app-final`.
 
 ## Package boundaries
 
@@ -48,7 +48,7 @@ Organize modules by capability inside each package, for example `inventory/`, `c
 
 Do not create a catch-all `utils/` directory, a package per widget, or a file split based only on line count. Keep one coherent responsibility per module. When a file starts coordinating multiple capabilities or mixes transport, presentation, and mutation policy, split it by responsibility and capability. File size is a review signal; it is not the primary architectural rule.
 
-Do not import or re-export implementation from legacy `app/` or `web/` into `packages/*`, including relative paths, aliases, type-only imports, dynamic imports, or re-exports. Legacy source may be read to understand behavior. Implement the agreed target contract in the new architecture rather than copying legacy modules. A duplication detector may report similarities for human review but is not, by itself, a correctness gate.
+Do not import or re-export implementation from `web/`, or from a restored legacy `app/`, into `packages/*`, including relative paths, aliases, type-only imports, dynamic imports, or re-exports. Legacy source may be read at its tag to understand past behavior. Implement the agreed target contract in the new architecture rather than copying legacy modules. A duplication detector may report similarities for human review but is not, by itself, a correctness gate.
 
 ## Unit tests
 
@@ -56,7 +56,7 @@ Unit tests MUST live in a `__tests__/` directory adjacent to the source module u
 
 Architecture import restrictions apply to production modules. Files under `__tests__/` may import Node built-ins required by the test runner, but cross-package imports in tests must still use package names and obey the dependency graph.
 
-Documentation validation tests remain in `docs/test/` because they validate repository documentation as a whole rather than one source module. Legacy `app/test/` and public `web/test/` remain unchanged because `app/` and `web/` are read-only; they are not covered by the package test rule above.
+Documentation validation tests remain in `docs/test/` because they validate repository documentation as a whole rather than one source module. Public `web/test/` belongs to the website, which is read-only for package work; it is not covered by the package test rule above.
 
 ## Functional design
 
@@ -72,13 +72,13 @@ The CLI keeps its own interaction contract and may add, change, or remove comman
 
 ## Automated architecture gates
 
-`pnpm-workspace.yaml` and the root Oxfmt `format` glob must include `packages/*`. A change to this configuration must not change `app/` or `web/` implementation code.
+`pnpm-workspace.yaml` and the root Oxfmt `format` glob must include `packages/*`. A change to this configuration must not change `web/` implementation code.
 
 CI must enforce the package dependency graph and forbidden legacy/interface imports. In production files, the same checker rejects these forms of re-exporting another `@grasdouble` package: `export … from` and `export * from`; exporting an imported name, including as the default export; and exporting a constant that is an imported name, a member of a namespace import, or a name destructured from one. It does not detect functions that only forward their arguments, objects that group imported values, or constants that read a member of an imported object: check these in review. Tests of the architecture checker must include negative fixtures for ordinary imports, `import type`, dynamic imports, and re-exports. They must prove that `domain`, `application`, `react-ui`, and `web/client` cannot import `node-adapters` or Node built-ins. Test the guardrail itself; a rule with no failing fixture is not considered verified. Any change to a rule, threshold, exclusion, or guardrail contract test needs an explicit rationale and independent review.
 
 Coverage instrumentation must include every production source file in a package, including files not imported by tests. The accepted line/branch thresholds are 90%/85% for `domain` and `application`, and 80%/70% for `node-adapters`, `react-ui`, `cli`, `tui`, and `web`. CI must enforce these thresholds.
 
-CI must also check for newly introduced secrets and vulnerable dependencies. New findings block the change; findings already present in untouched legacy code are tracked separately and do not silently become blockers for work in `packages/*`. Complexity and nesting gates apply to new production code.
+CI must also check for newly introduced secrets and vulnerable dependencies. New findings block the change; findings already present in untouched code are tracked separately and do not silently become blockers for work in `packages/*`. Complexity and nesting gates apply to new production code.
 
 ## Formatting and package acceptance
 

@@ -93,6 +93,8 @@ With the Python of Xcode first on the `PATH`, 15 tests of `test:cutover` fail: i
 
 ## What still needs `app/`
 
+**Update of 2026-12-29:** nothing any more. The user approved its removal, recorded in [ADR 0002](../../adr/0002-remove-legacy-application.md). The list below is the state before it.
+
 Nothing under `web/`. In the rest of the repository, deleting `app/` also means changing:
 
 - `pnpm-workspace.yaml`, the `app` importer of `pnpm-lock.yaml`, and the `format` globs and legacy `app:*` scripts of the root `package.json`;

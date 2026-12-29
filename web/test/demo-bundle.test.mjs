@@ -20,11 +20,10 @@ async function bundledModules() {
     .map((id) => id.slice(root.length));
 }
 
-test('the site bundles the dashboard of packages/tui, without the legacy application or an adapter for Node', async () => {
+test('the site bundles the dashboard of packages/tui, without an adapter for Node', async () => {
   const modules = await bundledModules();
   const from = (...directories) =>
     modules.filter((path) => directories.some((directory) => path.startsWith(directory)));
-  assert.deepEqual(from('app/'), []);
   assert.deepEqual(
     from('packages/node-adapters/', 'packages/cli/', 'packages/kitia/src/', 'packages/web/src/server/'),
     [],

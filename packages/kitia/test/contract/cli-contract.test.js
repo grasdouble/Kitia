@@ -25,6 +25,9 @@ const validateDiscovery = new Ajv({ allErrors: true }).compile(
 const validateReport = new Ajv({ allErrors: true }).compile(
   JSON.parse(fs.readFileSync(path.join(schemaDirectory, 'cli-report-v1.schema.json'), 'utf8')),
 );
+const validateLock = new Ajv({ allErrors: true, strict: true }).compile(
+  JSON.parse(fs.readFileSync(path.join(schemaDirectory, 'catalog-lock-v1.schema.json'), 'utf8')),
+);
 const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/cli-contract-v1.json'), 'utf8'));
 function writeCatalog(name, repository, resources, sourceRef = 'b'.repeat(40), localRepository) {
   const registry = {
@@ -296,6 +299,55 @@ test('packaged CLI check resolves a committed historical inventory fixture', () 
     ),
   );
   assert.deepEqual(fs.readFileSync(path.join(target, '.agents/kitia-lock.json')), fixture);
+});
+
+test('the published lock schema accepts the committed fixture and only safe catalog names', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/inventory-v1-source-only.json'), 'utf8'));
+  assertSchema(validateLock, fixture);
+  assert.equal(validateLock({ ...fixture, catalog: 'Anthropics' }), false);
+  const named = (name) => ({ ...fixture, sources: { [name]: fixture.sources['team-alpha'] } });
+  for (const name of ['Team Playbook', 'catalogSources', 'Team\u2028Playbook']) assertSchema(validateLock, named(name));
+  for (const name of [
+    '',
+    ' Team',
+    'Team ',
+    '\u00a0Team',
+    'Team/A',
+    'Team\\A',
+    'Team:A',
+    'Team\u0000A',
+    'Team\u009fA',
+  ]) {
+    assert.equal(validateLock(named(name)), false, JSON.stringify(name));
+  }
+});
+
+test('packaged CLI writes locks of the published schema, and still owns the copies of a removed catalog', () => {
+  writeInstallationCatalog();
+  const target = path.join(temporary, 'removed-catalog');
+  fs.mkdirSync(target);
+  const lock = path.join(target, '.agents/kitia-lock.json');
+  for (const { kind, id } of installationResources) {
+    const installed = invoke(['install', kind, id, '--non-interactive'], { cwd: target, parseJson: false });
+    assert.equal(installed.status, 0, installed.stderr);
+  }
+  const written = JSON.parse(fs.readFileSync(lock, 'utf8'));
+  assert.deepEqual(Object.keys(written.sources.Fixture).sort(), ['agents', 'instructions', 'skills']);
+  assertSchema(validateLock, written);
+
+  const removed = invoke(['catalog', 'remove', 'Fixture'], { parseJson: false });
+  assert.equal(removed.status, 0, removed.stderr);
+  const planned = (catalog) =>
+    invoke(['uninstall', 'agent', 'demo-agent', '--catalog', catalog, '--dry-run', '--json'], { cwd: target });
+  const owned = planned('fIXTURE');
+  assert.equal(owned.status, 0, owned.stdout || owned.stderr);
+  assertSchema(validateReport, owned.json);
+  assert.deepEqual(
+    owned.json.actions.map(({ path: file }) => file),
+    ['.github/agents/demo-agent.agent.md'],
+  );
+  assert.equal(planned('Unknown').status, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(lock, 'utf8')), written);
 });
 
 test('future-version and unsupported-kind inventories remain byte-for-byte unchanged with force', () => {

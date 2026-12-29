@@ -1,6 +1,6 @@
 # Kitia local web: implementation plan
 
-**Status:** Historical. On 2026-12-29 the user reversed two decisions of this plan: `kitia web` now embeds the terminal dashboard, drawn by Ink on the server and by xterm.js in the browser, instead of being a separate interface for people who do not want to use it. Phones, a responsive layout, and screen readers are no longer supported. The [current plan](migrations/web-terminal/plan.md) replaces this one. What follows describes the previous interface, as it was delivered. The user has validated the new one, and the code of the previous one was removed from `packages/`; `app/` keeps the legacy one.
+**Status:** Historical. On 2026-12-29 the user reversed two decisions of this plan: `kitia web` now embeds the terminal dashboard, drawn by Ink on the server and by xterm.js in the browser, instead of being a separate interface for people who do not want to use it. Phones, a responsive layout, and screen readers are no longer supported. The [current plan](migrations/web-terminal/plan.md) replaces this one. What follows describes the previous interface, as it was delivered. The user has validated the new one, and the code of the previous one was removed from `packages/`. The legacy one was removed with `app/` on the same day: see [ADR 0002](adr/0002-remove-legacy-application.md). The commands and paths below that name `app/` no longer exist.
 
 **Worktree:** `kitia-web` · **Branch:** `noofreuuuh/kitia-web`
 

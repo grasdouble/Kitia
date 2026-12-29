@@ -18,14 +18,13 @@ For work in `packages/*`, follow [development rules](docs/development-rules.md),
 
 Both migrations to this architecture are closed. Their plans and trackers are archived under `docs/migrations/_archives_/` as a historical record: do not update them. Open work is in `docs/migrations/`: [local Web as the terminal dashboard](docs/migrations/web-terminal/tracker.md) and [release verification](docs/migrations/release-verification.md).
 
-The published package is built from `packages/`. Treat implementation code in `app/` and `web/` as read-only. The workspace and format configuration for `packages/*` is in place; change it, package metadata, build wiring, or dispatch entry points only in a task explicitly scoped to that change. Do not delete legacy implementation files.
-
+The published package is built from `packages/`. Treat implementation code in `web/` as read-only. The workspace and format configuration for `packages/*` is in place; change it, package metadata, build wiring, or dispatch entry points only in a task explicitly scoped to that change. The legacy application is gone from the tree: see [ADR 0002](docs/adr/0002-remove-legacy-application.md).
 
 ## Interface boundaries
 
-- `app/src/cli/`, `app/src/tui/`, and `app/src/web/` MUST NOT depend on one another, including through type-only imports, dynamic imports, or re-exports.
-- Put shared domain rules in `app/src/core/`, shared use cases in `app/src/application/`, and shared formatting or rendering helpers in `app/src/presentation/`. These layers MUST NOT import interface code. Keep code used by only one interface in that interface.
-- Compose and dispatch interfaces at the package entry point (`app/src/kitia.ts`), not from inside another interface. This includes routing `kitia dashboard` to the TUI and `kitia web` to the local Web interface.
+- `packages/cli/`, `packages/tui/`, and `packages/web/` MUST NOT depend on one another, including through type-only imports, dynamic imports, or re-exports.
+- Put shared domain rules in `packages/domain/`, shared use cases in `packages/application/`, and shared formatting or rendering helpers in `packages/react-ui/`. These layers MUST NOT import interface code. Keep code used by only one interface in that interface.
+- Compose and dispatch interfaces at the package entry point (`packages/kitia/src/package-entry.mjs`), not from inside another interface. This includes routing `kitia dashboard` to the TUI and `kitia web` to the local Web interface.
 
 ## Formatting
 
@@ -33,6 +32,6 @@ The published package is built from `packages/`. Treat implementation code in `a
 
 ## Dashboard colors
 
-- Source dashboard colors from `app/src/tui/colors.ts`; screens and components MUST use theme tokens instead of defining color literals locally.
-- Add or change semantic color roles in `DASHBOARD_THEME.semantic`, preserving their meaning; keep renderer-specific ANSI mappings in `terminalAnsi` and title-gradient stops in `titleGradientStops`.
+- Source dashboard colors from `packages/tui/src/dashboard/theme.js`; screens and components MUST use theme tokens instead of defining color literals locally.
+- Add or change semantic color roles in `DASHBOARD_THEME.semantic`, preserving their meaning; keep any renderer-specific ANSI mappings in `DASHBOARD_THEME` too, and title-gradient stops in its `titleGradientStops`.
 - Selected rows MUST use the theme's selected color, overriding the row's semantic or fallback color.

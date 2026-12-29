@@ -42,6 +42,29 @@ test('catalog discovery filters each standalone artifact kind and native plugin 
   );
 });
 
+test('a license filter matches one license of an expression, a custom reference, or the whole expression', () => {
+  const reference = 'DocumentRef-upstream:LicenseRef-custom';
+  const expression = `${reference} WITH GCC-exception-2.0`;
+  const resources = [
+    { id: 'custom', kind: 'skill', licenseStatus: expression, licenseSpdx: expression },
+    { id: 'choice', kind: 'agent', licenseStatus: 'MIT OR Apache-2.0', licenseSpdx: 'MIT OR Apache-2.0' },
+    { id: 'unknown', kind: 'instruction', licenseStatus: 'not-declared' },
+  ];
+  for (const [license, id] of [
+    [reference, 'custom'],
+    [expression, 'custom'],
+    [' MIT ', 'choice'],
+    ['MIT OR Apache-2.0', 'choice'],
+    ['not-declared', 'unknown'],
+  ]) {
+    assert.deepEqual(
+      filterCatalogResources(resources, { license }).map((resource) => resource.id),
+      [id],
+      license,
+    );
+  }
+});
+
 test('catalog discovery filters tags and status independently and together', () => {
   const resources = [
     { id: 'release-skill', kind: 'skill', tags: ['release'], status: 'stable' },

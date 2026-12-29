@@ -1,5 +1,7 @@
 # TUI parity plan
 
+**Status:** done, as the [tracker](tracker.md) records. The legacy dashboard in `app/` was removed afterwards, on 2026-12-29: see [ADR 0002](../../adr/0002-remove-legacy-application.md).
+
 **Goal:** remove every difference between the new terminal dashboard and the legacy one. The [tracker](tracker.md) records progress.
 
 **Sources:** [Add, inventory, modals and global chrome](review-add-and-modals.md) (A01 to A148) and [marketplace, Manage Catalog and contributions](review-marketplace-and-catalogs.md) (M001 to M143). Together: 291 entries, 43 high, 145 medium and 103 low. Sixteen more differences were found during the work (N01 to N16, in the [tracker](tracker.md#entries)), which makes 307: 44 high, 151 medium and 112 low. Baseline: commit `caf7bef`. Each entry there has the legacy behaviour, the new one, excerpts and a suggested fix. This plan does not repeat them.
