@@ -91,8 +91,14 @@ const placeholderSyntax = /^(?:<[^<>]*>|\[[^[\]]*\]|\$?\{+[^{}:]+\}+|\$[A-Z_][A-
 const isPlaceholder = (password) =>
   placeholderSyntax.test(password) || placeholderWord.test(password.replace(/^\$/, ''));
 
+// The end of a URL without a password, before an `@` of the same line: `<http://host:3000>`, `|http://host:3000|` or
+// `jdbc:sqlserver://host:1433;`. A password of that shape is not seen.
+const startsWithPort = (password) => /^\d{1,5}[>|;]/.test(password);
+
 const hasUrlPassword = (text) => {
-  for (const [, password] of text.matchAll(urlPassword)) if (!isPlaceholder(password)) return true;
+  for (const [, password] of text.matchAll(urlPassword)) {
+    if (!isPlaceholder(password) && !startsWithPort(password)) return true;
+  }
   return false;
 };
 
