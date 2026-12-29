@@ -8,6 +8,7 @@ import { fitText, wrapText } from '../dashboard/layout.js';
 import { DialogText, Text } from '../dashboard/primitives.js';
 import { safeText } from '../dashboard/safe-text.js';
 import { SelectMenu } from '../dashboard/select-field.js';
+import { HostStatements } from '../dashboard/statements.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
 import { inventoryFailure } from '../inventory/failures.js';
 import { DestinationField, ScopeField, useDestinationMenu } from './fields.js';
@@ -54,6 +55,7 @@ const questions = {
 // payload of its review. An update starts on its button, the others on Cancel.
 export function ChangeDialog({ actions, change, onStart, onBack, onClose, onDone, onFailed }) {
   useEffect(() => onStart(), []);
+  const statements = useContext(HostStatements);
   const { step, confirm, abandon } = useChange({
     actions,
     change,
@@ -67,7 +69,7 @@ export function ChangeDialog({ actions, change, onStart, onBack, onClose, onDone
   }
   const leave = step.phase === 'confirm' && onBack ? onBack : onClose;
   return h(Question, {
-    ...questions[step.phase](change, step),
+    ...questions[step.phase](change, { ...step, statements }),
     start: change.operation === 'update' && step.phase === 'confirm' ? 1 : 0,
     onConfirm: confirm,
     onClose: () => {
@@ -185,6 +187,7 @@ function OptionsDialog({ resource, ref, roots, options, returned, onReview, onCl
   const { scope, setScope, choices, menu } = options;
   const id = useId();
   const { activeId } = useFocusManager();
+  const { installAudit } = useContext(HostStatements);
   const review = { label: choices.replaced ? 'Replace' : 'Validate', hidden: !choices.ready, onActivate: onReview };
   return h(
     Dialog,
@@ -204,11 +207,7 @@ function OptionsDialog({ resource, ref, roots, options, returned, onReview, onCl
     h(Line, { color: semantic.label }, `Target: ${roots[scope]}`),
     h(DestinationChoice, { id: `${id}destinations`, choices, scope, menu }),
     ref ? h(Line, { color: semantic.selected }, `Selected commit: ${ref}. The catalog pin remains unchanged.`) : null,
-    h(
-      Line,
-      { color: semantic.warning },
-      'Kitia audits the pinned source before every dashboard install; findings or incomplete coverage block it.',
-    ),
+    h(Line, { color: semantic.warning }, installAudit),
   );
 }
 

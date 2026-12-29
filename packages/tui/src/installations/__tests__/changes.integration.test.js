@@ -102,7 +102,7 @@ test('the install options name the resource, and offer its destinations with the
   ]);
   assert.match(
     lines.slice(5).join(' '),
-    /^Target: .*user Destinations ╭─+╮ │ Standard▾ +│ ╰─+╯ Kitia audits the pinned source/,
+    /^Target: .*user Destinations ╭─+╮ │ Standard▾ +│ ╰─+╯ Kitia audits the pinned source before every dashboard install; findings or incomplete coverage block it\./,
   );
   assert.equal(lines.at(-1), '←/→ SWITCH SCOPE · TAB MOVE · ESC BACK');
 

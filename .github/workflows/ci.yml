@@ -46,9 +46,9 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: pnpm --filter @grasdouble/kitia run test:cutover
       - run: pnpm --filter @grasdouble/kitia-web run build
-      - name: Test Termless dashboard on Node.js ${{ matrix.node }}
+      - name: Exercise the built website and its demo in a browser
         if: matrix.os == 'ubuntu-latest'
-        run: pnpm --filter @grasdouble/kitia-web run test:termless
+        run: pnpm --filter @grasdouble/kitia-web run test:site
   secret-scan:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

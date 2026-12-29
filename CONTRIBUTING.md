@@ -16,39 +16,26 @@ pnpm --filter @grasdouble/kitia run test:package-smoke
 
 `pnpm dev` starts Vite on all network interfaces and prints both localhost and LAN URLs. The development server is accessible to other devices on the local network; use `pnpm dev --host 127.0.0.1` to restrict access to this machine.
 
-`pnpm test` runs documentation tests, no-emit type tests, CLI tests, and website component tests. For CLI or machine-readable output changes, preserve the [CLI compatibility contract](docs/cli-contract.md) and run `pnpm --filter @grasdouble/kitia run test:contract`.
+`pnpm test` runs documentation tests, no-emit type tests, CLI tests, and website tests that need no browser. For CLI or machine-readable output changes, preserve the [CLI compatibility contract](docs/cli-contract.md) and run `pnpm --filter @grasdouble/kitia run test:contract`.
 
 Use synthetic repositories and fixtures for catalog tests; do not rely on live repositories. New implementation tests live next to their source under `packages/`. The public package's executable contract tests live in `packages/kitia/test/contract/`; run `pnpm --filter @grasdouble/kitia run test:cutover` to pack and install the tarball outside the workspace and exercise the CLI, terminal dashboard, and local Web interface. Legacy tests in `app/` remain unchanged and run against the private `@grasdouble/kitia-legacy` package.
 
 Dashboard interaction tests must wait for a complete synchronized frame showing the destination screen and the dismissed modal's absence before sending the next key. A background heading, output-length increase, or negative-only predicate can match an animation repaint or an incomplete frame while a standalone Escape is still being decoded. Loading frames precede operation execution; synchronize dispatch assertions with an explicit signal from the operation handler rather than assuming that visible progress means it has run.
 
-The Termless dashboard test runs in CI on Ubuntu with Node.js 26. Run it locally with Node.js 26 or newer:
+The website has two sets of tests. `pnpm web:test` covers its pages, the samples of its demo, and what its bundle contains. `pnpm web:test:site` builds the site and drives it in a browser, on a desktop and a phone size: it needs Chromium, or `KITIA_BROWSER_CHANNEL=chrome` to use an installed Google Chrome. CI runs both, the second on Ubuntu only. The dashboard itself is tested in `packages/tui`.
+
+The screenshots of the website come from the built Kitia package, as `kitia web` shows it, over sample files in a temporary home. The network and the plugin clients of the machine cannot be reached. To update them:
 
 ```sh
-pnpm --filter @grasdouble/kitia-web run test:termless
-pnpm --filter @grasdouble/kitia-web run screenshots:update:termless
-```
-
-GitHub Pages regenerates the dashboard screenshots after installing dependencies
-and before building the site. The generator uses the checked-out package version.
-If either capture is incomplete, it writes review-only drafts, leaves the existing
-images untouched, and exits with an error so deployment stops. A successful
-deployment bundles the regenerated images without committing them back to Git.
-
-The local web screenshot uses the real app in dark mode and the same synthetic showcase catalog.
-To regenerate it locally after installing workspace dependencies:
-
-```sh
-pnpm --filter @grasdouble/kitia-legacy run build
 pnpm --filter @grasdouble/kitia-web exec playwright install --only-shell chromium
-pnpm --filter @grasdouble/kitia-web run screenshots:update:local-web
+pnpm web:screenshots:update
 ```
 
-GitHub Pages regenerates this image too, reusing the app build from the dashboard capture. The Chromium download is only needed for screenshot generation, not for the website build or the published Kitia package.
+No image is replaced unless every screen shows what it must. Look at each one before you commit it. GitHub Pages runs the same command before it builds the site, without committing the images back to Git.
 
-The private workspace root (`kitia-workspace`) owns orchestration scripts. The only published npm package is `packages/kitia/` (`@grasdouble/kitia`); its build output is `packages/kitia/dist/`. The private reference package is `app/` (`@grasdouble/kitia-legacy`). The private website package (`web/`, `@grasdouble/kitia-web`) builds to `web/dist/`. Its demo still uses the legacy dashboard source, while its release notes read the public package changelog. Neither requires an app build first.
+The private workspace root (`kitia-workspace`) owns orchestration scripts. The only published npm package is `packages/kitia/` (`@grasdouble/kitia`); its build output is `packages/kitia/dist/`. The private reference package is `app/` (`@grasdouble/kitia-legacy`). The private website package (`web/`, `@grasdouble/kitia-web`) builds to `web/dist/`. Its demo runs the dashboard of `packages/tui` from source, and its release notes read the public package changelog. Neither requires a build of Kitia first.
 
-`packages/web/` contains the local HTTP server and the xterm.js page that show the terminal dashboard in a browser. It does not import the dashboard: `packages/kitia/src/package-entry.mjs` gives the server a function that runs one. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the page into `packages/kitia/dist/local-web/` at build time. The public site and its browser demo do not use this server.
+`packages/web/` contains the local HTTP server and the xterm.js page that show the terminal dashboard in a browser. It does not import the dashboard: `packages/kitia/src/package-entry.mjs` gives the server a function that runs one. Use `pnpm app:dev web --no-open` to build and start a local session; use the printed private URL. Vite bundles the page into `packages/kitia/dist/local-web/` at build time. The demo of the public site has no server: it only shares the terminal of the page, `packages/web/src/client/terminal/terminal.js`.
 
 Terminal TypeScript uses static `import` and `export`. NodeNext keeps the entry point and CLI modules as CommonJS `.js` output and emits ESM `.mjs` for `.mts` sources where needed. Use `import()` at intentional lazy boundaries, such as loading the command graph only when running the regular CLI.
 
@@ -58,31 +45,21 @@ Client-side routes live in `web/src/router.tsx` and render through the persisten
 
 Homepage section links live in `web/src/HomePage.tsx`: a sticky sidebar on wide screens and a sticky horizontal block below the header on smaller screens. `web/src/sectionScrolling.ts` provides an interruptible 800ms eased transition, respects reduced motion, and preserves sticky-header offsets. The shared header is reserved for pages and external links. When changing section anchors or layout, verify active-section tracking, unobscured anchor destinations, animation cancellation, and keyboard/mobile navigation; section navigation must not appear on the demo or changelog pages.
 
-The website's `/demo` page mounts the shared Ink dashboard in a browser terminal, using the same screen components, layout, modals, and mouse and keyboard controls as the local TUI. Run `pnpm dev` to explore it; click dashboard controls inside the terminal or use the keyboard and on-page key buttons.
+The `/demo` page of the website runs the real dashboard, `packages/tui/src/dashboard/session.js`, in the terminal that `kitia web` uses. Run `pnpm dev` to explore it. `session.js` does no I/O of its own: its host supplies the actions, the plugin clients, and the contributions. `launch.js` is the host for Node, and `web/src/components/demo/demoHost.ts` the one for the demo. No module that `session.js` reaches may import `node-adapters`; a test of the website checks its bundle.
 
 The browser Ink plugin injects Node compatibility bindings into modules that reference them, after Vite's development prebundle. Keep this injection out of Rolldown's prebundle so the process shim does not run before its own dependencies initialize. After changing the plugin, open `/demo` with a cold Vite cache (`pnpm dev --force`) as well as a production preview.
 
 The TUI dashboard keeps global input priority and layout composition in `app/src/tui/dashboard.mts`. Shared business logic is organized by domain under `app/src/core`; operations and domain contracts belong there, while CLI/TUI modules own user interaction and presentation. Catalog index reading, validation, and unavailable-catalog policy live together in `catalogs/indexes.ts`. Inventory readers, discovery, checks, persisted inventory records, versioning, and the persisted inventory path live in `inventory/`; `diagnostics/doctor.ts` owns read-only environment checks. Inventory may use installation file-safety and atomic inventory-recording primitives, and resource revision reads; it does not call installation lifecycle/mutation or delegated skill-installation APIs. Installation lifecycle and file/resource mutations live in `installations/`. Callers hold the target operation lock across mutation preparation through recording, with no nested lock; this operation lock is distinct from the persisted inventory file path. Keep core modules used by the browser Node-free; import browser-safe types directly rather than through a native/global barrel. CLI adapters own command parsing and result formatting. `cli/commands.ts` intentionally uses `tui/terminal.ts` for CLI tables/selections and launching the Ink dashboard; keep renderer/bootstrap dependencies there rather than moving presentation into domain modules.
 
-`app/src/application` shares native operations across interactive frontends. Its worker owns catalog mutations and resource lifecycle calls, while the TUI owns terminal formatting and clipboard writes. Shared inspection results carry file contents, tree entries, and audit facts without embedding terminal presentation. Browser demos still use only their own fixtures, not the native worker.
+`app/src/application` shares native operations across interactive frontends. Its worker owns catalog mutations and resource lifecycle calls, while the TUI owns terminal formatting and clipboard writes. Shared inspection results carry file contents, tree entries, and audit facts without embedding terminal presentation.
 
-Only the demo's operation handlers use in-memory fixtures: lifecycle actions, source previews, revision selection, and catalog management never contact GitHub or modify local files. Fixtures cover skills, agents, and instructions; instructions remain project-only, while skills and agents support project and user scope independently. Reset or reload restores the fixtures. Audit text explicitly identifies the simulation; real repository access, filesystem safety checks, and security audits require the installed CLI/TUI. Shared TUI color roles and the screenshot/xterm ANSI palette live in `app/src/tui/colors.ts`; `web/src/components/demo/terminalTheme.ts` resolves those roles for CSS without a separate browser semantic theme. Page surfaces and borders use the site's CSS tokens. No server process is required for the deployed demo.
+The demo runs the use cases of `packages/application` over sample data in the memory of the page. It never contacts GitHub, reads or changes a file, starts a plugin client, or runs an audit, and says so: above the terminal, in the audit report, and in the result of each plugin change and pull request. Its only real effect is the clipboard, when the user copies. Reset or reload starts again from the samples in `web/src/components/demo/demoData.ts`, which the screenshots use too. It offers no update of Kitia.
+
+The dashboard needs 140 columns by 50 rows. The page shrinks its font to fit, down to 8 pixels. Below 768 pixels wide it shows a screenshot and says why, without downloading the terminal.
 
 Use the [dashboard-demo-maintenance skill](https://github.com/grasdouble/Kitia/blob/main/.agents/skills/dashboard-demo-maintenance/SKILL.md) when changing the demo or TUI behavior that affects it. It covers shared-renderer parity, fixture contracts, browser lifecycle, route preservation, and focused verification.
 
-The public demo exposes Inventory, Catalog, and Marketplace tabs, but
-Marketplace explicitly reports that native marketplace access is unavailable.
-There are no native marketplace fixtures and no connection to native clients.
-Native plugin inventory and mutations are excluded from the demo. Verify them
-with isolated client configuration and controlled executable fixtures; never
-install or run third-party plugins for verification.
-
-The browser demo does not check the package registry or offer Kitia self-update. Verify that flow in the native dashboard with an isolated global npm or pnpm installation.
-
-The public demo does not offer catalog or plugin marketplace contribution:
-creating GitHub pull requests requires the native CLI, dashboard, or local web
-session and an authenticated GitHub CLI. Verify plugin contribution previews and
-submission safeguards against isolated repository and GitHub API fixtures.
+The demo proves nothing about real files, clients, or GitHub. Verify those with isolated client configuration, repositories, and controlled executable fixtures; never install or run third-party plugins for verification.
 
 ## Versioning and releases
 

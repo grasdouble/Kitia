@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from 'vite';
@@ -7,17 +5,12 @@ import { defineConfig } from 'vite';
 import { browserInkPlugins } from './browserInkPlugin.mts';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const require = createRequire(import.meta.url);
-const appPackage = dirname(require.resolve('@grasdouble/kitia/package.json'));
 
 export default defineConfig({
   root,
   base: '/',
-  publicDir: resolve(appPackage, 'src/presentation/assets'),
   plugins: browserInkPlugins(),
   resolve: {
-    // The browser runs the live dashboard source, not a previous CLI build.
-    alias: { '@grasdouble/kitia/src': resolve(appPackage, 'src') },
     dedupe: ['ink', 'react', 'react-dom'],
   },
   server: {

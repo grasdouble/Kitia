@@ -1,5 +1,3 @@
-import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
-import { resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 import { catalogFacetOptions, catalogSortChoices, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
 import { Box, useBoxMetrics, useFocusManager, useInput } from 'ink';
 import {
@@ -486,11 +484,7 @@ function CatalogScreen(props) {
   const [memory] = useState(() => props.memory ?? {});
   const listId = useId();
   const [installationRequest, setInstallationRequest] = useState();
-  const fallbackLifecycle = useMemo(
-    () => (props.source ? createStandaloneInstallations({ source: props.source }) : undefined),
-    [props.source],
-  );
-  const installationLifecycle = props.installationLifecycle ?? fallbackLifecycle;
+  const { installationLifecycle } = props;
   const resources = useMemo(() => labelCandidates(props.resources, props.catalogs), [props.resources, props.catalogs]);
   const operations = props.operations && {
     ...props.operations,
@@ -504,7 +498,7 @@ function CatalogScreen(props) {
     const scope = resource.kind === 'instruction' ? 'project' : (props.installationScope ?? 'user');
     setInstallationRequest({
       operation: 'install',
-      root: props.installationRoot ?? resolveInventoryRoot(scope),
+      root: props.installationRoot,
       resource,
       scope,
     });

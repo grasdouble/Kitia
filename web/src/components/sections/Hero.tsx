@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import React from 'react';
 
-import workspaceScreenshot from '../../../assets/workspace-inventory-termless.webp';
+import workspaceScreenshot from '../../../assets/terminal-inventory.webp';
 
 import styles from './Hero.module.css';
 
@@ -33,27 +33,27 @@ export function Hero() {
         <div className={styles.productBar}>
           <span>
             <i aria-hidden="true" />
-            kitia · workspace inventory
+            kitia · installed resources
           </span>
-          <span>demo data</span>
+          <span>sample data</span>
         </div>
         <a
           className={styles.imageLink}
           href={workspaceScreenshot}
           target="_blank"
           rel="noopener"
-          aria-label="Open full-size Termless workspace inventory screenshot with demo data"
+          aria-label="Open the full-size screenshot of the installed resources"
           data-ga-event="workspace_screenshot_open"
         >
           <img
             src={workspaceScreenshot}
-            width={1036}
-            height={788}
-            alt="Kitia's terminal dashboard showing installed resources and the details of a skill selected in the project inventory."
+            width={1200}
+            height={940}
+            alt="Kitia's terminal dashboard listing the resources installed for a user, with the details and the actions of a skill that has an update."
             fetchPriority="high"
           />
         </a>
-        <figcaption>Terminal dashboard · sample inventory</figcaption>
+        <figcaption>Terminal dashboard · installed resources</figcaption>
       </figure>
     </section>
   );

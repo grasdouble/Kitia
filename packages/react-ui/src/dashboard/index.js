@@ -37,6 +37,7 @@ function makeCatalogActions(actions, refresh) {
     onRefreshAll: () => mutate('catalogRefreshAll'),
     onImportConfiguration: (configuration) => mutate('catalogImport', configuration),
     onExportConfiguration: () => actions.catalogExport(),
+    onCopyConfiguration: actions.copyText,
   };
 }
 

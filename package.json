@@ -31,8 +31,8 @@
     "web:dev": "pnpm --filter @grasdouble/kitia-web run dev",
     "web:preview": "pnpm --filter @grasdouble/kitia-web run preview",
     "web:test": "pnpm --filter @grasdouble/kitia-web run test",
-    "web:test:termless": "pnpm --filter @grasdouble/kitia-web run test:termless",
-    "web:screenshots:update:termless": "pnpm --filter @grasdouble/kitia-web run screenshots:update:termless",
+    "web:test:site": "pnpm --filter @grasdouble/kitia-web run test:site",
+    "web:screenshots:update": "pnpm --filter @grasdouble/kitia-web run screenshots:update",
     "deps:audit": "pnpm -r audit --fix",
     "deps:outdated": "pnpm outdated -r",
     "deps:upgrade": "pnpm update -r && pnpm dedupe"

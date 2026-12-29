@@ -1,18 +1,18 @@
-import { version as terminalVersion } from '@grasdouble/kitia/package.json';
-import { DASHBOARD_THEME } from '@grasdouble/kitia/src/tui/colors.ts';
-import { Dashboard } from '@grasdouble/kitia/src/tui/dashboard.mts';
 import { Link } from '@tanstack/react-router';
-import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
-import { mountDashboardTerminal, type BrowserTerminalSession } from './browserTerminal';
-import { terminalColor } from './terminalTheme';
-import { createTuiDemoSession } from './tuiDemoSession';
+import workspaceScreenshot from '../../../assets/terminal-inventory.webp';
+import type { DemoTerminal } from './browserTerminal';
 
 import styles from './TuiDemo.module.css';
 
-type Phase = 'loading' | 'ready' | 'ended' | 'startup-error' | 'error';
+type Phase = 'loading' | 'ready' | 'ended' | 'failed';
 
-const navigationKeys = [
+// The narrowest page that holds the 140 columns of the dashboard in the smallest legible font, beside a scrollbar.
+const roomy = '(min-width: 768px)';
+
+// For a tablet, whose keyboard has none of these keys.
+const keys = [
   ['↑', '\u001b[A', 'Up arrow'],
   ['↓', '\u001b[B', 'Down arrow'],
   ['←', '\u001b[D', 'Left arrow'],
@@ -20,235 +20,174 @@ const navigationKeys = [
   ['Enter', '\r', 'Enter'],
   ['Esc', '\u001b', 'Escape'],
   ['Tab', '\t', 'Tab'],
-  ['⌫', '\u007f', 'Backspace'],
-  ['Space', ' ', 'Space'],
   ['PgUp', '\u001b[5~', 'Page Up'],
   ['PgDn', '\u001b[6~', 'Page Down'],
-  ['Shift+↑', '\u001b[1;2A', 'Shift+Up arrow'],
-  ['Shift+↓', '\u001b[1;2B', 'Shift+Down arrow'],
 ] as const;
-const actionKeys = [
-  ['I', 'Inventory'],
-  ['1', 'User inventory'],
-  ['2', 'Project inventory'],
-  ['B', 'Catalog'],
-  ['N', 'Inventory Marketplace'],
-  ['M', 'Marketplace'],
-  ['G', 'Manage sources'],
-  ['A', 'Add catalog'],
-  ['U', 'Update selected'],
-  ['Shift+U', 'Update all', 'U'],
-  ['P', 'Preview / presets'],
-  ['V', 'Revisions'],
-  ['F', 'Search'],
-  ['C', 'Catalog filter'],
-  ['K', 'Kind filter'],
-  ['L', 'License filter'],
-  ['H', 'Toggle unmanaged artifacts'],
-  ['D', 'Toggle details'],
-  ['E', 'Edit catalog'],
-  ['R', 'Refresh inventory / selected catalog'],
-  ['Shift+R', 'Refresh all catalogs', 'R'],
-  ['Shift+I', 'Import catalogs', 'I'],
-  ['X', 'Export catalogs'],
-  ['?', 'Guide'],
-  ['Y', 'Confirm'],
-  ['Q', 'Quit'],
-] as const;
-const { accents } = DASHBOARD_THEME.semantic;
-const themeStyle = {
-  '--tui-background': 'var(--surface)',
-  '--tui-surface': 'var(--surface)',
-  '--tui-border': 'var(--line)',
-  '--tui-text': terminalColor(accents.label),
-  '--tui-muted': terminalColor(accents.muted),
-  '--tui-primary': terminalColor(accents.primary),
-  '--tui-selected': terminalColor(DASHBOARD_THEME.semantic.selected),
-  '--tui-error': terminalColor(accents.error),
-} as CSSProperties;
 
-export function TuiDemo() {
+function useRoomyPage() {
+  const [matches, setMatches] = useState(() => window.matchMedia(roomy).matches);
+  useEffect(() => {
+    const query = window.matchMedia(roomy);
+    const update = () => setMatches(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return matches;
+}
+
+function SmallScreen() {
+  return (
+    <figure className={styles.fallback}>
+      <figcaption>
+        <strong>This screen is too small for the live demo.</strong> The dashboard needs a terminal of 140 columns by 50
+        rows. Open this page in a window at least 768 pixels wide to try it. Here is what it shows.
+      </figcaption>
+      <a href={workspaceScreenshot} target="_blank" rel="noopener" aria-label="Open the full-size dashboard screenshot">
+        <img
+          src={workspaceScreenshot}
+          width={1200}
+          height={940}
+          alt="Kitia's terminal dashboard listing the resources installed for a user, with the details and the actions of a skill that has an update."
+        />
+      </a>
+    </figure>
+  );
+}
+
+function Overlay({ phase, error, onRestart }: { phase: Phase; error: string; onRestart: () => void }) {
+  if (phase === 'ready') return null;
+  if (phase === 'loading')
+    return (
+      <div className={styles.overlay} role="status">
+        <p>Starting terminal…</p>
+      </div>
+    );
+  const failed = phase === 'failed';
+  return (
+    <div className={styles.overlay} role={failed ? 'alert' : 'status'}>
+      <h2>{failed ? 'The terminal stopped.' : 'Session ended.'}</h2>
+      <p>{failed ? error : 'Restart to explore a fresh sample workspace.'}</p>
+      <button type="button" onClick={onRestart}>
+        {failed ? 'Try again' : 'Restart terminal'}
+      </button>
+    </div>
+  );
+}
+
+function Playground({ hidden }: { hidden: boolean }) {
   const container = useRef<HTMLDivElement>(null);
-  const terminal = useRef<BrowserTerminalSession | null>(null);
-  const mount = useRef<AbortController | null>(null);
-  const [generation, setGeneration] = useState(0);
+  const terminal = useRef<DemoTerminal | null>(null);
+  const [session, setSession] = useState(0);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
-    mount.current = controller;
     const { signal } = controller;
-    let finished = false;
-    const session = createTuiDemoSession();
-    void mountDashboardTerminal(
-      container.current!,
-      (mouse, finish) => <Dashboard {...session} versionLabel={terminalVersion} mouse={mouse} onFinish={finish} />,
-      {
-        signal,
-        onExit(exit) {
-          if (signal.aborted) return;
-          finished = true;
-          terminal.current = null;
-          if (exit.status === 'error') {
-            setError(exit.cause instanceof Error ? exit.cause.message : String(exit.cause));
-            setPhase('error');
-          } else {
-            setPhase('ended');
-          }
-        },
-      },
-    )
-      .then((mounted) => {
-        if (!mounted) return;
-        if (signal.aborted || finished) {
-          mounted.dispose();
-          return;
-        }
-        terminal.current = mounted;
-        setPhase('ready');
+    const settle = (next: Phase, cause?: unknown) => {
+      if (signal.aborted) return;
+      terminal.current = null;
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setPhase(next);
+    };
+    setPhase('loading');
+    import('./browserTerminal')
+      .then(({ openDemo }) => {
+        signal.throwIfAborted();
+        return openDemo(container.current!, signal);
       })
-      .catch((cause: unknown) => {
-        if (signal.aborted || finished) return;
-        setError(cause instanceof Error ? cause.message : String(cause));
-        setPhase('startup-error');
-      });
+      .then((opened) => {
+        if (signal.aborted) return opened.ended;
+        terminal.current = opened;
+        setPhase('ready');
+        return opened.ended;
+      })
+      .then(
+        () => settle('ended'),
+        (cause: unknown) => settle('failed', cause),
+      );
     return () => {
       controller.abort();
-      if (mount.current === controller) {
-        mount.current = null;
-        terminal.current = null;
-      }
+      terminal.current = null;
     };
-  }, [generation]);
+  }, [session]);
 
-  const hasError = phase === 'startup-error' || phase === 'error';
-
-  function reset() {
-    mount.current?.abort();
-    terminal.current = null;
-    setError('');
-    setPhase('loading');
-    setGeneration((value) => value + 1);
-  }
-
-  function sendKey(value: string) {
-    terminal.current?.sendInput(value);
-  }
+  const restart = () => setSession((value) => value + 1);
+  const press = (value: string) => {
+    terminal.current?.type(value);
+    terminal.current?.focus();
+  };
 
   return (
-    <main id="main" className={`shell ${styles.page}`} style={themeStyle}>
+    <section className={styles.workspace} aria-label="Terminal dashboard playground" hidden={hidden}>
+      <header className={styles.toolbar}>
+        <span>
+          kitia dashboard <span className={styles.demoLabel}>DEMO · SIMULATED DATA</span>
+        </span>
+        <div>
+          <button type="button" disabled={phase !== 'ready'} onClick={() => terminal.current?.focus()}>
+            Focus terminal
+          </button>
+          <button type="button" onClick={restart}>
+            {phase === 'ended' ? 'Restart demo' : 'Reset demo'}
+          </button>
+        </div>
+      </header>
+      <div className={styles.screen}>
+        <div
+          ref={container}
+          className={styles.terminal}
+          role="group"
+          aria-label="Kitia terminal"
+          aria-describedby="terminal-instructions"
+        />
+        <Overlay phase={phase} error={error} onRestart={restart} />
+      </div>
+      <div className={styles.keyboard} role="group" aria-label="Terminal keyboard controls">
+        {keys.map(([label, value, name]) => (
+          <button
+            key={name}
+            type="button"
+            aria-label={`Send ${name} to terminal`}
+            disabled={phase !== 'ready'}
+            onClick={() => press(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p id="terminal-instructions" className={styles.instructions}>
+        Click in the terminal, then use your mouse or your keyboard: the shortcuts of each page are at its bottom. Press{' '}
+        <kbd>?</kbd> for the guide and <kbd>q</kbd> to quit.
+      </p>
+    </section>
+  );
+}
+
+export function TuiDemo() {
+  const fits = useRoomyPage();
+  // Nothing is loaded for a screen that never has room. A session survives a window that is narrow for a moment.
+  const [started, setStarted] = useState(fits);
+  if (fits && !started) setStarted(true);
+  return (
+    <main id="main" className={`shell ${styles.page}`}>
       <div className={styles.intro}>
         <div>
           <p className={styles.eyebrow}>The terminal dashboard · in your browser</p>
           <h1>Try the real interface.</h1>
-          <p>The same dashboard components, screens, mouse interactions, and keyboard controls as the Kitia TUI.</p>
+          <p>This is the dashboard that kitia opens in a terminal, with the same screens, keys, and mouse.</p>
         </div>
         <Link to="/" hash="commands" data-ga-event="demo_install_cli">
           Get the CLI <span aria-hidden="true">↗</span>
         </Link>
       </div>
       <p className={styles.notice}>
-        <strong>Safe demo workspace.</strong> The interface is real; catalog data and operations are simulated in
-        memory. No GitHub access, local file changes, or security audits. Audit wording inside the TUI is illustrative
-        here. Reset or reload restores the sample workspace.
+        <strong>Nothing real happens here.</strong> The interface is real; the catalogs, files, plugin clients, and pull
+        requests are samples in the memory of this page. Only copying is real: it writes to your clipboard. No security
+        audit runs: Kitia blocks an installation without one, the demo does not. Reset or reload to start again.
       </p>
-      <section className={styles.workspace} aria-label="Terminal dashboard playground">
-        <header className={styles.toolbar}>
-          <span>
-            kitia dashboard <span className={styles.demoLabel}>DEMO</span>
-          </span>
-          <div>
-            <button type="button" disabled={phase !== 'ready'} onClick={() => terminal.current?.focus()}>
-              Focus terminal
-            </button>
-            <button type="button" onClick={reset}>
-              {phase === 'ended' ? 'Restart demo' : 'Reset demo'}
-            </button>
-          </div>
-        </header>
-        <p id="terminal-instructions" className={styles.instructions}>
-          Click tabs, filters, rows, actions, and confirmation choices in the terminal. Use the mouse wheel over lists
-          or details, or to page through the active preview pane. Scroll long dialogs with the wheel or{' '}
-          <kbd>Shift+↑</kbd>/<kbd>Shift+↓</kbd>. Click inside the terminal to use your keyboard. Press <kbd>I</kbd> for
-          Inventory, <kbd>B</kbd> for Catalog, <kbd>N</kbd> for Inventory Marketplace, <kbd>M</kbd> for Marketplace, or{' '}
-          <kbd>G</kbd> to manage sources in the current section. In Inventory, click User or Project or press{' '}
-          <kbd>1</kbd> or <kbd>2</kbd> to switch lists. <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> moves between controls. In
-          Install Options, click User or Project, or switch with <kbd>←</kbd>/<kbd>→</kbd> when Scope is focused. The
-          target path updates with the selection. Open Destinations with a click, <kbd>Enter</kbd>, or <kbd>Space</kbd>,
-          and use <kbd>Space</kbd> to toggle destinations. Use <kbd>Tab</kbd> to reach Validate, Replace, or Cancel,
-          then <kbd>Enter</kbd> or <kbd>Space</kbd> to activate the button. <kbd>Esc</kbd> closes the menu or leaves
-          Install Options. Press <kbd>?</kbd> for the guide. Inventory Marketplace is unavailable in this simulated demo
-          because it does not connect to native clients. When search is focused, type normally. The buttons below send
-          the same keys.
-        </p>
-        <div className={styles.screen}>
-          <div
-            ref={container}
-            className={styles.terminal}
-            role="group"
-            aria-label="Kitia terminal"
-            aria-describedby="terminal-instructions"
-          />
-          {phase !== 'ready' && (
-            <div className={styles.overlay} role={hasError ? 'alert' : 'status'}>
-              {phase === 'loading' ? (
-                <p>Starting terminal…</p>
-              ) : phase === 'ended' ? (
-                <>
-                  <h2>Session ended.</h2>
-                  <p>Restart to explore a fresh sample workspace.</p>
-                  <button type="button" onClick={reset}>
-                    Restart terminal
-                  </button>
-                </>
-              ) : (
-                <>
-                  <h2>{phase === 'startup-error' ? 'Unable to start the terminal.' : 'The terminal stopped.'}</h2>
-                  <p className={styles.error}>{error}</p>
-                  <button type="button" onClick={reset}>
-                    Try again
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-        <div className={styles.keyboard} aria-label="Terminal keyboard controls">
-          <div className={styles.keyRow}>
-            {navigationKeys.map(([label, value, name]) => (
-              <button
-                key={name}
-                type="button"
-                aria-label={`Send ${name} to terminal`}
-                disabled={phase !== 'ready'}
-                onClick={() => sendKey(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <details>
-            <summary>Action keys</summary>
-            <p>Keys follow the current TUI screen; in text fields, they enter text instead of triggering actions.</p>
-            <div className={styles.actionKeys}>
-              {actionKeys.map(([key, label, value = key.toLowerCase()]) => (
-                <button type="button" key={key} disabled={phase !== 'ready'} onClick={() => sendKey(value)}>
-                  <kbd>{key}</kbd>
-                  {label}
-                </button>
-              ))}
-              <button type="button" disabled={phase !== 'ready'} onClick={() => sendKey('\u001b[3~')}>
-                <kbd>Del</kbd>Uninstall / remove
-              </button>
-            </div>
-          </details>
-        </div>
-      </section>
-      <p className={styles.notes}>
-        This runs the shared TUI, not a video or a recreation of its screens. Only the operation handlers use sample
-        data. Real repositories, filesystem safety checks, and security audits require the installed CLI.
-      </p>
+      {!fits && <SmallScreen />}
+      {started && <Playground hidden={!fits} />}
     </main>
   );
 }

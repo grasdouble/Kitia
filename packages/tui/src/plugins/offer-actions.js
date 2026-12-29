@@ -1,7 +1,8 @@
 import { mutateNativePlugin, reviewNativePlugin } from '@grasdouble/kitia-application/plugins';
-import { createElement as h, useEffect, useState } from 'react';
+import { createElement as h, useContext, useEffect, useState } from 'react';
 
 import { Busy } from '../dashboard/dialog.js';
+import { HostStatements } from '../dashboard/statements.js';
 import { NativeChange } from './change.js';
 import { installableOffers, marketLabel, previewableOffers } from './offer-list.js';
 import { ChoiceDialog, PluginReview } from './review.js';
@@ -97,7 +98,8 @@ function requireInspected(result) {
 // Reads the package of an offer, and gives it to `onInspected`. Clients can take a plugin from different packages: the
 // user then chooses one.
 export function PreviewOffer({ group, inspectOffers, onInspected, onClose }) {
-  const [step, setStep] = useState({ message: 'Verifying plugin sources…' });
+  const { readingPlugin } = useContext(HostStatements);
+  const [step, setStep] = useState({ message: readingPlugin });
   const read = async (offers, pin, left = []) => {
     try {
       const result = requireInspected(await inspectOffers(offers, pin));

@@ -8,6 +8,7 @@ The package graph is:
 
 ```mermaid
 flowchart TD
+  Kitia["kitia composition point"]
   Domain["domain"]
   Application["application"]
   NodeAdapters["node-adapters"]
@@ -26,13 +27,14 @@ flowchart TD
   TUI --> Domain
   TUI --> NodeAdapters
   TUI --> ReactUI
-  WebServer --> Application
-  WebServer --> Domain
   WebServer --> NodeAdapters
-  WebClient --> ReactUI
+  Kitia -->|"command-line"| CLI
+  Kitia -->|"dashboard"| TUI
+  Kitia -->|"server"| WebServer
+  TUI -. "dashboard session runner, injected at runtime" .-> WebServer
 ```
 
-This graph shows permitted internal dependencies. `domain`, `application`, and `react-ui` have no direct Node built-in dependencies; `application` owns use cases and port contracts and depends on domain. `node-adapters` implements each shared Node I/O port once. CLI, TUI, and the Web server composition root assemble those implementations; interface-specific terminal and browser interaction remains local. The `web` package has separate Node server and browser client entry graphs. `domain`, `application`, `react-ui`, and `web/client` must not import `node-adapters` or Node built-ins. `react-ui` holds the state of the dashboard and receives the components that draw it from the TUI, its only host. CLI, TUI, and Web must not depend on one another. `kitia web` shows the TUI all the same: `packages/kitia`, the composition point, gives the Web server a function that runs a dashboard on the streams it receives.
+This graph shows the current internal dependencies, as the imports in each package's `src/` (excluding `__tests__/`) and its `package.json` declare them. `domain`, `application`, and `react-ui` have no direct Node built-in dependencies; `application` owns use cases and port contracts and depends on domain. `react-ui` has no internal dependency. `node-adapters` implements each shared Node I/O port once and depends on `application` and `domain`. CLI and TUI assemble those implementations; interface-specific terminal and browser interaction remains local. The Web server imports only `node-adapters`, and the `web` package has separate Node server and browser client entry graphs; `web/client` imports no internal package. `domain`, `application`, `react-ui`, and `web/client` must not import `node-adapters` or Node built-ins. `react-ui` holds the state of the dashboard and receives the components that draw it from the TUI, its only host. CLI, TUI, and Web must not depend on one another; `packages/kitia` is the composition point that wires them together. `kitia web` shows the TUI all the same: `packages/kitia` imports the CLI, TUI, and Web entry points and gives the Web server a function that runs the TUI dashboard session on the streams it receives, so the Web server never imports the TUI. The checker additionally permits `web/server` to import `application` and `domain`, and `web/client` to import `react-ui`, which the current code does not use.
 
 Only the user-facing Kitia package is published. All other packages under `packages/*` are private workspace packages. The published distributable must include the code from private packages; it must not rely on private runtime dependencies that are unavailable from npm.
 

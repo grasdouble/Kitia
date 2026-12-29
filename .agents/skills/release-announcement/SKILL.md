@@ -5,11 +5,11 @@ description: Generate or revise a Kitia release announcement with ready-to-paste
 
 # Kitia Release Announcement
 
-Produce both the post and the visual for the requested version unless the user asks for only one. If no version is specified, use the latest released version in `app/CHANGELOG.md`. Do not publish the post, create a release, or change the changelog.
+Produce both the post and the visual for the requested version unless the user asks for only one. If no version is specified, use the latest released version in `packages/kitia/CHANGELOG.md`. Do not publish the post, create a release, or change the changelog.
 
 ## Ground the announcement
 
-1. Read the exact version section in `app/CHANGELOG.md`. Use `docs/feature-matrix.md`, `docs/cli-contract.md`, or the implementation to resolve ambiguity about interface coverage, command flags, and prerequisites. Read the `engines.node` requirement in `app/package.json`; for an older release, use its tagged manifest when available.
+1. Read the exact version section in `packages/kitia/CHANGELOG.md`. Use `docs/feature-matrix.md`, `docs/cli-contract.md`, or the implementation to resolve ambiguity about interface coverage, command flags, and prerequisites. Read the `engines.node` requirement in `packages/kitia/package.json`; for an older release, use its tagged manifest when available.
 2. Review a prior announcement in `docs/announcement/` for voice and visual hierarchy. The `5.2.0` text and SVG are reference examples, not templates whose feature claims should carry forward.
 3. Lead with the most meaningful user outcome. Show one realistic before-and-after workflow, then highlight up to three changes. Keep differences between the terminal dashboard, local web interface, and CLI explicit where they matter. Omit internal dependency changes unless they materially affect users.
 4. Check the exact release URL, for example with `gh release view "@grasdouble/kitia@<version>" --repo grasdouble/Kitia --json url`. If the release is unpublished, label the announcement as a draft in your handoff and omit the release link rather than inventing one.
@@ -20,7 +20,7 @@ Write plain, ready-to-paste English text: one headline, a concrete usage example
 
 ## Design and export the visual
 
-- Use a 4:5 portrait artboard (`viewBox="0 0 800 1000"`, with matching width and height). Use the mascot from `app/src/presentation/assets/kitia-mascot.svg`, a dark background, pale blue headline accent, and mint call to action. Keep the version badge and installation command legible at feed size.
+- Use a 4:5 portrait artboard (`viewBox="0 0 800 1000"`, with matching width and height). Use the mascot from `web/public/kitia-mascot.svg`, a dark background, pale blue headline accent, and mint call to action. Keep the version badge and installation command legible at feed size.
 - Build the lettering, panels, and artwork as editable SVG elements. Use an accessible `<title>` and `<desc>`. Keep the file self-contained: no external images or fonts, scripts, or embedded bitmap. Use generic font fallbacks.
 - Depict the lead workflow rather than repeating the post. Label a simplified product UI `ILLUSTRATED EXAMPLE`; use accurate control names and show only plausible states. Do not present an illustration as a screenshot.
 - Save files together in `docs/announcement/<version>/`: `kitia-<version>.txt`, `kitia-<version>.svg`, and `kitia-<version>.webp`. Do not keep a PNG export. When revising, preserve prior releases and update the drafts only for the requested version.

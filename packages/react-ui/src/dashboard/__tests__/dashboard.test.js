@@ -68,12 +68,13 @@ const components = {
       button('Browse revisions', () => operations.browseHistory(resources[0])),
       button('Plugin revisions', () => operations.browseHistory({ name: 'Kit', offers: [{ key: 'kit' }] })),
     ),
-  CatalogManager: ({ catalogs, onAddPreset, inventory }) =>
+  CatalogManager: ({ catalogs, onAddPreset, onExportConfiguration, onCopyConfiguration, inventory }) =>
     h(
       'section',
       null,
       `catalogs: ${catalogs.map(({ name }) => name).join()} for ${inventory.user.length}`,
       button('Use preset', () => onAddPreset('trusted')),
+      button('Export', async () => onCopyConfiguration(await onExportConfiguration())),
     ),
   Marketplace: () => h('p', null, 'marketplace'),
   SourcePreview: ({ dialog, onBack }) =>
@@ -367,4 +368,16 @@ test('the dashboard stops when an inventory needs a migration', async (t) => {
   const migrations = async () => [{ label: 'Home', state: 'required' }];
   const outdated = await host(t, workspaceActions({ migrations }));
   assert.match(outdated.text(), /stop: outdated Home/);
+});
+
+test('an exported catalog configuration is copied by the host', async (t) => {
+  const copied = [];
+  const actions = workspaceActions({
+    catalogExport: async () => 'the configuration',
+    copyText: async (text) => copied.push(text),
+  });
+  const { click } = await host(t, actions);
+  await click('Manage Catalog');
+  await click('Export');
+  assert.deepEqual(copied, ['the configuration']);
 });

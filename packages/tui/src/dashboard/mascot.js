@@ -17,13 +17,14 @@ const frameTime = 300;
 
 const between = (least, most) => least + Math.random() * (most - least);
 
-// Calls `show` with the pose of the cat: it sits, and does something for a moment every ten to twenty seconds.
+// Calls `show` with the pose of the cat: it sits, and does something for a moment every ten to twenty seconds. Its timers
+// never keep a process running, and a browser has none to release.
 export function scheduleMascot(show) {
   let next;
   let frames;
   const wait = () => {
     next = setTimeout(act, between(10_000, 20_000));
-    next.unref();
+    next.unref?.();
   };
   const act = () => {
     const activity = activities[Math.floor(Math.random() * activities.length)];
@@ -34,10 +35,10 @@ export function scheduleMascot(show) {
         frame = 1 - frame;
         show(poses[activity][frame]);
       }, frameTime);
-      frames.unref();
+      frames.unref?.();
     }
     next = setTimeout(rest, activity === 'wink' ? winkTime : between(2000, 4000));
-    next.unref();
+    next.unref?.();
   };
   const rest = () => {
     clearInterval(frames);

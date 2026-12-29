@@ -16,6 +16,7 @@ import { prepareFirstRunGuide } from '@grasdouble/kitia-application/onboarding';
 import { CATALOG_PRESETS } from '@grasdouble/kitia-domain/catalog-management';
 
 import { createCatalogSourceResolver, createCatalogWorkspace } from '../catalog-management/index.js';
+import { copyTextToClipboard } from '../clipboard/index.js';
 import { createInstallationResourceInspector } from '../diagnostics/index.js';
 import { createOnboardingAdapter } from '../maintenance/index.js';
 import { createDashboardMaintenance } from './maintenance.js';
@@ -144,6 +145,7 @@ export function createDashboardWorkspace({
       ...reads,
       ...createDashboardReviews({ resources, resolveRoot, sourceFor }),
       ...catalogOperations(workspace, resolveRoot),
+      copyText: (text) => copyTextToClipboard(text),
       async session() {
         return { roots, version, firstRun: await (firstRun ??= prepareFirstRunGuide({ onboarding })) };
       },

@@ -1,8 +1,6 @@
 import { prepareContributionProposal, submitContributionProposal } from '@grasdouble/kitia-application/contributions';
 import { createContributionAdapter, createContributionResolver } from '@grasdouble/kitia-node-adapters/contributions';
 
-export { ContributionScreen } from './screen.js';
-
 // What the contribution screens ask.
 export function createTuiContributionActions(composition) {
   const resolver = createContributionResolver(composition);

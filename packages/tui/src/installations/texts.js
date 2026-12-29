@@ -30,7 +30,7 @@ export function failureTitle({ operation }) {
   return `${operations[operation].name.toUpperCase()} FAILED`;
 }
 
-function installLines({ resource, payload }) {
+function installLines({ resource, payload }, { installSafeguards }) {
   const paths = installationDestinations(resource, payload.scope)
     .filter(({ id }) => payload.destinations.includes(id))
     .map(({ path }) => path);
@@ -39,7 +39,7 @@ function installLines({ resource, payload }) {
     `Selected paths (${payload.scope}):`,
     ...listed(paths),
     ...chosenRevision(payload),
-    'Normal CLI safeguards apply; --force is not used.',
+    installSafeguards,
   ];
 }
 
@@ -86,12 +86,12 @@ const confirmationLines = {
 };
 const dangerous = new Set(['uninstall', 'remove']);
 
-// `{ title, lines, action }` of the question asked before a change.
-export function confirmation(change) {
+// `{ title, lines, action }` of the question asked before a change. `statements` tell what the host does for an install.
+export function confirmation(change, { statements } = {}) {
   const { label } = operations[change.operation];
   return {
     title: `CONFIRM ${label.toUpperCase()}`,
-    lines: confirmationLines[change.operation](change),
+    lines: confirmationLines[change.operation](change, statements),
     action: { label, tone: dangerous.has(change.operation) ? 'danger' : 'primary' },
   };
 }

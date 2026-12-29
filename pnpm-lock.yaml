@@ -371,15 +371,24 @@ importers:
 
   web:
     dependencies:
+      '@grasdouble/kitia':
+        specifier: workspace:*
+        version: link:../packages/kitia
+      '@grasdouble/kitia-application':
+        specifier: workspace:*
+        version: link:../packages/application
+      '@grasdouble/kitia-domain':
+        specifier: workspace:*
+        version: link:../packages/domain
+      '@grasdouble/kitia-local-web':
+        specifier: workspace:*
+        version: link:../packages/web
+      '@grasdouble/kitia-tui':
+        specifier: workspace:*
+        version: link:../packages/tui
       '@tanstack/react-router':
         specifier: ^1.171.0
         version: 1.171.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@xterm/addon-fit':
-        specifier: ^0.11.0
-        version: 0.11.0
-      '@xterm/xterm':
-        specifier: ^6.0.0
-        version: 6.0.0
       buffer:
         specifier: ^6.0.3
         version: 6.0.3
@@ -414,21 +423,15 @@ importers:
         specifier: ^0.12.5
         version: 0.12.5
     devDependencies:
-      '@grasdouble/kitia':
-        specifier: link:../app
-        version: link:../app
+      '@grasdouble/kitia-node-adapters':
+        specifier: workspace:*
+        version: link:../packages/node-adapters
       '@resvg/resvg-js':
         specifier: 2.6.2
         version: 2.6.2
       '@rollup/plugin-inject':
         specifier: ^5.0.5
         version: 5.0.5(rollup@4.67.5)
-      '@termless/core':
-        specifier: 0.12.0
-        version: 0.12.0
-      '@termless/xtermjs':
-        specifier: 0.12.0
-        version: 0.12.0(@termless/core@0.12.0)
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -1462,31 +1465,6 @@ packages:
   '@tanstack/store@0.11.2':
     resolution: {integrity: sha512-sJ4mjol8uQsHV0gOJzzjwXfh2Fwm+Sz0+8deqiTm4jGbMdjzNSW+xZCFm0kUa870uhd8yi+DpKnZb5Kc4apa0Q==}
 
-  '@termless/core@0.12.0':
-    resolution: {integrity: sha512-MRZ9KjMumC3vLCZ6Ko5OzRkRyUkE7ow8sVAs3wNNuPGgaOUA2IFVbYMiWnOtzOiqfQnN8yw+zrWkfzE05u6jLA==}
-    engines: {bun: '>=1.0.0', node: '>=23.6.0'}
-    peerDependencies:
-      '@termless/ghostty': ^0.12.0
-      node-pty: '>=1.0.0'
-    peerDependenciesMeta:
-      '@termless/ghostty':
-        optional: true
-      node-pty:
-        optional: true
-
-  '@termless/xtermjs@0.12.0':
-    resolution: {integrity: sha512-fC9R1oUE3xIzuUV1pklTWS1af5S9l5JIdFfmn/xTqrQfig378ymeRTH3FOV327mygPbhgIoDc213K6LkQhDHDg==}
-    engines: {bun: '>=1.0.0', node: '>=23.6.0'}
-    peerDependencies:
-      '@termless/core': ^0.12.0
-      silvery: '>=0.27.0 <1.0.0'
-    peerDependenciesMeta:
-      silvery:
-        optional: true
-
-  '@twemoji/svg@15.0.0':
-    resolution: {integrity: sha512-ZSPef2B6nBaYnfgdTbAy4jgW95o7pi2xPGwGCU+WMTxo7J6B1lMPTWwSq/wTuiMq+N0khQ90CcvYp1wFoQpo/w==}
-
   '@types/estree@1.0.10':
     resolution: {integrity: sha512-lTyOMnOcmRBzdCv6/4zUZCrEhV0xrqQiUZBZtVcbmLHBXKLnN8q89v/wKRF/Q0HbwVsqbIG3o5HDoFl9sduM+g==}
 
@@ -1665,12 +1643,6 @@ packages:
 
   '@xterm/addon-unicode-graphemes@0.4.0':
     resolution: {integrity: sha512-9+/CqwbKcnlkJU4d3wIgO+wjsL8f6vyz+UwUWLu6nADQz8Gr8ONqGCJfdDjIdI+yYZLABQqQy47FzEM6AWELjw==}
-
-  '@xterm/addon-unicode11@0.9.0':
-    resolution: {integrity: sha512-FxDnYcyuXhNl+XSqGZL/t0U9eiNb/q3EWT5rYkQT/zuig8Gz/VagnQANKHdDWFM2lTMk9ly0EFQxxxtZUoRetw==}
-
-  '@xterm/headless@6.0.0':
-    resolution: {integrity: sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw==}
 
   '@xterm/xterm@6.0.0':
     resolution: {integrity: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==}
@@ -1953,9 +1925,6 @@ packages:
   get-proto@1.0.1:
     resolution: {integrity: sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==}
     engines: {node: '>= 0.4'}
-
-  gifenc@1.0.3:
-    resolution: {integrity: sha512-xdr6AdrfGBcfzncONUOlXMBuc5wJDtOueE3c5rdG0oNgtINLD+f2iFZltrBRZYzACRbKr+mSVU/x98zv2u3jmw==}
 
   glob@14.0.3:
     resolution: {integrity: sha512-A1vjIwC3qpdCso45Iw127gnp7sPhqgY8lUQhDrArIs+GbmfaaVPFuoyy7WyLT9EPZCRZ7j7aLdwUhQmHWesEow==}
@@ -2271,9 +2240,6 @@ packages:
 
   package-manager-detector@1.9.0:
     resolution: {integrity: sha512-zAMfbta9nPA8AKkA4WdmNAT8R8s6Dk0/xwPsqNnRidMFcLo1YkLuPDTgs2f64XdzS8vbLNnoJ+uUIkgbz7oRHA==}
-
-  pako@1.0.11:
-    resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
 
   parse5-parser-stream@8.1.1:
     resolution: {integrity: sha512-hMcVbbUJcQmP8rURWUdYrT1flRiBiBVjq/RYGguJpDUgIXSqdYKlE0CxthmdMWoSlBAuL5bUBa73g0pttSy7Hw==}
@@ -2592,9 +2558,6 @@ packages:
   undici@8.12.4:
     resolution: {integrity: sha512-8Mx+uNKKER2bA4AdtedkqRbwUCIJFr2nJckXRe5yrDqzePqwLP7VNcctN8/XdmDSbF7mS+jJKIszlL+vbam1VA==}
     engines: {node: '>=22.19.0'}
-
-  upng-js@2.1.0:
-    resolution: {integrity: sha512-d3xzZzpMP64YkjP5pr8gNyvBt7dLk/uGI67EctzDuVp4lCZyVMo0aJO6l/VDlgbInJYDY6cnClLoBp29eKWI6g==}
 
   url@0.11.4:
     resolution: {integrity: sha512-oCwdVC7mTuWiPyjLUz/COz5TLk6wgp0RCsN+wHZ2Ekneac9w8uuV0njcbbie2ME+Vs+d6duwmYuR3HgQXs1fOg==}
@@ -3401,24 +3364,6 @@ snapshots:
 
   '@tanstack/store@0.11.2': {}
 
-  '@termless/core@0.12.0':
-    optionalDependencies:
-      '@napi-rs/canvas': 1.2.1
-      '@resvg/resvg-js': 2.6.2
-      '@twemoji/svg': 15.0.0
-      gifenc: 1.0.3
-      playwright: 1.65.2
-      upng-js: 2.1.0
-
-  '@termless/xtermjs@0.12.0(@termless/core@0.12.0)':
-    dependencies:
-      '@termless/core': 0.12.0
-      '@xterm/addon-unicode11': 0.9.0
-      '@xterm/headless': 6.0.0
-
-  '@twemoji/svg@15.0.0':
-    optional: true
-
   '@types/estree@1.0.10': {}
 
   '@types/istanbul-lib-coverage@2.0.6': {}
@@ -3535,10 +3480,6 @@ snapshots:
   '@xterm/addon-fit@0.11.0': {}
 
   '@xterm/addon-unicode-graphemes@0.4.0': {}
-
-  '@xterm/addon-unicode11@0.9.0': {}
-
-  '@xterm/headless@6.0.0': {}
 
   '@xterm/xterm@6.0.0': {}
 
@@ -3818,9 +3759,6 @@ snapshots:
     dependencies:
       dunder-proto: 1.0.1
       es-object-atoms: 1.1.2
-
-  gifenc@1.0.3:
-    optional: true
 
   glob@14.0.3:
     dependencies:
@@ -4121,9 +4059,6 @@ snapshots:
   package-json-from-dist@1.0.1: {}
 
   package-manager-detector@1.9.0: {}
-
-  pako@1.0.11:
-    optional: true
 
   parse5-parser-stream@8.1.1:
     dependencies:
@@ -4499,11 +4434,6 @@ snapshots:
   undici-types@8.9.0: {}
 
   undici@8.12.4: {}
-
-  upng-js@2.1.0:
-    dependencies:
-      pako: 1.0.11
-    optional: true
 
   url@0.11.4:
     dependencies:

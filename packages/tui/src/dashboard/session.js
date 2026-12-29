@@ -1,14 +1,16 @@
-import { createDashboardWorkspace, restartDashboardCommand } from '@grasdouble/kitia-node-adapters/dashboard';
 import { createDashboard } from '@grasdouble/kitia-react-ui/dashboard';
 import { Box, render } from 'ink';
-import { createElement as h } from 'react';
+import { createElement as h, useMemo } from 'react';
 
 import { createCatalogManagementScreen } from '../catalog-management/index.js';
 import { createCatalogBrowser } from '../catalogs/index.js';
+import { ContributionScreen } from '../contributions/screen.js';
 import { BulkUpdate } from '../installations/bulk.js';
 import { ChangeDialog, InstallOptions } from '../installations/dialogs.js';
 import { presentInventory } from '../inventory/entries.js';
 import { InventoryScreen } from '../inventory/screen.js';
+import { CatalogPluginInstall } from '../plugins/install.js';
+import { createMarketplacePage } from '../plugins/marketplace.js';
 import { SourcePreview } from '../source-inspection/index.js';
 import { RevisionChooser } from '../source-inspection/revisions.js';
 import { Busy } from './dialog.js';
@@ -19,6 +21,7 @@ import { createTerminalPointer, PointerProvider } from './pointer.js';
 import { Box as DashboardBox, Enabled, Frame, Overlay, Text } from './primitives.js';
 import { useSettledFrames } from './settled-frames.js';
 import { SizeGate } from './size-gate.js';
+import { HostStatements } from './statements.js';
 import { Brand, TitleInterval } from './workspace.js';
 
 function Screen({ frame, children }) {
@@ -26,14 +29,19 @@ function Screen({ frame, children }) {
   return h(Box, { ref: frame, flexDirection: 'column' }, h(SizeGate, null, children));
 }
 
-// Git asks for credentials on the controlling terminal, over the dashboard drawn there. Returns what allows it again.
-function silenceGitPrompt() {
-  const { GIT_TERMINAL_PROMPT } = process.env;
-  process.env.GIT_TERMINAL_PROMPT = '0';
-  return () => {
-    if (GIT_TERMINAL_PROMPT === undefined) delete process.env.GIT_TERMINAL_PROMPT;
-    else process.env.GIT_TERMINAL_PROMPT = GIT_TERMINAL_PROMPT;
+function contributionRequest({ kind, id, managed, catalog }, scope) {
+  return managed ? { kind, id, scope, mode: 'installed', catalog } : { kind, id, scope, mode: 'unmanaged' };
+}
+
+function createViews(marketplace, contributions) {
+  const { marketplaceClients } = marketplace;
+  const Contribution = ({ resource, scope, onBack }) => {
+    const request = useMemo(() => contributionRequest(resource, scope), [resource, scope]);
+    return h(ContributionScreen, { actions: contributions, request, onBack });
   };
+  const NativeInstall = ({ resource, onBack, onChanged }) =>
+    h(CatalogPluginInstall, { marketplaceClients, group: resource, onBack, onChanged });
+  return { ...createMarketplacePage({ ...marketplace, contributions }), NativeInstall, Contribution };
 }
 
 function untilAborted(signal, stop) {
@@ -42,14 +50,13 @@ function untilAborted(signal, stop) {
   return () => signal?.removeEventListener('abort', stop);
 }
 
-// Runs the dashboard on the given streams until the user leaves or `signal` aborts. Returns the update the user asked
-// for, if any: the caller applies it once it has released what it holds. `titleInterval` is the time between two colors
-// of the title, in milliseconds.
-export async function openDashboard(options, createViews) {
-  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, signal, titleInterval } = options;
-  const allowGitPrompt = silenceGitPrompt();
-  const workspace = createDashboardWorkspace(options);
-  const extensions = createViews(workspace.context);
+// Draws the dashboard on `io` until the user leaves or `signal` aborts. This module does no I/O of its own, so that a
+// browser can run it too: `host` supplies the `actions` of the workspace, the `marketplace` ports of the plugin clients,
+// and the `contributions`. Its `statements` replace those of Kitia where it does not do what they say. `titleInterval` is
+// the time between two colors of the title, in milliseconds.
+export async function drawDashboard(io, host) {
+  const { stdin, stdout, stderr, signal, titleInterval, patchConsole = false } = io;
+  const { actions, marketplace, contributions, statements } = host;
   const Dashboard = createDashboard({
     Box: DashboardBox,
     Text,
@@ -71,14 +78,20 @@ export async function openDashboard(options, createViews) {
     InstallOptions,
     ChangeDialog,
     BulkUpdate,
-    ...extensions,
+    ...createViews(marketplace, contributions),
   });
   const terminal = stdin.isTTY === true && stdout.isTTY === true;
   const frame = { current: null };
   const pointer = terminal ? createTerminalPointer(stdin, stdout, frame) : undefined;
+  const dashboard = h(Dashboard, {
+    actions,
+    onExit: () => ui.unmount(),
+    onUpdateRequested: () => ui.unmount(),
+  });
+  let ui;
   let release;
   try {
-    const ui = render(
+    ui = render(
       h(
         PointerProvider,
         { value: pointer?.regions },
@@ -88,11 +101,7 @@ export async function openDashboard(options, createViews) {
           h(
             TitleInterval,
             { value: titleInterval },
-            h(Dashboard, {
-              actions: workspace.actions,
-              onExit: () => ui.unmount(),
-              onUpdateRequested: () => ui.unmount(),
-            }),
+            statements ? h(HostStatements, { value: statements }, dashboard) : dashboard,
           ),
         ),
       ),
@@ -104,8 +113,7 @@ export async function openDashboard(options, createViews) {
         exitOnCtrlC: false,
         interactive: terminal,
         alternateScreen: terminal,
-        // What the process logs only lands over the dashboard when both use the terminal of the process.
-        patchConsole: stdout === process.stdout,
+        patchConsole,
       },
     );
     release = untilAborted(signal, () => ui.unmount());
@@ -113,18 +121,5 @@ export async function openDashboard(options, createViews) {
   } finally {
     release?.();
     pointer?.close();
-    workspace.close();
-    allowGitPrompt();
   }
-  return workspace.takeUpdate();
-}
-
-export async function launchDashboard(options, createViews) {
-  const { stdout = process.stdout } = options;
-  const apply = await openDashboard(options, createViews);
-  if (!apply) return 0;
-  stdout.write('Kitia dashboard is closed. Updating Kitia.\n');
-  const entry = await apply();
-  stdout.write('Kitia is up to date. Restarting the dashboard.\n');
-  return restartDashboardCommand(entry, ['dashboard']);
 }

@@ -105,15 +105,15 @@ const groups = [
   {
     id: 'maintenance',
     title: 'Interfaces and maintenance',
-    intro: 'Use the same Kitia installation for the interactive dashboard, the local browser interface, and scripts.',
+    intro: 'Use the same Kitia installation for the dashboard, in a terminal or in a browser, and for scripts.',
     commands: [
       [
         'kitia dashboard',
-        'Open the interactive terminal dashboard. Running kitia with no arguments does the same thing.',
+        'Open the interactive terminal dashboard. Running kitia with no arguments does the same thing. It needs a terminal of at least 140 columns by 50 rows.',
       ],
       [
         'kitia web',
-        'Start a private browser session for the current project. Use --no-open to print the URL without opening it. Press Ctrl+C in the launch terminal to stop the session.',
+        'Show the same dashboard in a private browser page for the current project. Use --no-open to print the URL without opening it. Press Ctrl+C in the launch terminal to stop the session.',
       ],
       [
         'kitia self-update',
@@ -186,7 +186,7 @@ export function Documentation() {
           </pre>
           <p>
             Remove <code>--dry-run</code> when ready. To explore interactively, run <code>kitia</code> for the terminal
-            dashboard or <code>kitia web</code> for the local browser interface.
+            dashboard or <code>kitia web</code> for the same dashboard in your browser.
           </p>
         </section>
         <section id="cli" aria-labelledby="cli-title">

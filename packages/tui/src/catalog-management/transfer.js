@@ -1,4 +1,3 @@
-import { copyTextToClipboard } from '@grasdouble/kitia-node-adapters/clipboard';
 import { catalogImportConflict, catalogImportSummary } from '@grasdouble/kitia-react-ui/catalog-management';
 import { createElement as h } from 'react';
 
@@ -151,7 +150,7 @@ const importViews = {
 
 async function copyConfiguration(props) {
   const text = `${JSON.stringify(await props.onExportConfiguration?.(), null, 2)}\n`;
-  await (props.onCopyConfiguration ?? copyTextToClipboard)(text);
+  await props.onCopyConfiguration(text);
   return { message: 'Configuration copied to clipboard.' };
 }
 

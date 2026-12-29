@@ -1,32 +1,50 @@
-import { createDashboardMarketplace } from '@grasdouble/kitia-node-adapters/dashboard';
-import { createElement as h, useMemo } from 'react';
+import {
+  createDashboardMarketplace,
+  createDashboardWorkspace,
+  restartDashboardCommand,
+} from '@grasdouble/kitia-node-adapters/dashboard';
 
-import { ContributionScreen, createTuiContributionActions } from '../contributions/index.js';
-import { CatalogPluginInstall } from '../plugins/install.js';
-import { createMarketplacePage } from '../plugins/marketplace.js';
-import { launchDashboard, openDashboard } from './index.js';
+import { createTuiContributionActions } from '../contributions/index.js';
+import { drawDashboard } from './session.js';
 
-function createViews(context) {
-  const ports = createDashboardMarketplace(context);
-  const contributions = createTuiContributionActions(context);
-  const Contribution = ({ resource, scope, onBack }) => {
-    const request = useMemo(() => contributionRequest(resource, scope), [resource, scope]);
-    return h(ContributionScreen, { actions: contributions, request, onBack });
+// Git asks for credentials on the controlling terminal, over the dashboard drawn there. Returns what allows it again.
+function silenceGitPrompt() {
+  const { GIT_TERMINAL_PROMPT } = process.env;
+  process.env.GIT_TERMINAL_PROMPT = '0';
+  return () => {
+    if (GIT_TERMINAL_PROMPT === undefined) delete process.env.GIT_TERMINAL_PROMPT;
+    else process.env.GIT_TERMINAL_PROMPT = GIT_TERMINAL_PROMPT;
   };
-  const NativeInstall = ({ resource, onBack, onChanged }) =>
-    h(CatalogPluginInstall, { marketplaceClients: ports.marketplaceClients, group: resource, onBack, onChanged });
-  return { ...createMarketplacePage({ ...ports, contributions }), NativeInstall, Contribution };
 }
 
-function contributionRequest({ kind, id, managed, catalog }, scope) {
-  return managed ? { kind, id, scope, mode: 'installed', catalog } : { kind, id, scope, mode: 'unmanaged' };
+// Runs the dashboard of the workspace that `options` describe. For a host that draws it elsewhere than on the terminal
+// of the process, and applies the update itself: returns the one the user asked for, if any, once nothing is left open.
+export async function runDashboardSession(options) {
+  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, signal, titleInterval } = options;
+  const allowGitPrompt = silenceGitPrompt();
+  const workspace = createDashboardWorkspace(options);
+  const { actions, context } = workspace;
+  // What the process logs only lands over the dashboard when both use the terminal of the process.
+  const io = { stdin, stdout, stderr, signal, titleInterval, patchConsole: stdout === process.stdout };
+  try {
+    await drawDashboard(io, {
+      actions,
+      marketplace: createDashboardMarketplace(context),
+      contributions: createTuiContributionActions(context),
+    });
+  } finally {
+    workspace.close();
+    allowGitPrompt();
+  }
+  return workspace.takeUpdate();
 }
 
-export function runDashboard(options) {
-  return launchDashboard(options, createViews);
-}
-
-// For a host that draws the dashboard elsewhere than on the terminal of the process, and applies the update itself.
-export function runDashboardSession(options) {
-  return openDashboard(options, createViews);
+export async function runDashboard(options) {
+  const { stdout = process.stdout } = options;
+  const apply = await runDashboardSession(options);
+  if (!apply) return 0;
+  stdout.write('Kitia dashboard is closed. Updating Kitia.\n');
+  const entry = await apply();
+  stdout.write('Kitia is up to date. Restarting the dashboard.\n');
+  return restartDashboardCommand(entry, ['dashboard']);
 }

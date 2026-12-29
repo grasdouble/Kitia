@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 
+import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { render } from 'ink';
 
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
@@ -91,15 +92,17 @@ test('catalog Install key opens the review flow and Enter applies the selected r
       onSelect() {},
       installationScope: 'project',
       installationRoot: root,
-      source: {
-        async inspect(selected, ref) {
-          return {
-            ref,
-            files: [{ path: `${selected.path}/${selected.entry}`, contents: 'installed from catalog' }],
-            audit: { complete: true, findings: [] },
-          };
+      installationLifecycle: createStandaloneInstallations({
+        source: {
+          async inspect(selected, ref) {
+            return {
+              ref,
+              files: [{ path: `${selected.path}/${selected.entry}`, contents: 'installed from catalog' }],
+              audit: { complete: true, findings: [] },
+            };
+          },
         },
-      },
+      }),
     }),
     { ...io, interactive: true, patchConsole: false, exitOnCtrlC: false },
   );

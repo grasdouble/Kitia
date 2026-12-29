@@ -61,6 +61,7 @@ function statusLabel({ updateAvailable, status }) {
 
 function detailFields(resource, message) {
   const { catalog, licenseSpdx, licenseStatus, sourceRef, paths, issues, managed, sourceRepository } = resource;
+  // Only text when the host tells that GitHub has no such repository, as for a sample.
   const source = sourceRepository && `https://github.com/${sourceRepository}`;
   return [
     { label: 'CATALOG', value: catalog !== '-' && catalog },
@@ -70,7 +71,7 @@ function detailFields(resource, message) {
     { label: 'INSTALLED PATH', value: entryPaths(resource).join(' · ') },
     { label: 'ISSUES', value: issues.map(issueLine).join(' · ') },
     { label: 'NOTE', value: !managed && 'Not managed by Kitia; removal requires two confirmations.' },
-    { label: 'SOURCE', value: source, href: source },
+    { label: 'SOURCE', value: source, href: resource.sourceUnpublished ? undefined : source },
     { label: 'SOURCE PATH', value: resource.sourcePath },
     { label: 'MESSAGE', value: message },
   ];
