@@ -136,7 +136,7 @@ Run the formatter and fix commands only on the files of the current lot. When a 
 - **Same output:** `react-ui` changed, and the Web client tests pass without a changed expectation.
 - **Changed on purpose:** a shared rule or adapter changed. List the visible effect, run the CLI and Web tests of that capability, and update the feature matrix. A visible Web change needs the user.
 
-The [local Web alignment](../web-follow-up.md) uses an earlier TUI revision as its baseline. After F, tell the user that this baseline is outdated; do not change that document in a lot.
+The [local Web alignment](../web-follow-up.md) uses commit `951522f`, which includes this work, as its TUI baseline. It lists what changed in the Web through shared code, and the differences to keep.
 
 ## Work in each lot
 
