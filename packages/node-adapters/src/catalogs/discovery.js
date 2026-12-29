@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
+import { spdxExpression } from '@grasdouble/kitia-domain/catalogs';
 import { parse } from 'yaml';
 
 import { prepareInstruction } from '../installations/instructions.js';
@@ -96,8 +97,11 @@ function resourceName(metadata, kind, id, file) {
 
 function resourceLicense(metadata) {
   const rawLicense = metadata.get('license');
-  return typeof rawLicense === 'string' && rawLicense.trim() ? rawLicense.trim() : 'not-declared';
+  const status = typeof rawLicense === 'string' && rawLicense.trim() ? rawLicense.trim() : 'not-declared';
+  const spdx = spdxExpression(status);
+  return { license_status: status, ...(spdx ? { license_spdx: spdx } : {}) };
 }
+
 function resourceMetadata(metadata) {
   const tags = metadata.get('tags');
   const status = metadata.get('status');
@@ -137,7 +141,7 @@ function markdown(root, file, kind, id) {
     kind,
     source_path: kind === 'skill' ? posix.dirname(path) : path,
     description: resourceDescription(metadata, text, match, id),
-    license_status: resourceLicense(metadata),
+    ...resourceLicense(metadata),
     ...resourceMetadata(metadata),
     ...destinationDigests(kind, bytes, path),
     ...(applyTo === undefined ? {} : { apply_to: applyTo }),

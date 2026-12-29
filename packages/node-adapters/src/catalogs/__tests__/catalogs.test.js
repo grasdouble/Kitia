@@ -241,6 +241,14 @@ test('refreshes a pinned repository snapshot with configured resources and nativ
         ['instruction', 'rules'],
       ],
     );
+    assert.deepEqual(
+      snapshot.resources.map(({ license_status, license_spdx }) => [license_status, license_spdx]),
+      [
+        ['MIT', 'MIT'],
+        ['Apache-2.0', 'Apache-2.0'],
+        ['not-declared', undefined],
+      ],
+    );
     assert.equal(snapshot.resources[2].apply_to, '**/*.js');
     assert.equal(snapshot.resources[2].description, 'Rules for JavaScript files. Keep changes local.');
     assert.deepEqual(
@@ -368,8 +376,7 @@ test('reads skill, agent, and instruction records with pinned source and entry p
             kind: 'skill',
             source_path: 'skills/guide',
             description: 'Guide',
-            license_status: 'approved',
-            license_spdx: 'MIT',
+            license_status: 'MIT  OR Apache-2.0',
             tags: ['release'],
             status: 'stable',
           },
@@ -407,8 +414,8 @@ test('reads skill, agent, and instruction records with pinned source and entry p
           id: 'team/guide',
           name: 'guide',
           description: 'Guide',
-          licenseStatus: 'approved',
-          licenseSpdx: 'MIT',
+          licenseStatus: 'MIT  OR Apache-2.0',
+          licenseSpdx: 'MIT OR Apache-2.0',
           tags: ['release'],
           status: 'stable',
           sourceRepository: 'org/team',

@@ -9,6 +9,11 @@ function parseSpdxExpression(value) {
   }
 }
 
+/** The declared license as a normalized SPDX expression, or nothing when it is not one. */
+export function spdxExpression(license) {
+  return parseSpdxExpression(license) && license.trim().replace(/\s+/g, ' ');
+}
+
 function containsLicenseIdentifier(node, identifier) {
   return (
     node.license === identifier ||

@@ -110,3 +110,27 @@ test('catalog import replaces a clone of another repository left under an import
     err: '',
   });
 });
+
+test('catalog import accepts a file of up to 2 MiB and refuses a larger one before any change', async (t) => {
+  const { cwd, invoke, registry } = await fixture(t);
+  const limit = 2 * 1024 * 1024;
+  const importOf = async (name, repository, size) => {
+    const document = JSON.stringify({ catalog_version: 1, sources: [{ name, repository }] });
+    await put(join(cwd, 'configuration.json'), document.padEnd(size));
+    return invoke('import', 'configuration.json');
+  };
+
+  const refused = await importOf('Above', first, limit + 1);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.out, '');
+  assert.match(refused.err, /Catalog configuration must be a JSON file no larger than 2 MiB/);
+  await assert.rejects(readFile(registry), { code: 'ENOENT' });
+
+  for (const [name, repository, size] of [
+    ['Below', first, limit - 1],
+    ['At', second, limit],
+  ]) {
+    const imported = await importOf(name, repository, size);
+    assert.equal(imported.code, 0, `${name}: ${imported.err}`);
+  }
+});

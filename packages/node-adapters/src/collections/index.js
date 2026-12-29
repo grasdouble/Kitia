@@ -2,6 +2,8 @@ import { createHash, generateKeyPairSync, sign, verify, createPublicKey } from '
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
+import { readImportFile } from '../catalog-management/import-file.js';
+
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 function publicKey(key) {
   return key?.type === 'public' ? key : createPublicKey(key);
@@ -173,7 +175,7 @@ export function createCollectionAdapter({
     signature,
     collectionFiles: {
       async read(filePath) {
-        return JSON.parse(await readFile(filePath, 'utf8'));
+        return readImportFile(filePath, 'Resource collection');
       },
       async write(filePath, manifest) {
         await mkdir(dirname(filePath), { recursive: true });

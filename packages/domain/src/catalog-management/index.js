@@ -1,5 +1,6 @@
 import { catalogRepositoryId } from './registry.js';
 
+export { assertImportSize } from './import-size.js';
 export { CATALOG_PRESETS } from './presets.js';
 export { catalogRepositoryId, readRegistryDocument, registryCatalog } from './registry.js';
 

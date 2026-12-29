@@ -296,6 +296,21 @@ test('an import leaves out what is configured and lists what it did', async (t) 
   }
 });
 
+test('a pasted configuration of up to 2 MiB is reviewed, and a larger one is refused', async (t) => {
+  const limit = 2 * 1024 * 1024;
+  const document = JSON.stringify({ catalog_version: 1, sources: [team] });
+  for (const size of [limit - 1, limit]) {
+    const screen = await open(t, { catalogs: [] });
+    await screen.send('I', document.padStart(size), save);
+    assert.match(screen.frame(), /Choose which catalogs to import:/, String(size));
+    screen.close();
+  }
+  const screen = await open(t, { catalogs: [] });
+  await screen.send('I', document.padStart(limit + 1), save);
+  assert.match(screen.frame(), /Catalog configuration must be a JSON file no larger than 2 MiB/);
+  assert.doesNotMatch(screen.frame(), /Choose which catalogs to import:/);
+});
+
 test('a refused import stays in the review with its reason', async (t) => {
   const screen = await open(t, {
     catalogs: [],

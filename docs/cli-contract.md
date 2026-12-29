@@ -1063,7 +1063,8 @@ the catalog they register.
 (`catalog_version`, `sources`), including Basic/Custom modes and path mappings,
 without repository contents. The dashboards export and import the same format;
 other shapes, including `{version, catalogs}`, are refused.
-`kitia catalog import <file>` validates the complete file and merges its
+`kitia catalog import <file>` refuses a file larger than 2 MiB, and the dashboard
+refuses a larger pasted text. It validates the complete file and merges its
 definitions into the current registry. Entries that conflict with an existing
 catalog name or repository are skipped individually; non-conflicting entries
 are imported. Repositories compare without case, a trailing slash, or `.git`.
@@ -1086,9 +1087,10 @@ and metadata. The manifest contains no upstream resource content. The optional
 `--signing-key` reads an Ed25519 private PEM file and signs the canonical
 version-1 manifest before writing it.
 
-`kitia collection import <file> [--trusted-key <public-pem>]` validates the
-entire manifest and all catalog conflicts before publishing any files. The
-optional public PEM file is the importer's out-of-band approved key; the
+`kitia collection import <file> [--trusted-key <public-pem>]` refuses a file
+larger than 2 MiB. It validates the entire manifest and all catalog conflicts
+before publishing any files. The optional public PEM file is the importer's
+out-of-band approved key; the
 manifest's `key_id` is its `sha256:` fingerprint (SHA-256 of DER/SPKI public
 key bytes), not a key or trust assertion. Signed imports fail closed without
 that key, on fingerprint mismatch, or after any signed-content alteration.
@@ -1158,8 +1160,9 @@ internally whitespace-normalized. A value that is not a valid single SPDX
 identifier or expression matches the upstream `license_status` exactly against
 the trimmed filter. Indexing preserves non-empty upstream `license_status`,
 uses `not-declared` when the upstream value is missing or blank, and adds
-normalized `license_spdx` only for a valid SPDX expression. Kitia never infers
-a missing license.
+normalized `license_spdx` only for a valid SPDX expression. An index or a
+resource collection saved without `license_spdx` gets it from `license_status`
+when it is read, without a refresh. Kitia never infers a missing license.
 
 
 `check --json`, `doctor --json`, and `install/update/uninstall --dry-run --json`

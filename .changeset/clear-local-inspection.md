@@ -17,6 +17,7 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Adding or editing a catalog in the dashboard indexes its repository before saving it, so its resources are listed at once; a repository that cannot be read leaves your catalogs unchanged.
     - Removing a catalog, from the CLI or the dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
     - Exchange catalog configurations between the CLI and the dashboard in one format. Imports say why each ignored catalog was skipped, and the dashboard also lists what was added, refreshed, or failed.
+    - A catalog configuration larger than 2 MiB is no longer imported, from a file or pasted in the dashboard, as was already the case for resource collections.
     - Catalogs keep working when Git rewrites repository URLs with `url.<base>.insteadOf`.
     - See whether a configured catalog is current or behind upstream in the dashboard without changing the saved index.
     - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count.

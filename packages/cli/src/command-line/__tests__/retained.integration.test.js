@@ -393,6 +393,47 @@ test('collection argv exports by catalog name and imports pinned references with
   assert.equal(validated.code, 0);
 });
 
+test('collection argv imports a file of up to 2 MiB and refuses a larger one before any change', async (t) => {
+  const options = await fixture(t);
+  const document = JSON.stringify({
+    collection_version: 1,
+    catalogs: [
+      {
+        ...source,
+        source_ref: pin,
+        resources: [
+          { kind: 'skill', id: 'review', source_path: 'skills/review', description: 'Review', license_status: 'MIT' },
+        ],
+      },
+    ],
+  });
+  const limit = 2 * 1024 * 1024;
+  for (const [label, size] of [
+    ['below', limit - 1],
+    ['at', limit],
+  ]) {
+    await writeFile(join(options.cwd, `${label}.json`), document.padEnd(size));
+    const imported = await invoke(['collection', 'import', `${label}.json`], {
+      ...options,
+      configDir: join(options.cwd, label),
+    });
+    assert.equal(imported.code, 0, `${label}: ${imported.err}`);
+  }
+
+  const configDir = join(options.cwd, 'above');
+  // Two-byte characters: the limit counts bytes.
+  const oversized = JSON.stringify({ note: 'é'.repeat(limit / 2) });
+  assert.ok(oversized.length < limit);
+  for (const contents of [document.padEnd(limit + 1), oversized]) {
+    await writeFile(join(options.cwd, 'above.json'), contents);
+    const refused = await invoke(['collection', 'import', 'above.json'], { ...options, configDir });
+    assert.equal(refused.code, 1);
+    assert.equal(refused.out, '');
+    assert.match(refused.err, /Resource collection must be a JSON file no larger than 2 MiB/);
+    await assert.rejects(readFile(join(configDir, 'catalogSources.json')), { code: 'ENOENT' });
+  }
+});
+
 test('collection argv requires the explicitly trusted key for signed imports and leaves rejected targets unchanged', async (t) => {
   const options = await fixture(t);
   await jsonFile(join(options.configDir, 'catalogSources.json'), { catalog_version: 1, sources: [source] });

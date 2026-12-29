@@ -1,3 +1,4 @@
+import { assertImportSize } from '@grasdouble/kitia-domain/catalog-management';
 import { catalogImportConflict, catalogImportSummary } from '@grasdouble/kitia-react-ui/catalog-management';
 import { createElement as h } from 'react';
 
@@ -28,6 +29,7 @@ function pasted(content, input, key) {
 }
 
 function parsed(content) {
+  assertImportSize('Catalog configuration', new TextEncoder().encode(content).byteLength);
   const document = JSON.parse(content);
   if (document?.catalog_version === 1 && Array.isArray(document.sources)) return document;
   throw new Error('Configuration must include catalog_version 1 and a sources array.');

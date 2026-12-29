@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import {
@@ -10,6 +10,7 @@ import {
   removeIndexedCatalog,
 } from '@grasdouble/kitia-application/catalog-management';
 import { CATALOG_PRESETS, catalogRepositoryId } from '@grasdouble/kitia-domain/catalog-management';
+import { readImportFile } from '@grasdouble/kitia-node-adapters/catalog-management';
 
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 
@@ -95,7 +96,7 @@ async function exportConfig(args, ctx) {
 }
 
 async function readImport(file) {
-  const document = JSON.parse(await readFile(file, 'utf8'));
+  const document = await readImportFile(file, 'Catalog configuration');
   if (document?.catalog_version !== 1 || !Array.isArray(document.sources))
     throw invalidArgument('Unsupported catalog configuration');
   return document;

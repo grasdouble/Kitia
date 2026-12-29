@@ -60,15 +60,9 @@ const fixtureResource = {
   license_status: 'not-declared',
 };
 
-function writeInstallationCatalog() {
-  const repository = fs.mkdtempSync(path.join(temporary, 'upstream-'));
+function commitFixture(repository) {
   const git = (...args) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
   git('init', '-b', 'main');
-  for (const { kind, source_path: sourcePath } of installationResources) {
-    const file = path.join(repository, sourcePath, ...(kind === 'skill' ? ['SKILL.md'] : []));
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, '# Contract fixture\n');
-  }
   git('add', '.');
   git(
     '-c',
@@ -80,7 +74,17 @@ function writeInstallationCatalog() {
     '-m',
     'Fixture',
   );
-  writeCatalog('Fixture', 'example/catalog', installationResources, git('rev-parse', 'HEAD'), repository);
+  return git('rev-parse', 'HEAD');
+}
+
+function writeInstallationCatalog() {
+  const repository = fs.mkdtempSync(path.join(temporary, 'upstream-'));
+  for (const { kind, source_path: sourcePath } of installationResources) {
+    const file = path.join(repository, sourcePath, ...(kind === 'skill' ? ['SKILL.md'] : []));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '# Contract fixture\n');
+  }
+  writeCatalog('Fixture', 'example/catalog', installationResources, commitFixture(repository), repository);
 }
 
 function invoke(args, { cwd = temporary, env = {}, preload = false, parseJson = true } = {}) {
@@ -115,6 +119,85 @@ test('packaged CLI discovery returns a versioned resource array', () => {
     result.json.map(({ catalog: name, kind, id }) => ({ catalog: name, kind, id })),
     [baseline.discovery.resource],
   );
+});
+
+const licensedResources = [
+  ['skill', 'mit-skill', 'skills/mit-skill', 'MIT'],
+  ['agent', 'mit-agent', 'agents/mit-agent.agent.md', 'MIT'],
+  ['instruction', 'mit-rule', 'instructions/mit-rule.instructions.md', 'MIT'],
+  ['skill', 'dual-license', 'skills/dual-license', 'MIT  OR Apache-2.0'],
+  ['agent', 'custom-license', 'agents/custom-license.agent.md', 'Acme commercial license'],
+  ['instruction', 'no-license', 'instructions/no-license.instructions.md'],
+].map(([kind, id, source_path, license]) => ({ kind, id, source_path, license }));
+
+function licensedRepository() {
+  const repository = fs.mkdtempSync(path.join(temporary, 'licensed-'));
+  for (const { kind, id, source_path: sourcePath, license } of licensedResources) {
+    const file = path.join(repository, sourcePath, ...(kind === 'skill' ? ['SKILL.md'] : []));
+    const lines = [
+      '---',
+      `name: ${id}`,
+      'description: Licensed.',
+      ...(license ? [`license: ${license}`] : []),
+      '---',
+      '',
+    ];
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lines.join('\n'));
+  }
+  // A license file is never a source: Kitia reads the license each resource declares.
+  fs.writeFileSync(path.join(repository, 'skills/mit-skill/LICENSE'), 'Apache License 2.0\n');
+  return repository;
+}
+
+function assertLicenseFilters() {
+  const listed = (...args) => {
+    const result = invoke(['list', ...args, '--json']);
+    assert.equal(result.status, 0, result.stderr);
+    assertSchema(validateDiscovery, result.json);
+    return result.json;
+  };
+  const ids = (license) =>
+    listed('--license', license)
+      .map(({ id }) => id)
+      .sort();
+  assert.deepEqual(ids('MIT'), ['dual-license', 'mit-agent', 'mit-rule', 'mit-skill']);
+  assert.deepEqual(ids('MIT OR Apache-2.0'), ['dual-license']);
+  assert.deepEqual(ids('Acme commercial license'), ['custom-license']);
+  assert.deepEqual(ids('not-declared'), ['no-license']);
+  assert.deepEqual(
+    Object.fromEntries(listed().map((entry) => [entry.id, [entry.license_status, entry.license_spdx]])),
+    {
+      'mit-skill': ['MIT', 'MIT'],
+      'mit-agent': ['MIT', 'MIT'],
+      'mit-rule': ['MIT', 'MIT'],
+      'dual-license': ['MIT  OR Apache-2.0', 'MIT OR Apache-2.0'],
+      'custom-license': ['Acme commercial license', undefined],
+      'no-license': ['not-declared', undefined],
+    },
+  );
+}
+
+test('packaged CLI filters a refreshed catalog by license for every resource kind', () => {
+  const repository = licensedRepository();
+  commitFixture(repository);
+  writeCatalog('Licensed', 'example/licensed', [], undefined, repository);
+  const refreshed = invoke(['catalog', 'refresh', 'Licensed'], { parseJson: false });
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  assertLicenseFilters();
+});
+
+test('packaged CLI filters by license an index saved without license_spdx', () => {
+  writeCatalog(
+    'Licensed',
+    'example/licensed',
+    licensedResources.map(({ license = 'not-declared', ...resource }) => ({
+      ...resource,
+      description: 'Licensed.',
+      license_status: license,
+    })),
+  );
+  assertLicenseFilters();
 });
 
 test('packaged CLI check report matches the version-1 baseline', () => {

@@ -1,7 +1,9 @@
 import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join, posix } from 'node:path';
+
+import { spdxExpression } from '@grasdouble/kitia-domain/catalogs';
 
 export { createCatalogIndexRefresher, createCatalogRepositoryReader } from './refresh.js';
-import { basename, dirname, join, posix } from 'node:path';
 
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
 const RESOURCE_STATUSES = new Set(['experimental', 'stable', 'deprecated']);
@@ -92,11 +94,15 @@ function resourceDetails(resource) {
   const applyTo = resource.applyTo ?? resource.apply_to;
   return {
     ...metadataDetails(resource),
-    ...(resource.license_spdx === undefined
-      ? {}
-      : { licenseSpdx: requiredString(resource.license_spdx, 'license_spdx') }),
     ...(applyTo === undefined ? {} : { applyTo: applyToValue(applyTo) }),
   };
+}
+
+// Taken from the declared license, as an index saved by another version or by an import may lack `license_spdx`.
+function licenseDetails(resource) {
+  const licenseStatus = requiredString(resource.license_status, 'resource license_status');
+  const licenseSpdx = spdxExpression(licenseStatus);
+  return { licenseStatus, ...(licenseSpdx ? { licenseSpdx } : {}) };
 }
 
 const discoveryMetadata = [
@@ -133,7 +139,7 @@ function resourceRecord(resource, index, catalog) {
     id,
     name: id.split('/').at(-1),
     description: requiredString(value.description, 'resource description'),
-    licenseStatus: requiredString(value.license_status, 'resource license_status'),
+    ...licenseDetails(value),
     sourceRepository: index.source_repository,
     sourceRef: index.source_ref,
     ref: index.source_ref,
