@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmod, copyFile, link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
+import { nodeExecutable } from '../../__tests__/node-executable.js';
 import { createNativeMarketplaceClients } from '../../plugins/index.js';
 import { claudeHelp } from './claude-help.js';
 
@@ -421,17 +422,9 @@ test('native executable resolution uses the configured PATH and preserves client
   const root = await mkdtemp(join(tmpdir(), 'kitia-native-plugin-path-'));
   const bin = join(root, 'bin');
   await mkdir(bin);
-  const executable = join(bin, process.platform === 'win32' ? 'claude.exe' : 'claude');
-  const node = await realpath(process.execPath);
-  try {
-    await link(node, executable);
-  } catch (error) {
-    if (error.code !== 'EXDEV') throw error;
-    await copyFile(node, executable);
-  }
-  const preload = join(bin, 'fixture.cjs');
-  await writeFile(
-    preload,
+  const options = await nodeExecutable(
+    bin,
+    'claude',
     `const { basename } = require('node:path');
 if ([basename(process.argv[1]), ...process.argv.slice(2)].join(' ') !== 'plugin list --json') {
   require('node:fs').writeSync(2, 'native client detail');
@@ -447,7 +440,7 @@ process.exit(0);
       env: {
         ...process.env,
         PATH: `${bin}${process.env.PATH ? `${delimiter}${process.env.PATH}` : ''}`,
-        NODE_OPTIONS: `--require ${JSON.stringify(preload.replaceAll('\\', '/'))}`,
+        ...options,
       },
     });
     assert.equal((await clients.claude.listPlugins())[0].id, 'review@team');

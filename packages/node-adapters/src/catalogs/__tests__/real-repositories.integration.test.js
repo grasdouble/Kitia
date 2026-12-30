@@ -90,6 +90,17 @@ test('tags or a status of another tool, a BOM and spaces after the marks do not 
   assert.equal(resources.find(({ id }) => id === 'marked').description, 'Write short sentences.');
 });
 
+test('a file that makes a catalog fail is named by its path in the repository', async (t) => {
+  for (const [path, contents, problem] of [
+    ['skills/bad/SKILL.md', '# No name\n', 'must define a non-empty name'],
+    ['agents/bad.md', '---\nname: bad\n', 'Unclosed YAML frontmatter in'],
+  ]) {
+    const { refresh } = await catalog(t, { [path]: contents });
+    const { message } = await refresh().then(assert.fail, (error) => error);
+    assert.ok([`${path} ${problem}`, `${problem} ${path}`].includes(message), message);
+  }
+});
+
 test('a refresh follows a changed default branch', async (t) => {
   const { git, commit, indexed } = await catalog(t, { 'skills/one/SKILL.md': document('one') });
   assert.deepEqual(ids(await indexed()), ['skill:one']);

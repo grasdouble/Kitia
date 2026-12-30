@@ -407,10 +407,12 @@ test('a review tells its patches and what the rules left out, and publishes adde
   });
   const request = { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'review', exclude: ['notes.md'] };
   const proposal = await prepareContributionProposal(request, ports);
+  // Windows keeps no executable bit, so Kitia cannot read one there.
+  const mode = process.platform === 'win32' ? '100644' : '100755';
   const { patches, excluded } = await ports.describe(proposal);
   assert.deepEqual(excluded, ['node_modules']);
   assert.deepEqual([...patches.keys()].sort(), ['skills/review/SKILL.md', 'skills/review/run.sh']);
-  assert.match(patches.get('skills/review/run.sh'), /new file mode 100755[\s\S]*\+#!\/bin\/sh/);
+  assert.match(patches.get('skills/review/run.sh'), new RegExp(`new file mode ${mode}[\\s\\S]*\\+#!/bin/sh`));
   assert.match((await run('git', ['ls-remote', '--heads', fixture.remote])).stdout, /^\S+\trefs\/heads\/main\n$/);
 
   await withGitIdentity(() => submitContributionProposal(proposal, ports, { confirmed: true }));
@@ -423,7 +425,7 @@ test('a review tells its patches and what the rules left out, and publishes adde
       .map((line) => [line.slice(0, 6), line.split('\t')[1]]),
     [
       ['100644', 'skills/review/SKILL.md'],
-      ['100755', 'skills/review/run.sh'],
+      [mode, 'skills/review/run.sh'],
     ],
   );
 });

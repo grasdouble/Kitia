@@ -188,7 +188,7 @@ test('the installed plugins wrap with the arrows and stop at both ends with the 
 
 test('an inventory that a client cannot give says that it is incomplete', async (t) => {
   const { io } = await openInstalled(t, { fail: 'plugin list' }, []);
-  assert.match(lastFrame(io), /Native plugin inventory is incomplete\. Open Marketplace \(M\) for details\./);
+  await waitFor(io, /Native plugin inventory is incomplete\. Open Marketplace \(M\) for details\./);
 });
 
 test('the rows tell the activation, the details the rest, and the search reads both', async (t) => {

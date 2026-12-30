@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
+import { nodeExecutable } from '../../__tests__/node-executable.js';
 import { gitEnvironment } from '../git-environment.js';
 import { createGithubRunner, isNotFound, readableGithub } from '../github.js';
 
@@ -43,9 +44,14 @@ test('a missing GitHub CLI says how to install it, and any other failure is kept
 test('the GitHub CLI is asked about github.com, without a question on the terminal', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'kitia-gh-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const script = `#!${process.execPath}\nconsole.log(process.env.GH_HOST, process.env.GH_PROMPT_DISABLED, process.argv[2]);\n`;
-  await writeFile(join(directory, 'gh'), script, { mode: 0o755 });
-  const run = createGithubRunner({ env: { PATH: directory, GH_HOST: 'github.example.com' } });
+  // Node takes the first argument as the path of a script.
+  const script = `const { GH_HOST, GH_PROMPT_DISABLED } = process.env;
+const text = [GH_HOST, GH_PROMPT_DISABLED, require('node:path').basename(process.argv[1])].join(' ');
+require('node:fs').writeSync(1, text + '\\n');
+process.exit(0);
+`;
+  const options = await nodeExecutable(directory, 'gh', script);
+  const run = createGithubRunner({ env: { ...options, PATH: directory, GH_HOST: 'github.example.com' } });
   assert.equal((await run(['auth'])).stdout, 'github.com 1 auth');
 });
 

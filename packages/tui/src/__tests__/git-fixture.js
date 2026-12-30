@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -15,7 +16,7 @@ export async function serveFixtureRepository(t, files, later = []) {
   const configuration = join(root, 'gitconfig');
   await writeFile(
     configuration,
-    `[url "file://${repository}"]\n\tinsteadOf = https://github.com/fixture/team-tools\n[protocol "https"]\n\tallow = never\n`,
+    `[url "${pathToFileURL(repository).href}"]\n\tinsteadOf = https://github.com/fixture/team-tools\n[protocol "https"]\n\tallow = never\n`,
   );
   const previous = {
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
@@ -27,7 +28,7 @@ export async function serveFixtureRepository(t, files, later = []) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   });
   const store = async (changed) => {
     for (const [path, contents] of Object.entries(changed)) {

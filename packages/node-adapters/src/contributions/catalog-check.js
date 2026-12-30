@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import { sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { discoverConfiguredRepository } from '../catalogs/discovery.js';
@@ -13,9 +14,9 @@ function indexed(checkout, { catalog, setup, mappings }) {
   return discoverConfiguredRepository(checkout, { name: catalog, setup, ...mapped }).resources;
 }
 
-// The messages name files of the checkout, which the user does not know.
+// An error of the system names a file of the checkout, which the user does not know.
 function indexProblem(checkout, error) {
-  return [realpathSync(checkout), checkout].reduce((text, root) => text.replaceAll(`${root}/`, ''), error.message);
+  return [realpathSync(checkout), checkout].reduce((text, root) => text.replaceAll(`${root}${sep}`, ''), error.message);
 }
 
 const identities = (resources) => resources.map(({ kind, id, source_path }) => `${kind}:${id}:${source_path}`).sort();

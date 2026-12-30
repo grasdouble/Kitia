@@ -19,8 +19,8 @@ import {
   up,
   waitFor,
 } from '../../__tests__/dashboard-harness.js';
-import { unreachableRepositories } from '../../__tests__/fake-clients.js';
 import { serveFixtureRepository } from '../../__tests__/git-fixture.js';
+import { unreachableRepositories } from '../../__tests__/remote-repositories.js';
 
 const file = (step) => `---\nname: skill-01\ndescription: Reviews.\nlicense: MIT\n---\nStep ${step}.\n`;
 const manifest = (version) => JSON.stringify({ name: 'flow', version, description: 'Flow.' });
@@ -109,7 +109,7 @@ test('a resource without commits says so', async (t) => {
 test('commits that cannot be listed name the repository and the path', async (t) => {
   const options = await served(t);
   const io = await openAdd(t, 160, 50, options);
-  await unreachableRepositories(t);
+  unreachableRepositories(t);
   await send(io, 'v');
   await waitFor(io, /VERSIONS FAILED/);
   const text = lastFrame(io).replace(/[│\s]+/g, ' ');

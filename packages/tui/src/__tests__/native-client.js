@@ -8,12 +8,13 @@ import { fakeClients } from './fake-clients.js';
 
 // The fake clients of `state`, and what the dashboard `io` made them run: only `changes` are not reads.
 export async function nativeClients(t, state) {
-  const PATH = await fakeClients(t, state);
+  const env = await fakeClients(t, state);
+  const { PATH } = env;
   const calls = async () => (await readFile(join(PATH, 'calls.log'), 'utf8')).split('\n');
   const changes = async () =>
     (await calls()).filter((call) => / (add|install|update|enable|disable|uninstall|remove) /.test(call));
   return {
-    env: { PATH },
+    env,
     changes,
     release: () => writeFile(join(PATH, 'release'), ''),
     // Waits until the client runs the command.

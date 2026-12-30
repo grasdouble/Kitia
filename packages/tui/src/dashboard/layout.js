@@ -22,12 +22,12 @@ export function tableLine(values, widths) {
   return values.map((value, index) => fitColumn(value, widths[index])).join(' ');
 }
 
-// The pieces of a word wider than the line. A path breaks after a slash.
+// The pieces of a word wider than the line. A path breaks after a slash, or a backslash on Windows.
 function brokenWord(word, width) {
   const pieces = [];
   let rest = word;
   while (rest.length > width) {
-    const slash = rest.lastIndexOf('/', width - 1);
+    const slash = Math.max(...['/', '\\'].map((separator) => rest.lastIndexOf(separator, width - 1)));
     const end = slash > 0 ? slash + 1 : width;
     pieces.push(rest.slice(0, end));
     rest = rest.slice(end);

@@ -38,6 +38,7 @@ test('text wraps between words, and a long path after a slash', () => {
     'naming',
   ]);
   assert.deepEqual(wrapText('fixture/team-tools/skills/api-design', 20), ['fixture/team-tools/', 'skills/api-design']);
+  assert.deepEqual(wrapText('C:\\Users\\someone\\projects\\team', 20), ['C:\\Users\\someone\\', 'projects\\team']);
   assert.deepEqual(wrapText('a'.repeat(25), 10), ['a'.repeat(10), 'a'.repeat(10), 'a'.repeat(5)]);
   assert.deepEqual(wrapText('', 10), ['']);
 });

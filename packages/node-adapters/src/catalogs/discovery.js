@@ -61,6 +61,11 @@ function repositoryPath(root, file) {
     .join('/');
 }
 
+// How messages name a file: by its path in the repository, as the user does not know where its clone is.
+function displayPath(root, file) {
+  return relative(realpathSync(root), file).split(sep).join('/');
+}
+
 function resourceDescription(metadata, text, match, id) {
   const rawDescription = metadata.get('description');
   return (
@@ -75,10 +80,10 @@ function resourceDescription(metadata, text, match, id) {
   );
 }
 
-function resourceName(metadata, kind, id, file) {
+function resourceName(metadata, kind, id, path) {
   const rawName = metadata.get('name');
   const name = kind === 'instruction' && (typeof rawName !== 'string' || !rawName.trim()) ? id : rawName;
-  if (typeof name !== 'string' || !name.trim()) throw new Error(`${file} must define a non-empty name`);
+  if (typeof name !== 'string' || !name.trim()) throw new Error(`${path} must define a non-empty name`);
   return name;
 }
 
@@ -129,8 +134,8 @@ function markdown(root, file, kind, name) {
   const path = repositoryPath(root, file);
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   const instruction = kind === 'instruction' ? prepareInstruction(bytes, path) : undefined;
-  const metadata = instruction?.values ?? readFrontmatter(text, file);
-  resourceName(metadata, kind, id, file);
+  const metadata = instruction?.values ?? readFrontmatter(text, path);
+  resourceName(metadata, kind, id, path);
   const digests = destinationDigests(kind, bytes, path);
   return {
     id,
@@ -153,7 +158,7 @@ function markdownFile(root, file, item, kind, suffix, found) {
 function visitMarkdown(root, directory, kind, suffix, found) {
   for (const item of entries(directory)) {
     const file = join(directory, item.name);
-    if (item.isSymbolicLink()) throw new Error(`Symbolic links are not allowed: ${file}`);
+    if (item.isSymbolicLink()) throw new Error(`Symbolic links are not allowed: ${displayPath(root, file)}`);
     if (item.isDirectory()) visitMarkdown(root, file, kind, suffix, found);
     else markdownFile(root, file, item, kind, suffix, found);
   }

@@ -20,7 +20,8 @@ import {
   waitFor,
   wheel,
 } from '../../__tests__/dashboard-harness.js';
-import { fakeClients, unreachableRepositories } from '../../__tests__/fake-clients.js';
+import { fakeClients } from '../../__tests__/fake-clients.js';
+import { setVariables, unreachableRepositories } from '../../__tests__/remote-repositories.js';
 
 // The whole frame is what the terminal shows: nothing has scrolled away, and every expected line is in it.
 function assertFits(io, ...expected) {
@@ -96,8 +97,8 @@ async function assertPagesSelection(io, name, names) {
 
 test('installed plugins fit 140 × 50 and arrows keep the selection in view', async (t) => {
   const plugins = ids('plugin', 40).map((id) => `${id}@acme`);
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], plugins } });
-  const io = await open(t, { env: { PATH } });
+  const env = await fakeClients(t, { claude: { markets: ['acme'], plugins } });
+  const io = await open(t, { env });
   await send(io, 'm');
   // The first frame with the rows is drawn before Ink has measured the panes: it shows one row and no details.
   await waitFor(io, /CLIENT/);
@@ -111,8 +112,8 @@ test('installed plugins fit 140 × 50 and arrows keep the selection in view', as
 
 test('overflowing installed plugins follow the legacy arrows and wheel with the selected row in view', async (t) => {
   const plugins = ids('plugin', 40).map((id) => `${id}@acme`);
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], plugins }, copilot: {} });
-  const io = await open(t, { env: { PATH } });
+  const env = await fakeClients(t, { claude: { markets: ['acme'], plugins }, copilot: {} });
+  const io = await open(t, { env });
   await send(io, 'm');
   await waitFor(io, /CLIENT/);
   const shown = () =>
@@ -142,7 +143,7 @@ test('overflowing installed plugins follow the legacy arrows and wheel with the 
 });
 
 test('Manage Catalog fits 140 × 50 with unreachable catalogs and keeps the selection in view', async (t) => {
-  await unreachableRepositories(t);
+  unreachableRepositories(t);
   const io = await open(t, { otherCatalogs: ids('team', 40) });
   await send(io, 'g');
   await waitFor(io, /UNKNOWN/);
@@ -172,7 +173,7 @@ test('Manage Catalog fits 140 × 50 with unreachable catalogs and keeps the sele
 });
 
 test('Manage Catalog dialogs with long content fit 140 × 50 and keep their actions and selection in view', async (t) => {
-  await unreachableRepositories(t);
+  unreachableRepositories(t);
   const io = await open(t, { otherCatalogs: ids('team', 40) });
   await send(io, 'g');
   await waitFor(io, /UNKNOWN/);
@@ -189,10 +190,11 @@ test('Manage Catalog dialogs with long content fit 140 × 50 and keep their acti
   assertFits(io, 'CONTINUE', 'CANCEL', 'ENTER CONTINUE');
   await send(io, escape);
 
+  // No clipboard command is on the PATH: the dialog shows the reason.
+  setVariables(t, { PATH: io.root });
   await send(io, 'x');
   await send(io, enter);
-  // No clipboard command is on the PATH: the dialog shows the reason.
-  await waitFor(io, /pbcopy|wl-copy|xclip/);
+  await waitFor(io, /spawn (?:pbcopy|clip) |wl-copy/);
   assertFits(io, 'EXPORT CATALOGS', 'CLOSE');
   await send(io, enter);
 
@@ -230,7 +232,7 @@ test('Add shows every filter value in full at 140 × 50', async (t) => {
 
 test('the contribution form fits 140 × 50 with every field and its actions', async (t) => {
   // Without the GitHub CLI, the form says so.
-  const io = await open(t, { userSkills: ids('local', 2), env: { PATH: await fakeClients(t, {}) } });
+  const io = await open(t, { userSkills: ids('local', 2), env: await fakeClients(t, {}) });
   await waitFor(io, /›  local-01/);
   await click(io, 'Contribute');
   await waitFor(io, /Choose what to publish/);
@@ -248,8 +250,8 @@ test('the contribution form fits 140 × 50 with every field and its actions', as
 
 test('marketplace management fits 140 × 50, with its actions and the selected row in view', async (t) => {
   const markets = ids('market', 40);
-  const PATH = await fakeClients(t, { claude: { markets }, copilot: { markets: ['market-40'] } });
-  const io = await open(t, { env: { PATH } });
+  const env = await fakeClients(t, { claude: { markets }, copilot: { markets: ['market-40'] } });
+  const io = await open(t, { env });
   await send(io, 'm');
   await waitFor(io, /Refresh inventory/);
   await send(io, 'g');
@@ -268,8 +270,8 @@ test('marketplace management fits 140 × 50, with its actions and the selected r
 
 test('marketplace offers fit 140 × 50 and keep the selected offer in view', async (t) => {
   const offers = ids('offer', 40).map((id) => `${id}@acme`);
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], offers } });
-  const io = await open(t, { env: { PATH } });
+  const env = await fakeClients(t, { claude: { markets: ['acme'], offers } });
+  const io = await open(t, { env });
   await send(io, 'm');
   await waitFor(io, /Refresh inventory/);
   await send(io, 'a');
@@ -300,8 +302,8 @@ test('marketplace offers fit 140 × 50 and keep the selected offer in view', asy
 test('the page keys page overflowing marketplace details and leave the selection', async (t) => {
   const offers = ids('offer', 40).map((id) => `${id}@acme`);
   const summary = 'A long description of the offer. '.repeat(120);
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], offers, summary } });
-  const io = await open(t, { env: { PATH } });
+  const env = await fakeClients(t, { claude: { markets: ['acme'], offers, summary } });
+  const io = await open(t, { env });
   await send(io, 'm');
   await waitFor(io, /Refresh inventory/);
   await send(io, 'a');

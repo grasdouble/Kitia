@@ -19,7 +19,7 @@ async function repository(directory, skillFiles) {
 // other protocol: indexing never reaches the network.
 export async function localRepositories(t, remotes) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-remotes-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10 }));
   const entries = Object.entries(remotes);
   const settings = { GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: String(entries.length) };
   for (const [index, [url, skillFiles]] of entries.entries()) {

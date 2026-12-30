@@ -252,7 +252,7 @@ export async function openDashboard(
   void started?.(io);
   t.after(async () => {
     await quit(io, completion);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   });
   await waitFor(io, ready);
   await loaded(io);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, rename, rm, stat, symlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
 
 import { exists, lockPath, put, read, workspace } from './catalog-workspace.js';
@@ -32,6 +32,17 @@ async function catalog(t, files) {
   const recorded = async () => Object.keys((await context.lock()).sources.Team.skills.review.files).sort();
   return { ...context, publish, release, install, recorded };
 }
+
+// The names under a directory, with slashes.
+const namesIn = async (directory, keep = () => true) =>
+  (await readdir(directory, { recursive: true, withFileTypes: true }))
+    .filter(keep)
+    .map((item) =>
+      join(item.parentPath, item.name)
+        .slice(directory.length + 1)
+        .replaceAll(sep, '/'),
+    )
+    .sort();
 
 // Whether two names that only differ by their case are one file here.
 async function ignoresCase(project) {
@@ -213,7 +224,7 @@ for (const [name, from, to] of [
     await succeeds('update', 'skill', 'review');
     assert.equal(await read(project, `${skill}/${to}`), 'two\n');
     assert.deepEqual(await recorded(), [`${skill}/SKILL.md`, `${skill}/${to}`].sort());
-    const names = await readdir(join(project, skill), { recursive: true });
+    const names = await namesIn(join(project, skill));
     assert.ok(names.includes(to), names.join());
     assert.ok(!names.includes(from), names.join());
     await succeeds('check');
@@ -501,11 +512,7 @@ async function shipsNames(t, files) {
   };
   await publishNames(files.map((path) => [null, path, 'one\n']));
   await context.install('skill', 'review');
-  const names = async () =>
-    (await readdir(join(context.project, skill), { recursive: true, withFileTypes: true }))
-      .filter((item) => item.isFile())
-      .map((item) => join(item.parentPath, item.name).slice(join(context.project, skill).length + 1))
-      .sort();
+  const names = () => namesIn(join(context.project, skill), (item) => item.isFile());
   return { ...context, publishNames, names };
 }
 

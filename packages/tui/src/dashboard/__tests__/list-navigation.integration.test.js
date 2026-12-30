@@ -24,7 +24,7 @@ import { fakeClients } from '../../__tests__/fake-clients.js';
 const selected = (io) => lastFrame(io).match(/› +(local-\d\d) +skill/)?.[1];
 
 async function openInventory(t) {
-  const io = await openDashboard(t, 140, 50, { userSkills: ids('local', 3), env: { PATH: await fakeClients(t, {}) } });
+  const io = await openDashboard(t, 140, 50, { userSkills: ids('local', 3), env: await fakeClients(t, {}) });
   await waitFor(io, /›  local-01/);
   return io;
 }

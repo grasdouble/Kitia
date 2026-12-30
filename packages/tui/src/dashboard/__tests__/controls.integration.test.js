@@ -141,8 +141,8 @@ test('Tab goes back to the actions after the last one was used', async (t) => {
 });
 
 test('the marketplace pages share the grouped actions, the scope order and the slash key', async (t) => {
-  const PATH = await fakeClients(t, { claude: { markets: ['acme'], offers: ['tool@acme'], plugins: ['own@acme'] } });
-  const io = await openDashboard(t, 160, 50, { env: { PATH } });
+  const env = await fakeClients(t, { claude: { markets: ['acme'], offers: ['tool@acme'], plugins: ['own@acme'] } });
+  const io = await openDashboard(t, 160, 50, { env });
   await send(io, 'm');
   await waitFor(io, /own@acme/);
   // The section tabs, the scope, the search, the sort, then the buttons.

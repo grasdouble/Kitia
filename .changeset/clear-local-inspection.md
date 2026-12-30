@@ -58,7 +58,7 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - An inventory that names files outside a resource's own destinations is refused, and installing the same identifier from a second catalog too.
     - A client directory can be a symbolic link to another directory of the same project or home directory, but not into a `.git` directory.
     - A catalog configuration that is a symbolic link stays one, and a change is refused when the file it leads to is missing.
-    - Catalog refreshes follow a changed default branch, repair a damaged local copy, and never wait for Git credentials. Line endings set by Git no longer cause a false "update available".
+    - Catalog refreshes follow a changed default branch, repair a damaged local copy, and never wait for Git credentials. Line endings set by Git no longer cause a false "update available". A file that makes a refresh fail is named by its path in the repository.
     - Importing a collection is refused when it holds a catalog that you already configured.
     - An audited install says which rule, file, and line blocks it.
     - Skills installed by an earlier Kitia through the GitHub CLI can be contributed, and a proposal that would make its catalog unreadable is blocked.

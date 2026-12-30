@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -20,8 +19,8 @@ import {
   waitFor,
   wheel,
 } from '../../__tests__/dashboard-harness.js';
-import { unreachableRepositories } from '../../__tests__/fake-clients.js';
 import { localRepositories } from '../../__tests__/local-repositories.js';
+import { heldRepositories, unreachableRepositories } from '../../__tests__/remote-repositories.js';
 
 const selected = (io) => lastFrame(io).match(/› +(Fixture|Second|Third)\b/)?.[1];
 const right = '\x1b[C';
@@ -67,7 +66,7 @@ test('Backspace leaves the removal and export dialogs of Manage Catalog open', a
 });
 
 test('A failed catalog refresh keeps the dashboard open and shows why, for one catalog and for all', async (t) => {
-  await unreachableRepositories(t);
+  unreachableRepositories(t);
   const io = await openDashboard(t, 140, 50, { otherCatalogs: ['Second'] });
   await send(io, 'g');
   await waitFor(io, /UNKNOWN/);
@@ -89,7 +88,7 @@ test('A failed catalog refresh keeps the dashboard open and shows why, for one c
 });
 
 test('An unreachable catalog keeps its cached count, without the raw output', async (t) => {
-  await unreachableRepositories(t);
+  unreachableRepositories(t);
   const io = await openDashboard(t, 140, 50);
   await send(io, 'g');
   await waitFor(io, /›  Fixture +52 +0 +UNKNOWN/);
@@ -97,22 +96,6 @@ test('An unreachable catalog keeps its cached count, without the raw output', as
   assert.match(lastFrame(io), /RESOURCES[\s\S]*INSTALLED/);
   assert.doesNotMatch(lastFrame(io), /Command failed|fatal:/);
 });
-
-// A `git` that answers only once `release` exists, so that the freshness check can be held.
-async function heldRepositories(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'kitia-tui-held-'));
-  const release = join(directory, 'release');
-  const script = `#!/bin/sh\nwhile [ ! -e '${release}' ]; do sleep 0.05; done\nexit 128\n`;
-  await writeFile(join(directory, 'git'), script, { mode: 0o755 });
-  const { PATH } = process.env;
-  process.env.PATH = `${directory}:/bin:/usr/bin`;
-  t.after(async () => {
-    process.env.PATH = PATH;
-    await writeFile(release, '');
-    await rm(directory, { recursive: true, force: true });
-  });
-  return () => writeFile(release, '');
-}
 
 test('The catalogs are listed at once, then checked, under the installation tallies', async (t) => {
   const release = await heldRepositories(t);
@@ -123,7 +106,7 @@ test('The catalogs are listed at once, then checked, under the installation tall
   assert.match(lastFrame(io), /PROJECT[\s\S]*USER[\s\S]*UPDATES[\s\S]*CONNECTED CATALOGS 3/);
   assert.match(lastFrame(io), /A add · P presets · E edit · R refresh · Shift\+R refresh all · Delete remove/);
   assert.match(lastFrame(io), /F filter · Tab focus controls[\s\S]*D details[\s\S]*Esc back/);
-  await release();
+  release();
   await waitFor(io, /Fixture +52 +0 +UNKNOWN/);
 });
 
