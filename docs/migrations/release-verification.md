@@ -157,7 +157,17 @@ Each defect has a test that failed first. The commands are `node --test <file>` 
 | `uninstall` failed when an empty directory had to stay | `file-safety` | `EACCES` |
 | Identifiers that no inventory can hold | `file-safety`, `domain` `lock.test.js` | Exit code 0; the inventory was accepted |
 | A pasted text answered a removal | `tui` `paste.integration.test.js` | The second question was shown |
-| A paste that lost a part kept the keyboard | `web` `connection.test.js`, and the installed Web in `package-cutover.test.js` | Escape did not close the dialog |
+| A paste that lost a part kept the keyboard | `connection.test.js` in `packages/web` (`@grasdouble/kitia-local-web`), and the installed Web in `package-cutover.test.js` | Escape did not close the dialog |
+| The late rest of a paste answered a removal | `tui` `pointer.test.js` and `paste.integration.test.js`, and the installed Web in `package-cutover.test.js` | The second question was shown |
+| Adding a copy made an older one look proven: files of the user were removed or replaced | `file-safety` | The review did not name the file |
+| An update removed the file that it had just written under another case or Unicode form | `file-safety` | The new file was missing |
+| Some of these changes could never be finished, also with `--force` | `file-safety` | `Installation target changed since review` |
+| A failed update kept the new name of a directory | `file-safety` | The names were not the ones before |
+| A failed update said that the rollback was incomplete when it was not | `file-safety` | That message instead of the cause |
+| An operation that failed between two names of one file lost that file | `node-adapters` `rollback.test.js`, which fails at every write in turn | The file was missing |
+| `Ref` that becomes `ref/x.md`, or the reverse | `file-safety` | `Unsafe installation path`, or `changed since review` |
+| A link into `.git` let a skill install a Git hook | `file-safety` | Exit code 0 instead of 1 |
+| A linked registry whose file is missing was replaced | `node-adapters` `registry-changes.integration.test.js` | Missing expected rejection |
 | A Google key that ends with a dash | `domain` `contributions.test.js` | Not a secret |
 | A default value on the next lines, or far away | `domain` `contributions.test.js` | Not a secret |
 | Catalog changes made at the same time were lost, and a linked registry was replaced | `node-adapters` `registry-changes.integration.test.js` | Catalogs missing; no link any more |
@@ -165,9 +175,14 @@ Each defect has a test that failed first. The commands are `node --test <file>` 
 
 Six rules had no test that failed without them, and now have one: a linked skill directory, a catalog name that means another repository, a changed executable bit, the last look at the files before the first one is replaced, the hidden and ignored files of an older inventory, and the size of an import before it is read.
 
+The second review found four more, which now have one: only the copies that are written are marked as proven, created directories are removed before a file comes back, an agent of another repository needs `--force`, and a skill of another repository is refused also with `--force`.
+
 Choices made for safety, which the user can still change:
 
 - **A file without a proof:** when the installed revision can no longer be read, an update of a skill from Kitia 5.3.2 or older can ask for `--force` for files that the catalog did ship.
+- **A copy without a revision of its own:** next to a copy that has one, it has no proof either, and its files are treated the same way.
+- **A link into `.git`:** a client directory that is a link into a `.git` directory is refused, as Git runs the files of some of its directories. Kitia 5.3.3 followed it. A Git directory with another name is not recognized.
+- **A linked registry without its file:** a change of the catalogs is refused until the file is back or the link is removed, instead of creating the file.
 - **Names of skills:** a skill whose directory is not named with lower-case letters, digits, and dashes is listed, and its installation is refused. Kitia 5.3.3 refused its whole catalog.
 - **An adopted file:** an agent or instruction that was already there, identical to the catalog's, belongs to Kitia once it is installed, so `uninstall` removes it, as in 5.3.3.
 - **Secrets that are not seen:** a password made only of the words of a placeholder, such as `change-my-real-password`, a value written like the name of a variable between `%`, and a value in a comment after a reference to a variable.

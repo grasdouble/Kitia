@@ -16,10 +16,17 @@ const directoryOf = (entry) => entry.slice(0, -entryName.length);
 
 const inCopy = (entry) => (path) => path.startsWith(directoryOf(entry));
 
+// The revision of a copy. The commit of a record can be the one of a copy that was added later: it only tells about a
+// copy without a tree when no copy has one.
+function installedRevision({ installed_skill_trees: trees = {}, source_ref: ref }, entry) {
+  if (trees[entry]) return { tree: trees[entry], ref };
+  return ref && !Object.keys(trees).length ? { ref } : undefined;
+}
+
 // What the catalog shipped to a copy, at the revision that was installed. Undefined when it cannot be told.
 async function shippedFiles(record, entry, source) {
-  const revision = { tree: record.installed_skill_trees?.[entry], ref: record.source_ref };
-  if (!source?.skillFiles || !(revision.tree || revision.ref)) return undefined;
+  const revision = installedRevision(record, entry);
+  if (!source?.skillFiles || !revision) return undefined;
   try {
     return await source.skillFiles({
       ...revision,

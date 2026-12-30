@@ -307,7 +307,23 @@ document says of the dashboard applies to it. What differs is around it:
   in parts, and the dashboard receives all of it, as in a terminal. If the command
   does not take what was typed or pasted, the page says so. In the browser and in a
   terminal with bracketed paste, which almost all have, a pasted text only goes into
-  a text field: it never answers a question or presses a shortcut.
+  a text field: it does not answer a question or press a shortcut. When a paste stops
+  before its end for 5 seconds, its text is dropped, and so is what comes next, until
+  the end of the paste or 5 more seconds without input. `Esc` and `Ctrl+C` act at
+  once, and end the paste. A pasted text, or the rest of it, is still read as keys:
+  - in a terminal without bracketed paste;
+  - when it comes after those 10 seconds without input;
+  - when it comes after an `Esc` or a `Ctrl+C` that arrives on its own. Kitia cannot
+    tell the key from the same character inside the copied text, when the terminal
+    delivers that character apart from the rest and, for a plain `Esc`, nothing
+    follows for 25 ms;
+  - when it comes after the sequence that ends a paste (`ESC [201~`) inside the copied
+    text, delivered apart from the real end.
+
+  When the real end of a paste is cut after its first byte and the rest takes more than
+  25 ms, Kitia reads an `Esc`, drops the text, and reads the rest of that sequence as
+  keys. The browser page removes these characters from a copied text, and so do many
+  terminals.
 - **Clipboard export:** uses the clipboard of the machine that runs the command.
 - **Not supported:** phones, screen readers, and a layout that follows the window.
 
@@ -639,14 +655,17 @@ could record files that it found next to a skill. For a copy that such a version
 wrote, Kitia compares the lock with the installed Git revision: other files stay
 on disk, leave the lock, and are listed in the review as kept. When that revision
 can no longer be read, `uninstall` only removes the skill's `SKILL.md`, and
-`update` treats the other files as yours. An update restores a missing
+`update` treats the other files as yours. The revision of one copy never stands for
+another one: this also applies to a copy without a recorded revision of its own, next
+to a copy that has one. An update restores a missing
 file. It reports a file of yours, at a path the new revision
 needs, as a conflict, which `--force` replaces. `uninstall` ignores missing files
 and removes the directories of the skill that it leaves empty.
 
 An update follows a file that becomes a directory, a directory that becomes a file,
 and a name that only changes its case or its Unicode form, also on a disk that does
-not tell those names apart. A directory that holds other files is never removed to
+not tell those names apart. When it fails, the files and their names are as before.
+A directory that holds other files is never removed to
 make room, even with `--force`. When the new revision has no `SKILL.md` any more, the
 update is refused and the skill stays: refresh the catalog, which then reports it as
 removed.
@@ -666,8 +685,9 @@ version asks for a compatible version of Kitia. It names the repository with the
 case that the catalog uses, as Kitia 5 needs, and is compared without it.
 
 A client directory such as `~/.claude` can be a symbolic link to another
-directory of the same root. A link that leaves the root, the directory of a
-skill, and an installed file that is a link are refused. `update` and `uninstall`
+directory of the same root. A link that leaves the root or that leads into a `.git`
+directory, the directory of a skill that is a link, and an installed file that is a
+link are refused. `update` and `uninstall`
 only look at the paths of the resources that Kitia manages, so another link in a
 client directory does not prevent them.
 
@@ -1173,7 +1193,8 @@ refuses a larger pasted text. It validates the complete file and merges its
 definitions into the current registry. Entries that conflict with an existing
 catalog name or repository are skipped individually; non-conflicting entries
 are imported. Changes of the registry made at the same time wait for each other, and
-a registry that is a symbolic link stays one. Repositories compare without case, a trailing slash, or `.git`.
+a registry that is a symbolic link stays one; when the file it leads to is missing,
+the change is refused. Repositories compare without case, a trailing slash, or `.git`.
 CLI output and the dashboard import summary identify added and ignored catalogs,
 including the reason each entry was skipped; the dashboard summary also lists
 refreshed catalogs with their resource counts. The import

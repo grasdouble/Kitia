@@ -70,6 +70,23 @@ test(
 );
 
 test(
+  'a configuration linked to a file that is missing is refused, and stays a link',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { directory, command } = await configuration(t);
+    const link = join(directory, 'config/catalogSources.json');
+    await mkdir(join(directory, 'config'));
+    await symlink('../unmounted/dotfiles.json', link);
+    const definition = { id: 'one', name: 'one', url: 'https://github.com/acme/one' };
+    for (const change of [() => command().importNamed('one'), () => command().catalogDefinitions.add(definition)]) {
+      await assert.rejects(change(), /catalogSources\.json is a link to .*unmounted\/dotfiles\.json, which is missing/);
+      assert.equal((await lstat(link)).isSymbolicLink(), true);
+    }
+    await assert.rejects(lstat(join(directory, 'unmounted')), { code: 'ENOENT' });
+  },
+);
+
+test(
   'an import that is too large is refused before it is read',
   { skip: process.platform === 'win32' && 'NTFS would allocate the whole file.' },
   async (t) => {

@@ -12,7 +12,7 @@ import { createInstalledInventoryReader } from '../inventory/index.js';
 import { prepareInstruction } from './instructions.js';
 import { LOCK_PATH, readInstallationLock } from './lock.js';
 import { OPERATION_LOCK, withOperationLock } from './operation-lock.js';
-import { diskPath, excludeEachOther, existingFile, managedPath, statOrMissing } from './paths.js';
+import { diskPath, excludeEachOther, existingFile, managedPath, missing, statOrMissing } from './paths.js';
 import { ownedSkillFiles } from './skill-files.js';
 
 function safeRemovalPath(path) {
@@ -273,26 +273,29 @@ function replacementFingerprints(replacements) {
   );
 }
 
-async function captureTargetBackup(root, path, expected, expectedExecutable) {
-  const file = await existingFile(root, path, Object.keys(expected));
-  if (!file) {
-    if (expected[path] !== null) throw localConflict(`Installation target changed since review: ${path}`);
-    return { exists: false };
-  }
-  const contents = await readFile(file.target);
-  const mode = file.info.mode & 0o7777;
-  if (fingerprint(contents) !== expected[path])
-    throw localConflict(`Installation target changed since review: ${path}`);
-  if (expectedExecutable[path] !== undefined && Boolean(mode & 0o111) !== expectedExecutable[path]) {
-    throw localConflict(`Installation permissions changed since review: ${path}`);
-  }
-  return { exists: true, contents, mode };
+// What a place of the disk holds, or null when it is not a file.
+async function readBackup(place) {
+  const info = await lstat(place).catch(missing);
+  return info?.isFile() ? { contents: await readFile(place), mode: info.mode & 0o7777 } : null;
 }
 
-async function captureTargetBackups(root, paths, expected, expectedExecutable) {
-  const backups = new Map();
-  for (const path of paths) backups.set(path, await captureTargetBackup(root, path, expected, expectedExecutable));
-  return backups;
+async function verifyBackup(root, path, backup, { expected, expectedExecutable }) {
+  const file = await existingFile(root, path, Object.keys(expected));
+  if ((file && backup && fingerprint(backup.contents)) !== expected[path])
+    throw localConflict(`Installation target changed since review: ${path}`);
+  if (!file || expectedExecutable[path] === undefined) return;
+  if (Boolean(backup.mode & 0o111) !== expectedExecutable[path])
+    throw localConflict(`Installation permissions changed since review: ${path}`);
+}
+
+// The files that an operation can change, by their place on the disk: several names can be the same file.
+async function captureTargetBackups(root, paths, { places, backups }, reviewed) {
+  for (const path of paths) {
+    const place = await diskPath(root, path);
+    if (!backups.has(place)) backups.set(place, await readBackup(place));
+    await verifyBackup(root, path, backups.get(place), reviewed);
+    places.set(path, place);
+  }
 }
 
 async function stageReplacement(root, path, replacement, createdDirectories, staged) {
@@ -307,16 +310,8 @@ async function stageReplacement(root, path, replacement, createdDirectories, sta
   return { path, target, temporary };
 }
 
-async function restoreTargetBackup(root, path, backup, createdDirectories) {
-  const target = await managedPath(root, path);
-  if (!backup.exists) {
-    await rm(target, { force: true });
-    return;
-  }
-  // A directory can have taken the place of the file.
-  const inPlace = createdDirectories.filter((path) => path === target || path.startsWith(`${target}${sep}`));
-  await removeCreatedDirectories(inPlace);
-  await createSafeParents(root, target, createdDirectories);
+async function restoreBackup(root, target, backup) {
+  await createSafeParents(root, target);
   const temporary = `${target}.${randomUUID()}.rollback`;
   try {
     await writeFile(temporary, backup.contents, { flag: 'wx', mode: backup.mode });
@@ -355,10 +350,22 @@ function reverseUnique(paths) {
   return [...new Set(paths)].reverse();
 }
 
-async function restoreAppliedTargets(root, appliedPaths, backups, createdDirectories) {
-  return collectFailures(reverseUnique(appliedPaths), (path) =>
-    restoreTargetBackup(root, path, backups.get(path), createdDirectories),
-  );
+// Removes what the operation wrote to a place. Under the name of the file that was there, it is only replaced.
+async function clearPlace(place, backup) {
+  const info = await lstat(place).catch(missing);
+  if (!info?.isFile() || (backup && (await realpath(place)) === place)) return;
+  await rm(place, { force: true });
+}
+
+// What was there comes back last, when nothing of the operation is left in its way: a created directory can have its place
+// or another spelling of its name.
+async function restoreChangedPlaces(root, changed, backups, createdDirectories) {
+  const places = reverseUnique(changed);
+  const errors = await collectFailures(places, (place) => clearPlace(place, backups.get(place)));
+  errors.push(...(await removeCreatedDirectories(createdDirectories)));
+  const lost = places.filter((place) => backups.get(place));
+  errors.push(...(await collectFailures(lost, (place) => restoreBackup(root, place, backups.get(place)))));
+  return errors;
 }
 
 async function removeTemporaryFiles(paths) {
@@ -374,34 +381,34 @@ function transactionFailure(error, rollbackErrors) {
   throw new AggregateError([error, ...rollbackErrors], 'Installation failed and rollback was incomplete.');
 }
 
-async function applyStagedReplacements(staged, applied) {
+async function applyStagedReplacements(staged, { places, changed }) {
   for (const entry of staged) {
     await rename(entry.temporary, entry.target);
-    applied.push(entry.path);
+    changed.push(places.get(entry.path));
   }
 }
 
-async function applyRemovals(root, removals, applied) {
+async function applyRemovals(root, removals, { places, changed }) {
   for (const path of removals) {
     await rm(await managedPath(root, path), { force: true });
-    applied.push(path);
+    changed.push(places.get(path));
   }
 }
 
 // The removals that make room for a replacement: a file where it needs a directory, the files of a directory where it
 // needs a file, or the same file under a name that the disk does not tell apart.
 async function blockingRemovals(root, removals, replacements) {
-  const targets = [...replacements.keys()];
-  const places = new Set(await Promise.all(targets.map((path) => diskPath(root, path).catch(() => null))));
+  const targets = await Promise.all([...replacements.keys()].map((path) => diskPath(root, path)));
   const blocking = [];
-  for (const path of removals)
-    if (targets.some((target) => excludeEachOther(path, target)) || places.has(await diskPath(root, path)))
-      blocking.push(path);
+  for (const path of removals) {
+    const place = await diskPath(root, path);
+    if (targets.some((target) => excludeEachOther(place, target))) blocking.push(path);
+  }
   return blocking;
 }
 
-async function makeRoom(root, blocking, replacements, applied) {
-  await applyRemovals(root, blocking, applied);
+async function makeRoom(root, blocking, replacements, isThere, undo) {
+  await applyRemovals(root, blocking.filter(isThere), undo);
   await removeEmptySkillDirectories(root, blocking);
   for (const path of replacements.keys())
     if ((await statOrMissing(await managedPath(root, path)))?.isDirectory())
@@ -416,10 +423,9 @@ async function stageReplacementEntries(root, replacements, createdDirectories, t
   return staged;
 }
 
-async function undoTransaction(root, { applied, backups, createdDirectories, temporaryFiles }) {
+async function undoTransaction(root, { changed, backups, createdDirectories, temporaryFiles }) {
   const errors = await removeTemporaryFiles(temporaryFiles);
-  errors.push(...(await restoreAppliedTargets(root, applied, backups, createdDirectories)));
-  errors.push(...(await removeCreatedDirectories(createdDirectories)));
+  errors.push(...(await restoreChangedPlaces(root, changed, backups, createdDirectories)));
   return errors;
 }
 
@@ -433,24 +439,26 @@ async function commitFileTransaction(
   removals,
   publishLock,
 ) {
-  const undo = { applied: [], backups: new Map(), createdDirectories: [], temporaryFiles: [] };
+  const undo = { places: new Map(), backups: new Map(), changed: [], createdDirectories: [], temporaryFiles: [] };
+  // A name without a file of its own has nothing to remove. The disk can give it the file of another name.
+  const isThere = (path) => expected[path] !== null;
   try {
     await verifyExpectedTargets(root, expected, expectedExecutable);
     const paths = [...new Set([...replacements.keys(), ...removals])];
-    undo.backups = await captureTargetBackups(root, paths, expected, expectedExecutable);
+    await captureTargetBackups(root, paths, undo, { expected, expectedExecutable });
     const blocking = await blockingRemovals(root, removals, replacements);
-    await makeRoom(root, blocking, replacements, undo.applied);
+    await makeRoom(root, blocking, replacements, isThere, undo);
     const staged = await stageReplacementEntries(root, replacements, undo.createdDirectories, undo.temporaryFiles);
     const lockTarget = await managedPath(root, lockPath);
     const lockTemporary = await stageInstallationLock(root, lockTarget, lock, undo.createdDirectories);
     undo.temporaryFiles.push(lockTemporary);
     const kept = Object.entries(expected).filter(([path]) => !blocking.includes(path));
     await verifyExpectedTargets(root, Object.fromEntries(kept), expectedExecutable);
-    await applyStagedReplacements(staged, undo.applied);
+    await applyStagedReplacements(staged, undo);
     await applyRemovals(
       root,
-      [...removals].filter((path) => !blocking.includes(path)),
-      undo.applied,
+      [...removals].filter((path) => isThere(path) && !blocking.includes(path)),
+      undo,
     );
     await publishLock(lockTemporary, lockTarget);
   } catch (error) {
@@ -477,9 +485,9 @@ function createFileTransaction(root) {
     },
     async remove(reviewed, executable = {}) {
       if (committed) throw new Error('Installation transaction is already committed.');
-      await verifyExpectedTargets(root, reviewed, executable);
       mergeExpected(expected, reviewed);
       mergeExpected(expectedExecutable, executable);
+      await verifyExpectedTargets(root, reviewed, executable, Object.keys(expected));
       for (const path of Object.keys(reviewed)) removals.add(path);
     },
     async writeLock(path, lock, publishLock) {
@@ -598,9 +606,9 @@ async function assertReviewedPaths(expected, replacements) {
   }
 }
 
-async function verifyExpectedTargets(root, expected, expectedExecutable) {
-  const paths = Object.keys(expected);
-  for (const path of paths) {
+// The other `paths` of the operation tell which of two names has the file, when the disk does not tell them apart.
+async function verifyExpectedTargets(root, expected, expectedExecutable, paths = Object.keys(expected)) {
+  for (const path of Object.keys(expected)) {
     if ((await currentFingerprint(root, path, paths)) !== expected[path])
       throw localConflict(`Installation target changed since review: ${path}`);
     if (expectedExecutable[path] === undefined) continue;

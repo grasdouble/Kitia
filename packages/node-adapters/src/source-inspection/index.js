@@ -244,14 +244,9 @@ async function skillRevisionAt(root, resource, tree) {
 
 // The regular files of a skill at a revision, as the lock records them.
 async function skillFilesAt(root, { tree, ref, path }) {
-  const known =
-    tree &&
-    (await git(root, ['cat-file', '-t', tree]).then(
-      (type) => type.trim() === 'tree',
-      () => false,
-    ));
   const files = new Map();
-  for (const entry of await treeEntries(root, known ? tree : `${ref}:${path}`)) {
+  // Another revision never stands for a tree that is gone.
+  for (const entry of await treeEntries(root, tree ?? `${ref}:${path}`)) {
     if (entry.type !== 'blob' || entry.mode === '120000') continue;
     const sha256 = createHash('sha256')
       .update(await blobBytes(root, entry.blob))

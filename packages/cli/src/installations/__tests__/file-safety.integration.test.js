@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, rename, rm, symlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, mkdir, readdir, rename, rm, stat, symlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { exists, lockPath, put, read, workspace } from './catalog-workspace.js';
@@ -187,7 +187,7 @@ function moveInGit({ git, upstream }, from, to, contents) {
   git('config', 'core.precomposeunicode', 'false');
   return put(upstream, '../../blob', contents).then(() => {
     const blob = git('hash-object', '-w', join(upstream, '../../blob'));
-    git('rm', '-q', '--cached', from);
+    if (from) git('rm', '-q', '--cached', from);
     git('update-index', '--add', '--cacheinfo', `100644,${blob},${to}`);
     git('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'move');
   });
@@ -411,3 +411,288 @@ test('hidden and ignored files of an older inventory are not checked as the skil
     assert.equal(await exists(project, `${skill}/${path}`), true);
   }
 });
+
+const notesRecord = (record, changes) => ({
+  Team: {
+    skills: {
+      review: {
+        source_repository: 'acme/tools',
+        source_path: 'skills/review',
+        files: { [`${skill}/SKILL.md`]: record(entry), [`${skill}/notes.md`]: record('MY NOTES\n') },
+        ...changes,
+      },
+    },
+  },
+});
+
+// Older copies that nothing can prove, with the notes of the user in their record.
+for (const [name, changes] of [
+  ['whose tree is gone', { installed_skill_trees: { [`${skill}/SKILL.md`]: 'e'.repeat(40) } }],
+  ['without a tree nor a commit', {}],
+]) {
+  test(`a copy ${name} is not proven by the revision of a copy that is added`, async (t) => {
+    for (const operation of ['uninstall', 'update']) {
+      const { project, release, install, run, succeeds, writeLock } = await catalog(t, {
+        'skills/review/SKILL.md': entry,
+      });
+      await put(project, `${skill}/SKILL.md`, entry);
+      await put(project, `${skill}/notes.md`, 'MY NOTES\n');
+      await writeLock(notesRecord(record, changes));
+      await release({ 'skills/review/notes.md': 'theirs\n' });
+      await install('skill', 'review', '--destination', 'claude');
+      if (operation === 'uninstall') {
+        assert.match(await succeeds('uninstall', 'skill', 'review'), /Keep \.agents\/skills\/review\/notes\.md/);
+        assert.equal(await exists(project, `${skill}/SKILL.md`), false);
+      } else {
+        const refused = await run('update', 'skill', 'review');
+        assert.equal(refused.status, 1);
+        assert.match(refused.err, /already exists: \.agents\/skills\/review\/notes\.md/);
+      }
+      assert.equal(await read(project, `${skill}/notes.md`), 'MY NOTES\n');
+    }
+  });
+}
+
+test('a copy that is added does not prove the files of an earlier one', async (t) => {
+  const { project, install, succeeds, writeLock, lock } = await catalog(t, { 'skills/review/SKILL.md': entry });
+  await put(project, `${skill}/SKILL.md`, entry);
+  await put(project, `${skill}/notes.md`, 'MY NOTES\n');
+  await writeLock(notesRecord(record, { installed_skill_trees: { [`${skill}/SKILL.md`]: 'e'.repeat(40) } }));
+  await install('skill', 'review', '--destination', 'claude');
+  assert.deepEqual((await lock()).sources.Team.skills.review.verified_skill_copies, ['.claude/skills/review/SKILL.md']);
+  await succeeds('uninstall', 'skill', 'review');
+  assert.equal(await read(project, `${skill}/notes.md`), 'MY NOTES\n');
+  assert.equal(await exists(project, '.claude/skills/review'), false);
+});
+
+// Names that are one file on a disk that ignores the case, or the Unicode form.
+const renames = [
+  ['case of a file', 'Readme.md', 'README.md'],
+  ['case of a directory', 'Docs/a.md', 'docs/a.md'],
+  ['Unicode form of a file', 'caf\u00e9.md', 'cafe\u0301.md'],
+  ['Unicode form of a directory', 'caf\u00e9/a.md', 'cafe\u0301/a.md'],
+];
+
+// An update fails before the new files are in place, as one cannot be prepared, and then after, as an old one cannot be
+// removed.
+async function failsHalfway({ project, run }, check, ...options) {
+  if (process.platform === 'win32') return;
+  for (const directory of ['z', 'y']) {
+    await chmod(join(project, skill, directory), 0o555);
+    const failed = await run('update', 'skill', 'review', ...options);
+    await chmod(join(project, skill, directory), 0o755);
+    assert.match(failed.err, /EACCES|EPERM/);
+    assert.doesNotMatch(failed.err, /rollback was incomplete/);
+    await check();
+  }
+}
+
+async function shipsNames(t, files) {
+  const context = await catalog(t, {
+    'skills/review/SKILL.md': entry,
+    'skills/review/y/old.md': 'one\n',
+    'skills/review/z/a.md': 'one\n',
+  });
+  const publishNames = async (changes, { dropsOld = false } = {}) => {
+    if (dropsOld) context.git('rm', '-q', '--cached', 'skills/review/y/old.md');
+    for (const [from, to, contents] of changes)
+      await moveInGit(context, from && `skills/review/${from}`, `skills/review/${to}`, contents);
+    await context.succeeds('catalog', 'refresh', '--all');
+  };
+  await publishNames(files.map((path) => [null, path, 'one\n']));
+  await context.install('skill', 'review');
+  const names = async () =>
+    (await readdir(join(context.project, skill), { recursive: true, withFileTypes: true }))
+      .filter((item) => item.isFile())
+      .map((item) => join(item.parentPath, item.name).slice(join(context.project, skill).length + 1))
+      .sort();
+  return { ...context, publishNames, names };
+}
+
+for (const [name, from, to] of renames) {
+  test(`update writes a missing file under its new name after a change of the ${name}`, async (t) => {
+    const { project, publishNames, succeeds, names } = await shipsNames(t, [from]);
+    await rm(join(project, skill, from));
+    await publishNames([[from, to, 'two\n']]);
+    await succeeds('update', 'skill', 'review');
+    assert.equal(await read(project, `${skill}/${to}`), 'two\n');
+    assert.ok((await names()).includes(to));
+    await succeeds('check');
+  });
+
+  test(`update --force finishes when the user already made the change of the ${name}`, async (t) => {
+    for (const contents of ['one\n', 'MY EDITS\n']) {
+      const { project, publishNames, run, succeeds } = await shipsNames(t, [from]);
+      await rm(join(project, skill, from.split('/')[0]), { recursive: true });
+      await put(project, `${skill}/${to}`, contents);
+      await publishNames(
+        [
+          [from, to, 'two\n'],
+          ['z/a.md', 'z/a.md', 'two\n'],
+        ],
+        { dropsOld: true },
+      );
+      const refused = await run('update', 'skill', 'review');
+      assert.equal(refused.status, 1);
+      assert.match(refused.err, /already exists|was modified/);
+      assert.equal(await read(project, `${skill}/${to}`), contents);
+
+      const isRestored = async () => assert.equal(await read(project, `${skill}/${to}`), contents);
+      await failsHalfway({ project, run }, isRestored, '--force');
+      await succeeds('update', 'skill', 'review', '--force');
+      assert.equal(await read(project, `${skill}/${to}`), 'two\n');
+      await succeeds('check');
+      await succeeds('uninstall', 'skill', 'review');
+      assert.equal(await exists(project, skill), false);
+    }
+  });
+
+  test(`update follows a catalog that had both names and drops one, for the ${name}`, async (t) => {
+    const { project, publishNames, run, succeeds, names } = await shipsNames(t, [from, to]);
+    const before = await names();
+    await publishNames(
+      [from, to, 'z/a.md'].map((path) => [path, path, 'two\n']),
+      { dropsOld: true },
+    );
+    await failsHalfway({ project, run }, async () => {
+      assert.deepEqual(await names(), before);
+      assert.equal(await read(project, `${skill}/${from}`), 'one\n');
+      assert.equal(await read(project, `${skill}/${to}`), 'one\n');
+    });
+    await publishNames([[from, to, 'one\n']]);
+    await succeeds('update', 'skill', 'review');
+    assert.equal(await read(project, `${skill}/${to}`), 'one\n');
+    await succeeds('check');
+    await succeeds('uninstall', 'skill', 'review');
+    assert.equal(await exists(project, skill), false);
+  });
+
+  test(`a failed update takes back the change of the ${name}, and can be repeated`, posixOnly, async (t) => {
+    const { project, publishNames, run, succeeds, names, lock } = await shipsNames(t, [from]);
+    const before = [await names(), await lock()];
+    await chmod(join(project, skill, 'SKILL.md'), 0o666);
+    await publishNames(
+      [
+        [from, to, 'two\n'],
+        ['z/a.md', 'z/a.md', 'two\n'],
+      ],
+      { dropsOld: true },
+    );
+    await failsHalfway({ project, run }, async () => {
+      assert.deepEqual([await names(), await lock()], before);
+      assert.equal(await read(project, `${skill}/${from}`), 'one\n');
+      assert.equal((await stat(join(project, skill, 'SKILL.md'))).mode & 0o777, 0o666);
+    });
+    await succeeds('update', 'skill', 'review');
+    assert.equal(await read(project, `${skill}/${to}`), 'two\n');
+    assert.ok((await names()).includes(to));
+  });
+}
+
+for (const [from, to] of [
+  ['ref', 'ref/x.md'],
+  ['ref/x.md', 'ref'],
+  ['Ref', 'ref/x.md'],
+  ['Ref/x.md', 'ref'],
+  ['caf\u00e9', 'cafe\u0301/x.md'],
+]) {
+  test(
+    `update from ${JSON.stringify(from)} to ${JSON.stringify(to)} is applied, or taken back whole`,
+    posixOnly,
+    async (t) => {
+      const { project, publishNames, run, succeeds, names, recorded } = await shipsNames(t, [from]);
+      const before = await names();
+      await publishNames(
+        [
+          [from, to, 'two\n'],
+          ['z/a.md', 'z/a.md', 'two\n'],
+        ],
+        { dropsOld: true },
+      );
+      await failsHalfway({ project, run }, async () => {
+        assert.deepEqual(await names(), before);
+        assert.equal(await read(project, `${skill}/${from}`), 'one\n');
+      });
+      await succeeds('update', 'skill', 'review');
+      assert.equal(await read(project, `${skill}/${to}`), 'two\n');
+      assert.ok((await recorded()).includes(`${skill}/${to}`));
+      await succeeds('check');
+    },
+  );
+}
+
+test('an agent of another repository is not replaced without --force, also without a commit', async (t) => {
+  const { project, run, writeLock, install } = await catalog(t, { 'agents/bot.md': agent });
+  const path = '.github/agents/bot.agent.md';
+  const theirs = `${agent}From elsewhere.\n`;
+  await put(project, path, theirs);
+  await writeLock({
+    Team: {
+      agents: {
+        bot: { source_repository: 'acme/former', source_path: 'agents/bot.md', files: { [path]: record(theirs) } },
+      },
+    },
+  });
+  const refused = await run('install', 'agent', 'bot', '--non-interactive');
+  assert.equal(refused.status, 1);
+  assert.match(refused.err, /already exists: \.github\/agents\/bot\.agent\.md/);
+  assert.equal(await read(project, path), theirs);
+  await install('agent', 'bot', '--force');
+  assert.equal(await read(project, path), agent);
+});
+
+test('a skill of another repository is refused, also with --force', async (t) => {
+  const { project, run, writeLock, lock } = await catalog(t, { 'skills/review/SKILL.md': entry });
+  await put(project, `${skill}/SKILL.md`, 'theirs\n');
+  await writeLock({
+    Team: {
+      skills: {
+        review: {
+          source_repository: 'acme/former',
+          source_path: 'skills/review',
+          files: { [`${skill}/SKILL.md`]: record('theirs\n') },
+        },
+      },
+    },
+  });
+  const before = await lock();
+  const refused = await run('install', 'skill', 'review', '--force', '--non-interactive');
+  assert.equal(refused.status, 1);
+  assert.match(refused.err, /different source provenance/);
+  assert.equal(await read(project, `${skill}/SKILL.md`), 'theirs\n');
+  assert.deepEqual(await lock(), before);
+});
+
+for (const [link, target, destination] of [
+  ['.agents/skills', '../.git', 'standard'],
+  ['.claude/skills', '../.git', 'claude'],
+  ['.claude', '.git/modules', 'claude'],
+  // The same directory, on a disk that ignores the case.
+  ['.claude/skills', '../.GIT', 'claude'],
+]) {
+  test(`nothing is installed through ${link} linked to ${target}`, posixOnly, async (t) => {
+    const context = await catalog(t, { 'skills/hooks/SKILL.md': entry });
+    const { project, upstream, commit, succeeds, run } = context;
+    await put(upstream, 'skills/hooks/pre-commit', '#!/bin/sh\n', 0o755);
+    commit();
+    await succeeds('catalog', 'refresh', '--all');
+    const directory = /\.git/i.exec(target)[0];
+    await mkdir(join(project, directory, 'modules'), { recursive: true });
+    await mkdir(dirname(join(project, link)), { recursive: true });
+    await symlink(target, join(project, link));
+    for (const force of [[], ['--force']]) {
+      const refused = await run(
+        'install',
+        'skill',
+        'hooks',
+        '--destination',
+        destination,
+        ...force,
+        '--non-interactive',
+      );
+      assert.equal(refused.status, 1);
+      assert.match(refused.err, /Git directory.*\.(?:agents|claude)\/skills\/hooks/);
+    }
+    assert.deepEqual(await readdir(join(project, directory), { recursive: true }), ['modules']);
+  });
+}

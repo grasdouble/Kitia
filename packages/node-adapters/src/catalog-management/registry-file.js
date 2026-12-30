@@ -1,5 +1,5 @@
-import { lstat, mkdir, realpath } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { lstat, mkdir, readlink, realpath } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 import { withOperationLock } from '../installations/operation-lock.js';
@@ -11,11 +11,17 @@ function missing(error) {
   throw error;
 }
 
-/** The file to replace for a configuration, which can be a symbolic link to where the user keeps it. */
+/**
+ * The file to replace for a configuration, which can be a symbolic link to where the user keeps it. One that leads
+ * nowhere is refused: its disk can be missing for now.
+ */
 export async function writtenFile(path) {
   const info = await lstat(path).catch(missing);
   if (!info?.isSymbolicLink()) return path;
-  return (await realpath(path).catch(missing)) ?? path;
+  const file = await realpath(path).catch(missing);
+  if (file) return file;
+  const target = resolve(dirname(path), await readlink(path));
+  throw new Error(`${path} is a link to ${target}, which is missing. Restore that file, or remove the link.`);
 }
 
 /** Runs a change of the registry, one at a time across the processes of Kitia: each reads what the last one wrote. */

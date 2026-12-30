@@ -99,9 +99,14 @@ function keysFor(text, hidden) {
 const pasteStart = '\x1b[200~';
 const pasteEnd = '\x1b[201~';
 const escapeSequences = /\x1b(?:\[[0-?]*[ -/]*[@-~])?/g;
-// Escape and Ctrl+C, pressed alone: they leave a paste whose end does not come.
-const leaving = new Set(['\x1b', '\x1b[27u', '\x03']);
-// How long the rest of a paste can take. Without it, a paste that was cut off would keep the keyboard for ever.
+// Escape and Ctrl+C, pressed alone: they leave a paste whose end does not come. A lone Escape can also be the first byte
+// of the end mark, for as long as it can start any other sequence.
+const leaving = new Set(['\x1b[27u', '\x03']);
+const loneEscapes = /^\x1b+$/;
+// How long a sequence can take to go on.
+const sequencePatience = 25;
+// How long the input is silent before the text of a paste is given up, and then again before the input is read as keys.
+// Meanwhile what comes is dropped: it can be the rest of the paste.
 const pastePatience = 5000;
 
 // Where the paste ends in a text, or -1. A copied text can hold the mark too: only the last one, before another paste, is
@@ -113,27 +118,39 @@ function pasteEndIn(text) {
 
 // Collects a pasted text, which can arrive in many parts, and gives it whole to `onPaste`.
 function createPasteReader(onPaste) {
+  // Undefined out of a paste, and null in one whose text is given up.
   let parts;
   let tail = '';
+  function open() {
+    parts = [];
+    tail = '';
+  }
+  function finish(text, joined, end) {
+    const whole = parts && parts.join('') + text;
+    parts = undefined;
+    if (whole) onPaste(whole.slice(0, whole.length - joined.length + end));
+    return joined.slice(end + pasteEnd.length);
+  }
   return {
+    open,
     isOpen: () => parts !== undefined,
-    open() {
-      parts = [];
-      tail = '';
-    },
     close: () => (parts = undefined),
+    // Gives the text up first, then the paste.
+    waitedFor: () => (parts = parts ? null : undefined),
     // Returns what follows the paste, or nothing while it goes on.
     read(text) {
       const joined = tail + text;
       const end = pasteEndIn(joined);
-      parts.push(text);
+      if (end >= 0) return finish(text, joined, end);
+      const next = joined.indexOf(pasteStart);
+      if (next >= 0) {
+        // The end of this one is lost.
+        open();
+        return joined.slice(next + pasteStart.length);
+      }
+      parts?.push(text);
       tail = joined.slice(1 - pasteEnd.length);
-      if (end < 0) return '';
-      const whole = parts.join('');
-      const length = whole.length - joined.length + end;
-      parts = undefined;
-      onPaste(whole.slice(0, length));
-      return whole.slice(length + pasteEnd.length);
+      return '';
     },
   };
 }
@@ -155,8 +172,9 @@ function inputDecoder(onReport, hidden) {
 
   // Returns the end of the text when it can be the start of a longer sequence.
   function read(text) {
-    let rest = text;
+    if (paste.isOpen() && loneEscapes.test(text)) return text;
     if (leaving.has(text)) paste.close();
+    let rest = text;
     while (rest) {
       if (paste.isOpen()) {
         rest = paste.read(rest);
@@ -174,6 +192,12 @@ function inputDecoder(onReport, hidden) {
   function expire() {
     if (!pending.startsWith(prefix)) emit(pending);
     pending = '';
+    paste.close();
+  }
+
+  function waitForPaste() {
+    paste.waitedFor();
+    if (paste.isOpen()) timer = setTimeout(waitForPaste, pastePatience);
   }
 
   return new Transform({
@@ -181,8 +205,8 @@ function inputDecoder(onReport, hidden) {
       reset();
       output = this;
       pending = read(pending + decoder.write(chunk));
-      if (paste.isOpen()) timer = setTimeout(paste.close, pastePatience);
-      else if (pending) timer = setTimeout(expire, 25);
+      if (pending) timer = setTimeout(expire, sequencePatience);
+      else if (paste.isOpen()) timer = setTimeout(waitForPaste, pastePatience);
       done();
     },
     flush(done) {

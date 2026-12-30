@@ -124,14 +124,31 @@ test('a configuration that is pasted in parts keeps its lines, and is not review
   assert.equal(readFileSync(registry, 'utf8'), before);
 });
 
-test('a paste whose end never comes does not keep the keyboard', async (t) => {
+// Longer than the dashboard waits for the rest of a paste.
+const stall = () => new Promise((resolve) => setTimeout(resolve, 5300));
+
+test('the late rest of a paste never answers the questions of a removal', async (t) => {
   const io = await openDashboard(t, 140, 50, { userSkills: ['local'] });
+  const entry = join(io.root, 'user/.agents/skills/local/SKILL.md');
   await waitFor(io, /›  local/);
-  io.stdin.write('\x1b[200~lost');
-  await new Promise((resolve) => setTimeout(resolve, 5200));
-  await send(io, 'f');
-  await type(io, 'loc');
-  assert.match(lastFrame(io), /│ loc▏ +│/);
+  await send(io, remove);
+  for (const [question, rest] of [
+    [/CONFIRM REMOVE/, 'y\x1b[201~'],
+    [/CONFIRM PERMANENT REMOVAL/, 'y'],
+  ]) {
+    await waitFor(io, question);
+    const before = screen(io).slice(5);
+    await send(io, '\x1b[200~start');
+    await stall();
+    await send(io, rest);
+    assert.deepEqual(screen(io).slice(5), before, JSON.stringify(rest));
+    // The end mark gives the keys back at once. Without it, a pause does.
+    if (!rest.endsWith('~')) await stall();
+    assert.equal(existsSync(entry), true);
+    await send(io, 'y');
+  }
+  await waitFor(io, /INSTALLED RESOURCES/);
+  assert.equal(existsSync(entry), false);
 });
 
 test('Escape and Ctrl+C leave a paste whose end does not come', async (t) => {

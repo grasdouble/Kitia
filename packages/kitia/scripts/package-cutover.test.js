@@ -3028,6 +3028,43 @@ test(
 );
 
 test(
+  'installed Web never takes the late rest of a paste for an answer to a removal',
+  { skip: windows, timeout: 60_000 },
+  async (t) => {
+    const { cwd, environment, configDir, entry } = interactiveFixture('browser-late-paste');
+    put(configDir, 'onboarding-complete', '1\n');
+    const web = await launchWeb(t, cwd, environment);
+    const { page, press, wait, failures } = await openTerminal(await launchBrowser(t), web.url);
+    await wait('user-review');
+    await press('2');
+    await wait('›  local-review');
+    await press('Delete');
+    await wait('CONFIRM REMOVE');
+    // The page sends a short text at once: here it arrives in two parts, with a long pause between them.
+    const parts = ['\u001b[200~start', 'y\u001b[201~'];
+    await page.route('**/api/terminal/input', (route) => {
+      const { viewer } = route.request().postDataJSON();
+      return route.continue({ postData: JSON.stringify({ viewer, keys: [parts.shift()] }) });
+    });
+    const send = async () => {
+      const sent = page.waitForResponse((response) => response.url().endsWith('/api/terminal/input'));
+      await press('n');
+      assert.equal((await sent).status(), 204);
+    };
+    await send();
+    await delay(5300);
+    await send();
+    await page.unroute('**/api/terminal/input');
+    await delay(300);
+    await wait('CONFIRM REMOVE', 'PERMANENT');
+    await press('y');
+    await wait('CONFIRM PERMANENT REMOVAL');
+    assert.ok(existsSync(entry));
+    assert.deepEqual(failures, []);
+  },
+);
+
+test(
   'installed Web takes a paste over the size of a request, applies the 2 MiB limit and tells when input is lost',
   { skip: windows, timeout: 60_000 },
   async (t) => {

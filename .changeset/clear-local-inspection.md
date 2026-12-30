@@ -50,13 +50,14 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Contribution pull requests describe their change by default instead of having an empty body, and those that update a resource or plugin are titled `fix(...)` instead of `feat(...)`.
     - `update` and `uninstall` never delete a file that the catalog did not ship. Files of yours that Kitia 5.3.2 or older recorded with a skill are kept and named in the review.
     - `update` restores missing files, repairs older inventories, and names the resources that left their catalog, with exit code 1.
-    - `update` names a file that it cannot prove it installed instead of replacing it, never drops a skill whose new revision has no `SKILL.md`, and follows renamed files, also when only the case of a name changes.
+    - `update` names a file that it cannot prove it installed instead of replacing it, never drops a skill whose new revision has no `SKILL.md`, and follows renamed files, also when only the case or the Unicode form of a name changes. An update that fails restores the files and their names.
     - Skills, agents, and instructions with accents or other scripts in their file names can be installed.
     - Removing an unmanaged artifact from the dashboard never removes a tracked skill, the directory of every skill, or files behind a symbolic link.
     - A symbolic link in a client directory no longer prevents `update` and `uninstall` of the resources that Kitia manages.
-    - A pasted text only goes into text fields of the dashboard, in the browser and in terminals with bracketed paste. It never answers a question or presses a shortcut.
+    - A pasted text only goes into text fields of the dashboard, in the browser and in terminals with bracketed paste. It does not answer a question or press a shortcut, except for what comes after a stop of 10 seconds, after Esc or Ctrl+C, or after one of these characters or an end-of-paste sequence that the terminal leaves in the copied text and delivers apart from the rest. An end of a paste that is itself cut by a pause after its first byte is read as Esc and some keys.
     - An inventory that names files outside a resource's own destinations is refused, and installing the same identifier from a second catalog too.
-    - A client directory can be a symbolic link to another directory of the same project or home directory.
+    - A client directory can be a symbolic link to another directory of the same project or home directory, but not into a `.git` directory.
+    - A catalog configuration that is a symbolic link stays one, and a change is refused when the file it leads to is missing.
     - Catalog refreshes follow a changed default branch, repair a damaged local copy, and never wait for Git credentials. Line endings set by Git no longer cause a false "update available".
     - Importing a collection is refused when it holds a catalog that you already configured.
     - An audited install says which rule, file, and line blocks it.
