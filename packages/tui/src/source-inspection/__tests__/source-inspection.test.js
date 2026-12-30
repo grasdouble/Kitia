@@ -95,6 +95,15 @@ test('findings without a line, and an incomplete audit, say why', async (t) => {
   assert.match(report, /WARNING run\.sh \[script-or-executable\] Package contains a script/);
 });
 
+// Names that Windows does not allow in a file, but a repository can hold.
+test('a file cannot style its line of the audit report nor add a link to it', async (t) => {
+  const path = 'a\x1b]8;;mailto:other\x07b\x1b[8mc.bin';
+  const audit = { ...complete, complete: false, skipped: [{ path, reason: 'is not valid UTF-8 text' }] };
+  const { screen } = await openPreview(t, { resource: skill, inspection: { files, audit } });
+  assert.match(screen(), /Skipped a/);
+  assert.doesNotMatch(screen(), /\x1b\]8;;mailto|\x1b\[8m/);
+});
+
 test('a preview waits and fails over the page, and names the resource or the reason', async (t) => {
   const waiting = await openPreview(t, { resource: skill, loading: true });
   assert.match(waiting.screen(), /─ LOADING ─[\s\S]*Previewing skill:review\.\.\./);

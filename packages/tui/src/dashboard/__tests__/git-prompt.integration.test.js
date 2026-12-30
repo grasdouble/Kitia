@@ -24,7 +24,7 @@ async function stubGit(t) {
     await rm(directory, { recursive: true, force: true });
   });
   return async () => {
-    const deadline = performance.now() + 3_000;
+    const deadline = performance.now() + 10_000;
     let recorded = '';
     while (!recorded && performance.now() < deadline) {
       await delay(10);

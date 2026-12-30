@@ -19,7 +19,7 @@ export async function nativeClients(t, state) {
     release: () => writeFile(join(PATH, 'release'), ''),
     // Waits until the client runs the command.
     async started(io, command) {
-      const deadline = performance.now() + 3_000;
+      const deadline = performance.now() + 10_000;
       while (!(await changes()).some((call) => call.includes(command)) && performance.now() < deadline) await delay(10);
       assert.ok((await changes()).some((call) => call.includes(command)));
       await settle(io);

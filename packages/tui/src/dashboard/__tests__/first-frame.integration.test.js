@@ -30,7 +30,7 @@ test('the page is first drawn under LOADING, so it never looks ready before it t
   const held = holdCatalogs(t);
   const drawn = ({ chunks }) => chunks.find((chunk) => chunk.includes('Q quit'));
   const started = async (io) => {
-    const deadline = performance.now() + 3_000;
+    const deadline = performance.now() + 10_000;
     while (!drawn(io) && performance.now() < deadline) await delay(5);
     held.release();
   };

@@ -177,10 +177,3 @@ test('Tab goes from the source to the audit and the tree, and Escape returns to 
   await send(io, escape);
   assert.doesNotMatch(lastFrame(io), /SOURCE TREE/);
 });
-
-test('a file cannot style its line of the audit report nor add a link to it', async (t) => {
-  const name = 'a\x1b]8;;mailto:other\x07b\x1b[8mc.bin';
-  const io = await openPreview(t, 160, { ...contents, [name]: '\0' });
-  assert.match(frame(io), /Skipped/);
-  assert.doesNotMatch(io.chunks.join(''), /\x1b\]8;;mailto|\x1b\[8m/);
-});

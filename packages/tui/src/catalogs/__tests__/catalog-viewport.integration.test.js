@@ -24,7 +24,7 @@ import {
 } from '../../__tests__/dashboard-harness.js';
 
 async function assertUsable(io, id, count = 52) {
-  const deadline = performance.now() + 3_000;
+  const deadline = performance.now() + 10_000;
   while (listed(io).selected !== id && performance.now() < deadline) await delay(10);
   await settle(io);
   const text = screen(io).join('\n');

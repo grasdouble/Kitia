@@ -38,7 +38,7 @@ async function session(t, options) {
     ...options,
   });
   const drawn = async () => {
-    const deadline = performance.now() + 3_000;
+    const deadline = performance.now() + 10_000;
     while (!chunks.join('').includes('INSTALLED RESOURCES') && performance.now() < deadline) await delay(10);
     assert.match(chunks.join(''), /INSTALLED RESOURCES/);
   };

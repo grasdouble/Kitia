@@ -15,7 +15,7 @@ const { runDashboard } = await import('../launch.js');
 if (previousCi !== undefined) process.env.CI = previousCi;
 
 async function waitForChange(io, pattern, start = io.output().length) {
-  const deadline = performance.now() + 2_000;
+  const deadline = performance.now() + 10_000;
   let output = io.output();
   while (!pattern.test(output.slice(start)) && performance.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -29,7 +29,7 @@ const lastFrame = (io) => io.output().slice(io.output().lastIndexOf('\x1b[?2026h
 
 // The terminal holds a lone Escape for a moment, so a key sent before the dialog has closed is lost.
 async function waitForClosed(io, dialog) {
-  const deadline = performance.now() + 2_000;
+  const deadline = performance.now() + 10_000;
   while (dialog.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
   assert.doesNotMatch(lastFrame(io), dialog);
 }

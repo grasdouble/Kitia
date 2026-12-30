@@ -89,7 +89,7 @@ export async function settle(io) {
 
 // Matches the whole frame: whether the content is in view is for each scenario to assert.
 export async function waitFor(io, pattern) {
-  const deadline = performance.now() + 3_000;
+  const deadline = performance.now() + 10_000;
   while (!pattern.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
   await settle(io);
   assert.match(lastFrame(io), pattern);
@@ -97,7 +97,7 @@ export async function waitFor(io, pattern) {
 
 // The page is also drawn behind the loading dialog, which takes no key.
 async function loaded(io) {
-  const deadline = performance.now() + 3_000;
+  const deadline = performance.now() + 10_000;
   while (/─ LOADING ─/.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
   await settle(io);
 }

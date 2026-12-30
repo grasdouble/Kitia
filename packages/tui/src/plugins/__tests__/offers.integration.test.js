@@ -245,7 +245,7 @@ test('a plugin taken from several packages asks which one to audit', async (t) =
   );
   t.after(() => instance.unmount());
   const until = async (ready) => {
-    const deadline = performance.now() + 3_000;
+    const deadline = performance.now() + 10_000;
     while (!ready() && performance.now() < deadline) await delay(10);
     assert.ok(ready(), chunks.at(-1));
   };

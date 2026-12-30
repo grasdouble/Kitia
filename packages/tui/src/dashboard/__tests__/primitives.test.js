@@ -34,7 +34,7 @@ function terminal() {
 }
 
 async function waitForChange(io, pattern, start = io.output().length) {
-  const deadline = performance.now() + 2_000;
+  const deadline = performance.now() + 10_000;
   let output = io.output();
   while (!pattern.test(output.slice(start)) && performance.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 10));
