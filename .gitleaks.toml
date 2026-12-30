@@ -1,0 +1,17 @@
+title = "Kitia"
+
+[extend]
+useDefault = true
+
+# The sample key of the Google Charts documentation, and two variants of it, in the test of the secret detection.
+[[rules]]
+id = "gcp-api-key"
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^packages/domain/src/contributions/__tests__/contributions\.test\.js$''']
+regexes = [
+  '''^AIzaSyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY$''',
+  '''^AIzaSyD_9tSrke72PouQMnMX_a7eZSW0jkFMBWY$''',
+  '''^AIzaSyD-9tSrke72PouQMnMX-a7eZSW0jkFMBW-?$''',
+]
