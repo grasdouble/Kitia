@@ -43,7 +43,7 @@ test('a missing GitHub CLI says how to install it, and any other failure is kept
 
 test('the GitHub CLI is asked about github.com, without a question on the terminal', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'kitia-gh-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10 }));
   // Node takes the first argument as the path of a script.
   const script = `const { GH_HOST, GH_PROMPT_DISABLED } = process.env;
 const text = [GH_HOST, GH_PROMPT_DISABLED, require('node:path').basename(process.argv[1])].join(' ');

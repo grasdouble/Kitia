@@ -44,7 +44,7 @@ test('real CLI reads native marketplace registrations through the executable on 
     assert.deepEqual(report.clients, [{ client: 'claude', issues: [] }]);
     assert.equal(Object.hasOwn(report, 'groups'), false, 'discovered groups are listed only on request');
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   }
 });
 
@@ -84,6 +84,6 @@ process.exit(64);`,
     assert.match(output, /marketplace-add/);
     await assert.rejects(readFile(calls, 'utf8'), { code: 'ENOENT' });
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   }
 });

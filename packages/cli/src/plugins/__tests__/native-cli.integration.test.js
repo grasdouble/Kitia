@@ -132,7 +132,7 @@ async function fixture(t, { failCopilot = false, confirm = async () => true } = 
       { client: 'claude', id: 'review@team', marketplace: 'team', sourcePath: 'plugins/review' },
     ]),
   };
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10 }));
   return { ctx, calls, stdout, stderr };
 }
 

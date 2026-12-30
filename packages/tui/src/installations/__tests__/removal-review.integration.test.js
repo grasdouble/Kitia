@@ -15,6 +15,7 @@ import {
   paste,
   right,
   send,
+  sendUntil,
   settle,
   waitFor,
 } from '../../__tests__/dashboard-harness.js';
@@ -53,8 +54,6 @@ async function openHeld(t) {
   return { io, file: join(io.root, entry), release, fail };
 }
 
-const drawn = (io, start, pattern) => io.chunks.slice(start).some((chunk) => pattern.test(chunk));
-
 test('a removal asks nothing until its files are reviewed, and nothing typed meanwhile answers', async (t) => {
   const { io, file, release } = await openHeld(t);
   assert.match(lastFrame(io), /─ LOADING ─[\s\S]*Checking files…/);
@@ -84,17 +83,11 @@ for (const [name, keys] of [
 ]) {
   test(`what is typed until the question is drawn does not answer it: ${name}`, async (t) => {
     const { io, file, release } = await openHeld(t);
-    const start = io.chunks.length;
     io.stdin.write(keys);
     release();
     io.stdin.write(keys);
     // A held key goes on until the question is on the screen.
-    const typing = performance.now() + 5000;
-    while (!drawn(io, start, question) && performance.now() < typing) {
-      io.stdin.write(keys);
-      await turn();
-    }
-    await settle(io);
+    await sendUntil(io, keys, question, { pause: turn });
     assert.match(lastFrame(io), question);
     assert.doesNotMatch(lastFrame(io), /PERMANENT/);
     assert.equal(existsSync(file), true);
@@ -161,14 +154,8 @@ test('a click made until the question is drawn does not answer it', async (t) =>
   await send(io, escape);
   await waitFor(io, /^(?![\s\S]*CONFIRM)/);
 
-  const start = io.chunks.length;
   io.stdin.write(remove);
-  const typing = performance.now() + 5000;
-  while (!drawn(io, start, question) && performance.now() < typing) {
-    io.stdin.write(`\x1b[<0;${at.x};${at.y}m`);
-    await turn();
-  }
-  await settle(io);
+  await sendUntil(io, `\x1b[<0;${at.x};${at.y}m`, question, { pause: turn });
   assert.match(lastFrame(io), question);
   await clickAt(io, at);
   await waitFor(io, /CONFIRM PERMANENT REMOVAL/);

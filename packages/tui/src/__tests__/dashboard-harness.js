@@ -87,9 +87,12 @@ export async function settle(io) {
   }
 }
 
+// How long something that is expected can take. A review with its audit takes many seconds under coverage on Windows.
+const patience = 30_000;
+
 // Matches the whole frame: whether the content is in view is for each scenario to assert.
 export async function waitFor(io, pattern) {
-  const deadline = performance.now() + 10_000;
+  const deadline = performance.now() + patience;
   while (!pattern.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
   await settle(io);
   assert.match(lastFrame(io), pattern);
@@ -106,6 +109,25 @@ export async function send(io, input) {
   io.stdin.write(input);
   // The pointer transport, then Ink, each hold a lone Escape in case it starts a longer sequence.
   if (input.endsWith(escape)) for (const hold of [25, 20]) await delay(hold + 5);
+  await settle(io);
+}
+
+// Goes on sending an input, as a held key does, until a frame drawn since then shows `pattern`. When `after` is given, only
+// the frames that follow one with it count.
+export async function sendUntil(io, input, pattern, { after, pause = () => delay(5) } = {}) {
+  const deadline = performance.now() + patience;
+  const awaited = after ? [after, pattern] : [pattern];
+  let read = io.chunks.length;
+  // Each frame is read once: the loop must leave time to what it waits for.
+  const drawn = () => {
+    for (; awaited.length && read < io.chunks.length; read += 1) if (awaited[0].test(io.chunks[read])) awaited.shift();
+    return !awaited.length;
+  };
+  while (!drawn()) {
+    assert.ok(performance.now() < deadline, `${pattern} is not drawn`);
+    io.stdin.write(input);
+    await pause();
+  }
   await settle(io);
 }
 

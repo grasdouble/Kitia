@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { access, appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { setImmediate as turn } from 'node:timers/promises';
 
 import {
   click,
@@ -19,6 +18,7 @@ import {
   right,
   screen,
   send,
+  sendUntil,
   settle,
   tab,
   waitFor,
@@ -253,12 +253,14 @@ test('an unmanaged copy is removed after two warnings, unless it changed in the 
   const io = await openDashboard(t, 160, 80, { userSkills: ['local-01', 'local-02'] });
   await waitFor(io, /› +local-01/);
   await send(io, remove);
+  await waitFor(io, /┌─ CONFIRM REMOVE ─/);
   assert.match(
     text(io, 'CONFIRM REMOVE'),
     /^Remove unmanaged skill:local-01\? Kitia will remove the entire detected skill folder and all of its contents\./,
   );
   assert.match(lastFrame(io), /│ CANCEL │ │ REMOVE │/);
   await send(io, 'y');
+  await waitFor(io, /┌─ CONFIRM PERMANENT REMOVAL ─/);
   assert.match(
     text(io, 'CONFIRM PERMANENT REMOVAL'),
     /This action is irreversible; all data in its skill directory will be permanently lost\./,
@@ -272,11 +274,18 @@ test('an unmanaged copy is removed after two warnings, unless it changed in the 
   await send(io, enter);
 
   await send(io, remove);
-  await press(io, 'y', 2);
-  await waitFor(io, /MESSAGE/);
+  await waitFor(io, /┌─ CONFIRM REMOVE ─/);
+  await send(io, 'y');
+  await waitFor(io, /┌─ CONFIRM PERMANENT REMOVAL ─/);
+  await send(io, 'y');
+  // The message of the refused removal is there until then.
+  await waitFor(io, /INSTALLED RESOURCES +1 results/);
   assert.match(details(io), /MESSAGE Removed unmanaged skill:local-01 \(\.agents\/skills\/local-01\)\./);
   assert.equal(await exists(folder), false);
 });
+
+// Neither a wait nor a question is left over the page.
+const updated = /^(?![\s\S]*(?:─ LOADING ─|LOCAL CONFLICT))/;
 
 async function openConflict(t) {
   const io = await openDashboard(t, 160, 80, await options(t));
@@ -326,8 +335,7 @@ test('a local change is overwritten only after LOCAL CONFLICT, and a later chang
   assert.match(await readFile(file, 'utf8'), /first edit\nsecond edit\n$/);
 
   await send(io, 'y');
-  await waitFor(io, /MESSAGE|INSTALLED FOR/);
-  await settle(io);
+  await waitFor(io, updated);
   assert.doesNotMatch(lastFrame(io), /LOCAL CONFLICT/);
   assert.equal(await readFile(file, 'utf8'), repository['skills/skill-01/SKILL.md']);
 });
@@ -340,21 +348,13 @@ test('what is typed during an update does not answer LOCAL CONFLICT', async (t) 
   await appendFile(file, 'local edit\n');
   await send(io, 'u');
   await waitFor(io, /┌─ CONFIRM UPDATE ─/);
-  const start = io.chunks.length;
-  const asked = () => io.chunks.slice(start).some((chunk) => chunk.includes('┌─ LOCAL CONFLICT ─'));
   io.stdin.write(enter);
-  const typing = performance.now() + 5000;
-  while (!asked() && performance.now() < typing) {
-    io.stdin.write('y');
-    await turn();
-  }
-  await settle(io);
+  await sendUntil(io, 'y', /┌─ LOCAL CONFLICT ─/);
   assert.match(await readFile(file, 'utf8'), /local edit\n$/);
   assert.match(lastFrame(io), /┌─ LOCAL CONFLICT ─/);
 
   await send(io, 'y');
-  await waitFor(io, /MESSAGE|INSTALLED FOR/);
-  await settle(io);
+  await waitFor(io, updated);
   assert.equal(await readFile(file, 'utf8'), repository['skills/skill-01/SKILL.md']);
 });
 
@@ -362,19 +362,7 @@ test('what is typed during a retry does not answer LOCAL CONFLICT when it asks a
   const { io, file } = await openConflict(t);
   await settle(io);
   await appendFile(file, 'second edit\n');
-  const start = io.chunks.length;
-  const askedAgain = () => {
-    const chunks = io.chunks.slice(start);
-    const wait = chunks.findIndex((chunk) => chunk.includes('─ LOADING ─'));
-    return wait >= 0 && chunks.slice(wait).some((chunk) => chunk.includes('┌─ LOCAL CONFLICT ─'));
-  };
-  const typing = performance.now() + 5000;
-  while (!askedAgain() && performance.now() < typing) {
-    io.stdin.write('y');
-    await turn();
-  }
-  assert.ok(askedAgain(), 'the conflict is not asked again');
-  await settle(io);
+  await sendUntil(io, 'y', /┌─ LOCAL CONFLICT ─/, { after: /─ LOADING ─/ });
   assert.match(lastFrame(io), /┌─ LOCAL CONFLICT ─/);
   assert.match(await readFile(file, 'utf8'), /first edit\nsecond edit\n$/);
 });

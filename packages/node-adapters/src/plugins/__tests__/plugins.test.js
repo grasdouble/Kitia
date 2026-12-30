@@ -446,7 +446,7 @@ process.exit(0);
     assert.equal((await clients.claude.listPlugins())[0].id, 'review@team');
     await assert.rejects(clients.claude.listMarketplaces(), /native client detail/);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   }
 });
 
