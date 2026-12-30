@@ -27,8 +27,8 @@ function safeParts(path) {
   return parts;
 }
 
-function statIfPresent(path) {
-  return lstat(path).catch(allowMissingPath);
+function statIfPresent(path, options) {
+  return lstat(path, options).catch(allowMissingPath);
 }
 
 function allowMissingPath(error) {
@@ -54,17 +54,20 @@ function requireDirectory(info, path) {
   if (!info.isDirectory()) throw new Error(`Unsafe parent in managed skill: ${path}`);
 }
 
+// The stats are read with `bigint`: the number of a file does not always fit a JavaScript number, and it tells whether
+// the file is the same.
 async function copyRules(source, destination, observed, limit) {
   const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const stat = await handle.stat();
+    const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.dev !== observed.dev || stat.ino !== observed.ino || stat.size > limit) {
       throw new Error(`Cannot safely read skill ignore rules: ${source}`);
     }
-    const bytes = Buffer.allocUnsafe(stat.size);
-    const { bytesRead } = await handle.read(bytes, { length: stat.size });
-    const after = await handle.stat();
-    if (bytesRead !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) {
+    const size = Number(stat.size);
+    const bytes = Buffer.allocUnsafe(size);
+    const { bytesRead } = await handle.read(bytes, { length: size });
+    const after = await handle.stat({ bigint: true });
+    if (bytesRead !== size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs) {
       throw new Error(`Skill ignore rules changed during review: ${source}`);
     }
     await mkdir(dirname(destination), { recursive: true });
@@ -105,7 +108,7 @@ async function loadRules(state, directory) {
   if (state.loaded.has(path)) return;
   state.loaded.add(path);
   const source = join(state.root, path);
-  const info = await statIfPresent(source);
+  const info = await statIfPresent(source, { bigint: true });
   if (info?.isFile()) await copyRules(source, join(state.scratch, path), info, state.fileLimit);
 }
 

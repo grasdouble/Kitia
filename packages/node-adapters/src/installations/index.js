@@ -131,10 +131,12 @@ function assertNoRemovalLink(entry, parent) {
   }
 }
 
+// The stats are read with `bigint`, as the number of a file does not always fit a JavaScript number. `mtimeMs` would then
+// lose the part below a millisecond.
 function updateRemovalDigest(digest, path, label, stat) {
   const type = stat.isDirectory() ? 'd' : 'f';
   digest.update(
-    `${type}\\0${label}\\0${stat.dev}\\0${stat.ino}\\0${stat.size}\\0${stat.mtimeMs}\\0${stat.mode & 0o7777}\\0`,
+    `${type}\\0${label}\\0${stat.dev}\\0${stat.ino}\\0${stat.size}\\0${stat.mtimeNs}\\0${stat.mode & 0o7777n}\\0`,
   );
 }
 
@@ -150,7 +152,7 @@ async function hashRemovalDirectory(path, label, digest, kind) {
 }
 
 async function hashRemovalEntry(path, label, digest, kind) {
-  const stat = await lstat(path);
+  const stat = await lstat(path, { bigint: true });
   if (stat.isSymbolicLink()) throw new Error(`Unsafe symbolic link in unmanaged artifact: ${path}`);
   if (!label) assertRemovalRootType(stat, path, kind);
   if (stat.isDirectory()) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import files, { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -76,6 +77,44 @@ test('review and apply remove unmanaged artifacts only in supported selected sco
   } finally {
     await rm(project, { recursive: true, force: true });
     await rm(user, { recursive: true, force: true });
+  }
+});
+
+test('a file that took the place of the reviewed one is not removed, whatever its number', async (t) => {
+  const { project, user, installedInventory, unmanagedArtifacts } = await setup();
+  const ports = { installedInventory, unmanagedArtifacts };
+  t.after(() => Promise.all([project, user].map((root) => rm(root, { recursive: true, force: true }))));
+  await put(project, '.claude/agents/review.md', '# Review');
+  await put(project, '.claude/skills/tidy/SKILL.md', '# Tidy');
+  await put(project, '.claude/skills/tidy/notes.txt', 'notes');
+  // The number of a file has 64 bits on Windows: as a JavaScript number, the two that are used here are the same.
+  const reviewed = 2n ** 53n;
+  let number;
+  const { lstat } = files;
+  const looked = t.mock.method(files, 'lstat', async (path, options) => {
+    const stat = await lstat(path, options);
+    return /(?:review\.md|notes\.txt)$/.test(path)
+      ? Object.assign(stat, { ino: options?.bigint ? number : Number(number) })
+      : stat;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const [kind, id, file] of [
+      ['agent', 'review', '.claude/agents/review.md'],
+      ['skill', 'tidy', '.claude/skills/tidy/notes.txt'],
+    ]) {
+      number = reviewed;
+      const review = await reviewUnmanagedArtifactRemoval({ scope: 'project', root: project, kind, id }, ports);
+      number = reviewed + 1n;
+      await assert.rejects(applyReviewedUnmanagedArtifactRemoval(review, ports), /changed since review/);
+      assert.ok(await readFile(join(project, file), 'utf8'));
+      number = reviewed;
+      await applyReviewedUnmanagedArtifactRemoval(review, ports);
+      await assert.rejects(readFile(join(project, file)), { code: 'ENOENT' });
+    }
+  } finally {
+    looked.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 
