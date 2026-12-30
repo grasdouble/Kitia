@@ -16,7 +16,7 @@
     "@grasdouble/kitia-domain": "workspace:*",
     "@grasdouble/kitia-local-web": "workspace:*",
     "@grasdouble/kitia-tui": "workspace:*",
-    "@tanstack/react-router": "^1.171.0",
+    "@tanstack/react-router": "^1.172.1",
     "buffer": "^6.0.3",
     "events": "^3.3.0",
     "ink": "8.0.0",
