@@ -44,6 +44,9 @@ function validatePathSegment(stat, value, isFinal, expectedType) {
   if (!stat.isDirectory()) throw new Error(`Installed inspection path is blocked by a non-directory: ${value}`);
 }
 
+// With `bigint`, as the number of a file does not always fit a JavaScript number: it tells whether the file is the same.
+const exactStat = (path) => lstat(path, { bigint: true });
+
 async function checkedPath(root, value, expectedType) {
   const absolute = containedPath(root, value);
   let current = root;
@@ -51,7 +54,7 @@ async function checkedPath(root, value, expectedType) {
   const segments = value.split('/');
   for (const [index, segment] of segments.entries()) {
     current = join(current, segment);
-    stat = await lstat(current);
+    stat = await exactStat(current);
     validatePathSegment(stat, value, index === segments.length - 1, expectedType);
   }
   return { absolute, stat };
@@ -141,7 +144,7 @@ async function readFileBytes(handle, size) {
 async function readBoundedBytes(absolute, observed, size) {
   const handle = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const opened = await handle.stat();
+    const opened = await handle.stat({ bigint: true });
     if (!opened.isFile() || opened.dev !== observed.dev || opened.ino !== observed.ino) {
       throw new Error(`Installed file changed before reading: ${absolute}`);
     }
@@ -153,15 +156,16 @@ async function readBoundedBytes(absolute, observed, size) {
 
 async function readInstalledFile(root, path, index, remainingBytes) {
   const { absolute, stat } = await checkedPath(root, path, 'file');
+  const size = Number(stat.size);
   if (index >= FILE_LIMIT)
     return [
       skippedFile(path, '[File is beyond the local inspection limit.]', `exceeds the ${FILE_LIMIT} file audit limit`),
       0,
     ];
-  if (stat.size > BYTE_LIMIT) {
+  if (size > BYTE_LIMIT) {
     return [skippedFile(path, '[File is too large to display.]', `exceeds the ${BYTE_LIMIT} byte per-file limit`), 0];
   }
-  if (stat.size > remainingBytes) {
+  if (size > remainingBytes) {
     return [
       skippedFile(
         path,
@@ -171,7 +175,7 @@ async function readInstalledFile(root, path, index, remainingBytes) {
       0,
     ];
   }
-  const bytes = await readBoundedBytes(absolute, stat, stat.size);
+  const bytes = await readBoundedBytes(absolute, stat, size);
   let contents;
   try {
     contents = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -189,9 +193,10 @@ async function readInstalledFile(root, path, index, remainingBytes) {
 
 export async function readInstalledEntryHeader(root, path) {
   const absolute = await managedPath(root, path);
-  const stat = await lstat(absolute);
-  const bytes = await readBoundedBytes(absolute, stat, Math.min(stat.size, 16 * 1024));
-  return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: bytes.length < stat.size });
+  const stat = await exactStat(absolute);
+  const size = Number(stat.size);
+  const bytes = await readBoundedBytes(absolute, stat, Math.min(size, 16 * 1024));
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: bytes.length < size });
 }
 
 export async function readInstalledFiles(resource, root) {

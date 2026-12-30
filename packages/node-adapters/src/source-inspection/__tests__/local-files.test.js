@@ -14,12 +14,17 @@ test('installed reads refuse an unexpected or non-regular descriptor before read
   const path = 'entry.md';
   const fullPath = join(root, path);
   await files.writeFile(fullPath, '# Installed entry\n');
-  const observed = await files.lstat(fullPath);
+  // The number of a file has 64 bits on Windows: as a JavaScript number, two files can have the same one.
+  const lstat = files.lstat;
+  const ino = 2n ** 53n;
+  const as = (stat, number, options) => Object.assign(stat, { ino: options?.bigint ? number : Number(number) });
+  const looked = t.mock.method(files, 'lstat', async (path, options) => as(await lstat(path, options), ino, options));
+  const { dev } = await lstat(fullPath, { bigint: true });
   let descriptor;
   let closed = 0;
   let reads = 0;
   const opened = t.mock.method(files, 'open', async () => ({
-    stat: async () => descriptor,
+    stat: async (options) => as({ ...descriptor, dev: options?.bigint ? dev : Number(dev) }, descriptor.ino, options),
     read: async () => {
       reads++;
       return { bytesRead: 0 };
@@ -30,9 +35,9 @@ test('installed reads refuse an unexpected or non-regular descriptor before read
   }));
   syncBuiltinESMExports();
   try {
-    descriptor = { isFile: () => true, dev: observed.dev, ino: observed.ino + 1 };
+    descriptor = { isFile: () => true, ino: ino + 1n };
     await assert.rejects(readInstalledEntryHeader(root, path), /Installed file changed before reading/);
-    descriptor = { isFile: () => false, dev: observed.dev, ino: observed.ino };
+    descriptor = { isFile: () => false, ino };
     await assert.rejects(readInstalledFiles({ localPaths: [path] }, root), /Installed file changed before reading/);
     assert.equal(reads, 0);
     assert.equal(closed, 2);
@@ -43,6 +48,7 @@ test('installed reads refuse an unexpected or non-regular descriptor before read
     }
   } finally {
     opened.mock.restore();
+    looked.mock.restore();
     syncBuiltinESMExports();
   }
 });
