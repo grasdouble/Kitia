@@ -35,8 +35,9 @@ async function waitForClosed(io, dialog) {
 }
 
 async function sendKey(io, key) {
-  // Ink paints before React's passive input subscriptions settle.
-  await quiet();
+  // Ink paints before React's passive input subscriptions settle. The title never stops moving, and under coverage a
+  // slow machine has no idle time: a few frames are enough.
+  await quiet(() => io.output().split('\x1b[?2026h').length);
   io.stdin.write(key);
 }
 
