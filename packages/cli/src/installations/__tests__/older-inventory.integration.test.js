@@ -220,6 +220,29 @@ test('a resource is not installed over the same one of another catalog', async (
   assert.deepEqual(Object.keys((await lock()).sources), ['Team']);
 });
 
+test('neither --force nor identical content installs a resource over the one of another catalog', async (t) => {
+  const { directory, project, upstream, commit, run, succeeds, register, lock } = await workspace(t);
+  const contents = '---\nname: a\ndescription: a\nlicense: MIT\n---\nsame\n';
+  const path = '.github/agents/a.agent.md';
+  await put(upstream, 'agents/a.md', contents);
+  commit();
+  execFileSync('git', ['clone', '-q', upstream, join(directory, 'acme/other')]);
+  await register(['Team', 'Other']);
+  await succeeds('catalog', 'refresh', '--all');
+  await succeeds('install', 'agent', 'a', '--catalog', 'Team', '--non-interactive');
+  const before = await lock();
+  for (const text of [contents, 'mine\n']) {
+    await put(project, path, text);
+    for (const force of [[], ['--force']]) {
+      const refused = await run('install', 'agent', 'a', '--catalog', 'Other', '--non-interactive', ...force);
+      assert.equal(refused.status, 1);
+      assert.match(refused.err, /agent a is already installed from catalog Team/);
+      assert.equal(await read(project, path), text);
+      assert.deepEqual(await lock(), before);
+    }
+  }
+});
+
 test('check reports a changed executable bit', posixOnly, async (t) => {
   const { project, upstream, commit, run, succeeds } = await workspace(t);
   await put(upstream, 'skills/review/SKILL.md', review);

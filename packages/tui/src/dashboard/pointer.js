@@ -57,7 +57,7 @@ function scanMouse(input, emit, onReport) {
       cursor = start;
       continue;
     }
-    if (prefix.startsWith(remainder) || partialReport.test(remainder)) {
+    if (prefix.startsWith(remainder) || pasteStart.startsWith(remainder) || partialReport.test(remainder)) {
       emit(input.slice(start, marker));
       return remainder;
     }
@@ -96,25 +96,93 @@ function keysFor(text, hidden) {
   return text === 'q' || text === '\x03' ? '\x03' : '';
 }
 
+const pasteStart = '\x1b[200~';
+const pasteEnd = '\x1b[201~';
+const escapeSequences = /\x1b(?:\[[0-?]*[ -/]*[@-~])?/g;
+// Escape and Ctrl+C, pressed alone: they leave a paste whose end does not come.
+const leaving = new Set(['\x1b', '\x1b[27u', '\x03']);
+// How long the rest of a paste can take. Without it, a paste that was cut off would keep the keyboard for ever.
+const pastePatience = 5000;
+
+// Where the paste ends in a text, or -1. A copied text can hold the mark too: only the last one, before another paste, is
+// the terminal's.
+function pasteEndIn(text) {
+  const [first] = text.split(pasteStart, 1);
+  return first.lastIndexOf(pasteEnd);
+}
+
+// Collects a pasted text, which can arrive in many parts, and gives it whole to `onPaste`.
+function createPasteReader(onPaste) {
+  let parts;
+  let tail = '';
+  return {
+    isOpen: () => parts !== undefined,
+    open() {
+      parts = [];
+      tail = '';
+    },
+    close: () => (parts = undefined),
+    // Returns what follows the paste, or nothing while it goes on.
+    read(text) {
+      const joined = tail + text;
+      const end = pasteEndIn(joined);
+      parts.push(text);
+      tail = joined.slice(1 - pasteEnd.length);
+      if (end < 0) return '';
+      const whole = parts.join('');
+      const length = whole.length - joined.length + end;
+      parts = undefined;
+      onPaste(whole.slice(0, length));
+      return whole.slice(length + pasteEnd.length);
+    },
+  };
+}
+
 function inputDecoder(onReport, hidden) {
   const decoder = new StringDecoder('utf8');
   const turns = createTurns();
   let pending = '';
   let timer;
+  let output;
   const reset = () => clearTimeout(timer);
+  const push = (text) => turns.add(() => output.push(text));
+  const emit = (text) => keysFor(text, hidden()).match(keyPresses)?.forEach(push);
+  const point = (...gesture) => turns.add(() => onReport(...gesture));
+  // It goes on between its marks: Ink reads it apart from the keys. The escape sequences of a copied text would end it.
+  const paste = createPasteReader((text) => {
+    if (!hidden()) push(pasteStart + text.replace(escapeSequences, '') + pasteEnd);
+  });
+
+  // Returns the end of the text when it can be the start of a longer sequence.
+  function read(text) {
+    let rest = text;
+    if (leaving.has(text)) paste.close();
+    while (rest) {
+      if (paste.isOpen()) {
+        rest = paste.read(rest);
+        continue;
+      }
+      const start = rest.indexOf(pasteStart);
+      if (start < 0) return scanMouse(rest, emit, point);
+      emit(scanMouse(rest.slice(0, start), emit, point));
+      paste.open();
+      rest = rest.slice(start + pasteStart.length);
+    }
+    return '';
+  }
+
+  function expire() {
+    if (!pending.startsWith(prefix)) emit(pending);
+    pending = '';
+  }
+
   return new Transform({
     transform(chunk, _encoding, done) {
       reset();
-      const emit = (text) => {
-        for (const key of keysFor(text, hidden()).match(keyPresses) ?? []) turns.add(() => this.push(key));
-      };
-      const point = (...gesture) => turns.add(() => onReport(...gesture));
-      pending = scanMouse(pending + decoder.write(chunk), emit, point);
-      if (pending)
-        timer = setTimeout(() => {
-          if (!pending.startsWith(prefix)) emit(pending);
-          pending = '';
-        }, 25);
+      output = this;
+      pending = read(pending + decoder.write(chunk));
+      if (paste.isOpen()) timer = setTimeout(paste.close, pastePatience);
+      else if (pending) timer = setTimeout(expire, 25);
       done();
     },
     flush(done) {

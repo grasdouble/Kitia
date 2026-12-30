@@ -13,6 +13,7 @@ import {
   escape,
   ignoresAlt,
   lastFrame,
+  paste,
   press,
   send,
   tab,
@@ -201,6 +202,18 @@ test('files are read, found and left out, and the entry of a new skill stays', a
   assert.deepEqual(io.calls.reviews[1].request.exclude, ['run.sh']);
   shows(io, '2 files will be sent to GitHub.');
   assert.deepEqual(io.calls.submissions, []);
+});
+
+test('a text is pasted into the title and the description, and presses no key of the review', async (t) => {
+  const io = await openReview(t);
+  await send(io, 't');
+  await paste(io, '\x7f skill\n');
+  shows(io, 'feat(skill): add tidy skill▏');
+  await send(io, tab);
+  await paste(io, '\nOne\ts\r\nTwo');
+  shows(io, 'Adds tidy.', 'Two▏');
+  await send(io, escape);
+  assert.equal(io.calls.submissions.length, 0);
 });
 
 test('the title and the description are edited in place', async (t) => {

@@ -193,7 +193,7 @@ test('native marketplace registration and plugin installation never mutate befor
   assert.doesNotMatch(await callLog(calls), /marketplace add/);
 
   consent = true;
-  code = await runPluginArgv('plugin', ['install', 'review@team', '--client', 'claude'], ctx);
+  code = await runPluginArgv('plugin', ['install', 'review@team', '--client', 'claude', '--scope', 'user'], ctx);
   assert.equal(code, 0);
   assert.match(await callLog(calls), /claude plugin install review@team --scope user --json/);
   assert.match(stdout.read(), /Plugin install succeeded: review@team/);
@@ -203,7 +203,7 @@ test('generic catalog install reviews the indexed offer and uses its pinned appl
   const { ctx, calls, stdout } = await fixture(t);
   const code = await runPluginArgv(
     'install',
-    ['plugin', 'review@team', '--catalog', 'Team', '--client', 'claude'],
+    ['plugin', 'review@team', '--catalog', 'Team', '--client', 'claude', '--scope', 'user'],
     ctx,
   );
 
@@ -222,7 +222,8 @@ async function installFor(t, client, env, confirm) {
   setup.ctx.catalogIndex = await indexedPlugins(join(setup.ctx.cwd, 'indexes'), [
     { client, id, marketplace: id.split('@')[1], sourcePath: 'plugins/review' },
   ]);
-  const run = () => runPluginArgv('install', ['plugin', id, '--catalog', 'Team', '--client', client], setup.ctx);
+  const run = () =>
+    runPluginArgv('install', ['plugin', id, '--catalog', 'Team', '--client', client, '--scope', 'user'], setup.ctx);
   const changes = async () =>
     (await callLog(setup.calls)).split('\n').filter((call) => / plugin (marketplace add|install) /.test(call));
   return { ...setup, id, run, changes };
@@ -289,7 +290,7 @@ test('generic lifecycle actions resolve installed scope and invoke exact native 
   const confirm = async (prompt) => Boolean(prompts.push(prompt));
   const { ctx, calls } = await fixture(t, { confirm });
   for (const action of ['update', 'enable', 'disable', 'uninstall']) {
-    const code = await runPluginArgv(action, ['plugin', 'review@team', '--client', 'claude'], ctx);
+    const code = await runPluginArgv(action, ['plugin', 'review@team', '--client', 'claude', '--scope', 'user'], ctx);
     assert.equal(code, 0);
     assert.equal(prompts.at(-1).includes('Native uninstall can delete saved plugin data.'), action === 'uninstall');
   }
@@ -310,7 +311,7 @@ test('Claude command approvals require a second exact-digest confirmation', asyn
     },
   });
   ctx.env.KITIA_REQUIRE_APPROVAL = '1';
-  const code = await runPluginArgv('plugin', ['install', 'review@team', '--client', 'claude'], ctx);
+  const code = await runPluginArgv('plugin', ['install', 'review@team', '--client', 'claude', '--scope', 'user'], ctx);
   const log = await callLog(calls);
 
   assert.equal(code, 0);
@@ -332,4 +333,32 @@ test('every form of the plugin help succeeds', async (t) => {
     }
   }
   assert.equal(await callLog(calls), '');
+});
+
+test('a change in Claude Code or Oh My Pi names its scope, and is refused without one before any change', async (t) => {
+  const asked = async () => assert.fail('no consent is asked');
+  const { ctx, calls } = await fixture(t, { confirm: asked });
+  const catalogIndex = (client, id) =>
+    indexedPlugins(join(ctx.cwd, `indexes-${client}`), [
+      { client, id, marketplace: id.split('@')[1], sourcePath: 'plugins/review' },
+    ]);
+  for (const [client, id, installable, installed] of [
+    ['claude', 'review@team', 'user, project, local', 'user'],
+    ['omp', 'review@omp-team', 'user, project', 'user'],
+  ]) {
+    const refused = (command, args, scopes, index) =>
+      assert.rejects(
+        runPluginArgv(command, [...args, '--client', client], { ...ctx, ...(index && { catalogIndex: index }) }),
+        ({ code, message }) => code === 'INVALID_ARGUMENT' && message === `Select a native scope: ${scopes}.`,
+        [command, ...args].join(' '),
+      );
+    const catalog = await catalogIndex(client, catalogPlugins[client]);
+    await refused('install', ['plugin', catalogPlugins[client], '--catalog', 'Team'], installable, catalog);
+    await refused('plugin', ['install', id], installable);
+    for (const action of ['update', 'uninstall', 'enable', 'disable']) {
+      await refused(action, ['plugin', id], installed);
+      await refused('plugin', [action, id], installed);
+    }
+  }
+  assert.doesNotMatch(await callLog(calls), / plugin (install|update|upgrade|uninstall|enable|disable) /);
 });

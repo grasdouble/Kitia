@@ -37,11 +37,12 @@ version-1 report envelope, with the compatibility decisions below:
   The Changeset requests a major bump for that behavioral change at cutover;
   `inspect` and `--version` by themselves are additive.
 - Standalone `install --non-interactive` retains scripted installation without a
-  TTY. It applies the same reviewed plan to an unoccupied destination and does
+  TTY. It applies the same reviewed plan, replaces a different file only with
+  `--force`, and does
   not bypass a requested audit or checks for changed files or ownership. Replacing
   a tracked copy with `install --ref` still requires interactive confirmation;
   omit `--non-interactive` and rerun in a terminal. The flag does not apply to
-  native plugins, `update`, or `uninstall`. `--dry-run --json` remains read-only
+  native plugins, `update`, or `uninstall`. `--dry-run` remains read-only
   with or without the flag.
 - Standalone `check` reports managed installations only, as the shipped command
   does. Use `dashboard --non-interactive` to see unmanaged copies in both scopes;
@@ -139,8 +140,8 @@ Press `?` in the dashboard to reopen the getting-started guide.
 | Command family | Contract |
 |---|---|
 | `list`, `search` | Discover resources; support `--catalog`, `--kind`, `--tag`, `--status`, and `--license`; `--json` retains its existing array format |
-| `show`, `preview` | Human-readable inspection; an omitted kind uses the normal ambiguity rules |
-| `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run --json` returns a plan, not an executed operation |
+| `show`, `preview` | Human-readable inspection, with the source path at its commit and its address on GitHub; an omitted kind uses the normal ambiguity rules |
+| `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run` prints the plan and changes nothing, and `--json` makes it machine-readable |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
 | `dashboard` | Interactive Catalog and Marketplace tabs; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
@@ -187,7 +188,20 @@ excluded by default. Review the exact paths and text, or the size and digest
 for binary files. Detected secrets block submission; web addresses do not, unless
 they contain a password (`scheme://user:password@host`). A placeholder such as
 `password`, `<password>`, `${PASSWORD}`, `***`, or `xxx` is not a password. Secret
-scanning does not guarantee that no secrets are present. Each file is limited to 2 MiB,
+scanning does not guarantee that no secrets are present.
+
+In a file, a value given to a name such as `password`, `token`, `secret`, or
+`api_key` also blocks, with or without quotes, from 12 characters on. These do not:
+
+- **A placeholder:** the forms above, `[REDACTED]`, and a phrase that only has the
+  words of one, such as `your-api-key-goes-here` or `changeme-please`. One other word
+  or digit is enough to block, as in `your-api-key-9f8Ab27cQe`.
+- **A reference to a variable:** `$NAME`, `${NAME}`, `%NAME%`, `process.env.NAME`,
+  `os.environ['NAME']`, `os.getenv('NAME')`, and the like. A default value beside it,
+  as in `process.env.NAME || '...'` or `${NAME:-...}`, is checked like any other, also
+  on the next lines. An expression too long to be read whole blocks.
+
+Each file is limited to 2 MiB,
 with an 8 MiB total and at most 512 entries per skill.
 
 In the dashboard, the form lists the configured catalogs, the local copies, and
@@ -291,7 +305,9 @@ document says of the dashboard applies to it. What differs is around it:
   mouse. `Ctrl+C` copies the selected text; without a selection it goes to the
   dashboard, which it leaves. Paste as usual in the browser. A large text is sent
   in parts, and the dashboard receives all of it, as in a terminal. If the command
-  does not take what was typed or pasted, the page says so.
+  does not take what was typed or pasted, the page says so. In the browser and in a
+  terminal with bracketed paste, which almost all have, a pasted text only goes into
+  a text field: it never answers a question or presses a shortcut.
 - **Clipboard export:** uses the clipboard of the machine that runs the command.
 - **Not supported:** phones, screen readers, and a layout that follows the window.
 
@@ -390,6 +406,13 @@ to reuse a same-named marketplace pointing elsewhere, and to install when it
 cannot read the client's registrations. The index describes
 the catalog revision; the native client selects and installs the package
 version.
+
+For Claude Code and Oh My Pi, `--scope` is required: each scope is another
+installation, and Kitia does not choose one. Without it, `install`, `update`,
+`uninstall`, `enable`, and `disable` name the scopes to choose from and stop before
+any question. Only a Claude plugin that has no scope, such as a synced one, needs
+none. For Copilot, `install` uses `user` by default, and the other actions take no
+scope.
 
 From the installed inventory, use the native plugin's client and scope with
 `update plugin`, `uninstall plugin`, `enable plugin`, or `disable plugin`.
@@ -541,8 +564,9 @@ match the package version. Unrelated entries are left untouched. If another
 client uses that same package directory, its manifest is not edited. Binary
 files are identified by their size and SHA-256. Symlinks, unsafe paths,
 Git-ignored files, installed dependencies, and empty directories must be
-resolved locally instead of omitting parts of a package. A detected potential
-secret blocks submission; review is not an exhaustive audit.
+resolved locally instead of omitting parts of a package. A package has the limits
+of a skill: 2 MiB per file, 8 MiB in total, and 512 files and directories. A
+detected potential secret blocks submission; review is not an exhaustive audit.
 
 An authenticated `gh` session is required even for preview. `--preview-only`
 does not create remote state. Omit it in an interactive terminal to review
@@ -591,15 +615,45 @@ scope. Updating does not add destinations or silently remove resources absent
 from the catalog. `--force` remains explicit and does not bypass path safety,
 operation locks, or unsupported inventory formats.
 
-Neither command deletes a file that the catalog did not ship. Kitia up to 5.3.2
+`install` can be repeated, for example by a setup script. An agent or instruction
+that is already in its destination exactly as the catalog has it is recorded, and
+the command succeeds. A missing tracked file is restored. A different file is
+refused with `LOCAL_CONFLICT`; `--force` replaces it. For a skill, any existing file
+of it is refused without `--force`, which replaces the files that the catalog ships
+and leaves the others in the directory. The review names those that an older Kitia
+recorded, and they leave the lock. `--force` never writes outside the chosen
+destinations. Installing every tracked copy again after a catalog refresh brings
+them to the new revision, for a skill with `--force` only; a choice that leaves a
+tracked copy out is refused.
+
+`install` warns on standard error about a resource that is marked Proprietary or
+that declares no license. In a JSON plan, the warning is in `warnings`, with the
+code `WARNING`, and the status stays `ok`.
+
+`--dry-run` prints what `install`, `update`, or `uninstall` would do, one line per
+resource and per removed file, and asks nothing. It fails as the operation would,
+for example on a conflict or on an audit that blocks.
+
+Neither `update` nor `uninstall` deletes a file that the catalog did not ship. Kitia up to 5.3.2
 could record files that it found next to a skill. For a copy that such a version
 wrote, Kitia compares the lock with the installed Git revision: other files stay
 on disk, leave the lock, and are listed in the review as kept. When that revision
 can no longer be read, `uninstall` only removes the skill's `SKILL.md`, and
-`update` only replaces files of the new revision. An update restores a missing
-file. It reports a file that the lock does not know, at a path the new revision
+`update` treats the other files as yours. An update restores a missing
+file. It reports a file of yours, at a path the new revision
 needs, as a conflict, which `--force` replaces. `uninstall` ignores missing files
 and removes the directories of the skill that it leaves empty.
+
+An update follows a file that becomes a directory, a directory that becomes a file,
+and a name that only changes its case or its Unicode form, also on a disk that does
+not tell those names apart. A directory that holds other files is never removed to
+make room, even with `--force`. When the new revision has no `SKILL.md` any more, the
+update is refused and the skill stays: refresh the catalog, which then reports it as
+removed.
+
+A resource identifier has at most 64 lower-case letters, digits, and single dashes,
+as the inventory of every version requires. A skill whose directory has another name
+is listed, and its installation is refused.
 
 `update` without a name updates what it can. It then names each resource that
 left its catalog, or whose catalog cannot be read, and exits with `1`. The same
@@ -608,11 +662,14 @@ identifier cannot be installed from two catalogs.
 The inventory in `.agents/kitia-lock.json` can come from a cloned project, so
 Kitia refuses the whole file, and changes nothing, when it holds an unknown field
 or a path outside the destinations of its resource. An inventory of a newer
-version asks for a compatible version of Kitia.
+version asks for a compatible version of Kitia. It names the repository with the
+case that the catalog uses, as Kitia 5 needs, and is compared without it.
 
 A client directory such as `~/.claude` can be a symbolic link to another
 directory of the same root. A link that leaves the root, the directory of a
-skill, and an installed file that is a link are refused.
+skill, and an installed file that is a link are refused. `update` and `uninstall`
+only look at the paths of the resources that Kitia manages, so another link in a
+client directory does not prevent them.
 
 JSON maintenance previews do not write files. Ordinary skill updates review the
 upstream HEAD independently of the catalog snapshot. New installs use the
@@ -981,7 +1038,7 @@ available**, regardless of display filters. It covers both scopes in the
 dashboard (`Shift+U`). It does not override
 local conflicts or refresh catalog indexes. Use `kitia update --available-skills`
 for the CLI equivalent in the project scope, or pass `--scope user` for the
-user scope. `--dry-run --json` produces a plan; `--force` is not supported
+user scope. `--dry-run` prints a plan; `--force` is not supported
 with this selector. Plain `kitia update` also updates managed agents and
 instructions.
 From installed Catalog, `U` updates the selection and `Delete` uninstalls it or
@@ -1085,7 +1142,10 @@ The dashboard inventory scans the project and user installation locations
 listed above, plus `.agents/agents/` and `.agents/instructions/` for unmanaged
 discovery only. Files without a Kitia installation record appear with catalog
 `-` and status `unmanaged`; Kitia does not update or uninstall them as managed
-resources. Their detected paths appear in the description.
+resources. Their detected paths appear in the description. A `SKILL.md` directly in
+a skills directory is not a skill. The dashboard refuses to remove an unmanaged copy
+through a symbolic link, or a directory that holds a file tracked by Kitia, whatever
+the case of its name.
 
 `kitia catalog add <name> <https-github-url>` performs Basic setup without the
 dashboard. Both paths clone the repository into `source-catalogs/repositories/`
@@ -1112,7 +1172,8 @@ other shapes, including `{version, catalogs}`, are refused.
 refuses a larger pasted text. It validates the complete file and merges its
 definitions into the current registry. Entries that conflict with an existing
 catalog name or repository are skipped individually; non-conflicting entries
-are imported. Repositories compare without case, a trailing slash, or `.git`.
+are imported. Changes of the registry made at the same time wait for each other, and
+a registry that is a symbolic link stays one. Repositories compare without case, a trailing slash, or `.git`.
 CLI output and the dashboard import summary identify added and ignored catalogs,
 including the reason each entry was skipped; the dashboard summary also lists
 refreshed catalogs with their resource counts. The import
@@ -1257,18 +1318,18 @@ so its ownership, conflict and path checks remain in force.
 | --- | --- | --- | --- |
 | Human-readable `check` and `doctor` | `0` | `1` | `1` |
 | JSON `check` and `doctor` | `0` | `2` | `1` |
-| JSON lifecycle preview | `0` | N/A | `1` |
+| Lifecycle preview, as text or JSON | `0` | N/A | `1` |
 | Discovery | `0` | `1` for incomplete sources | `1` |
 | Other commands | `0` | N/A | Nonzero |
 
-If an install finds its destination already occupied, Kitia reports the conflict
-without automatically overwriting the folder.
+If an install finds another file in its destination, Kitia reports the conflict
+and does not overwrite it without `--force`.
 
 A doctor finding such as an unavailable executable is a diagnostic result
 requiring attention, not necessarily a failure to execute doctor itself.
 
 Defined codes include `INVALID_ARGUMENT`, `RESOURCE_NOT_FOUND`,
-`AMBIGUOUS_RESOURCE`, `LOCAL_CONFLICT`, `CATALOG_UNAVAILABLE`,
+`AMBIGUOUS_RESOURCE`, `LOCAL_CONFLICT`, `AUDIT_BLOCKED`, `CATALOG_UNAVAILABLE`,
 `OPERATION_LOCKED`, `STALE_OPERATION_LOCK`, `OPERATION_LOCK_CHANGED`,
 `UNSUPPORTED_INVENTORY_VERSION`, `UNSUPPORTED_CATALOG_VERSION` and
 `UNSUPPORTED_RESOURCE_KIND`.
@@ -1287,10 +1348,10 @@ A targeted lifecycle preview fails when the catalog it needs cannot be read.
 `check`, discovery and bulk updates warn with the same code instead:
 `CATALOG_UNAVAILABLE`, `UNSUPPORTED_CATALOG_VERSION` or
 `UNSUPPORTED_RESOURCE_KIND`. Lifecycle previews
-can also warn with `AUDIT_BLOCKED` (an audited install would be refused),
-`LOCAL_MODIFICATIONS` (`--force` would replace or remove local changes) and
+can also warn with `WARNING` (a license to check), `LOCAL_MODIFICATIONS` (`--force` would replace or remove local changes) and
 `CATALOG_RESOURCE_MISSING` (a bulk update skips a resource that left its
-catalog).
+catalog). An audited install that would be refused is an `AUDIT_BLOCKED` error, with
+exit code `1` and the findings in `messages`.
 
 `doctor --json` repeats its failed checks in `warnings` and `errors`. Their
 codes include `NODE_UNSUPPORTED`, `GH_UNAVAILABLE`, `MISSING_FILES`,

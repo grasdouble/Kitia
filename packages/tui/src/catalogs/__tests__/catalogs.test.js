@@ -115,7 +115,7 @@ test('catalog Install key opens the review flow and Enter applies the selected r
     assert.match(review, /example\/team@pinned/);
     io.stdin.write('\r');
     await waitForOutput(io, /Operation completed\./);
-    assert.equal(await readFile(join(root, '.agents/agents/beta/reviewer.md'), 'utf8'), 'installed from catalog');
+    assert.equal(await readFile(join(root, '.github/agents/beta.agent.md'), 'utf8'), 'installed from catalog');
   } finally {
     instance.unmount();
     await rm(root, { recursive: true, force: true });

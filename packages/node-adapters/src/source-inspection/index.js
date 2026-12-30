@@ -194,19 +194,19 @@ async function inspectGitHubPackage(offer, ref, fetcher) {
   }
 }
 
+// Without `--format`, which quotes a name that is not ASCII even with `-z`.
 async function treeEntries(root, object, path) {
   const output = await git(root, [
     '--literal-pathspecs',
     'ls-tree',
     '-r',
     '-z',
-    '--format=%(objectmode) %(objecttype) %(objectname) %(path)',
     object,
     ...(path === undefined ? [] : ['--', path]),
   ]);
   return output
     .split('\0')
-    .map((entry) => /^\n?(\d+) (\w+) ([\da-f]+) ([\s\S]*)$/.exec(entry))
+    .map((entry) => /^(\d+) (\w+) ([\da-f]+)\t([\s\S]*)$/.exec(entry))
     .filter(Boolean)
     .map(([, mode, type, blob, name]) => ({ mode, type, blob, path: name }));
 }

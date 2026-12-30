@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from 'ink';
 import { createElement as h, useCallback, useMemo, useRef, useState } from 'react';
 
+import { onOneLine, usePastedText } from '../dashboard/dialog-keys.js';
 import { Busy, useDialogCancel } from '../dashboard/dialog.js';
 import { FailureDialog } from '../dashboard/failure.js';
 import { fitText } from '../dashboard/layout.js';
@@ -89,6 +90,7 @@ function usePreviewKeys(state, setState, view, onBack) {
     if (next) setState(next);
     else onBack();
   });
+  usePastedText((text) => setState(pressKey(state, onOneLine(text), {}, view)), { isActive: Boolean(state.search) });
 }
 
 function Sidebar({ state, view, sizes, act }) {

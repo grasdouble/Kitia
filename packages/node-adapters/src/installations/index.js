@@ -6,13 +6,13 @@ import {
   applyReviewedCatalogResourceLifecycle,
   reviewCatalogResourceLifecycle,
 } from '@grasdouble/kitia-application/installations';
-import { localConflict } from '@grasdouble/kitia-domain/installations';
+import { installationDestinations, localConflict } from '@grasdouble/kitia-domain/installations';
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { prepareInstruction } from './instructions.js';
 import { LOCK_PATH, readInstallationLock } from './lock.js';
 import { OPERATION_LOCK, withOperationLock } from './operation-lock.js';
-import { managedPath, statOrMissing } from './paths.js';
+import { diskPath, excludeEachOther, existingFile, managedPath, statOrMissing } from './paths.js';
 import { ownedSkillFiles } from './skill-files.js';
 
 function safeRemovalPath(path) {
@@ -24,24 +24,28 @@ function safeRemovalPath(path) {
   );
 }
 
+const skillRoots = ['project', 'user'].flatMap((scope) =>
+  installationDestinations({ kind: 'skill', id: 'any' }, scope).map(({ directory }) => `${directory}/`),
+);
+
+// Removing a skill removes its directory: never the one that holds every skill, or one elsewhere.
+function skillDirectoryOf(path) {
+  if (!/\/SKILL\.md$/i.test(path)) throw new Error(`Unexpected unmanaged skill entry file: ${path}`);
+  const directory = path.slice(0, path.lastIndexOf('/'));
+  if (skillRoots.some((parent) => directory.startsWith(parent))) return directory;
+  throw new Error(`Refusing to remove a skill outside a supported skills directory: ${path}`);
+}
+
 function removalPaths(kind, artifact) {
   if (!artifact || artifact.managed !== false || artifact.status !== 'unmanaged') return [];
   if (kind !== artifact.kind || !Array.isArray(artifact.paths)) return [];
   const paths = artifact.paths.map((path) => {
     if (!safeRemovalPath(path)) throw new Error(`Unsafe unmanaged artifact path: ${path}`);
-    if (kind === 'skill') {
-      if (!/\/SKILL\.md$/i.test(path)) throw new Error(`Unexpected unmanaged skill entry file: ${path}`);
-      return path.slice(0, path.lastIndexOf('/'));
-    }
+    if (kind === 'skill') return skillDirectoryOf(path);
     if (!path.endsWith('.md')) throw new Error(`Unexpected unmanaged artifact file: ${path}`);
     return path;
   });
   return [...new Set(paths)].sort();
-}
-
-function trackedRemovalOverlap(kind, target, trackedPath) {
-  if (kind !== 'skill') return trackedPath === target;
-  return trackedPath === target || trackedPath.startsWith(`${target}/`);
 }
 
 function assertSupportedRemovalSelection(request) {
@@ -84,14 +88,21 @@ function assertReviewedRemovalPaths(currentPaths, reviewedPaths) {
   }
 }
 
-function pathOverlapsTracked(kind, target, trackedPaths) {
-  return trackedPaths.some((trackedPath) => trackedRemovalOverlap(kind, target, trackedPath));
+// What a link leads to is not what the review shows.
+async function assertRemovedInPlace(root, path) {
+  if ((await managedPath(root, path)) !== resolve(await realpath(root), path))
+    throw new Error(`Refusing to remove a path through a symbolic link: ${path}`);
 }
 
-function assertNoTrackedRemovalPaths(paths, kind, resources) {
+// Compared as the disk names them: a tracked file can be reached by another spelling, or be missing.
+async function assertNoTrackedRemovalPaths(root, paths, resources) {
   const trackedPaths = resources.filter((entry) => entry.managed !== false).flatMap((entry) => entry.paths ?? []);
-  const protectedPath = paths.find((target) => pathOverlapsTracked(kind, target, trackedPaths));
-  if (protectedPath) throw new Error(`Refusing to remove ${protectedPath}; it contains files tracked by Kitia.`);
+  const tracked = await Promise.all(trackedPaths.map((path) => diskPath(root, path)));
+  for (const path of paths) {
+    const target = await diskPath(root, path);
+    if (tracked.some((file) => file === target || file.startsWith(`${target}${sep}`)))
+      throw new Error(`Refusing to remove ${path}; it contains files tracked by Kitia.`);
+  }
 }
 
 async function freshRemovalPaths({ scope, root, kind, id }, inspector) {
@@ -104,7 +115,8 @@ async function assertFreshUnmanagedRemoval(request, inspector) {
   assertSupportedRemovalSelection(request);
   const { resources, paths } = await freshRemovalPaths(request, inspector);
   assertReviewedRemovalPaths(paths, request.paths);
-  assertNoTrackedRemovalPaths(paths, request.kind, resources);
+  for (const path of paths) await assertRemovedInPlace(request.root, path);
+  await assertNoTrackedRemovalPaths(request.root, paths, resources);
   return paths;
 }
 
@@ -205,30 +217,14 @@ function replacementPayload(replacement) {
   return replacement;
 }
 
-function missingOrThrow(error) {
-  if (error.code === 'ENOENT') return null;
-  throw error;
+async function currentFingerprint(root, path, paths) {
+  const file = await existingFile(root, path, paths);
+  return file && fingerprint(await readFile(file.target));
 }
 
-async function currentFingerprint(path) {
-  let stat;
-  try {
-    stat = await lstat(path);
-  } catch (error) {
-    return missingOrThrow(error);
-  }
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe installation target: ${path}`);
-  return fingerprint(await readFile(path));
-}
-async function currentExecutable(path) {
-  let stat;
-  try {
-    stat = await lstat(path);
-  } catch (error) {
-    return missingOrThrow(error);
-  }
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe installation target: ${path}`);
-  return Boolean(stat.mode & 0o111);
+async function currentExecutable(root, path, paths) {
+  const file = await existingFile(root, path, paths);
+  return file && Boolean(file.info.mode & 0o111);
 }
 
 async function stageInstallationLock(root, path, lock, createdDirectories) {
@@ -278,15 +274,13 @@ function replacementFingerprints(replacements) {
 }
 
 async function captureTargetBackup(root, path, expected, expectedExecutable) {
-  const target = await managedPath(root, path);
-  const stat = await statOrMissing(target);
-  if (!stat) {
+  const file = await existingFile(root, path, Object.keys(expected));
+  if (!file) {
     if (expected[path] !== null) throw localConflict(`Installation target changed since review: ${path}`);
     return { exists: false };
   }
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe installation target: ${path}`);
-  const contents = await readFile(target);
-  const mode = stat.mode & 0o7777;
+  const contents = await readFile(file.target);
+  const mode = file.info.mode & 0o7777;
   if (fingerprint(contents) !== expected[path])
     throw localConflict(`Installation target changed since review: ${path}`);
   if (expectedExecutable[path] !== undefined && Boolean(mode & 0o111) !== expectedExecutable[path]) {
@@ -319,6 +313,9 @@ async function restoreTargetBackup(root, path, backup, createdDirectories) {
     await rm(target, { force: true });
     return;
   }
+  // A directory can have taken the place of the file.
+  const inPlace = createdDirectories.filter((path) => path === target || path.startsWith(`${target}${sep}`));
+  await removeCreatedDirectories(inPlace);
   await createSafeParents(root, target, createdDirectories);
   const temporary = `${target}.${randomUUID()}.rollback`;
   try {
@@ -384,35 +381,31 @@ async function applyStagedReplacements(staged, applied) {
   }
 }
 
-async function applyStagedRemovals(root, removals, applied) {
+async function applyRemovals(root, removals, applied) {
   for (const path of removals) {
-    applied.push(path);
     await rm(await managedPath(root, path), { force: true });
+    applied.push(path);
   }
 }
 
-async function applyStagedChanges(
-  root,
-  expected,
-  expectedExecutable,
-  staged,
-  removals,
-  backups,
-  publishLock,
-  lockTemporary,
-  lockTarget,
-  createdDirectories,
-) {
-  const applied = [];
-  try {
-    await verifyExpectedTargets(root, expected, expectedExecutable);
-    await applyStagedReplacements(staged, applied);
-    await applyStagedRemovals(root, removals, applied);
-    await publishLock(lockTemporary, lockTarget);
-  } catch (error) {
-    const rollbackErrors = await restoreAppliedTargets(root, applied, backups, createdDirectories);
-    transactionFailure(error, rollbackErrors);
-  }
+// The removals that make room for a replacement: a file where it needs a directory, the files of a directory where it
+// needs a file, or the same file under a name that the disk does not tell apart.
+async function blockingRemovals(root, removals, replacements) {
+  const targets = [...replacements.keys()];
+  const places = new Set(await Promise.all(targets.map((path) => diskPath(root, path).catch(() => null))));
+  const blocking = [];
+  for (const path of removals)
+    if (targets.some((target) => excludeEachOther(path, target)) || places.has(await diskPath(root, path)))
+      blocking.push(path);
+  return blocking;
+}
+
+async function makeRoom(root, blocking, replacements, applied) {
+  await applyRemovals(root, blocking, applied);
+  await removeEmptySkillDirectories(root, blocking);
+  for (const path of replacements.keys())
+    if ((await statOrMissing(await managedPath(root, path)))?.isDirectory())
+      throw localConflict(`A directory that holds other files is in the place of ${path}. Move them first.`);
 }
 
 async function stageReplacementEntries(root, replacements, createdDirectories, temporaryFiles) {
@@ -421,6 +414,13 @@ async function stageReplacementEntries(root, replacements, createdDirectories, t
     staged.push(await stageReplacement(root, path, replacement, createdDirectories, temporaryFiles));
   }
   return staged;
+}
+
+async function undoTransaction(root, { applied, backups, createdDirectories, temporaryFiles }) {
+  const errors = await removeTemporaryFiles(temporaryFiles);
+  errors.push(...(await restoreAppliedTargets(root, applied, backups, createdDirectories)));
+  errors.push(...(await removeCreatedDirectories(createdDirectories)));
+  return errors;
 }
 
 async function commitFileTransaction(
@@ -433,33 +433,28 @@ async function commitFileTransaction(
   removals,
   publishLock,
 ) {
-  const paths = [...new Set([...replacements.keys(), ...removals])];
-  const createdDirectories = [];
-  const temporaryFiles = [];
-  let lockTemporary;
+  const undo = { applied: [], backups: new Map(), createdDirectories: [], temporaryFiles: [] };
   try {
     await verifyExpectedTargets(root, expected, expectedExecutable);
-    const backups = await captureTargetBackups(root, paths, expected, expectedExecutable);
-    const staged = await stageReplacementEntries(root, replacements, createdDirectories, temporaryFiles);
+    const paths = [...new Set([...replacements.keys(), ...removals])];
+    undo.backups = await captureTargetBackups(root, paths, expected, expectedExecutable);
+    const blocking = await blockingRemovals(root, removals, replacements);
+    await makeRoom(root, blocking, replacements, undo.applied);
+    const staged = await stageReplacementEntries(root, replacements, undo.createdDirectories, undo.temporaryFiles);
     const lockTarget = await managedPath(root, lockPath);
-    lockTemporary = await stageInstallationLock(root, lockTarget, lock, createdDirectories);
-    await verifyExpectedTargets(root, expected, expectedExecutable);
-    await applyStagedChanges(
+    const lockTemporary = await stageInstallationLock(root, lockTarget, lock, undo.createdDirectories);
+    undo.temporaryFiles.push(lockTemporary);
+    const kept = Object.entries(expected).filter(([path]) => !blocking.includes(path));
+    await verifyExpectedTargets(root, Object.fromEntries(kept), expectedExecutable);
+    await applyStagedReplacements(staged, undo.applied);
+    await applyRemovals(
       root,
-      expected,
-      expectedExecutable,
-      staged,
-      [...removals],
-      backups,
-      publishLock,
-      lockTemporary,
-      lockTarget,
-      createdDirectories,
+      [...removals].filter((path) => !blocking.includes(path)),
+      undo.applied,
     );
+    await publishLock(lockTemporary, lockTarget);
   } catch (error) {
-    const cleanupErrors = await removeTemporaryFiles([...temporaryFiles, lockTemporary]);
-    cleanupErrors.push(...(await removeCreatedDirectories(createdDirectories)));
-    transactionFailure(error, cleanupErrors);
+    transactionFailure(error, await undoTransaction(root, undo));
   }
   await removeEmptySkillDirectories(root, [...removals]);
 }
@@ -506,7 +501,11 @@ async function applyLifecycle(request, operation, ports, withTransaction) {
   );
 }
 
-export function createStandaloneInstallations({ source, publishLock = publishInstallationLock } = {}) {
+export function createStandaloneInstallations({
+  source,
+  publishLock = publishInstallationLock,
+  installedInventory = createInstalledInventoryReader(),
+} = {}) {
   const baseFiles = createInstallationFiles();
   let transaction;
   const withTransaction = async (root, apply) => {
@@ -545,7 +544,6 @@ export function createStandaloneInstallations({ source, publishLock = publishIns
     withInstallationOperationLock(review.request.root, review.operation, () =>
       withTransaction(review.request.root, () => applyReviewedCatalogResourceLifecycle(review, ports)),
     );
-  const installedInventory = createInstalledInventoryReader();
   const reviewUnmanaged = async ({ root, scope, kind, id, paths }) => {
     const checkedPaths = await assertFreshUnmanagedRemoval({ scope, root, kind, id, paths }, installedInventory);
     const snapshots = [];
@@ -601,20 +599,14 @@ async function assertReviewedPaths(expected, replacements) {
 }
 
 async function verifyExpectedTargets(root, expected, expectedExecutable) {
-  for (const [relativePath, reviewedFingerprint] of Object.entries(expected)) {
-    const target = await managedPath(root, relativePath);
-    const actual = await currentFingerprint(target);
-    if (actual !== reviewedFingerprint)
-      throw localConflict(`Installation target changed since review: ${relativePath}`);
-    await verifyExecutable(target, relativePath, expectedExecutable);
+  const paths = Object.keys(expected);
+  for (const path of paths) {
+    if ((await currentFingerprint(root, path, paths)) !== expected[path])
+      throw localConflict(`Installation target changed since review: ${path}`);
+    if (expectedExecutable[path] === undefined) continue;
+    if ((await currentExecutable(root, path, paths)) !== expectedExecutable[path])
+      throw localConflict(`Installation permissions changed since review: ${path}`);
   }
-}
-
-async function verifyExecutable(target, relativePath, expectedExecutable) {
-  if (expectedExecutable[relativePath] === undefined) return;
-  const executable = await currentExecutable(target);
-  if (executable !== expectedExecutable[relativePath])
-    throw localConflict(`Installation permissions changed since review: ${relativePath}`);
 }
 
 async function writeReplacementEntries(root, entries) {
@@ -644,9 +636,9 @@ function skillDirectories(path) {
 
 async function removeEmptySkillDirectories(root, paths) {
   const directories = [...new Set(paths.flatMap(skillDirectories))];
-  for (const directory of directories.sort((left, right) => right.length - left.length)) {
-    await removeEmptyDirectory(await managedPath(root, directory));
-  }
+  // One that cannot be removed only stays: the operation does not depend on it.
+  for (const directory of directories.sort((left, right) => right.length - left.length))
+    await captureFailure(directory, async () => rmdir(await managedPath(root, directory)));
 }
 
 async function removeVerifiedTargets(root, expected) {
@@ -658,13 +650,11 @@ async function removeVerifiedTargets(root, expected) {
 
 export function createInstallationFiles() {
   return {
+    digest: (contents) => createHash('sha256').update(contents).digest('hex'),
     async fingerprint(root, paths) {
       return Object.fromEntries(
         await Promise.all(
-          paths.map(async (relativePath) => [
-            relativePath,
-            await currentFingerprint(await managedPath(root, relativePath)),
-          ]),
+          paths.map(async (relativePath) => [relativePath, await currentFingerprint(root, relativePath, paths)]),
         ),
       );
     },
@@ -672,10 +662,7 @@ export function createInstallationFiles() {
       if (process.platform === 'win32') return {};
       return Object.fromEntries(
         await Promise.all(
-          paths.map(async (relativePath) => [
-            relativePath,
-            await currentExecutable(await managedPath(root, relativePath)),
-          ]),
+          paths.map(async (relativePath) => [relativePath, await currentExecutable(root, relativePath, paths)]),
         ),
       );
     },

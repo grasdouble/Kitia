@@ -25,32 +25,35 @@ function requireCatalog(definitions, id) {
   return definition;
 }
 
-function createCatalogDefinitions({ read, write }) {
+function createCatalogDefinitions({ read, write, exclusive = (apply) => apply() }) {
   return {
     list: read,
-    async add(definition) {
-      const definitions = await read();
-      if (definitions.some(({ id }) => id === definition.id))
-        throw new Error(`Catalog already exists: ${definition.id}`);
-      definitions.push({ ...definition });
-      await write(definitions);
-      return definitions;
-    },
-    async edit(id, changes) {
-      const definitions = await read();
-      const index = definitions.findIndex((definition) => definition.id === id);
-      if (index < 0) throw new Error(`Unknown catalog: ${id}`);
-      definitions[index] = { ...definitions[index], ...changes };
-      await write(definitions);
-      return definitions;
-    },
-    async remove(id) {
-      const definitions = await read();
-      requireCatalog(definitions, id);
-      const remaining = definitions.filter((definition) => definition.id !== id);
-      await write(remaining);
-      return remaining;
-    },
+    add: (definition) =>
+      exclusive(async () => {
+        const definitions = await read();
+        if (definitions.some(({ id }) => id === definition.id))
+          throw new Error(`Catalog already exists: ${definition.id}`);
+        definitions.push({ ...definition });
+        await write(definitions);
+        return definitions;
+      }),
+    edit: (id, changes) =>
+      exclusive(async () => {
+        const definitions = await read();
+        const index = definitions.findIndex((definition) => definition.id === id);
+        if (index < 0) throw new Error(`Unknown catalog: ${id}`);
+        definitions[index] = { ...definitions[index], ...changes };
+        await write(definitions);
+        return definitions;
+      }),
+    remove: (id) =>
+      exclusive(async () => {
+        const definitions = await read();
+        requireCatalog(definitions, id);
+        const remaining = definitions.filter((definition) => definition.id !== id);
+        await write(remaining);
+        return remaining;
+      }),
   };
 }
 

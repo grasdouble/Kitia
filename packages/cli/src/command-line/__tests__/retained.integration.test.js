@@ -332,7 +332,7 @@ test('scripted standalone install still protects conflicts, audit and replacemen
 
   const audited = await invoke(['install', 'skill', 'audited', '--non-interactive', '--audit'], options);
   assert.equal(audited.code, 1);
-  assert.match(audited.err, /audit blocks/);
+  assert.match(audited.err, /installation blocked/);
   await assert.rejects(readFile(join(options.cwd, '.agents/skills/audited/SKILL.md')), { code: 'ENOENT' });
   await assert.rejects(readFile(lock), { code: 'ENOENT' });
 

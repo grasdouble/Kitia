@@ -1,4 +1,5 @@
 import {
+  installationDestinations,
   localConflict,
   standaloneInstallPaths,
   validateInstallationTarget,
@@ -35,7 +36,8 @@ export async function removeReviewedFiles({ root, review }, { files }) {
 export { inferDestinations, installedLockResource, standaloneDestinations } from './destinations.js';
 
 function lockResource(lock, resource) {
-  return lock.sources?.[resource.catalog]?.[`${resource.kind}s`]?.[resource.id];
+  const own = (object, key) => (object && Object.hasOwn(object, key) ? object[key] : undefined);
+  return own(own(own(lock.sources, resource.catalog), `${resource.kind}s`), resource.id);
 }
 
 function sourcePath(resource) {
@@ -43,15 +45,17 @@ function sourcePath(resource) {
   return resource.path === '.' ? resource.entry : `${resource.path}/${resource.entry}`;
 }
 
-function repositoryIdentity(value) {
-  const match = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(value ?? '');
-  return match ? match[1].toLowerCase() : value;
+// The repository as its catalog names it. GitHub does not tell names apart by their case, and Kitia 5 does.
+function repositoryName(value) {
+  return /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(value ?? '')?.[1] ?? value;
 }
+
+const sameRepository = (left, right) => repositoryName(left)?.toLowerCase() === repositoryName(right)?.toLowerCase();
 
 function provenanceMatches(record, resource) {
   return (
     record &&
-    repositoryIdentity(record.source_repository) === repositoryIdentity(resource.sourceRepository) &&
+    sameRepository(record.source_repository, resource.sourceRepository) &&
     (record.source_path === resource.path || record.source_path === sourcePath(resource))
   );
 }
@@ -73,7 +77,7 @@ function setOwnership(lock, resource, source, fingerprints, previous = {}, repla
   const catalogs = (lock.sources[resource.catalog] ??= {});
   const entries = (catalogs[`${resource.kind}s`] ??= {});
   entries[resource.id] = {
-    source_repository: repositoryIdentity(resource.sourceRepository),
+    source_repository: repositoryName(resource.sourceRepository),
     source_path: sourcePath(resource),
     source_ref: source.sourceRef,
     ...ownershipMetadata(resource.kind, source, fingerprints, replacements, previous),
@@ -171,7 +175,7 @@ async function inspectResource(resource, source, sourceRef) {
 
 function buildReplacements(resource, files, scope, prepareInstruction) {
   const targets = standaloneInstallPaths(resource, files, scope);
-  if (resource.kind === 'instruction' && resource.destinations && prepareInstruction) {
+  if (resource.kind === 'instruction' && prepareInstruction) {
     const [[path]] = targets;
     const { contents } = replacementFor(resource, files, path);
     const { applyTo, render } = prepareInstruction(contents, path);
@@ -205,12 +209,10 @@ async function latestSkillRef(resource, source, operation) {
   return latest.ref;
 }
 
-// The files that an operation can change. One that may be the user's own is left out, unless it is replaced.
-function ownedPaths(operation, replacements, previous, unproven) {
+// The files that an operation can change without asking.
+function ownedPaths(operation, replacements, previous) {
   if (operation === 'install') return Object.keys(replacements);
-  const paths = Object.keys(previous.files ?? {}).filter(
-    (path) => !unproven.includes(path) || Object.hasOwn(replacements ?? {}, path),
-  );
+  const paths = Object.keys(previous.files ?? {});
   if (!paths.length) throw new Error('Installed resource has no owned files.');
   return paths;
 }
@@ -241,12 +243,11 @@ async function applyLifecycle(
   if (operation === 'uninstall') {
     return uninstallResource(request, files, lock, paths, expected, expectedExecutable);
   }
-  validateDestinations(operation, previous, replacements, expected, request.force);
   const fingerprints = await files.replace(request.root, expected, replacements, expectedExecutable);
   const ownedFingerprints =
     operation === 'install' && previous
       ? {
-          ...Object.fromEntries(Object.entries(previous.files ?? {}).map(([path, file]) => [path, file.sha256])),
+          ...Object.fromEntries(otherCopies(request.resource, previous, replacements)),
           ...fingerprints,
         }
       : fingerprints;
@@ -272,19 +273,58 @@ async function uninstallResource(request, files, lock, paths, expected, expected
   return { removed: paths };
 }
 
-function untrackedDestinations(previous, replacements, expected) {
-  return Object.keys(replacements).filter((path) => !Object.hasOwn(previous.files, path) && expected[path] !== null);
+const directoryOfSkill = (path) => path.split('/').slice(0, 3).join('/');
+
+// The recorded files that an installation leaves alone: those of the copies that it does not write.
+function otherCopies({ kind }, previous, replacements) {
+  const written = new Set(Object.keys(replacements).map(kind === 'skill' ? directoryOfSkill : (path) => path));
+  return Object.entries(previous.files ?? {})
+    .filter(([path]) => !written.has(kind === 'skill' ? directoryOfSkill(path) : path))
+    .map(([path, { sha256 }]) => [path, sha256]);
 }
 
-function validateDestinations(operation, previous, replacements, expected, force) {
-  if (operation === 'install' && Object.values(expected).some(Boolean)) {
-    throw localConflict('Installation destination already exists.');
-  }
-  if (operation !== 'update' || force) return;
-  const paths = untrackedDestinations(previous, replacements, expected);
-  if (paths.length) {
-    throw localConflict(`Installation destination already exists: ${paths[0]}`, { reviewConflict: true, paths });
-  }
+// An agent or an instruction that is already there as the catalog has it: it only has to be recorded. So is a file of a
+// skill that an older inventory holds without a proof.
+function identicalFiles({ kind }, { replacements, expected, expectedExecutable, unproven }, files) {
+  if (!files.digest) return [];
+  return Object.entries(replacements)
+    .filter(([path]) => kind !== 'skill' || unproven.includes(path))
+    .filter(
+      ([path, { contents, executable }]) =>
+        expected[path] === files.digest(contents) && [undefined, executable].includes(expectedExecutable[path]),
+    )
+    .map(([path]) => path);
+}
+
+// The local files that an operation would replace without having installed them as they are.
+function occupiedDestinations(
+  operation,
+  { kind },
+  { previous, replacements, expected, expectedExecutable, identical },
+) {
+  const occupied = Object.keys(replacements).filter((path) => expected[path] !== null && !identical.includes(path));
+  const isTracked = (path) => Object.hasOwn(previous?.files ?? {}, path);
+  if (operation === 'update') return occupied.filter((path) => !isTracked(path));
+  // A skill is a directory, which is never adopted.
+  if (kind === 'skill') return occupied;
+  const modified = modifiedFiles(occupied.filter(isTracked), expected, expectedExecutable, previous);
+  return occupied.filter((path) => !isTracked(path) || modified.includes(path));
+}
+
+function reviewDestinations(operation, { resource, force }, state, files) {
+  if (operation === 'uninstall') return { identical: [], occupied: [] };
+  const identical = identicalFiles(resource, state, files);
+  const occupied = occupiedDestinations(operation, resource, { ...state, identical });
+  validateDestinations(operation, occupied, force);
+  return { identical, occupied };
+}
+
+function validateDestinations(operation, paths, force) {
+  if (!paths.length || force) return;
+  throw localConflict(
+    `Installation destination already exists: ${paths[0]}. Review it and pass --force to replace it.`,
+    operation === 'update' ? { reviewConflict: true, paths } : { paths },
+  );
 }
 
 async function removeStaleFiles(operation, root, files, paths, replacements, expected, expectedExecutable) {
@@ -303,24 +343,48 @@ function installationResult(operation, replacements, removed) {
   return { [operation === 'install' ? 'installed' : 'updated']: [...Object.keys(replacements), ...removed] };
 }
 
-export async function reviewCatalogResourceLifecycle({ operation, ...request }, { source, files }) {
+// Installing again every tracked copy of a resource at another revision is an update to that revision. A skill needs
+// `--force`, as its directory exists.
+function installsOtherRevision(record, { resource, scope, force, ref }) {
+  if (!record || !resource.destinations || !provenanceMatches(record, resource)) return false;
+  if (resource.kind === 'skill' && !force) return false;
+  if (record.source_ref?.toLowerCase() === (ref ?? resource.sourceRef)?.toLowerCase()) return false;
+  return selectsEveryCopy(record, resource, scope);
+}
+
+function selectsEveryCopy(record, resource, scope) {
+  const selected = installationDestinations(resource, scope).filter(({ id }) => resource.destinations.includes(id));
+  const isSelected = (file) =>
+    selected.some(({ path }) =>
+      resource.kind === 'skill' ? file.startsWith(path.slice(0, -'SKILL.md'.length)) : file === path,
+    );
+  return Object.keys(record.files).every(isSelected);
+}
+
+export async function reviewCatalogResourceLifecycle({ operation, ...request }, ports) {
   validateOperation(operation);
+  const { lock, previous: recorded } = await readResourceLock(request, ports.files);
+  if (operation !== 'install' || !installsOtherRevision(recorded, request))
+    return reviewOperation(operation, request, { lock, recorded }, ports);
+  const ref = request.ref ?? request.resource.sourceRef;
+  return reviewOperation('update', { ...request, ref }, { lock, recorded }, ports);
+}
+
+async function reviewOperation(operation, request, { lock, recorded }, { source, files }) {
   const payload = operation === 'uninstall' ? null : await resourcePayload(request, operation, { source, files });
-  const { lock, previous: recorded } = await readResourceLock(request, files);
-  validateResourceOwnership(operation, recorded, request.resource);
+  validateResourceOwnership(operation, recorded, request);
   if (operation === 'install') validateSingleCatalog(lock, request.resource);
   const { record: previous, ...ownership } = await recordFor(operation, request, recorded, { source, files });
   if (operation === 'install') validateSharedPin(previous, payload.sourceRef);
   const replacements = payload?.replacements;
-  const paths = ownedPaths(operation, replacements, previous, ownership.unproven);
+  const paths = ownedPaths(operation, replacements, previous);
   const reviewPaths = lifecycleReviewPaths(operation, paths, replacements);
   const expected = await files.fingerprint(request.root, reviewPaths);
   const expectedExecutable = files.executable ? await files.executable(request.root, reviewPaths) : {};
   const modified = verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous, request.force);
-  if (operation !== 'uninstall') {
-    validateDestinations(operation, previous, replacements, expected, request.force);
-    if (operation === 'update') modified.push(...untrackedDestinations(previous, replacements, expected));
-  }
+  const state = { previous, replacements, expected, expectedExecutable, unproven: ownership.unproven };
+  const { identical, occupied } = reviewDestinations(operation, request, state, files);
+  modified.push(...occupied);
   return createLifecycleReview(
     operation,
     request,
@@ -332,7 +396,7 @@ export async function reviewCatalogResourceLifecycle({ operation, ...request }, 
     expectedExecutable,
     replacements,
     modified,
-    keptPaths(recorded, { operation, ownership, paths, replacements }),
+    { kept: keptPaths(recorded, { operation, resource: request.resource, paths, replacements }), identical },
   );
 }
 
@@ -345,12 +409,16 @@ async function readResourceLock(request, files) {
   return { lock, previous: lockResource(lock, request.resource) };
 }
 
-function validateAdditionalInstall(previous, resource) {
+function validateAdditionalInstall(previous, { resource, scope }) {
   if (!previous) return;
   if (!resource.destinations) throw new Error('Resource is already installed.');
-  if (!provenanceMatches(previous, resource)) {
-    throw localConflict('Resource is already installed from different source provenance.');
-  }
+  if (provenanceMatches(previous, resource) || replacesOtherSource(previous, resource, scope)) return;
+  throw localConflict('Resource is already installed from different source provenance.');
+}
+
+// The files of another source are then local ones like any other.
+function replacesOtherSource(previous, resource, scope) {
+  return resource.kind !== 'skill' && selectsEveryCopy(previous, resource, scope);
 }
 
 function validateSharedPin(previous, sourceRef) {
@@ -361,17 +429,17 @@ function validateSharedPin(previous, sourceRef) {
 
 // A copy of the record that only holds what the catalog shipped, for the operations that replace or remove files.
 function recordFor(operation, { resource, root }, record, ports) {
-  if (operation === 'install') return { record, kept: [], unproven: [] };
+  if (operation === 'install')
+    return { record: provenanceMatches(record, resource) ? record : undefined, unproven: [] };
   return ownedRecord({ resource, root, record }, ports);
 }
 
 // The recorded files that stay on disk, and leave the lock.
-function keptPaths(recorded, { operation, ownership, paths, replacements }) {
-  if (operation === 'install') return [];
-  const kept = new Set([...ownership.kept, ...ownership.unproven]);
-  return Object.keys(recorded.files).filter(
-    (path) => kept.has(path) && !paths.includes(path) && !Object.hasOwn(replacements ?? {}, path),
-  );
+function keptPaths(recorded, { operation, resource, paths, replacements }) {
+  const others =
+    operation === 'install' && recorded ? otherCopies(resource, recorded, replacements).map(([path]) => path) : [];
+  const changed = new Set([...paths, ...Object.keys(replacements ?? {}), ...others]);
+  return Object.keys(recorded?.files ?? {}).filter((path) => !changed.has(path));
 }
 
 // The same identifier from two catalogs would write to the same places.
@@ -383,12 +451,12 @@ function validateSingleCatalog(lock, { catalog, kind, id }) {
   );
 }
 
-function validateResourceOwnership(operation, previous, resource) {
+function validateResourceOwnership(operation, previous, request) {
   if (operation === 'install') {
-    validateAdditionalInstall(previous, resource);
+    validateAdditionalInstall(previous, request);
     return;
   }
-  if (!provenanceMatches(previous, resource)) {
+  if (!provenanceMatches(previous, request.resource)) {
     throw localConflict('Installed resource provenance does not match the catalog resource.');
   }
 }
@@ -417,7 +485,7 @@ function createLifecycleReview(
   expectedExecutable,
   replacements,
   modified,
-  kept,
+  { kept, identical },
 ) {
   return {
     operation,
@@ -433,6 +501,8 @@ function createLifecycleReview(
     replacements,
     modified,
     kept,
+    // Already as the catalog has them.
+    identical,
     audit: payload?.audit,
     auditBlocked: payload?.auditBlocked ?? false,
   };

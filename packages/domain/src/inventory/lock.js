@@ -1,4 +1,4 @@
-import { installationDestinations } from '../installations/index.js';
+import { installationDestinations, isResourceId } from '../installations/index.js';
 
 const catalogName = 'grasdouble/Kitia';
 const kinds = new Map([
@@ -110,7 +110,7 @@ function validSkillMetadata(kind, entries, record) {
 }
 
 function validRecord(kind, id, record) {
-  if (!isSafePath(id) || !onlyFields(record, recordFields)) return false;
+  if (!isResourceId(id) || !onlyFields(record, recordFields)) return false;
   const entries = entryPaths(kind, id);
   return (
     validSource(record) &&

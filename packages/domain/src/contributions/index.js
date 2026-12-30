@@ -1,3 +1,5 @@
+import { mayContainSecret, proseMayContainSecret } from './secrets.js';
+
 const STANDALONE_KINDS = new Set(['skill', 'agent', 'instruction']);
 const SCOPES = new Set(['project', 'user']);
 
@@ -74,37 +76,7 @@ export function pushPlace({ repository, pushRepository = repository, plannedFork
   return pushRepository === repository ? 'use catalog repository' : 'use existing fork';
 }
 
-const knownSecret =
-  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\b(?:github_pat_[\w]{20,}|gh[pousr]_[\w]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{10,}|sk-(?:proj-)?[\w-]{20,}|AIza[\w-]{35})\b/i;
-const assignedSecret = /(?:api[_-]?key|token|secret|password|credential)["']?\s*[:=]\s*["']?[^\s"'${}<>]{12,}/i;
-// In a sentence, `token: authentication-rework` is not one: the value must have quotes.
-const quotedSecret = /(?:api[_-]?key|token|secret|password|credential)\s*["']?\s*[:=]\s*["'][^\s"'${}<>]{12,}["']/i;
-
-// What follows the first `:` of `scheme://user:password@`. Quotes and backslashes end a URL in code.
-const urlPassword = /(?<=[a-z\d+.-]):\/\/[^\s/?#:"'`\\]*:([^\s/?#"'`\\]+)@/gi;
-const placeholderWord =
-  /^(?:(?:your|my)[-_]?)?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|changeme|x-oauth-basic)(?:[-_]?here)?$/i;
-// `<password>`, `[password]`, `{password}`, `${PASSWORD}`, `$PASSWORD`, `%s`, `***`, `xxx` or `...`. A `${NAME:-value}`
-// gives a value, so it is not one.
-const placeholderSyntax = /^(?:<[^<>]*>|\[[^[\]]*\]|\$?\{+[^{}:]+\}+|\$[A-Z_][A-Z\d_]*|%s|\*+|[xX]{3,}|\.{3,})$/;
-
-const isPlaceholder = (password) =>
-  placeholderSyntax.test(password) || placeholderWord.test(password.replace(/^\$/, ''));
-
-// The end of a URL without a password, before an `@` of the same line: `<http://host:3000>`, `|http://host:3000|` or
-// `jdbc:sqlserver://host:1433;`. A password of that shape is not seen.
-const startsWithPort = (password) => /^\d{1,5}[>|;]/.test(password);
-
-const hasUrlPassword = (text) => {
-  for (const [, password] of text.matchAll(urlPassword)) {
-    if (!isPlaceholder(password) && !startsWithPort(password)) return true;
-  }
-  return false;
-};
-
-export const mayContainSecret = (text) => knownSecret.test(text) || assignedSecret.test(text) || hasUrlPassword(text);
-
-const proseMayContainSecret = (text) => knownSecret.test(text) || quotedSecret.test(text) || hasUrlPassword(text);
+export { mayContainSecret };
 
 const conventionalTitle = /^[a-z][a-z\d-]*(?:\([^()\s](?:[^()]*[^()\s])?\))?!?: \S/i;
 const messageLimits = { title: 256, body: 65_536 };

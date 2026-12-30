@@ -1,4 +1,4 @@
-import { inputParts, takeRequest } from './input.js';
+import { inputParts, leavesPasteOpen, pasteEnd, takeRequest } from './input.js';
 
 async function* messages(body) {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
@@ -21,6 +21,7 @@ export function createConnection(secret, { fetcher = globalThis.fetch, onInputLo
   let drawn = false;
   let sending = false;
   let over = false;
+  let pasting = false;
 
   const post = (operation, body) =>
     fetcher(`/api/terminal/${operation}`, {
@@ -44,7 +45,15 @@ export function createConnection(secret, { fetcher = globalThis.fetch, onInputLo
     const kept = waiting.filter((request) => request.operation !== 'input');
     const lost = operation === 'input' || kept.length < waiting.length;
     waiting = kept;
-    if (lost && !over && status !== replaced) onInputLost();
+    if (!lost || over || status === replaced) return;
+    // The dashboard would take the next keys for the rest of the paste.
+    if (pasting) waiting.push({ operation: 'input', body: { keys: [pasteEnd] } });
+    pasting = false;
+    onInputLost();
+  }
+
+  function accept({ keys = [] }) {
+    pasting = leavesPasteOpen(keys, pasting);
   }
 
   // One request at a time: two could arrive in the other order.
@@ -54,7 +63,8 @@ export function createConnection(secret, { fetcher = globalThis.fetch, onInputLo
     while (waiting.length) {
       const { operation, body } = next();
       const { ok, status } = await post(operation, { viewer, ...body }).catch(() => ({ ok: false }));
-      if (!ok) refuse(operation, status);
+      if (ok) accept(body);
+      else refuse(operation, status);
     }
     sending = false;
   }

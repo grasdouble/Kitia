@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { chmod, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -606,4 +607,43 @@ test('reviewed install creates missing safe destination parents', async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('an update looks at the files once more before it replaces the first one', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'kitia-last-check-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const paths = ['SKILL.md', ...Array.from({ length: 40 }, (_value, index) => `part-${index}.md`)];
+  const source = {
+    latest: async () => ({ ref: refTwo }),
+    inspect: async (_resource, ref) => ({
+      ref,
+      files: paths.map((path) => ({ path: `skills/review/${path}`, contents: `${ref} ${path}\n` })),
+    }),
+  };
+  const resource = {
+    catalog: 'Team',
+    kind: 'skill',
+    id: 'review',
+    sourceRepository: 'example/team',
+    sourceRef: refOne,
+    path: 'skills/review',
+    entry: 'SKILL.md',
+  };
+  const lifecycle = createStandaloneInstallations({ source });
+  await lifecycle.install({ root, resource, scope: 'project' });
+  const directory = join(root, '.agents/skills/review');
+
+  // The user saves a file while the new ones are being prepared beside it.
+  let edited = false;
+  const watching = setInterval(() => {
+    if (edited || !readdirSync(directory).some((name) => name.endsWith('.tmp'))) return;
+    edited = true;
+    writeFileSync(join(directory, 'part-39.md'), 'mine\n');
+  }, 0);
+  const updating = lifecycle.update({ root, resource, scope: 'project' });
+  await assert.rejects(updating, /changed since review: .*part-39\.md/).finally(() => clearInterval(watching));
+  assert.equal(edited, true);
+  assert.equal(await readFile(join(directory, 'part-39.md'), 'utf8'), 'mine\n');
+  assert.equal(await readFile(join(directory, 'SKILL.md'), 'utf8'), `${refOne} SKILL.md\n`);
+  assert.deepEqual(readdirSync(directory).sort(), [...paths].sort());
 });

@@ -14,6 +14,7 @@ import {
   readCatalogIndex,
 } from '../catalogs/index.js';
 import { createCatalogManagementAdapter } from './index.js';
+import { withRegistryLock, writtenFile } from './registry-file.js';
 
 const registryName = 'catalogSources.json';
 const key = (name) => name.toUpperCase();
@@ -38,10 +39,11 @@ async function readRegistry(filePath) {
 
 async function writeRegistry(filePath, value) {
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  const file = await writtenFile(filePath);
+  const temporary = `${file}.${randomUUID()}.tmp`;
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   try {
-    await rename(temporary, filePath);
+    await rename(temporary, file);
   } finally {
     await rm(temporary, { force: true });
   }
@@ -66,6 +68,7 @@ function createRegistryStore(filePath) {
       await writeRegistry(filePath, await encode(definitions));
     },
     encode,
+    exclusive: (apply) => withRegistryLock(filePath, apply),
   };
 }
 
@@ -199,6 +202,7 @@ export function createCatalogWorkspace(configDir) {
     indexFileFor: paths.read,
     indexWriteFileFor: paths.canonical,
     encodeDefinitions: storage.encode,
+    exclusively: storage.exclusive,
     catalogFiles: createCatalogFiles(repositoryDirectory, paths, refreshIndex),
     readCatalogRepository,
   };

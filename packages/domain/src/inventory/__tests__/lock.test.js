@@ -30,10 +30,18 @@ const instruction = {
 const lock = (sources, changes) => ({ lock_version: 1, catalog: 'grasdouble/Kitia', sources, ...changes });
 const withSkill = (changes, id = 'review') => lock({ Team: { skills: { [id]: { ...skill, ...changes } } } });
 
+// Read from text, as an object cannot be written with every name.
+function identified(id) {
+  const { source_repository, source_path } = skill;
+  const record = { source_repository, source_path, files: { [`.agents/skills/${id}/SKILL.md`]: file } };
+  return lock({ Team: { skills: JSON.parse(`{${JSON.stringify(id)}:${JSON.stringify(record)}}`) } });
+}
+
 test('an inventory holds what installations write, in either scope', () => {
   for (const valid of [
     lock({}),
     withSkill({}),
+    identified('a-1'),
     withSkill({ source_ref: undefined, checked_catalog_trees: undefined, verified_skill_copies: undefined }),
     lock({ 'My Team': { agents: { helper: agent }, instructions: { style: instruction } } }),
   ])
@@ -53,6 +61,9 @@ test('an inventory with anything else is refused, whatever file it names', () =>
     'records that are a list': lock({ Team: { skills: [] } }),
     'an unknown record field': withSkill({ extra: true }),
     'an identifier that leaves the skills': withSkill({}, '..'),
+    ...Object.fromEntries(
+      ['a/b', '__proto__', 'A', 'a\nb', 'a--b', 'x'.repeat(65)].map((id) => [`the identifier ${id}`, identified(id)]),
+    ),
     'an invalid repository': withSkill({ source_repository: 'tools' }),
     'a source outside the repository': withSkill({ source_path: '../skills/review' }),
     'an invalid commit': withSkill({ source_ref: 'main' }),

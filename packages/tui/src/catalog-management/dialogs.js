@@ -1,7 +1,7 @@
 import { CATALOG_PRESETS } from '@grasdouble/kitia-domain/catalog-management';
 import { createElement as h } from 'react';
 
-import { isAltKey, verticalStep } from '../dashboard/dialog-keys.js';
+import { isAltKey, onOneLine, verticalStep } from '../dashboard/dialog-keys.js';
 import { Busy, Dialog, DialogOption } from '../dashboard/dialog.js';
 import { accept, back, blank, cancel, close, commit, line, Modal } from './modal.js';
 import { exporting, importing } from './transfer.js';
@@ -238,6 +238,12 @@ const wizardTexts = ['name', 'url', 'path'];
 // Whether the key edits a text. Enter goes on from the texts of the wizard, and is a line of a pasted configuration.
 function editsText({ kind, step }, key) {
   return kind === 'wizard' ? wizardTexts.includes(step) && !key.return : step === 'paste';
+}
+
+// What a paste adds to the text of the dialog, if it has one.
+export function dialogPaste(dialog, text, context) {
+  if (!editsText(dialog, {})) return;
+  dialogInput(dialog, dialog.kind === 'wizard' ? onOneLine(text) : text, {}, context);
 }
 
 export function dialogInput(dialog, input, key, context) {

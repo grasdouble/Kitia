@@ -24,9 +24,9 @@ export const exists = (root, path) =>
   );
 
 // A project, a home directory, and catalogs whose GitHub repositories are local.
-export async function workspace(t) {
+export async function workspace(t, repository = 'acme/tools') {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'kitia-older-inventory-')));
-  const [project, home, configDir, upstream] = ['project', 'home', 'config', 'acme/tools'].map((name) =>
+  const [project, home, configDir, upstream] = ['project', 'home', 'config', repository].map((name) =>
     join(directory, name),
   );
   await Promise.all([project, home, upstream].map((path) => mkdir(path, { recursive: true })));
@@ -78,7 +78,7 @@ export async function workspace(t) {
         names.map((name) => ({
           id: name.toLowerCase(),
           name,
-          url: `https://github.com/acme/${name === 'Team' ? 'tools' : name.toLowerCase()}`,
+          url: `https://github.com/${name === 'Team' ? repository : `acme/${name.toLowerCase()}`}`,
           setup: 'basic',
         })),
       ),

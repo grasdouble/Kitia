@@ -335,7 +335,7 @@ test('packaged scripted install protects audit, local files, and tracked replace
   rmSync(entry);
   const audited = run('install', 'skill', 'audited', '--audit', '--non-interactive');
   assert.equal(audited.status, 1);
-  assert.match(audited.stderr, /audit blocks/);
+  assert.match(audited.stderr, /installation blocked/);
   assert.equal(existsSync(lock), false);
   for (const [kind, id, scope, path] of [
     ['skill', 'review', 'project', '.agents/skills/review/SKILL.md'],
@@ -937,8 +937,11 @@ test(
       { send: '\x1b[3~', wait: 'CONFIRM REMOVE' },
       // Escape and Y read together are Alt+Y, which answers nothing.
       { send: '\x1by', wait: 'CONFIRM REMOVE', without: 'PERMANENT', unchanged: true, present: entry },
+      // So does a pasted Y.
+      { send: '\x1b[200~y\x1b[201~', wait: 'CONFIRM REMOVE', without: 'PERMANENT', unchanged: true, present: entry },
       { send: 'y', wait: 'CONFIRM PERMANENT REMOVAL', present: entry },
       { send: '\x1by', wait: 'CONFIRM PERMANENT REMOVAL', unchanged: true, present: entry },
+      { send: '\x1b[200~y\x1b[201~', wait: 'CONFIRM PERMANENT REMOVAL', unchanged: true, present: entry },
       { send: '\x1b', wait: inventoryActions, without: 'CONFIRM', present: entry },
       { send: '\x1b[3~', wait: 'CONFIRM REMOVE' },
       { send: 'y', wait: 'CONFIRM PERMANENT REMOVAL', present: entry },
@@ -2982,6 +2985,48 @@ test(
   },
 );
 
+// As the browser does, but without the clipboard of the machine.
+const pasteText = (page, text) =>
+  page.evaluate((pasted) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', pasted);
+    const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+    document.querySelector('.xterm-helper-textarea').dispatchEvent(event);
+  }, text);
+
+test(
+  'installed Web never takes a pasted text for an answer to a removal',
+  { skip: windows, timeout: 60_000 },
+  async (t) => {
+    const { cwd, environment, configDir, entry } = interactiveFixture('browser-paste-answer');
+    put(configDir, 'onboarding-complete', '1\n');
+    const web = await launchWeb(t, cwd, environment);
+    const { page, press, wait, failures } = await openTerminal(await launchBrowser(t), web.url);
+    await wait('user-review');
+    await press('2');
+    await wait('›  local-review');
+    await press('Delete');
+    for (const [question, next] of [
+      ['CONFIRM REMOVE', 'CONFIRM PERMANENT REMOVAL'],
+      ['CONFIRM PERMANENT REMOVAL', 'INSTALLED RESOURCES'],
+    ]) {
+      await wait(question);
+      for (const text of ['y', '\n', 'a \u001b[31my\u001b[0m', 'a\u007fy', '\u001b[201~y']) {
+        const sent = page.waitForResponse((response) => response.url().endsWith('/api/terminal/input'));
+        await pasteText(page, text);
+        await sent;
+        await delay(200);
+        await wait(question);
+        assert.ok(existsSync(entry), JSON.stringify(text));
+      }
+      await press('y');
+      await wait(next, question);
+    }
+    await untilExists(entry, false);
+    assert.deepEqual(failures, []);
+  },
+);
+
 test(
   'installed Web takes a paste over the size of a request, applies the 2 MiB limit and tells when input is lost',
   { skip: windows, timeout: 60_000 },
@@ -2990,14 +3035,7 @@ test(
     put(configDir, 'onboarding-complete', '1\n');
     const web = await launchWeb(t, cwd, environment);
     const { page, press, wait, failures } = await openTerminal(await launchBrowser(t), web.url);
-    // As the browser does, but without the clipboard of the machine.
-    const paste = (text) =>
-      page.evaluate((pasted) => {
-        const clipboardData = new DataTransfer();
-        clipboardData.setData('text/plain', pasted);
-        const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
-        document.querySelector('.xterm-helper-textarea').dispatchEvent(event);
-      }, text);
+    const paste = (text) => pasteText(page, text);
     const mebibyte = 1024 * 1024;
     const configuration = (bytes) => {
       // A source between the notes, and one at each end: they are all listed only if every part is there.

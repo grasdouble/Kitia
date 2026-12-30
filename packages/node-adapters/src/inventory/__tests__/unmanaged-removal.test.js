@@ -12,6 +12,8 @@ import {
 import { createStandaloneInstallations } from '../../installations/index.js';
 import { createInstalledInventoryReader } from '../index.js';
 
+const posixLinks = { skip: process.platform === 'win32' };
+
 async function put(root, path, contents) {
   const target = join(root, path);
   await mkdir(dirname(target), { recursive: true });
@@ -180,3 +182,114 @@ test(
     }
   },
 );
+
+// An inventory that says what it is told, whatever is on disk.
+function reporting(resources) {
+  const installedInventory = { inspect: async () => resources };
+  return { installedInventory, unmanagedArtifacts: createStandaloneInstallations({ installedInventory }) };
+}
+
+const removable = async ({ project, installedInventory }) =>
+  (await installedInventory.inspect({ scope: 'project', root: project })).map(({ id, managed }) => [id, managed]);
+
+test('a SKILL.md beside the skills never stands for all of them', async (t) => {
+  const context = await setup();
+  const { project, user } = context;
+  t.after(() => Promise.all([project, user].map((path) => rm(path, { recursive: true, force: true }))));
+  for (const path of ['SKILL.md', 'mine/SKILL.md', 'group/other/SKILL.md'])
+    await put(project, `.agents/skills/${path}`, '# Mine');
+  assert.deepEqual(await removable(context), [
+    ['group/other', false],
+    ['mine', false],
+  ]);
+
+  // Also when an inventory reports it, as 5.3.3 refused.
+  const paths = ['.agents/skills/SKILL.md'];
+  const reported = { kind: 'skill', id: 'SKILL.md', status: 'unmanaged', managed: false, paths };
+  const ports = reporting([reported]);
+  const request = { scope: 'project', root: project, kind: 'skill', id: 'SKILL.md' };
+  await assert.rejects(reviewUnmanagedArtifactRemoval(request, ports), /outside a supported skills directory/);
+  assert.equal(await readFile(join(project, '.agents/skills/mine/SKILL.md'), 'utf8'), '# Mine');
+  await removeUnmanaged(context, 'mine');
+  assert.deepEqual(await removable(context), [['group/other', false]]);
+});
+
+async function removeUnmanaged({ project, installedInventory, unmanagedArtifacts }, id, kind = 'skill') {
+  const ports = { installedInventory, unmanagedArtifacts };
+  const review = await reviewUnmanagedArtifactRemoval({ scope: 'project', root: project, kind, id }, ports);
+  return applyReviewedUnmanagedArtifactRemoval(review, ports);
+}
+
+async function track(project, id, files) {
+  const file = { sha256: 'a'.repeat(64), executable: false };
+  const record = {
+    source_repository: 'acme/tools',
+    source_path: `skills/${id}`,
+    verified_skill_copies: [`.agents/skills/${id}/SKILL.md`],
+    files: Object.fromEntries(files.map((path) => [`.agents/skills/${id}/${path}`, file])),
+  };
+  const sources = { Team: { skills: { [id]: record } } };
+  const lock = JSON.stringify({ lock_version: 1, catalog: 'grasdouble/Kitia', sources });
+  await put(project, '.agents/kitia-lock.json', lock);
+  return lock;
+}
+
+test('a tracked skill reached under a name of another case is not unmanaged', async (t) => {
+  const context = await setup();
+  const { project, user } = context;
+  t.after(() => Promise.all([project, user].map((path) => rm(path, { recursive: true, force: true }))));
+  await put(project, '.agents/skills/Review/SKILL.md', '# Review');
+  await put(project, '.agents/skills/Review/mine.md', 'mine');
+  const ignoresCase = await readFile(join(project, '.agents/skills/review/SKILL.md')).then(
+    () => true,
+    () => false,
+  );
+  if (!ignoresCase) return t.skip('This disk tells names apart by their case.');
+  const lock = await track(project, 'review', ['SKILL.md', 'a.md']);
+  assert.deepEqual(await removable(context), [['review', true]]);
+  await assert.rejects(removeUnmanaged(context, 'Review'), /no longer available/);
+
+  // A tracked file that is missing still protects its directory.
+  const reported = [
+    { kind: 'skill', id: 'review', managed: true, paths: ['.agents/skills/review/a.md'] },
+    { kind: 'skill', id: 'Review', status: 'unmanaged', managed: false, paths: ['.agents/skills/Review/SKILL.md'] },
+  ];
+  const ports = reporting(reported);
+  const request = { scope: 'project', root: project, kind: 'skill', id: 'Review' };
+  await assert.rejects(reviewUnmanagedArtifactRemoval(request, ports), /tracked by Kitia/);
+  assert.equal(await readFile(join(project, '.agents/skills/review/mine.md'), 'utf8'), 'mine');
+  assert.equal(await readFile(join(project, '.agents/kitia-lock.json'), 'utf8'), lock);
+});
+
+test(
+  'an unmanaged file behind a linked directory is listed, and never removed through the link',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const context = await setup();
+    const { project, user } = context;
+    t.after(() => Promise.all([project, user].map((path) => rm(path, { recursive: true, force: true }))));
+    await put(project, 'dotfiles/skills/mine/SKILL.md', '# Mine');
+    await put(project, 'dotfiles/agents/helper.md', '# Helper');
+    await symlink('dotfiles', join(project, '.claude'));
+    assert.deepEqual(await removable(context), [
+      ['mine', false],
+      ['helper', false],
+    ]);
+    await assert.rejects(removeUnmanaged(context, 'mine'), /through a symbolic link/);
+    await assert.rejects(removeUnmanaged(context, 'helper', 'agent'), /through a symbolic link/);
+    assert.equal(await readFile(join(project, 'dotfiles/skills/mine/SKILL.md'), 'utf8'), '# Mine');
+    assert.equal(await readFile(join(project, 'dotfiles/agents/helper.md'), 'utf8'), '# Helper');
+  },
+);
+
+test('skills behind a client directory linked to another one are listed once', posixLinks, async (t) => {
+  const context = await setup();
+  const { project, user } = context;
+  t.after(() => Promise.all([project, user].map((path) => rm(path, { recursive: true, force: true }))));
+  await put(project, '.agents/skills/mine/SKILL.md', '# Mine');
+  await mkdir(join(project, '.claude'));
+  await symlink('../.agents/skills', join(project, '.claude/skills'));
+  assert.deepEqual(await removable(context), [['mine', false]]);
+  await removeUnmanaged(context, 'mine');
+  assert.deepEqual(await removable(context), []);
+});

@@ -50,11 +50,20 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Contribution pull requests describe their change by default instead of having an empty body, and those that update a resource or plugin are titled `fix(...)` instead of `feat(...)`.
     - `update` and `uninstall` never delete a file that the catalog did not ship. Files of yours that Kitia 5.3.2 or older recorded with a skill are kept and named in the review.
     - `update` restores missing files, repairs older inventories, and names the resources that left their catalog, with exit code 1.
+    - `update` names a file that it cannot prove it installed instead of replacing it, never drops a skill whose new revision has no `SKILL.md`, and follows renamed files, also when only the case of a name changes.
+    - Skills, agents, and instructions with accents or other scripts in their file names can be installed.
+    - Removing an unmanaged artifact from the dashboard never removes a tracked skill, the directory of every skill, or files behind a symbolic link.
+    - A symbolic link in a client directory no longer prevents `update` and `uninstall` of the resources that Kitia manages.
+    - A pasted text only goes into text fields of the dashboard, in the browser and in terminals with bracketed paste. It never answers a question or presses a shortcut.
     - An inventory that names files outside a resource's own destinations is refused, and installing the same identifier from a second catalog too.
     - A client directory can be a symbolic link to another directory of the same project or home directory.
     - Catalog refreshes follow a changed default branch, repair a damaged local copy, and never wait for Git credentials. Line endings set by Git no longer cause a false "update available".
     - Importing a collection is refused when it holds a catalog that you already configured.
     - An audited install says which rule, file, and line blocks it.
     - Skills installed by an earlier Kitia through the GitHub CLI can be contributed, and a proposal that would make its catalog unreadable is blocked.
+    - Installing an agent or instruction again succeeds when it is identical, so a setup script can be repeated. `install --force` replaces a different file, for skills, agents, and instructions.
+    - A dry run of an audited install fails when the audit would block it. `--dry-run` works without `--json` and prints the plan as text.
+    - Contributions no longer stop on obvious placeholders such as `your-api-key-goes-here` or on references to variables such as `process.env.API_KEY`. Other unquoted values of a password, token, secret, or key now block, as quoted ones do.
+    - `show` and `preview` keep printing the source path and the upstream address, and the CLI keeps warning about proprietary resources and those without a license.
   - **Technical**
     - The npm tarball includes the executable and local browser assets; it does not require the Kitia workspace or its private packages.

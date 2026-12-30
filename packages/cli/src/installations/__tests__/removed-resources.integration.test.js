@@ -61,11 +61,9 @@ test('an audit that blocks an installation says the rule, the file, the line and
   const blocked = await run('install', 'agent', 'a', '--audit', '--non-interactive');
   assert.equal(blocked.status, 1);
   assert.match(blocked.err, finding);
-  assert.match(blocked.err, /Standalone resource audit blocks this installation\./);
+  assert.match(blocked.err, /Audit found 1 finding\(s\); installation blocked\./);
   assert.equal(await exists(project, '.github'), false);
   assert.match(await succeeds('preview', 'agent', 'a', '--audit'), finding);
-  const { warnings } = JSON.parse(await succeeds('install', 'agent', 'a', '--audit', '--dry-run', '--json'));
-  assert.match(warnings.find(({ code }) => code === 'AUDIT_BLOCKED').message, finding);
   // Nothing exists yet, so nothing is forgotten.
   assert.doesNotMatch((await answers('n', 'install', 'agent', 'a')).out, /Forget/);
 });

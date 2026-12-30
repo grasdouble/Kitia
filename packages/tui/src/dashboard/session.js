@@ -14,6 +14,7 @@ import { CatalogPluginInstall } from '../plugins/install.js';
 import { createMarketplacePage } from '../plugins/marketplace.js';
 import { SourcePreview } from '../source-inspection/index.js';
 import { RevisionChooser } from '../source-inspection/revisions.js';
+import { usePastesApart } from './dialog-keys.js';
 import { Busy } from './dialog.js';
 import { DashboardGuide } from './guide.js';
 import { DashboardTabs } from './navigation.js';
@@ -27,6 +28,7 @@ import { Brand, TitleInterval } from './workspace.js';
 
 function Screen({ frame, children }) {
   useSettledFrames(frame);
+  usePastesApart();
   return h(Box, { ref: frame, flexDirection: 'column' }, h(SizeGate, null, children));
 }
 

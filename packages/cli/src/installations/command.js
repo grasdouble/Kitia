@@ -34,13 +34,14 @@ const optionSpec = {
 };
 
 const usage = `Usage:
-  kitia install <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--audit] [--destination <name> ...] [--non-interactive]
+  kitia install <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--audit] [--destination <name> ...] [--force] [--non-interactive]
   --non-interactive applies a reviewed install without prompting; replacing a tracked copy still requires confirmation.
   kitia update [<skill|agent|instruction> <id>] [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--force]
   kitia update --available-skills [--scope <project|user>]
   --force is not supported with --available-skills.
   kitia uninstall <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--force]
-  Add --dry-run --json to produce a non-interactive plan.`;
+  --force also lets install replace a different file in its destinations.
+  Add --dry-run to print the plan and change nothing, and --json for a machine-readable one.`;
 
 function lifecycleError(report, error) {
   report.status = 'error';
@@ -53,16 +54,13 @@ function validateOutputOptions(options) {
   }
   if (options.target && options.scope === 'user')
     throw invalidArgument('--scope user cannot be combined with --target');
-  if (Boolean(options.json) !== Boolean(options['dry-run'])) {
-    throw invalidArgument('--dry-run and --json must be used together for lifecycle previews');
-  }
+  if (options.json && !options['dry-run']) throw invalidArgument('--json is supported with --dry-run only');
 }
 
 const operationOptionRules = [
   ['audit', new Set(['install']), '--audit is supported only for install'],
   ['non-interactive', new Set(['install']), '--non-interactive is supported only for standalone install'],
   ['ref', new Set(['install', 'update']), '--ref is supported only for install and update'],
-  ['force', new Set(['update', 'uninstall']), '--force is supported only for update and uninstall'],
   ['available-skills', new Set(['update']), '--available-skills is supported only for update'],
 ];
 
@@ -136,20 +134,20 @@ function forceConflicts(review) {
   if (!review.request?.force) return [];
   const owned = review.previous?.files ?? {};
   return Object.entries(review.expected ?? {}).flatMap(([path, current]) => {
-    const baseline = owned[path];
-    if (current === null) return [];
-    if (!baseline) return review.replacements?.[path] ? [{ path, current, modeChanged: false }] : [];
-    const contentChanged = current !== baseline.sha256;
-    const modeChanged =
-      baseline.executable !== undefined &&
-      review.expectedExecutable?.[path] !== undefined &&
-      review.expectedExecutable[path] !== baseline.executable;
-    return contentChanged || modeChanged ? [{ path, baseline: baseline.sha256, current, modeChanged }] : [];
+    if (current === null || review.identical?.includes(path)) return [];
+    if (!owned[path]) return review.replacements?.[path] ? [{ path, current, modeChanged: false }] : [];
+    return trackedChange(path, current, owned[path], review.expectedExecutable?.[path]);
   });
 }
 
+function trackedChange(path, current, { sha256, executable }, currentExecutable) {
+  const modeChanged = ![executable, currentExecutable].includes(undefined) && executable !== currentExecutable;
+  return current !== sha256 || modeChanged ? [{ path, baseline: sha256, current, modeChanged }] : [];
+}
+
 function addForceWarnings(report, review) {
-  for (const conflict of forceConflicts(review)) {
+  const conflicts = forceConflicts(review);
+  for (const conflict of conflicts) {
     const current = conflict.current ?? 'missing';
     const baseline = conflict.baseline ?? 'missing';
     report.warnings.push({
@@ -157,7 +155,7 @@ function addForceWarnings(report, review) {
       message: `${conflict.path} differs from its owned baseline (${baseline} -> ${current})${conflict.modeChanged ? ' and executable mode changed' : ''}`,
     });
   }
-  if (report.warnings.length) report.status = 'attention';
+  if (conflicts.length) report.status = 'attention';
 }
 
 function isResourceEntryPath(resource, path) {
@@ -190,27 +188,40 @@ function addPlannedActions(report, identity, resource, review) {
     return;
   }
   const replacements = new Set(Object.keys(review.replacements ?? {}));
-  const action = review.operation === 'install' ? 'install' : 'overwrite';
-  for (const path of replacements) report.actions.push({ action, path, resource: identity });
+  const isInstalled = (path) => review.operation === 'install' && !review.modified.includes(path);
+  for (const path of replacements)
+    report.actions.push({ action: isInstalled(path) ? 'install' : 'overwrite', path, resource: identity });
   for (const path of review.paths.filter((path) => !replacements.has(path))) {
     report.actions.push({ action: 'remove', path, resource: identity });
   }
 }
 
-function addReviewPlan(report, resource, review, unchanged = false) {
+const licenseWarnings = {
+  proprietary: (id) => `Warning: ${id} is marked Proprietary; confirm you are authorized before installing.`,
+  'not-declared': (id) => `Warning: ${id} has no declared license; verify usage rights before installing.`,
+};
+
+function licenseWarning({ operation, resource: { id, licenseStatus = '' } }) {
+  return operation === 'install' ? licenseWarnings[licenseStatus.toLowerCase()]?.(id) : undefined;
+}
+
+function auditBlock({ findings = [] }) {
+  const reason = findings.length
+    ? `Audit found ${findings.length} finding(s); installation blocked. Inspect the reported files and lines before installing.`
+    : 'Audit coverage is incomplete; installation blocked because not all resource text was analyzed.';
+  return failure(reason, 'AUDIT_BLOCKED');
+}
+
+function addReviewPlan(report, entry) {
+  const { resource, review, unchanged } = entry;
+  const warning = licenseWarning(entry);
+  if (warning) report.warnings.push({ code: 'WARNING', message: warning });
   const identity = reportIdentity(resource);
   report.resources.push({ ...identity, status: unchanged ? 'current' : 'planned' });
   report.messages.push(...keptLines(review));
   addForceWarnings(report, review);
   if (review.auditBlocked) {
-    report.status = 'attention';
-    report.warnings.push({
-      code: 'AUDIT_BLOCKED',
-      message: [
-        'Standalone resource audit findings or incomplete coverage block installation.',
-        ...auditLines(review.audit),
-      ].join(' '),
-    });
+    report.messages.push(...auditLines(review.audit));
     return;
   }
   if (unchanged) {
@@ -369,8 +380,10 @@ function failureResult(command, args, ctx, error) {
   return 1;
 }
 
+// Only what Kitia manages: a file of the user that cannot be read must not prevent the changes of the others.
 async function readInstalled(scope, root) {
-  return scanInstalledInventory({ scope, root }, { installedInventory: createInstalledInventoryReader() });
+  const installedInventory = createInstalledInventoryReader({ includeUnmanaged: false });
+  return scanInstalledInventory({ scope, root }, { installedInventory });
 }
 
 function trackedResourceForRef(resource, options, inventory) {
@@ -519,10 +532,15 @@ async function selectionFor(command, positionals, options, ctx, inventory, snaps
 }
 
 // A copy at the wanted revision still needs an update to restore a missing file or to repair an older lock.
-function isUpToDate(installed, { sourceRef, previous, paths, expected }) {
+function isUpToDate(installed, { sourceRef, sourceTree, previous, paths, expected }) {
   if (installed?.sourceRef !== sourceRef || paths.some((path) => expected[path] === null)) return false;
   const entries = paths.filter((path) => /^[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(path));
-  return entries.every((entry) => previous.verified_skill_copies?.includes(entry));
+  // The copies can come from different revisions: an older Kitia only kept the tree of each.
+  return entries.every(
+    (entry) =>
+      previous.verified_skill_copies?.includes(entry) &&
+      (!sourceTree || previous.installed_skill_trees?.[entry] === sourceTree),
+  );
 }
 
 async function reviewResource(operation, resource, installed, options, root, scope, ctx) {
@@ -566,7 +584,7 @@ async function prepareReviews(command, positionals, options, ctx, root, scope, r
   for (const { resource, installed, operation } of resources) {
     const entry = await reviewResource(operation, resource, installed, options, root, scope, ctx);
     reviewed.push(entry);
-    addReviewPlan(report, resource, entry.review, entry.unchanged);
+    addReviewPlan(report, entry);
   }
   return { reviewed, missed };
 }
@@ -581,12 +599,39 @@ function confirmLifecycle(command, root, options, entries, ctx) {
   return true;
 }
 
-function assertAuditsPass(reviewed, ctx) {
+function assertAuditsPass(reviewed, options, ctx) {
   const blocked = reviewed.filter(({ review }) => review.auditBlocked);
   if (!blocked.length) return;
-  for (const line of blocked.flatMap(({ review }) => auditLines(review.audit)))
-    ctx.stderr.write(`${terminalLine(line)}\n`);
-  throw new Error('Standalone resource audit blocks this installation.');
+  // A report has them in its messages.
+  if (!options.json)
+    for (const line of blocked.flatMap(({ review }) => auditLines(review.audit)))
+      ctx.stderr.write(`${terminalLine(line)}\n`);
+  throw auditBlock(blocked[0].review.audit);
+}
+
+function plannedLines({ operation, resource, review, unchanged }) {
+  const { catalog, kind, id } = resource;
+  if (unchanged) return [];
+  if (operation === 'uninstall') return removalLines(resource, review);
+  const replaced = Object.keys(review.replacements);
+  const removed = review.paths.filter((path) => !replaced.includes(path));
+  return [
+    `Would ${operation} ${catalog} catalog ${kind}: ${id} at ${review.sourceRef} (${replaced.join(', ')})`,
+    ...removed.map((path) => `Would remove: ${path}`),
+  ];
+}
+
+function removalLines({ catalog, kind, id }, { paths, expected }) {
+  const removed = paths.filter((path) => expected[path] !== null);
+  return removed.length ? removed.map((path) => `Would remove: ${path}`) : [`Would forget: ${catalog} ${kind} ${id}`];
+}
+
+function printPlan(command, reviewed, stdout) {
+  const lines = reviewed.flatMap((entry) => [...plannedLines(entry), ...keptLines(entry.review)]);
+  for (const { path } of reviewed.flatMap(({ review }) => forceConflicts(review)))
+    lines.push(`Would replace local changes: ${path}`);
+  if (!lines.length) lines.push(`No source resource ${command}s available.`);
+  for (const line of lines) stdout.write(`${terminalLine(line)}\n`);
 }
 
 async function changeResources(command, root, options, reviewed, ctx) {
@@ -596,13 +641,17 @@ async function changeResources(command, root, options, reviewed, ctx) {
   return applyReviewedEntries(actionable);
 }
 
+const warningLines = (reviewed) => reviewed.map(licenseWarning).filter(Boolean);
+
 async function completeLifecycle(command, root, options, { reviewed, missed }, report, ctx) {
-  if (options['dry-run']) {
+  if (!options.json) for (const line of warningLines(reviewed)) ctx.stderr.write(`${terminalLine(line)}\n`);
+  assertAuditsPass(reviewed, options, ctx);
+  if (options.json) {
     writeJson(ctx.stdout, report);
     return 0;
   }
-  assertAuditsPass(reviewed, ctx);
-  displayResults(command, await changeResources(command, root, options, reviewed, ctx), ctx.stdout);
+  if (options['dry-run']) printPlan(command, reviewed, ctx.stdout);
+  else displayResults(command, await changeResources(command, root, options, reviewed, ctx), ctx.stdout);
   // The other resources are updated all the same.
   for (const error of missed) ctx.stderr.write(`${terminalLine(error.message)}\n`);
   return missed.length ? 1 : 0;

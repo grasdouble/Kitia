@@ -113,6 +113,22 @@ export async function press(io, key, times = 1) {
   for (let count = 0; count < times; count += 1) await send(io, key);
 }
 
+const pasteModes = /\x1b\[\?2004([hl])/g;
+
+// As a terminal sends a pasted text: between marks when the application asks for them, and always with Enter for a line
+// break. The input reaches the application in `parts`.
+export async function paste(io, text, parts = 1) {
+  const marked = [...io.chunks.join('').matchAll(pasteModes)].at(-1)?.[1] === 'h';
+  const typed = text.replace(/\r?\n/g, '\r');
+  const sent = marked ? `\x1b[200~${typed}\x1b[201~` : typed;
+  const size = Math.ceil(sent.length / parts);
+  for (let start = 0; start < sent.length; start += size) {
+    io.stdin.write(sent.slice(start, start + size));
+    await yieldToInput();
+  }
+  await settle(io);
+}
+
 // One key press per character, as typing does.
 export async function type(io, text) {
   for (const character of text) await send(io, character);

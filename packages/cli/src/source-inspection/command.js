@@ -100,6 +100,27 @@ function splitSelection(positionals, options, command) {
   return { id: second, kind: standaloneKind(first) };
 }
 
+// Where the resource is in its repository, at a commit.
+function originLines({ kind, sourceRepository, sourceRef, path, entry, packagePath }, ref = sourceRef) {
+  const located = kind === 'agent' || kind === 'instruction' ? [path, entry] : [packagePath ?? path];
+  const sourcePath = located.filter((part) => part && part !== '.').join('/');
+  const repository = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(
+    sourceRepository ?? '',
+  )?.[1];
+  const place = [repository ?? sourceRepository, sourcePath].filter(Boolean).join('/');
+  const address = encodeURI(sourcePath).replace(/[?#]/g, encodeURIComponent);
+  return [
+    `source: ${place}@${ref}`,
+    ...(repository
+      ? [`upstream: https://github.com/${[repository, 'tree', ref, address].filter(Boolean).join('/')}`]
+      : []),
+  ];
+}
+
+function printOrigin(resource, stdout, ref) {
+  for (const line of originLines(resource, ref)) stdout.write(`${terminalText(line)}\n`);
+}
+
 function printResource(resource, stdout) {
   stdout.write(`${resource.kind}: ${terminalText(resource.catalog)}:${terminalText(resource.id)}\n`);
   for (const key of [
@@ -115,6 +136,7 @@ function printResource(resource, stdout) {
   ]) {
     if (resource[key] !== undefined) stdout.write(`${key}: ${terminalText(resource[key])}\n`);
   }
+  printOrigin(resource, stdout);
 }
 
 function printAudit(audit, stdout) {
@@ -126,6 +148,7 @@ function printPreview(inspection, stdout, audit = true) {
   stdout.write(
     `Preview: ${terminalText(inspection.resource.catalog)}:${inspection.resource.kind}:${terminalText(inspection.resource.id)} @ ${terminalText(inspection.ref)}\n`,
   );
+  printOrigin(inspection.resource, stdout, inspection.ref);
   for (const file of inspection.files) {
     const contents = terminalText(file.contents);
     stdout.write(`\n--- ${terminalText(file.path)} ---\n${contents}${contents.endsWith('\n') ? '' : '\n'}`);

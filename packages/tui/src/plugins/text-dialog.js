@@ -1,7 +1,7 @@
 import { Text, useInput } from 'ink';
 import { createElement as h, useState } from 'react';
 
-import { isAltKey } from '../dashboard/dialog-keys.js';
+import { isAltKey, onOneLine, usePastedText } from '../dashboard/dialog-keys.js';
 import { Dialog, dialogWidth } from '../dashboard/dialog.js';
 import { useKeyboardOwner } from '../dashboard/ownership.js';
 import { safeText } from '../dashboard/safe-text.js';
@@ -38,6 +38,7 @@ export function TextDialog({ title, heading, label, submitLabel = 'Continue', on
     if (key.return) return isAltKey(key) ? undefined : submit();
     if (!key.escape && !key.tab) setValue((current) => edited(current, input, key));
   });
+  usePastedText((text) => setValue((current) => edited(current, onOneLine(text), {})));
   return h(
     Dialog,
     {

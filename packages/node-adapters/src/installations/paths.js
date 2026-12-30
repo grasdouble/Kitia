@@ -1,5 +1,5 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 function missing(error) {
   if (error.code === 'ENOENT') return null;
@@ -41,7 +41,10 @@ async function existingPart(root, current, info, step) {
   if (info.isSymbolicLink()) assertFollowedLink(step);
   const target = info.isSymbolicLink() ? await linkedTarget(root, current, path) : current;
   if (target === current && index === parts.length - 1) return target;
-  if (!(await stat(target)).isDirectory()) throw new Error(`Unsafe installation path: ${path}`);
+  if (!(await stat(target)).isDirectory()) {
+    const file = parts.slice(0, index + 1).join('/');
+    throw Object.assign(new Error(`Unsafe installation path: ${path}`), { file });
+  }
   return target;
 }
 
@@ -60,4 +63,50 @@ export async function managedPath(root, path, { linkedDirectory = false } = {}) 
     current = await existingPart(base, current, info, { path, parts, index, linkedDirectory });
   }
   return current;
+}
+
+/**
+ * The place of a path as the disk names it, also for a file that is missing: two paths can only differ by their case or
+ * by the Unicode form of a name, and still be the same file.
+ */
+export async function diskPath(root, path) {
+  const target = await managedPath(root, path, { linkedDirectory: true });
+  const missingParts = [];
+  for (let current = target; ; current = dirname(current)) {
+    const existing = await realpath(current).catch(missing);
+    if (existing) return join(existing, ...missingParts);
+    missingParts.unshift(basename(current));
+  }
+}
+
+const holds = (directory, path) => path.startsWith(`${directory}/`);
+
+/** Whether one of two paths needs a directory where the other one is a file. */
+export const excludeEachOther = (left, right) => holds(left, right) || holds(right, left);
+
+// Whether a file is only there under the name of another of the paths.
+async function hasOtherName(root, target, path, paths) {
+  const existing = await realpath(target);
+  if (existing === target) return false;
+  for (const other of paths)
+    if (other !== path && (await managedPath(root, other).catch(() => null)) === existing) return true;
+  return false;
+}
+
+// Nothing is below a file, when it is one of the paths.
+function blockedBy(error, paths) {
+  if (paths.includes(error.file)) return null;
+  throw error;
+}
+
+/**
+ * Where a file is, or null when there is none. The other `paths` of the operation do not count as it: a file in the place
+ * of its directory, files in a directory of its name, or the same file under a name that the disk does not tell apart.
+ */
+export async function existingFile(root, path, paths = []) {
+  const target = await managedPath(root, path).catch((error) => blockedBy(error, paths));
+  const info = target && (await statOrMissing(target));
+  if (!info || (info.isDirectory() && paths.some((other) => holds(path, other)))) return null;
+  if (!info.isFile()) throw new Error(`Unsafe installation target: ${path}`);
+  return (await hasOtherName(root, target, path, paths)) ? null : { target, info };
 }

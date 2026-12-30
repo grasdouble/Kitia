@@ -22,9 +22,6 @@ export { createContributionResolver } from './resolver.js';
 const exec = promisify(execFile);
 const { fileLimit: FILE_LIMIT, entryLimit: ENTRY_LIMIT } = SKILL_LIMITS;
 const TOTAL_LIMIT = 8 * 1024 * 1024;
-const PLUGIN_FILE_LIMIT = 8 * 1024 * 1024;
-const PLUGIN_TOTAL_LIMIT = 64 * 1024 * 1024;
-const PLUGIN_ENTRY_LIMIT = 2048;
 const SECRET_FILENAME =
   /^(?:\.env(?:\.(?!(?:example|sample|template)$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials\.json|\.netrc|\.npmrc)$/i;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -77,7 +74,14 @@ async function collectEntry(root, entry, relativePath, files, total, rejectIgnor
   if (skipIgnored(entry.name, path, rejectIgnored, tracked)) return total.automatic?.push(path);
   if (!safePath(path)) throw Object.assign(new Error(`Unsafe contribution path: ${path}`), { code: 'unsafe-path' });
   if (await skipGitIgnored(root, path, rejectIgnored, tracked)) return total.automatic?.push(path);
+  if (rejectIgnored) countPackageEntry(path, total);
   await collectPath(root, path, files, total, rejectIgnored, tracked, excluded);
+}
+
+// The directories of a package count too.
+function countPackageEntry(path, total) {
+  total.entries = (total.entries ?? 0) + 1;
+  if (total.entries > ENTRY_LIMIT) throw overLimit(path);
 }
 
 function skipIgnored(name, path, rejectIgnored, tracked) {
@@ -103,7 +107,7 @@ async function collectPath(root, path, files, total, rejectIgnored, tracked, exc
   if (info.isDirectory()) return collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded);
   if (!info.isFile())
     throw Object.assign(new Error(`Unsupported contribution entry: ${path}`), { code: 'unsupported-entry' });
-  await collectFile(absolute, path, info.size, files, total, rejectIgnored);
+  await collectFile(absolute, path, info.size, files, total);
 }
 
 async function collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded) {
@@ -114,23 +118,21 @@ async function collectDirectory(root, path, files, total, rejectIgnored, tracked
   }
 }
 
-async function collectFile(absolute, path, size, files, total, rejectIgnored, restore) {
-  const fileLimit = rejectIgnored ? PLUGIN_FILE_LIMIT : FILE_LIMIT;
-  const totalLimit = rejectIgnored ? PLUGIN_TOTAL_LIMIT : TOTAL_LIMIT;
-  const entryLimit = rejectIgnored ? PLUGIN_ENTRY_LIMIT : ENTRY_LIMIT;
-  if (size > fileLimit || total.bytes + size > totalLimit || files.length + 1 > entryLimit) {
-    throw Object.assign(new Error(`Contribution exceeds file limits at ${path}`), { code: 'size-limit' });
-  }
+function overLimit(path) {
+  const limits = `2 MiB per file, 8 MiB in total and ${ENTRY_LIMIT} entries`;
+  return Object.assign(new Error(`Contribution exceeds file limits at ${path} (${limits})`), { code: 'size-limit' });
+}
+
+async function collectFile(absolute, path, size, files, total, restore) {
+  if (size > FILE_LIMIT || total.bytes + size > TOTAL_LIMIT || files.length + 1 > ENTRY_LIMIT) throw overLimit(path);
   const contents = await readFile(absolute);
   const { mode } = await lstat(absolute);
   const bytes = restore ? restore(contents) : contents;
-  appendFile(path, bytes, files, total, fileLimit, Boolean(mode & 0o111));
+  appendFile(path, bytes, files, total, Boolean(mode & 0o111));
 }
 
-function appendFile(path, bytes, files, total, fileLimit, executable) {
-  if (bytes.length > fileLimit) {
-    throw Object.assign(new Error(`Contribution exceeds file limits at ${path}`), { code: 'size-limit' });
-  }
+function appendFile(path, bytes, files, total, executable) {
+  if (bytes.length > FILE_LIMIT) throw overLimit(path);
   const digest = createHash('sha256').update(bytes).digest('hex');
   const text = contributionText(bytes);
   const secret = containsSecret(path, bytes, text);
@@ -155,7 +157,7 @@ async function collectMappedEntry(root, request, context) {
   if (request.mode === 'unmanaged' && (await ignoredByGit(root, localEntry))) return [];
   const files = [];
   const restore = instruction ? (bytes) => restoreInstructionSource(bytes, instruction, provenance.copy) : undefined;
-  await collectFile(localEntry, mappedPath, info.size, files, { bytes: 0 }, false, restore);
+  await collectFile(localEntry, mappedPath, info.size, files, { bytes: 0 }, restore);
   return files;
 }
 
@@ -170,7 +172,7 @@ async function collectManagedSkill(root, request, { baseline, historical, native
     else {
       const restore =
         path === 'SKILL.md' && nativeEntry ? (bytes) => normalizeNativeSkillEntry(bytes, nativeEntry) : undefined;
-      await collectFile(join(root, path), path, size, files, total, false, restore);
+      await collectFile(join(root, path), path, size, files, total, restore);
     }
   }
   return files;

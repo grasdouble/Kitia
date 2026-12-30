@@ -47,26 +47,30 @@ async function ownedCopy(entry, { resource, root, record }, { source, files }) {
   if (record.verified_skill_copies?.includes(entry)) return { files: recorded, unproven: [] };
   const shipped = await shippedFiles(record, entry, source);
   if (shipped) return { files: ownedByCatalog(entry, shipped, recorded), unproven: [] };
-  const owned = files.ownedSkillFiles ? await files.ownedSkillFiles(root, resource.id, { files: recorded }) : recorded;
-  return { files: owned, unproven: Object.keys(owned).filter((path) => path !== entry) };
+  const visible = files.ownedSkillFiles
+    ? await files.ownedSkillFiles(root, resource.id, { files: recorded })
+    : recorded;
+  const isEntry = ([path]) => path === entry;
+  return {
+    files: Object.fromEntries(Object.entries(recorded).filter(isEntry)),
+    unproven: Object.keys(visible).filter((path) => path !== entry),
+  };
 }
 
 /**
  * A record with the files that the catalog shipped. Versions up to 5.3.1 recorded every file next to a skill when an
  * update was forced, also the user's own, and 5.3.2 left hidden ones out; a copy written since is marked as verified.
  *
- * `kept` are recorded files that are not the catalog's. `unproven` are visible ones for which nothing tells: they are
- * replaced as before, and never deleted.
+ * `unproven` are the visible ones of the others for which nothing tells: they are treated as files of the user.
  */
 export async function ownedRecord({ resource, root, record }, ports) {
-  if (!record || resource.kind !== 'skill') return { record, kept: [], unproven: [] };
+  if (!record || resource.kind !== 'skill') return { record, unproven: [] };
   const copies = [];
   for (const entry of copyEntries(resource, record.files))
     copies.push(await ownedCopy(entry, { resource, root, record }, ports));
   const files = Object.assign({}, ...copies.map((copy) => copy.files));
   const unproven = copies.flatMap((copy) => copy.unproven);
-  const kept = Object.keys(record.files).filter((path) => !Object.hasOwn(files, path));
-  return { record: { ...record, files }, kept, unproven };
+  return { record: { ...record, files }, unproven };
 }
 
 /** The entries of the copies whose files are all known to be the catalog's: the ones just written, and earlier ones. */

@@ -1,8 +1,11 @@
 import { createHash, generateKeyPairSync, sign, verify, createPublicKey } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
+import { assertCatalogAvailable } from '@grasdouble/kitia-domain/catalog-management';
+
 import { readImportText } from '../catalog-management/import-file.js';
+import { writtenFile } from '../catalog-management/registry-file.js';
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 function publicKey(key) {
@@ -60,16 +63,18 @@ function throwError(error) {
   throw error;
 }
 
-async function stageFile(destination, contents) {
-  await mkdir(dirname(destination), { recursive: true });
+async function stageFile(path, contents) {
+  await mkdir(dirname(path), { recursive: true });
+  const destination = await writtenFile(path);
   const temp = join(
     dirname(destination),
     `.${basename(destination)}.${process.pid}.${Math.random().toString(16).slice(2)}.stage`,
   );
   const backup = `${temp}.backup`;
   const previous = await readPrevious(destination);
-  await writeFile(temp, contents, { flag: 'wx' });
-  if (previous !== undefined) await writeFile(backup, previous, { flag: 'wx' });
+  const mode = previous === undefined ? 0o600 : (await stat(destination)).mode & 0o777;
+  await writeFile(temp, contents, { flag: 'wx', mode });
+  if (previous !== undefined) await writeFile(backup, previous, { flag: 'wx', mode });
   return { destination, temp, backup, hadPrevious: previous !== undefined };
 }
 
@@ -177,6 +182,7 @@ export function createCollectionAdapter({
   indexWriteFileFor = indexFileFor,
   catalogDefinitions = { list: () => readJson(catalogDefinitionsFile, []) },
   encodeDefinitions = (definitions) => definitions,
+  exclusively = (apply) => apply(),
 }) {
   const signature = createSignaturePort();
   return {
@@ -201,15 +207,18 @@ export function createCollectionAdapter({
       },
     },
     collectionPublisher: {
-      async publish({ definitions: additions, indexes }) {
-        const existing = await catalogDefinitions.list();
-        const nextDefinitions = [...existing, ...additions];
-        const files = [
-          [catalogDefinitionsFile, json(await encodeDefinitions(nextDefinitions))],
-          ...indexes.map(({ id, index }) => [indexWriteFileFor({ id, name: index.catalog_name }), json(index)]),
-        ];
-        await publishAtomically(files);
-      },
+      publish: ({ definitions: additions, indexes }) =>
+        exclusively(async () => {
+          const existing = await catalogDefinitions.list();
+          // Another change can have registered one since the collection was checked.
+          for (const addition of additions) assertCatalogAvailable(existing, addition);
+          const nextDefinitions = [...existing, ...additions];
+          const files = [
+            [catalogDefinitionsFile, json(await encodeDefinitions(nextDefinitions))],
+            ...indexes.map(({ id, index }) => [indexWriteFileFor({ id, name: index.catalog_name }), json(index)]),
+          ];
+          await publishAtomically(files);
+        }),
     },
   };
 }

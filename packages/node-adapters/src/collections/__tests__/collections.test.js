@@ -63,7 +63,7 @@ test('a publication that cannot be rolled back keeps the previous registry and s
   const root = await mkdtemp(join(tmpdir(), 'kitia-collection-recovery-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const definitionsFile = join(root, 'catalogs.json');
-  const original = '[{"id":"old"}]\r\n';
+  const original = '[{"id":"old","name":"Old","url":"https://github.com/acme/old"}]\r\n';
   await writeFile(definitionsFile, original);
   const { rename } = fs;
   t.mock.method(fs, 'rename', async (from, to) => {
@@ -80,7 +80,7 @@ test('a publication that cannot be rolled back keeps the previous registry and s
   let backup;
   await assert.rejects(
     adapter.collectionPublisher.publish({
-      definitions: [{ id: 'team-tools', name: 'Team Tools' }],
+      definitions: [{ id: 'team-tools', name: 'Team Tools', url: 'https://github.com/acme/tools' }],
       indexes: [{ id: 'team-tools', index: { catalog_name: 'Team Tools', resources: [] } }],
     }),
     ({ message }) => {

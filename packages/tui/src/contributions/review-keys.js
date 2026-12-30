@@ -120,6 +120,9 @@ function pageKey(input, key, { review, view, flow }) {
   if (canContinue(review)) flow.review(true);
 }
 
+// Whether the keys write in a field: the title, the body, or the search of a file.
+export const writesText = ({ confirming, picker, editor }) => !confirming && Boolean(picker || editor);
+
 // What one key does on the page: a change of the review, or a step of the contribution.
 export function reviewKey(input, key, page) {
   const { review, view, flow } = page;

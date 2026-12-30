@@ -5,7 +5,7 @@ import { createElement as h, useId, useState } from 'react';
 import { FacetControl } from '../catalogs/facet-menu.js';
 import { InventorySummary, PageShortcuts } from '../dashboard/chrome.js';
 import { SelectionDetails } from '../dashboard/details.js';
-import { isAltKey } from '../dashboard/dialog-keys.js';
+import { isAltKey, usePastedText } from '../dashboard/dialog-keys.js';
 import { useAnimationFrame } from '../dashboard/dialog.js';
 import { ActionStop, ListStop } from '../dashboard/focus.js';
 import { sortWidth } from '../dashboard/layout.js';
@@ -25,6 +25,7 @@ import { DetailsPane, markerColumn, ResourceList, TableRow, Workspace, wrappedIn
 import {
   CatalogDialog,
   dialogInput,
+  dialogPaste,
   presetDialog,
   refreshAllCatalogs,
   refreshCatalog,
@@ -301,6 +302,7 @@ export function CatalogScreen(props) {
     },
     { isActive: props.active ?? true },
   );
+  usePastedText((text) => dialog && dialogPaste(dialog, text, context), { isActive: props.active ?? true });
   const shown = props.showDetails !== false;
   const actions = selected ? cardActions(commands) : null;
   return h(

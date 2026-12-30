@@ -99,7 +99,7 @@ test('submission rejects an edited non-conventional title and a stale source rev
     assert.deepEqual([refused.submitted, refused.reason], [false, reason]);
     assert.match(refused.message, message);
   }
-  await assert.rejects(prepareContributionProposal(request, ports, { body: `token: '${'x'.repeat(20)}'` }), {
+  await assert.rejects(prepareContributionProposal(request, ports, { body: "token: 'hunter2hunter2'" }), {
     code: 'secret-message',
   });
   assert.deepEqual(await submitContributionProposal(proposal, ports, { confirmed: true }), {

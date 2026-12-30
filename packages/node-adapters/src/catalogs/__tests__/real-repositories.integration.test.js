@@ -74,6 +74,7 @@ test('tags or a status of another tool, a BOM and spaces after the marks do not 
   const { indexed } = await catalog(t, {
     'skills/tags/SKILL.md': document('tags', 'tags: a, b\nstatus: draft\n'),
     'skills/bom/SKILL.md': `\ufeff${document('bom')}`,
+    'instructions/marked.md': '\ufeff---\napplyTo: "**"\n---\nWrite short sentences.\n',
     'skills/spaces/SKILL.md': document('spaces').replaceAll('---\n', '---  \n'),
     'plugins/p/x': '',
     '.claude-plugin/marketplace.json': {
@@ -86,6 +87,7 @@ test('tags or a status of another tool, a BOM and spaces after the marks do not 
   assert.deepEqual(ids(resources).slice(-3), ['skill:bom', 'skill:spaces', 'skill:tags']);
   assert.ok(resources.every(({ tags, status }) => tags === undefined && status === undefined));
   assert.equal(resources.find(({ id }) => id === 'bom').description, 'bom');
+  assert.equal(resources.find(({ id }) => id === 'marked').description, 'Write short sentences.');
 });
 
 test('a refresh follows a changed default branch', async (t) => {

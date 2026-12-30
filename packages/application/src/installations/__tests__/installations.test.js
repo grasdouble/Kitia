@@ -110,7 +110,7 @@ test('catalog lifecycle review refuses a changed lock before applying reviewed f
       return reads === 1 ? null : { lock_version: 1, catalog: 'concurrent change', sources: {} };
     },
     async fingerprint() {
-      return { '.agents/agents/reviewer/reviewer.md': null };
+      return { '.github/agents/reviewer.agent.md': null };
     },
     async replace() {
       replaced = true;
@@ -149,7 +149,7 @@ test('requested standalone audit findings and incomplete coverage block reviewed
       return null;
     },
     async fingerprint() {
-      return { '.agents/agents/reviewer/reviewer.md': null };
+      return { '.github/agents/reviewer.agent.md': null };
     },
     async replace() {
       replaced = true;
@@ -374,7 +374,7 @@ test('adding an install destination preserves existing ownership and updates eve
   const request = { root: '/project', scope: 'project', resource };
 
   await installCatalogResource(request, { source, files });
-  assert.equal(state.lock.sources.Team.skills.reviewer.source_repository, 'example/team');
+  assert.equal(state.lock.sources.Team.skills.reviewer.source_repository, 'Example/Team');
   await assert.rejects(
     installCatalogResource(
       {

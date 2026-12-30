@@ -1,14 +1,14 @@
 import { catalogEntries } from '@grasdouble/kitia-domain/catalog-management';
 import { canonicalizeCollection, validateCollection } from '@grasdouble/kitia-domain/collections';
 
-function normalizedRepository(value) {
-  const url = new URL(value);
-  return url.pathname
+function repositoryName(value) {
+  return new URL(value).pathname
     .replace(/\/+$/, '')
     .replace(/\.git$/i, '')
-    .slice(1)
-    .toLocaleLowerCase();
+    .slice(1);
 }
+
+const normalizedRepository = (value) => repositoryName(value).toLocaleLowerCase();
 
 function resourceReference(resource) {
   return {
@@ -161,7 +161,7 @@ function planCatalogImport(catalog, definitions, additions) {
   const id = catalogIdFromName(catalog.name);
   if (definitions.some((item) => item.id === id)) throw new Error(`Catalog identifier conflict: ${catalog.name}`);
   additions.push(importedCatalogDefinition(catalog, id));
-  return { id, index: importedCatalogIndex(catalog, repositoryId) };
+  return { id, index: importedCatalogIndex(catalog, repositoryName(catalog.repository)) };
 }
 
 function createImportPlan(catalogs, definitions) {

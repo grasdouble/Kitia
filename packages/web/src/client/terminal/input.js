@@ -34,6 +34,15 @@ export function inputParts(text) {
   return [...parts, rest];
 }
 
+export const pasteEnd = '\x1b[201~';
+
+/** Whether a paste goes on after these keys, which follow an open paste or not. */
+export const leavesPasteOpen = (keys, isOpen) =>
+  keys.reduce((open, key) => {
+    const [start, end] = [key.lastIndexOf('\x1b[200~'), key.lastIndexOf(pasteEnd)];
+    return start === end ? open : start > end;
+  }, isOpen);
+
 /** Takes from `keys` the first ones that fit together in a request. */
 export function takeRequest(keys) {
   let size = 0;

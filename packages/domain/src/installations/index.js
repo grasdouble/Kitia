@@ -31,6 +31,11 @@ export function validateInstallationTarget({ kind, scope, client }) {
   return { kind, scope };
 }
 
+/** Whether an identifier can be installed and recorded. The inventory of every version of Kitia has the same rule. */
+export function isResourceId(id) {
+  return typeof id === 'string' && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
+}
+
 function safeResourceSegment(value) {
   return (
     typeof value === 'string' &&
@@ -48,17 +53,14 @@ function destinationBases({ kind, id }, scope) {
       copilot: `${copilot}/skills/${id}`,
       claude: `.claude/skills/${id}`,
       mistral: `.vibe/skills/${id}`,
-      legacy: `.agents/skills/${id}`,
     },
     agent: {
       copilot: `${copilot}/agents/${id}.agent.md`,
       claude: `.claude/agents/${id}.md`,
-      legacy: `.agents/agents/${id}`,
     },
     instruction: {
       copilot: `.github/instructions/${id}.instructions.md`,
       claude: `.claude/rules/${id}.md`,
-      legacy: `.agents/instructions/${id}`,
     },
   }[kind];
 }
@@ -72,14 +74,12 @@ const destinationLabels = {
 
 /** The places a resource can be installed to in a scope: `{ id, label, directory, path }`, with the path of its entry. */
 export function installationDestinations(resource, scope) {
-  return Object.entries(destinationBases(resource, scope))
-    .filter(([id]) => id !== 'legacy')
-    .map(([id, base]) => ({
-      id,
-      label: destinationLabels[id],
-      directory: base.slice(0, base.lastIndexOf(`/${resource.id}`)),
-      path: resource.kind === 'skill' ? `${base}/SKILL.md` : base,
-    }));
+  return Object.entries(destinationBases(resource, scope)).map(([id, base]) => ({
+    id,
+    label: destinationLabels[id],
+    directory: base.slice(0, base.lastIndexOf(`/${resource.id}`)),
+    path: resource.kind === 'skill' ? `${base}/SKILL.md` : base,
+  }));
 }
 
 function destinationBase(resource, destination, scope) {
@@ -91,9 +91,11 @@ function destinationBase(resource, destination, scope) {
 }
 
 function assertStandaloneResource(resource) {
-  if (!['skill', 'agent', 'instruction'].includes(resource.kind) || !safeResourceSegment(resource.id)) {
-    throw new Error('Invalid standalone resource identity.');
-  }
+  if (!['skill', 'agent', 'instruction'].includes(resource.kind)) throw new Error('Invalid standalone resource kind.');
+  if (!isResourceId(resource.id))
+    throw new Error(
+      `Unsupported resource identifier: ${resource.id}. Kitia installs those of at most 64 lower-case letters, digits, and single dashes.`,
+    );
 }
 
 function sourcePrefix(resource) {
@@ -102,19 +104,17 @@ function sourcePrefix(resource) {
 
 function selectedInstallFiles(resource, files) {
   const entry = `${sourcePrefix(resource)}${resource.entry}`;
-  return resource.kind === 'skill' ? files : files.filter(({ path }) => path === entry);
+  const [entryFile] = files.filter(({ path }) => path === entry);
+  if (!entryFile) throw new Error(`Catalog resource has no installable entry: ${entry}. Refresh its catalog.`);
+  return resource.kind === 'skill' ? files : [entryFile];
 }
 
 function selectedBases(resource, scope) {
-  const destinations = resource.destinations ?? ['legacy'];
+  const destinations = resource.destinations ?? Object.keys(destinationBases(resource, scope)).slice(0, 1);
   if (!Array.isArray(destinations) || destinations.length === 0 || new Set(destinations).size !== destinations.length) {
     throw new Error('Invalid standalone installation destinations.');
   }
   return destinations.map((destination) => destinationBase(resource, destination, scope));
-}
-
-function destinationIsLegacy(resource, base) {
-  return base === `.agents/${resource.kind}s/${resource.id}`;
 }
 
 function installTargetPath(resource, base, path) {
@@ -122,15 +122,12 @@ function installTargetPath(resource, base, path) {
   if (!path.startsWith(prefix) || !safeResourceSegment(path.slice(prefix.length))) {
     throw new Error(`Invalid catalog source path: ${path}`);
   }
-  const relative = path.slice(prefix.length);
-  if (resource.kind !== 'skill' && !destinationIsLegacy(resource, base)) return base;
-  return `${base}/${relative}`;
+  return resource.kind === 'skill' ? `${base}/${path.slice(prefix.length)}` : base;
 }
 
 export function standaloneInstallPaths(resource, files, scope = 'project') {
   assertStandaloneResource(resource);
   const selected = selectedInstallFiles(resource, files);
-  if (!selected.length) throw new Error('Catalog resource has no installable entry.');
   const bases = selectedBases(resource, scope);
   return selected.flatMap(({ path }) => bases.map((base) => [path, installTargetPath(resource, base, path)]));
 }

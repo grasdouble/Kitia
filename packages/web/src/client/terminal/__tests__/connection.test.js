@@ -229,6 +229,27 @@ test('no part of a large paste starts inside an escape sequence', async () => {
   for (const part of parts) assert.ok(whole.test(part));
 });
 
+test('a paste that loses a part is ended, so that the next keys are keys again', async () => {
+  const server = fakeServer();
+  let lost = 0;
+  const connection = await drawn(server, () => (lost += 1));
+  connection.type(`\x1b[200~${'x'.repeat(3 * requestLimit)}\x1b[201~`);
+  await settle();
+  server.requests[1].resolve(new Response(null, { status: 204 }));
+  await settle();
+  server.requests[2].resolve(new Response('{}', { status: 400 }));
+  await settle();
+  assert.equal(lost, 1);
+  assert.deepEqual(server.requests[3]?.body.keys, ['\x1b[201~']);
+  // Told once, also when nothing goes through any more.
+  server.requests[3].reject(new Error('offline'));
+  await settle();
+  assert.equal(server.requests.length, 4);
+  connection.type('y');
+  await settle();
+  assert.deepEqual(server.requests[4].body.keys, ['y']);
+});
+
 test('input that is refused is told, unless the end of the session already tells why', async () => {
   const outcomes = {
     refused: [({ resolve }) => resolve(new Response('{}', { status: 400 })), 1],

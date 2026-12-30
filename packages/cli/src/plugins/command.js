@@ -347,19 +347,13 @@ async function runMarketplaceArgv(args, ctx) {
   throw invalidArgument(marketplaceUsage);
 }
 
-function defaultScope() {
-  return 'user';
-}
+const installScopes = { claude: ['user', 'project', 'local'], copilot: ['user', 'project'], omp: ['user', 'project'] };
 
 function supportedPluginScopes(client, operation, installedPlugin, claudeSyncedToggle) {
-  if (client === 'claude') {
-    if (operation === 'install') return ['user', 'project', 'local'];
-    if (claudeSyncedToggle) return [];
-    if (installedPlugin?.scope) return [installedPlugin.scope];
-    return ['user', 'project', 'local', 'managed'];
-  }
-  if (client === 'copilot') return operation === 'install' ? ['user', 'project'] : [];
-  return ['user', 'project'];
+  if (operation === 'install') return installScopes[client];
+  if (isClientWideAction(client, operation, claudeSyncedToggle)) return [];
+  if (installedPlugin?.scope) return [installedPlugin.scope];
+  return client === 'claude' ? [...installScopes.claude, 'managed'] : installScopes[client];
 }
 
 function isClaudeSyncedToggle(client, operation, installedPlugin) {
@@ -377,7 +371,13 @@ function validateRequestedScope(client, operation, scope, installedPlugin) {
     throw invalidArgument(`${clientName(client)} ${operation} does not support scope '${scope}'.`);
   }
   if (isClientWideAction(client, operation, claudeSyncedToggle)) return undefined;
-  return scope ?? installedPlugin?.scope ?? defaultScope();
+  return scope ?? unselectedScope(client, supported);
+}
+
+// The user scope of Copilot is its only global one. The other clients install elsewhere for each scope.
+function unselectedScope(client, supported) {
+  if (client === 'copilot') return 'user';
+  throw invalidArgument(`Select a native scope: ${supported.join(', ')}.`);
 }
 
 function findInstalledPlugin(installed, id, operation, scope) {
@@ -389,7 +389,10 @@ function findInstalledPlugin(installed, id, operation, scope) {
   );
   const selected = scope === undefined ? matches : matches.filter((plugin) => plugin.scope === scope);
   if (selected.length === 0) throw new Error(`Plugin ${id} is not available for ${operation}.`);
-  if (selected.length !== 1) throw invalidArgument(`Plugin ${id} is ambiguous; specify its installed scope.`);
+  if (selected.length !== 1) {
+    const scopes = selected.map((plugin) => plugin.scope).filter(Boolean);
+    throw invalidArgument(`Select a native scope: ${scopes.join(', ')}.`);
+  }
   return selected[0];
 }
 
@@ -414,6 +417,7 @@ async function runNativePluginMutation(operation, id, client, scopeOption, ctx, 
   let plugin;
   let sourceRepository;
   if (operation === 'install') {
+    validateRequestedScope(client, operation, scopeOption);
     const offer = await findMarketplaceOffer(client, id, marketplaceClients);
     plugin = offer.plugin;
     sourceRepository = githubRepositoryUrl(offer.market.source);

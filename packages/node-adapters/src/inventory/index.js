@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { posix, resolve } from 'node:path';
 
 import { createInstallationResourceInspector } from '../diagnostics/index.js';
-import { managedPath, statOrMissing } from '../installations/paths.js';
+import { diskPath, managedPath, statOrMissing } from '../installations/paths.js';
 
 export function resolveInventoryRoot(scope, { cwd = process.cwd(), home = homedir() } = {}) {
   if (scope === 'project') return cwd;
@@ -78,6 +78,12 @@ async function collectSkillFiles(root, directory) {
   return (await Promise.all(entries.map((entry) => collectSkillChild(root, directory, entry)))).flat();
 }
 
+// A file in the directory of every skill is not a skill.
+async function collectSkills(root, directory) {
+  const entries = await directoryEntries(root, directory, true);
+  return (await Promise.all(entries.map((entry) => collectSkillChild(root, directory, entry)))).flat();
+}
+
 async function collectMarkdownChild(root, directory, entry) {
   const path = posix.join(directory, entry.name);
   if (entry.isSymbolicLink()) throw new Error(`Unsafe inventory path: ${resolve(root, path)}`);
@@ -100,19 +106,19 @@ function artifactId(location, path) {
 
 async function artifactPaths(root, location) {
   return location.kind === 'skill'
-    ? collectSkillFiles(root, location.directory)
+    ? collectSkills(root, location.directory)
     : collectMarkdownFiles(root, location.directory);
 }
 
-// Two paths can be the same file when a client directory is a link to another one.
+// Two paths can be the same file when a client directory is a link to another one, or when the disk ignores the case.
 async function realPaths(root, resources) {
   const paths = resources.flatMap((resource) => resource.paths);
-  return new Set(await Promise.all(paths.map((path) => managedPath(root, path))));
+  return new Set(await Promise.all(paths.map((path) => diskPath(root, path))));
 }
 
 async function artifactRecord(root, location, path) {
   const id = artifactId(location, path);
-  return id ? { kind: location.kind, id, path, realPath: await managedPath(root, path) } : null;
+  return id ? { kind: location.kind, id, path, realPath: await diskPath(root, path) } : null;
 }
 
 // A file that is reached by two paths is listed once.

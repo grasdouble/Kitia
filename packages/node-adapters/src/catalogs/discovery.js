@@ -125,7 +125,7 @@ function resourceId(kind, name) {
 function markdown(root, file, kind, name) {
   const id = resourceId(kind, name);
   const bytes = readFileSync(file);
-  const text = bytes.toString('utf8');
+  const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
   const path = repositoryPath(root, file);
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   const instruction = kind === 'instruction' ? prepareInstruction(bytes, path) : undefined;

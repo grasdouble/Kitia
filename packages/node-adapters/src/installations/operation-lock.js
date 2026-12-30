@@ -41,7 +41,7 @@ export async function operationLockCode(path) {
 async function acquisitionError(path, error) {
   if (error.code !== 'EEXIST') return error;
   return Object.assign(
-    new Error('An installation operation lock exists; verify the operation stopped before removing it.'),
+    new Error(`An operation lock exists: ${path}. Verify the operation stopped before removing it.`),
     { code: await operationLockCode(path) },
   );
 }

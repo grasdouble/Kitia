@@ -17,12 +17,10 @@ export function inferDestinations({ kind, id, paths = [] }) {
       [`.github/agents/${id}.agent.md`, 'copilot', true],
       [`.copilot/agents/${id}.agent.md`, 'copilot', true],
       [`.claude/agents/${id}.md`, 'claude', true],
-      [`.agents/agents/${id}/`, 'legacy'],
     ],
     instruction: [
       [`.github/instructions/${id}.instructions.md`, 'copilot', true],
       [`.claude/rules/${id}.md`, 'claude', true],
-      [`.agents/instructions/${id}/`, 'legacy'],
     ],
   }[kind];
   const destinations = new Set();

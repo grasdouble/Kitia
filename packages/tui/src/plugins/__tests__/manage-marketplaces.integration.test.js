@@ -8,6 +8,7 @@ import {
   ignoresAlt,
   lastFrame,
   openDashboard,
+  paste,
   press,
   right,
   send,
@@ -137,7 +138,7 @@ test('a source is registered in the chosen clients, and the result tells each of
   await waitFor(io, /Marketplace URL, repository or directory/);
   await send(io, enter);
   assert.match(lastFrame(io), /Marketplace URL, repository or directory/);
-  await type(io, 'new/kit');
+  await paste(io, 'new/kit\n');
   await send(io, enter);
   await waitFor(io, /› \[ \] Claude Code/);
   assert.doesNotMatch(lastFrame(io), /Continue to review/);

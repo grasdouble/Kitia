@@ -8,9 +8,10 @@
 | [Live contribution](#live-contribution) | Not done |
 | [Other platforms](#other-platforms) | Not done |
 | [Known gaps in automated coverage](#known-gaps-in-automated-coverage) | Not done |
-| [Pending decisions](#pending-decisions) | Not done |
+| [Decided differences](#decided-differences) | Done |
+| [Independent review of the restored rules](#independent-review-of-the-restored-rules) | Done |
 
-The first three need something the automated tests do not have: a real client, a real remote repository, or another operating system. The fourth lists missing or unreliable tests, and the last one the differences from Kitia 5.3.3 that the user still has to accept or refuse. Each section keeps its own status and results. The document is done only when all five are.
+The first three need something the automated tests do not have: a real client, a real remote repository, or another operating system. The fourth lists missing or unreliable tests, the fifth the differences from Kitia 5.3.3 that the user decided on, and the last one the defects that a review of the restored rules found. Each section keeps its own status and results. The document is done only when all six are.
 
 ## Native clients
 
@@ -110,20 +111,63 @@ Before a release, confirm Linux and Windows from CI on the pull request.
 - **Ambiguous `--ref` prefix in the CLI:** in `packages/cli/src/command-line/__tests__/error-codes.integration.test.js`, use a prefix that matches two listed revisions and check for `AMBIGUOUS_RESOURCE`, exit 1, and unchanged files. The code is in `packages/cli/src/installations/command.js`.
 - **Possibly flaky facet menu test:** run "Add at 140x50 opens a facet menu under its control and applies the clicked option" in `packages/tui/src/catalogs/__tests__/catalog-input.integration.test.js` repeatedly under CPU load. It failed once in a full run. If it fails again, find the cause before changing the test.
 
-## Pending decisions
+## Decided differences
 
-**Status:** Not done. The user has not decided on any of these.
+**Status:** Done. The user decided on all of them on 2026-12-30.
 
-A review of the business rules compared Kitia 5.3.3 with the new packages. The regressions it found are fixed. What follows is a difference that can be wanted, so the current behaviour was kept and not changed.
+A review of the business rules compared Kitia 5.3.3 with the new packages and listed the differences that could be wanted. Eight return to 5.3.3, and one stays with exceptions.
 
-| Subject | Kitia 5.3.3 | Current behaviour |
+| Subject | Decision | Now |
 | --- | --- | --- |
-| `install --audit --dry-run --json` when the audit finds something | Exit code 1, with an error | Exit code 0, with an `AUDIT_BLOCKED` warning. A CI job that only reads the exit code passes. The installation itself is still refused. |
-| Installing an agent or instruction that is already there | An identical file is adopted, with exit code 0, and `install --force` replaces a different one | Refused with `LOCAL_CONFLICT`, exit code 1, also when the file is identical. `install --force` does not exist. A setup script cannot be run twice. |
-| Case of the repository in the installation lock | Kept as configured (`Org/Tools`) | Stored in lower case (`org/tools`). Kitia 5.3.3 then reports the resource as removed from its catalog and refuses to change it, which matters to a team that uses both versions. `lock_version` is still 1. |
-| License warnings when installing from the CLI | Warns that a resource is proprietary or has no declared license | Says nothing. Only the dashboard warns. |
-| `--dry-run` without `--json` | Prints the plan as text | Refused: `--dry-run` requires `--json`. |
-| Text such as `API_KEY=your-api-key-goes-here` or `password = process.env.DB_PASSWORD` in a contribution | Accepted: only a quoted value is a possible secret | Blocks the proposal, as an unquoted value is a possible secret too. |
-| Limits of a contributed plugin package | 2 MiB per file, 8 MiB in total, 512 entries | 8 MiB per file, 64 MiB in total, 2048 entries |
-| `show` and `preview` | Print the source path and the upstream address | Do not print them |
-| Scope of a catalog plugin for Claude Code and Oh My Pi, without `--scope` | Refused: a native scope has to be chosen | `user` |
+| `install --audit --dry-run --json` when the audit finds something | As 5.3.3 | Exit code 1, with an `AUDIT_BLOCKED` error |
+| Installing an agent or instruction that is already there | As 5.3.3 | An identical file is adopted, with exit code 0. `install --force` replaces a different one, also of a skill. |
+| Case of the repository in the installation lock | As 5.3.3 | Kept as the catalog names it, and compared without its case, so a lock in lower case still works |
+| License warnings when installing from the CLI | As 5.3.3 | On standard error, or in the `warnings` of a JSON plan |
+| `--dry-run` without `--json` | As 5.3.3 | Prints the plan as text |
+| Unquoted text that looks like a secret in a contribution | Not reverted | Still blocks, except an obvious placeholder or a reference to a variable |
+| Limits of a contributed plugin package | As 5.3.3 | 2 MiB per file, 8 MiB in total, 512 entries |
+| `show` and `preview` | As 5.3.3 | Print the source path and the upstream address |
+| Scope of a catalog plugin for Claude Code and Oh My Pi, without `--scope` | As 5.3.3 | Refused, for every plugin action |
+
+Two facts found with the real 5.3.3 build:
+
+- **`install --force`:** 5.3.3 only replaced a different skill. For an agent or an instruction, its error asked for `--force`, and the option then changed nothing. The decision is applied to the three kinds.
+- **Teams that use both versions:** 5.3.3 reads the lock and updates and uninstalls its agents and instructions. It still cannot update or uninstall a skill that the new version installed or updated, whatever the case of the repository: it looks for metadata that the GitHub CLI adds to `SKILL.md`, and the new version installs the file as the catalog has it. It reports the skill as locally modified.
+
+## Independent review of the restored rules
+
+**Status:** Done on 2026-12-30, on macOS, from commit `96d5253` and the decisions above.
+
+Each defect has a test that failed first. The commands are `node --test <file>` in the package that is named. `file-safety` is `packages/cli/src/installations/__tests__/file-safety.integration.test.js`.
+
+| Defect | Test | RED, before the fix |
+| --- | --- | --- |
+| Removing `.agents/skills/SKILL.md` removed every skill | `node-adapters` `unmanaged-removal.test.js` | The file was listed as the skill `SKILL.md` |
+| Removing `Review` removed the tracked skill `review` | `node-adapters` `unmanaged-removal.test.js` | `Review` was listed as unmanaged |
+| Removal through a linked directory | `node-adapters` `unmanaged-removal.test.js` | Missing expected rejection |
+| An update dropped `SKILL.md` and made the inventory invalid | `file-safety` | Exit code 0 instead of 1 |
+| An update replaced a file that it could not prove it installed | `file-safety` | Exit code 0 instead of 1 |
+| `install --force` recorded a file of the user, which `uninstall` then removed | `file-safety` | The review did not name the file |
+| Another link prevented `update` and `uninstall` | `file-safety` | `Unsafe inventory path` |
+| File names that are not ASCII | `file-safety` | `Invalid catalog source path` |
+| A name that only changes its case or its Unicode form | `file-safety` | `Installation destination already exists` |
+| An older copy stayed behind after another one was added | `file-safety` | The copy kept the old text |
+| A file that becomes a directory, or the reverse | `file-safety` | `Unsafe installation path` |
+| A failed removal said that the rollback was incomplete | `file-safety` | That message instead of the cause |
+| `uninstall` failed when an empty directory had to stay | `file-safety` | `EACCES` |
+| Identifiers that no inventory can hold | `file-safety`, `domain` `lock.test.js` | Exit code 0; the inventory was accepted |
+| A pasted text answered a removal | `tui` `paste.integration.test.js` | The second question was shown |
+| A paste that lost a part kept the keyboard | `web` `connection.test.js`, and the installed Web in `package-cutover.test.js` | Escape did not close the dialog |
+| A Google key that ends with a dash | `domain` `contributions.test.js` | Not a secret |
+| A default value on the next lines, or far away | `domain` `contributions.test.js` | Not a secret |
+| Catalog changes made at the same time were lost, and a linked registry was replaced | `node-adapters` `registry-changes.integration.test.js` | Catalogs missing; no link any more |
+| The description of an instruction with a BOM | `node-adapters` `real-repositories.integration.test.js` | `---` |
+
+Six rules had no test that failed without them, and now have one: a linked skill directory, a catalog name that means another repository, a changed executable bit, the last look at the files before the first one is replaced, the hidden and ignored files of an older inventory, and the size of an import before it is read.
+
+Choices made for safety, which the user can still change:
+
+- **A file without a proof:** when the installed revision can no longer be read, an update of a skill from Kitia 5.3.2 or older can ask for `--force` for files that the catalog did ship.
+- **Names of skills:** a skill whose directory is not named with lower-case letters, digits, and dashes is listed, and its installation is refused. Kitia 5.3.3 refused its whole catalog.
+- **An adopted file:** an agent or instruction that was already there, identical to the catalog's, belongs to Kitia once it is installed, so `uninstall` removes it, as in 5.3.3.
+- **Secrets that are not seen:** a password made only of the words of a placeholder, such as `change-my-real-password`, a value written like the name of a variable between `%`, and a value in a comment after a reference to a variable.

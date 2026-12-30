@@ -1,12 +1,13 @@
 import { useInput } from 'ink';
 import { createElement as h, Fragment } from 'react';
 
+import { usePastedText } from '../dashboard/dialog-keys.js';
 import { Busy, useDialogCancel } from '../dashboard/dialog.js';
 import { useBlockNavigation, usePageTopChange } from '../dashboard/primitives.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
 import { useContribution } from './flow.js';
 import { titleRows } from './model.js';
-import { reviewKey } from './review-keys.js';
+import { reviewKey, writesText } from './review-keys.js';
 import { ReviewScreen, SendingScreen, SubmittedScreen, useReviewView } from './review.js';
 import { setupKey, SetupScreen } from './setup.js';
 
@@ -14,6 +15,9 @@ function ReviewStep({ request, state, flow }) {
   const { review } = state;
   const view = useReviewView(review, useTerminalSize());
   useInput((input, key) => reviewKey(input, key, { review, view, flow }), { isActive: !state.waiting });
+  usePastedText((text) => reviewKey(text, {}, { review, view, flow }), {
+    isActive: !state.waiting && writesText(review),
+  });
   const sending = state.waiting?.sending;
   return sending ? h(SendingScreen, { review, sending }) : h(ReviewScreen, { request, review, view, flow });
 }

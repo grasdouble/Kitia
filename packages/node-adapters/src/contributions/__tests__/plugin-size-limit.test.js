@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -33,23 +33,35 @@ async function pluginFixture(size) {
 
 const request = { kind: 'plugin', mode: 'add', packagePath: 'plugins/review', pluginName: 'review' };
 
-test('native plugin contribution accepts useful package assets above the standalone file limit', async () => {
-  const { root, adapter } = await pluginFixture(3 * 1024 * 1024);
-  try {
-    const review = await adapter.inspect(request);
-    assert.ok(review.files.some(({ path, size }) => path === 'plugins/review/large.md' && size === 3 * 1024 * 1024));
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+const mebibyte = 1024 * 1024;
 
-test('native plugin contribution rejects a file above the plugin package file limit', async () => {
-  const { root, adapter } = await pluginFixture(8 * 1024 * 1024 + 1);
-  try {
-    await assert.rejects(adapter.inspect(request), (error) => error.code === 'size-limit');
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+test('a plugin package has the limits of a skill: 2 MiB per file, 8 MiB in total and 512 entries', async (t) => {
+  const { root, adapter } = await pluginFixture(2 * mebibyte);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const isRefused = () =>
+    adapter.inspect(request).then(
+      () => false,
+      ({ code }) => code === 'size-limit' || assert.fail(code),
+    );
+  const file = (name, size) => writeFile(join(root, name), Buffer.alloc(size, 0x61));
+  assert.equal(await isRefused(), false, 'a file of 2 MiB');
+  await file('large.md', 2 * mebibyte + 1);
+  assert.equal(await isRefused(), true, 'a larger file');
+
+  const { size: manifest } = await stat(join(root, '.claude-plugin/plugin.json'));
+  for (const name of ['large.md', 'b.md', 'c.md']) await file(name, 2 * mebibyte);
+  await file('d.md', 2 * mebibyte - manifest);
+  assert.equal(await isRefused(), false, '8 MiB in total');
+  await file('e.md', 1);
+  assert.equal(await isRefused(), true, 'one more byte');
+
+  for (const name of ['large.md', 'b.md', 'c.md', 'd.md', 'e.md']) await rm(join(root, name));
+  // The manifest, its directory and the one of the files are entries too.
+  await mkdir(join(root, 'files'));
+  for (let index = 0; index < 509; index += 1) await file(`files/${index}.md`, 1);
+  assert.equal(await isRefused(), false, '512 entries');
+  await file('files/last.md', 1);
+  assert.equal(await isRefused(), true, '513 entries');
 });
 
 test('native plugin contribution refuses local dependencies and caches, which it would not publish', async () => {

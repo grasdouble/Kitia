@@ -23,7 +23,7 @@ import {
   useState,
 } from 'react';
 
-import { useAnswerKeys } from './dialog-keys.js';
+import { onOneLine, useAnswerKeys, usePastedText } from './dialog-keys.js';
 import {
   ActiveProvider,
   PageFocus,
@@ -537,6 +537,7 @@ export function Field({ label, value, onChange, onClear, slash, rests }) {
       isActive: active,
     },
   );
+  usePastedText((text) => onChange(value + onOneLine(text)), { isActive: active && edited });
   if (label === 'Search') {
     const shown = edited ? `${safeText(value)}▏` : safeText(value) || 'Search resources…';
     return h(Control, { label, value: shown, focused: marked, hit });
