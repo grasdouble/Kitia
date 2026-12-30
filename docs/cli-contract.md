@@ -1165,7 +1165,8 @@ discovery only. Files without a Kitia installation record appear with catalog
 resources. Their detected paths appear in the description. A `SKILL.md` directly in
 a skills directory is not a skill. The dashboard refuses to remove an unmanaged copy
 through a symbolic link, or a directory that holds a file tracked by Kitia, whatever
-the case of its name.
+the case of its name. It reads the files before the first of its two questions, and
+again after the second answer: it removes nothing if they differ.
 
 `kitia catalog add <name> <https-github-url>` performs Basic setup without the
 dashboard. Both paths clone the repository into `source-catalogs/repositories/`

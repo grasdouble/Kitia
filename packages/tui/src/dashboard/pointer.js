@@ -25,6 +25,13 @@ export function PointerEnabled({ active, children }) {
   return createElement(PointerProvider, { value: active ? regions : null }, children);
 }
 
+const atOnce = (action) => action();
+
+// Runs an action once the keys and clicks received so far have acted.
+export function useReceivedInput() {
+  return useContext(Pointer)?.received ?? atOnce;
+}
+
 function within({ x, y, width, height }, column, row) {
   return column >= x && row >= y && column < x + width && row < y + height;
 }
@@ -155,9 +162,8 @@ function createPasteReader(onPaste) {
   };
 }
 
-function inputDecoder(onReport, hidden) {
+function inputDecoder(onReport, hidden, turns) {
   const decoder = new StringDecoder('utf8');
-  const turns = createTurns();
   let pending = '';
   let timer;
   let output;
@@ -221,14 +227,15 @@ function inputDecoder(onReport, hidden) {
 }
 
 export function createTerminalPointer(stdin, stdout, frame) {
-  const regions = { layers: new Set(), controls: new Set() };
+  const turns = createTurns();
+  const regions = { layers: new Set(), controls: new Set(), received: turns.add };
   const hidden = () => isTooSmall(stdout);
   const report = (button, column, row, end) => {
     if (!frame.current || hidden()) return;
     const overflow = Math.max(0, measureElement(frame.current).height - (stdout.rows || 24));
     dispatch(regions, button, column, row + overflow, end);
   };
-  const transport = inputDecoder(report, hidden);
+  const transport = inputDecoder(report, hidden, turns);
   const input = new PassThrough();
   input.isTTY = true;
   input.setRawMode = (mode) => stdin.setRawMode(mode);

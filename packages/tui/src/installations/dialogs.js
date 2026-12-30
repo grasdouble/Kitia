@@ -2,17 +2,19 @@ import { installationDestinations } from '@grasdouble/kitia-domain/installations
 import { Box, Text as InkText, useFocusManager } from 'ink';
 import { createElement as h, Fragment, useContext, useEffect, useId, useState } from 'react';
 
-import { Busy, Dialog } from '../dashboard/dialog.js';
+import { useAnswerKeys } from '../dashboard/dialog-keys.js';
+import { Busy, Dialog, useDialogCancel } from '../dashboard/dialog.js';
 import { FailureDialog } from '../dashboard/failure.js';
 import { fitText, wrapText } from '../dashboard/layout.js';
 import { DialogText, Text } from '../dashboard/primitives.js';
+import { useQuestionGate } from '../dashboard/question-gate.js';
 import { safeText } from '../dashboard/safe-text.js';
 import { SelectMenu } from '../dashboard/select-field.js';
 import { HostStatements } from '../dashboard/statements.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
 import { inventoryFailure } from '../inventory/failures.js';
 import { DestinationField, ScopeField, useDestinationMenu } from './fields.js';
-import { confirmation, failureTitle, localConflict, permanentRemoval, resultMessage } from './texts.js';
+import { checkingText, confirmation, failureTitle, localConflict, permanentRemoval, resultMessage } from './texts.js';
 import { useChange } from './workflow.js';
 
 const { semantic } = DASHBOARD_THEME;
@@ -51,6 +53,16 @@ const questions = {
   conflict: (change, { review }) => localConflict(change, review.modified),
 };
 
+// The question of a step, if it asks one.
+const askedIn = ({ phase }) => (phase in questions ? phase : undefined);
+
+// Nothing has been asked yet: unlike a running change, it can be left.
+function Checking({ onClose }) {
+  useDialogCancel(onClose);
+  useAnswerKeys((_input, key) => key.escape && onClose());
+  return h(Busy, null, checkingText);
+}
+
 // Asks before a change, runs it, then tells the page what happened. `change` holds the operation, the resource and the
 // payload of its review. An update starts on its button, the others on Cancel.
 export function ChangeDialog({ actions, change, onStart, onBack, onClose, onDone, onFailed }) {
@@ -62,6 +74,8 @@ export function ChangeDialog({ actions, change, onStart, onBack, onClose, onDone
     onDone: (review) => onDone(resultMessage(change, review)),
     onFailed: ({ message }) => onFailed(`Action failed: ${message}`),
   });
+  useQuestionGate(askedIn(step));
+  if (step.phase === 'checking') return h(Checking, { onClose });
   if (step.phase === 'running') return h(Busy, null, step.message);
   if (step.phase === 'failed') {
     const { message, details } = step.error;

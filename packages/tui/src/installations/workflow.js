@@ -17,8 +17,7 @@ export async function reviewed({ actions, change, report }, force) {
 const apply = ({ actions, report }, { token }) => actions.apply({ token, confirmed: true }, report);
 
 async function removeUnmanaged(run) {
-  const { token } = await run.prepared;
-  const review = await run.actions.confirmRemoval({ token, confirmed: true });
+  const review = await run.actions.confirmRemoval({ token: run.prepared, confirmed: true });
   await apply(run, review);
   return review;
 }
@@ -51,34 +50,49 @@ async function runChange(run) {
   return perform(run).then((review) => ({ phase: 'done', review }), conflictOr);
 }
 
-// The unmanaged files are reviewed when the first question is asked: they are removed only if they are still the same.
-function usePreparedRemoval(actions, { operation, payload }) {
-  const prepared = useRef(null);
+// The unmanaged files are reviewed before the first question: they are removed only if they are still the same after it.
+// Leaving cancels the review, even one that has not ended. `settle` is only told of a review that is still wanted.
+function usePreparedRemoval(actions, { operation, payload }, settle) {
   useEffect(() => {
     if (operation !== 'remove') return;
+    let wanted = true;
+    const tell = (result) => wanted && settle(result);
     const review = actions.reviewRemoval(payload);
-    review.catch(() => {});
-    prepared.current = review;
-    return () => void review.then(actions.cancel).catch(() => {});
+    review.then(
+      ({ token }) => tell({ token }),
+      (error) => tell({ error }),
+    );
+    return () => {
+      wanted = false;
+      void review.then(actions.cancel).catch(() => {});
+    };
   }, []);
-  return prepared;
 }
 
-// `step` is the question, the wait, the conflict or the failure to show. `confirm` goes on from it.
+// `step` is the check of the files, the question, the wait, the conflict or the failure to show. `confirm` goes on from
+// a question.
 export function useChange({ actions, change: requested, onDone, onFailed }) {
-  const [step, setStep] = useState({ phase: 'confirm' });
-  const prepared = usePreparedRemoval(actions, requested);
+  const removes = requested.operation === 'remove';
+  const [step, setStep] = useState({ phase: removes ? 'checking' : 'confirm' });
+  const prepared = useRef(null);
+  const show = (next) => {
+    if (next.phase === 'failed') onFailed(next.error);
+    setStep(next);
+  };
+  usePreparedRemoval(actions, requested, ({ token, error }) => {
+    prepared.current = token;
+    show(error ? { phase: 'failed', error } : { phase: 'confirm' });
+  });
   const review = step.phase === 'conflict' ? step.review : undefined;
   const run = async () => {
     const report = (message) => setStep({ phase: 'running', message });
     report(progressText(requested));
     const next = await runChange({ actions, change: requested, review, prepared: prepared.current, report });
     if (next.phase === 'done') return onDone(next.review);
-    if (next.phase === 'failed') onFailed(next.error);
-    setStep(next);
+    show(next);
   };
   const confirm = () => {
-    if (requested.operation === 'remove' && step.phase === 'confirm') return setStep({ phase: 'final' });
+    if (removes && step.phase === 'confirm') return setStep({ phase: 'final' });
     void run();
   };
   const abandon = useCallback(() => {

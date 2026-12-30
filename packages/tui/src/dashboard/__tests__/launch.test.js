@@ -154,11 +154,12 @@ test('real dashboard scopes removal review to Project and rejects a changed targ
     await sendKey(io, '\x1b[3~');
     await waitForOutput(io, /CONFIRM REMOVE/);
     assert.match(io.output(), /Remove unmanaged agent:reviewer\?/);
+    // The question only comes once the files are reviewed, so any later change is one of an already reviewed file.
+    const changedContents = 'Changed after review' + String.fromCharCode(10);
+    await writeFile(projectFile, changedContents);
     const finalConfirmationStart = io.output().length;
     await sendKey(io, 'y');
     await waitForChange(io, /CONFIRM PERMANENT REMOVAL/, finalConfirmationStart);
-    const changedContents = 'Changed after review' + String.fromCharCode(10);
-    await writeFile(projectFile, changedContents);
     const staleReviewStart = io.output().length;
     await sendKey(io, 'y');
     await waitForChange(io, /changed since review/i, staleReviewStart);

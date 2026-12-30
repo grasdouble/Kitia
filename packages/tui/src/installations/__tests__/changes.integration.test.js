@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { access, appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 
 import {
   click,
@@ -329,6 +330,53 @@ test('a local change is overwritten only after LOCAL CONFLICT, and a later chang
   await settle(io);
   assert.doesNotMatch(lastFrame(io), /LOCAL CONFLICT/);
   assert.equal(await readFile(file, 'utf8'), repository['skills/skill-01/SKILL.md']);
+});
+
+test('what is typed during an update does not answer LOCAL CONFLICT', async (t) => {
+  const io = await openDashboard(t, 160, 80, await options(t));
+  await installOutdated(io, 'skill-01');
+  await waitFor(io, /› +skill-01 .*Update available/);
+  const file = join(io.root, 'user', '.agents', 'skills', 'skill-01', 'SKILL.md');
+  await appendFile(file, 'local edit\n');
+  await send(io, 'u');
+  await waitFor(io, /┌─ CONFIRM UPDATE ─/);
+  const start = io.chunks.length;
+  const asked = () => io.chunks.slice(start).some((chunk) => chunk.includes('┌─ LOCAL CONFLICT ─'));
+  io.stdin.write(enter);
+  const typing = performance.now() + 5000;
+  while (!asked() && performance.now() < typing) {
+    io.stdin.write('y');
+    await turn();
+  }
+  await settle(io);
+  assert.match(await readFile(file, 'utf8'), /local edit\n$/);
+  assert.match(lastFrame(io), /┌─ LOCAL CONFLICT ─/);
+
+  await send(io, 'y');
+  await waitFor(io, /MESSAGE|INSTALLED FOR/);
+  await settle(io);
+  assert.equal(await readFile(file, 'utf8'), repository['skills/skill-01/SKILL.md']);
+});
+
+test('what is typed during a retry does not answer LOCAL CONFLICT when it asks again', async (t) => {
+  const { io, file } = await openConflict(t);
+  await settle(io);
+  await appendFile(file, 'second edit\n');
+  const start = io.chunks.length;
+  const askedAgain = () => {
+    const chunks = io.chunks.slice(start);
+    const wait = chunks.findIndex((chunk) => chunk.includes('─ LOADING ─'));
+    return wait >= 0 && chunks.slice(wait).some((chunk) => chunk.includes('┌─ LOCAL CONFLICT ─'));
+  };
+  const typing = performance.now() + 5000;
+  while (!askedAgain() && performance.now() < typing) {
+    io.stdin.write('y');
+    await turn();
+  }
+  assert.ok(askedAgain(), 'the conflict is not asked again');
+  await settle(io);
+  assert.match(lastFrame(io), /┌─ LOCAL CONFLICT ─/);
+  assert.match(await readFile(file, 'utf8'), /first edit\nsecond edit\n$/);
 });
 
 const older = (id) => `---\nname: ${id}\n---\n`;

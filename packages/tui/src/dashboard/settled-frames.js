@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react';
+import { createContext, useLayoutEffect } from 'react';
 
 // A step such as LOADING, a dialog or the rows of a page is only drawn by the effects of the render that opens it. Ink
 // draws the first render at once and the next one 34 ms later, so each change would show the bare page in between.
@@ -25,6 +25,30 @@ export function settledFrames(draw) {
     setImmediate(settle);
   };
 }
+
+// Tells when a frame has been drawn. `next` calls back once, after the next one, and returns what forgets it.
+export function createDrawnFrames() {
+  const waiting = new Set();
+  return {
+    drawn() {
+      const callbacks = [...waiting];
+      waiting.clear();
+      for (const callback of callbacks) callback();
+    },
+    next(callback) {
+      waiting.add(callback);
+      return () => waiting.delete(callback);
+    },
+  };
+}
+
+// Without a host that tells its frames, the next turn of the event loop stands for one.
+export const DrawnFrames = createContext({
+  next(callback) {
+    const turn = setImmediate(callback);
+    return () => clearImmediate(turn);
+  },
+});
 
 function rootOf(element) {
   return element.parentNode ? rootOf(element.parentNode) : element;

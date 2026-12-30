@@ -21,7 +21,7 @@ import { DashboardTabs } from './navigation.js';
 import { VersionNotice, WorkspaceStop } from './notices.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import { Box as DashboardBox, Enabled, Frame, Overlay, Text } from './primitives.js';
-import { useSettledFrames } from './settled-frames.js';
+import { createDrawnFrames, DrawnFrames, useSettledFrames } from './settled-frames.js';
 import { SizeGate } from './size-gate.js';
 import { HostStatements } from './statements.js';
 import { Brand, TitleInterval } from './workspace.js';
@@ -86,6 +86,7 @@ export async function drawDashboard(io, host) {
   });
   const terminal = stdin.isTTY === true && stdout.isTTY === true;
   const frame = { current: null };
+  const frames = createDrawnFrames();
   const pointer = terminal ? createTerminalPointer(stdin, stdout, frame) : undefined;
   const dashboard = h(Dashboard, {
     actions,
@@ -100,12 +101,16 @@ export async function drawDashboard(io, host) {
         PointerProvider,
         { value: pointer?.regions },
         h(
-          Screen,
-          { frame },
+          DrawnFrames,
+          { value: frames },
           h(
-            TitleInterval,
-            { value: titleInterval },
-            statements ? h(HostStatements, { value: statements }, dashboard) : dashboard,
+            Screen,
+            { frame },
+            h(
+              TitleInterval,
+              { value: titleInterval },
+              statements ? h(HostStatements, { value: statements }, dashboard) : dashboard,
+            ),
           ),
         ),
       ),
@@ -115,6 +120,7 @@ export async function drawDashboard(io, host) {
         stderr,
         // The frame decides: an open dialog takes Ctrl+C first.
         exitOnCtrlC: false,
+        onRender: frames.drawn,
         interactive: terminal,
         alternateScreen: terminal,
         patchConsole,

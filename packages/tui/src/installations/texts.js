@@ -22,6 +22,8 @@ function trackedLines({ kind, paths }) {
 }
 const chosenRevision = ({ ref }) => (ref ? [`Selected revision: ${ref} (catalog pin unchanged).`] : []);
 
+export const checkingText = 'Checking files…';
+
 export function progressText({ operation, resource }) {
   return `${operations[operation].running} ${named(resource)}...`;
 }
