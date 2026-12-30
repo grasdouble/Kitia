@@ -109,6 +109,16 @@ export async function send(io, input) {
   await settle(io);
 }
 
+// Sends keys that must do nothing while a client runs. Kitia stops a client after 45 seconds, which a slow machine can
+// use up when it waits for a still screen after every key.
+export async function sendWhileRunning(io, keys) {
+  for (const key of keys) {
+    io.stdin.write(key);
+    await delay(60);
+  }
+  await settle(io);
+}
+
 export async function press(io, key, times = 1) {
   for (let count = 0; count < times; count += 1) await send(io, key);
 }

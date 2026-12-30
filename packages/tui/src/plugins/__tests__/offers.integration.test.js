@@ -16,6 +16,7 @@ import {
   press,
   right,
   send,
+  sendWhileRunning,
   tab,
   type,
   up,
@@ -97,7 +98,7 @@ test('an installation keeps its place until it ends, and its approval is not los
   await waitFor(io, /CONFIRM INSTALL/);
   await send(io, 'y');
   await started(io, 'plugin install alpha@acme');
-  for (const key of [escape, 'q', 'i', 'm', 'r', 'p', '/', tab, enter, escape]) await send(io, key);
+  await sendWhileRunning(io, [escape, 'q', 'i', 'm', 'r', 'p', '/', tab, enter, escape]);
   await click(io, 'Catalog 0');
   assert.match(lastFrame(io), /Applying native operation…/);
   await release();

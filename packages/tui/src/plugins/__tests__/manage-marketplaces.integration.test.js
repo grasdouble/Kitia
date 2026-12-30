@@ -12,6 +12,7 @@ import {
   press,
   right,
   send,
+  sendWhileRunning,
   tab,
   type,
   up,
@@ -114,7 +115,7 @@ for (const [client, command] of [
     await waitFor(io, /CONFIRM/);
     await send(io, 'y');
     await started(io, `${client} ${command}`);
-    for (const key of [escape, 'q', enter]) await send(io, key);
+    await sendWhileRunning(io, [escape, 'q', enter]);
     assert.match(lastFrame(io), /Applying native operation…/);
     await release();
     await waitFor(io, /policy denied/);

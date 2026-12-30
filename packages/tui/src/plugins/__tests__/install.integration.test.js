@@ -13,6 +13,7 @@ import {
   press,
   right,
   send,
+  sendWhileRunning,
   tab,
   waitFor,
 } from '../../__tests__/dashboard-harness.js';
@@ -164,7 +165,7 @@ test('an installation from Add keeps the screen until its command ends', async (
   await waitFor(io, confirmInstall);
   await send(io, 'y');
   await started(io, 'plugin install tool@acme');
-  for (const key of [escape, 'n', 'y', 'i', 'm', tab, enter, escape]) await send(io, key);
+  await sendWhileRunning(io, [escape, 'n', 'y', 'i', 'm', tab, enter, escape]);
   assert.match(lastFrame(io), /Applying native plugin action\.\.\./);
   assert.equal((await changes()).length, 1);
   await release();

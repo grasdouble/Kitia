@@ -11,6 +11,7 @@ import {
   openDashboard,
   right,
   send,
+  sendWhileRunning,
   tab,
   up,
   waitFor,
@@ -113,8 +114,8 @@ test('an update keeps the screen until it ends, and then tells why it failed', a
   await waitFor(io, /CONFIRM UPDATE/);
   await send(io, 'y');
   await started(io, 'plugin update tool@acme');
-  for (const key of [escape, 'q', '1', '2', 'i', 'm', 'a', 'g', 'r', 'f', '?', down, pageDown, tab, enter, escape])
-    await send(io, key);
+  const keys = [escape, 'q', '1', '2', 'i', 'm', 'a', 'g', 'r', 'f', '?', down, pageDown, tab, enter, escape];
+  await sendWhileRunning(io, keys);
   await click(io, 'Catalog 0');
   assert.match(lastFrame(io), /Applying native plugin action\.\.\./);
   assert.equal((await changes()).length, 1);
