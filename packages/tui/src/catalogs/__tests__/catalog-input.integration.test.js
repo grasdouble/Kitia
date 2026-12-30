@@ -49,7 +49,7 @@ function filters(io) {
 
 function menu(io) {
   return screen(io).flatMap((line) => {
-    const option = line.match(/│ ([ ›]) ([ ✓]) (All \w+|[\w.-]+) *│/);
+    const option = line.match(/│ ([ ›]) ([ ✓]) ([\w.-]+(?: [\w.-]+)*) *│/);
     return option ? [{ label: option[3], active: option[1] === '›', checked: option[2] === '✓' }] : [];
   });
 }
@@ -359,6 +359,22 @@ test('Choosing a Catalog or Kind resets License, and facets offer only values th
   await send(io, 'c');
   assert.equal(filters(io).catalog, 'Fixture');
   assert.equal(filters(io).license, 'All licenses');
+});
+
+test('The License facet of Add matches one license of an expression, as the CLI does', async (t) => {
+  const licenses = ['MIT', 'MIT  OR Apache-2.0', 'Acme commercial', 'not-declared'];
+  const resources = licenses.map((license_status, index) => ({ ...catalog[index], license_status }));
+  const io = await openAdd(t, 140, 50, { resources });
+  await openFacet(io, 'License');
+  // The expression is offered once, as it can be matched.
+  assert.deepEqual(labels(io), ['All licenses', 'Acme commercial', 'MIT', 'MIT OR Apache-2.0', 'not-declared']);
+  await choose(io, 'MIT');
+  assert.equal(results(io), 2);
+  for (const license of ['MIT OR Apache-2.0', 'not-declared']) {
+    await send(io, 'l');
+    assert.equal(filters(io).license, license);
+    assert.equal(results(io), 1, license);
+  }
 });
 
 test('A long Add facet menu stays on screen, follows its active option and survives a resize', async (t) => {

@@ -36,10 +36,6 @@ export function catalogFacetOptions(resources, pluginGroups) {
   };
 }
 
-function matchesLicense(resource, filter) {
-  return !filter || licenseValues(resource).includes(filter);
-}
-
 function matchesKindCatalog(resource, filters) {
   return (
     (!filters.kind || resource.kind === filters.kind) && (!filters.catalog || resource.catalog === filters.catalog)
@@ -53,15 +49,11 @@ function matchesTagStatus(resource, filters) {
   );
 }
 
-function matchesResource(resource, filters) {
-  return (
-    matchesKindCatalog(resource, filters) &&
-    matchesTagStatus(resource, filters) &&
-    matchesLicense(resource, filters.license)
-  );
+function matchesResource(resource, filters, hasLicense) {
+  return matchesKindCatalog(resource, filters) && matchesTagStatus(resource, filters) && hasLicense(resource);
 }
 
-function matchesOfferGroup(group, filters) {
+function matchesOfferGroup(group, filters, hasLicense) {
   return (
     (!filters.kind || filters.kind === 'plugin') &&
     group.offers.some(
@@ -69,7 +61,7 @@ function matchesOfferGroup(group, filters) {
         (!filters.catalog || offer.catalog === filters.catalog) &&
         (!filters.tag || (offer.tags ?? []).includes(filters.tag)) &&
         (!filters.status || offer.status === filters.status) &&
-        matchesLicense(offer, filters.license),
+        hasLicense(offer),
     )
   );
 }
@@ -80,7 +72,8 @@ export const catalogSortChoices = [
   { value: 'catalog', label: 'Catalog' },
 ];
 
-export function createCatalogList(primitives) {
+// `matchesLicense` tells whether a resource or an offer has the chosen license.
+export function createCatalogList(primitives, matchesLicense) {
   const { Layout, Controls, Filter, Facet, Sort, Option } = primitives;
 
   return function CatalogList({
@@ -114,12 +107,13 @@ export function createCatalogList(primitives) {
       tag: tagFilter,
       status: statusFilter,
     };
+    const hasLicense = (resource) => !licenseFilter || matchesLicense(resource, licenseFilter);
     const rows = [
       ...resources
-        .filter((resource) => matchesResource(resource, filters))
+        .filter((resource) => matchesResource(resource, filters, hasLicense))
         .map((resource) => ({ id: resource.id, resource })),
       ...pluginGroups
-        .filter((group) => matchesOfferGroup(group, filters))
+        .filter((group) => matchesOfferGroup(group, filters, hasLicense))
         .map((group) => ({ id: group.id, resource: group })),
     ];
 

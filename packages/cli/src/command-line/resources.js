@@ -24,6 +24,12 @@ function matches(resource, query) {
   );
 }
 
+// The resource can be in a catalog that could not be read.
+function notFound(id, unavailable = []) {
+  const reasons = unavailable.map(({ catalog, error }) => `Catalog ${catalog} is unavailable: ${error.message}`);
+  return failure([`Resource not found: ${id}`, ...reasons].join('\n'), 'RESOURCE_NOT_FOUND');
+}
+
 export async function findCatalogResource(catalogIndex, query) {
   const snapshot = await catalogIndex.read(query.catalog);
   const { id, catalog } = query;
@@ -31,7 +37,7 @@ export async function findCatalogResource(catalogIndex, query) {
     catalog && snapshot.unavailable.find((entry) => catalogKey(entry.catalog) === catalogKey(catalog));
   if (unavailable) throw unavailableCatalog(catalog, unavailable.error);
   const candidates = snapshot.resources.filter((resource) => matches(resource, query));
-  if (candidates.length === 0) throw failure(`Resource not found: ${id}`, 'RESOURCE_NOT_FOUND');
+  if (candidates.length === 0) throw notFound(id, catalog ? [] : snapshot.unavailable);
   if (candidates.length !== 1)
     throw failure(`Ambiguous resource: ${id}; specify its kind and catalog`, 'AMBIGUOUS_RESOURCE');
   return candidates[0];

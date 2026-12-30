@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { isMap, parseDocument } from 'yaml';
+import { parseDocument } from 'yaml';
+
+import { parseFrontmatter, splitFrontmatter } from '../catalogs/frontmatter.js';
 
 const scopeKeys = ['apply_to', 'applyTo', 'paths'];
 
@@ -12,33 +14,12 @@ function decodeInstruction(contents, path) {
   }
 }
 
-function parseValues(yaml, path) {
-  const document = parseDocument(yaml);
-  if (document.errors.length || document.warnings.length || (document.contents && !isMap(document.contents))) {
-    throw new Error(`Invalid YAML frontmatter in ${path}`);
-  }
-  return document.contents ? document.toJS({ maxAliasCount: 20, mapAsMap: true }) : new Map();
-}
-
 function instructionParts(text, path) {
-  const lines = text.split('\n');
-  if (lines[0].trim() !== '---') return { body: text, scope: '**', header: '' };
-  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
-  if (end < 0) throw new Error(`Unclosed YAML frontmatter in ${path}`);
-  const yaml = lines
-    .slice(1, end)
-    .map((line) => line.replace(/\r$/, ''))
-    .join('\n');
-  const values = parseValues(yaml, path);
+  const parts = splitFrontmatter(text, path);
+  if (!parts) return { body: text, scope: '**', header: '', values: new Map() };
+  const values = parseFrontmatter(parts.yaml, path);
   const key = scopeKeys.find((name) => values.has(name));
-  return {
-    body: lines.slice(end + 1).join('\n'),
-    scope: key === undefined ? '**' : values.get(key),
-    header: `${lines.slice(0, end + 1).join('\n')}\n`,
-    key,
-    values,
-    yaml,
-  };
+  return { ...parts, scope: key === undefined ? '**' : values.get(key), key, values };
 }
 
 function instructionScope(scope, path) {
@@ -50,10 +31,11 @@ function instructionScope(scope, path) {
 }
 
 export function prepareInstruction(contents, path) {
-  const { body, scope } = instructionParts(decodeInstruction(contents, path), path);
+  const { body, scope, values } = instructionParts(decodeInstruction(contents, path), path);
   const applyTo = instructionScope(scope, path);
   return {
     applyTo,
+    values,
     render(target) {
       const isClaude = target.startsWith('.claude/rules/');
       const field = isClaude ? 'paths' : 'applyTo';
@@ -65,7 +47,7 @@ export function prepareInstruction(contents, path) {
 
 function parseNativeEdit(contents, field, path) {
   const edited = instructionParts(decodeInstruction(contents, path), path);
-  if (edited.key !== field || edited.values?.size !== 1) {
+  if (edited.key !== field || edited.values.size !== 1) {
     throw new Error(`Keep the native ${field} field as the only frontmatter in ${path}.`);
   }
   return edited;

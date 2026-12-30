@@ -45,7 +45,7 @@ export function reviewState(proposal, { patches, excluded: automatic }, previous
     proposal,
     automatic: automatic.map((relative) => ({ relative, source: `${root}${relative}` })),
     secrets: secretPaths(review),
-    problem: review.findings.find(({ code }) => code === 'destination')?.message,
+    problem: review.findings.find(({ code }) => ['destination', 'catalog'].includes(code))?.message,
     pool,
     opened,
     textOffset: 0,

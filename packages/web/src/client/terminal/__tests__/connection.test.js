@@ -31,8 +31,8 @@ const settle = async () => {
 const sent = (server) => server.requests.map(({ operation, body }) => [operation, body]);
 const output = `${JSON.stringify({ output: 'screen' })}\n`;
 
-async function drawn(server) {
-  const connection = createConnection('secret', server.fetcher);
+async function drawn(server, onInputLost) {
+  const connection = createConnection('secret', { fetcher: server.fetcher, onInputLost });
   void connection.attach(size, async () => {});
   server.accept();
   void server.write(output);
@@ -67,7 +67,7 @@ test('keys and sizes leave one request at a time, in order, and each key stays a
 
 test('a key typed before the page shows the dashboard is not an answer to it', async () => {
   const server = fakeServer();
-  const connection = createConnection('secret', server.fetcher);
+  const connection = createConnection('secret', { fetcher: server.fetcher });
   let draw;
   void connection.attach(size, () => new Promise((resolve) => (draw = resolve)));
   connection.type('y');
@@ -130,7 +130,7 @@ test('output is drawn in order, one piece after the other, wherever the network 
   const server = fakeServer();
   const drawn = [];
   const releases = [];
-  const ended = createConnection('secret', server.fetcher).attach(size, (output) => {
+  const ended = createConnection('secret', { fetcher: server.fetcher }).attach(size, (output) => {
     drawn.push(output);
     return new Promise((resolve) => releases.push(resolve));
   });
@@ -164,8 +164,98 @@ test('a page whose output stops without a reason has lost its connection', async
   };
   for (const [name, act] of Object.entries(outcomes)) {
     const server = fakeServer();
-    const ended = createConnection('secret', server.fetcher).attach(size, async () => {});
+    const ended = createConnection('secret', { fetcher: server.fetcher }).attach(size, async () => {});
     await act(server);
     assert.equal(await ended, 'lost', name);
   }
+});
+
+const requestLimit = 1024 * 1024;
+const inputs = (server) => server.requests.slice(1);
+
+async function answerAll(server) {
+  for (let index = 1; index < server.requests.length; index += 1) {
+    server.requests[index].resolve(new Response(null, { status: 204 }));
+    await settle();
+  }
+}
+
+test('a large paste is sent whole and in order, in requests that the server accepts', async () => {
+  const pastes = {
+    // As many bytes as a character can take in a request.
+    controls: '\x01'.repeat(3 * requestLimit),
+    // Two code units each, from an odd position.
+    emojis: `a${'🐈'.repeat(requestLimit)}`,
+    lines: 'line\r\n'.repeat(requestLimit / 4),
+  };
+  for (const [name, paste] of Object.entries(pastes)) {
+    const server = fakeServer();
+    const connection = await drawn(server);
+    connection.type(paste);
+    connection.type('\r');
+    await settle();
+    assert.equal(server.requests.length, 2, 'one request at a time');
+    await answerAll(server);
+    const keys = inputs(server).flatMap(({ body }) => body.keys);
+    assert.equal(keys.at(-1), '\r', name);
+    const parts = keys.slice(0, -1);
+    assert.ok(parts.length > 1, name);
+    assert.equal(parts.join('') === paste, true, name);
+    for (const part of parts) {
+      // A short part could be read as a key.
+      assert.ok(part.length > 1000, name);
+      assert.ok(part.isWellFormed(), name);
+      assert.doesNotMatch(part, /^\n/, name);
+    }
+    for (const { body } of inputs(server)) {
+      assert.ok(Buffer.byteLength(JSON.stringify(body)) <= requestLimit, name);
+    }
+  }
+});
+
+test('no part of a large paste starts inside an escape sequence', async () => {
+  const sequences = ['\x1b[200~', '\x1b[201~', '\x1b[1;3C', '\x1bOP', '\x1b\x1b[A', '\x1bx'];
+  const paste = `\x1b[200~${sequences.join('').repeat(60_000)}\x1b[201~`;
+  const server = fakeServer();
+  const connection = await drawn(server);
+  connection.type(paste);
+  await settle();
+  await answerAll(server);
+  const parts = inputs(server).flatMap(({ body }) => body.keys);
+  assert.ok(parts.length > 1);
+  assert.equal(parts.join('') === paste, true);
+  const whole = /^(?:\x1b\[20[01]~|\x1b\[1;3C|\x1bOP|\x1b\x1b\[A|\x1bx)+$/;
+  for (const part of parts) assert.match(part.slice(0, 200), /^\x1b/);
+  for (const part of parts) assert.ok(whole.test(part));
+});
+
+test('input that is refused is told, unless the end of the session already tells why', async () => {
+  const outcomes = {
+    refused: [({ resolve }) => resolve(new Response('{}', { status: 400 })), 1],
+    unreachable: [({ reject }) => reject(new Error('offline')), 1],
+    'another page': [({ resolve }) => resolve(new Response('{}', { status: 409 })), 0],
+  };
+  for (const [name, [answer, told]] of Object.entries(outcomes)) {
+    const server = fakeServer();
+    let lost = 0;
+    const connection = await drawn(server, () => (lost += 1));
+    connection.type('x'.repeat(3 * requestLimit));
+    await settle();
+    answer(server.requests[1]);
+    await settle();
+    // What was left of the paste goes with it.
+    assert.equal(server.requests.length, 2, name);
+    assert.equal(lost, told, name);
+  }
+
+  const server = fakeServer();
+  let lost = 0;
+  const connection = await drawn(server, () => (lost += 1));
+  connection.type('x');
+  await settle();
+  void server.write('{"end":"closed"}\n');
+  await settle();
+  server.requests[1].reject(new Error('closed'));
+  await settle();
+  assert.equal(lost, 0);
 });

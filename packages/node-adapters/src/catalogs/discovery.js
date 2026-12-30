@@ -3,11 +3,13 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
 import { spdxExpression } from '@grasdouble/kitia-domain/catalogs';
-import { parse } from 'yaml';
 
 import { prepareInstruction } from '../installations/instructions.js';
+import { readFrontmatter } from './frontmatter.js';
+import { declaredMarketplaces, pluginSourcePath } from './plugin-manifests.js';
 
 const RESOURCE_STATUSES = new Set(['experimental', 'stable', 'deprecated']);
+const MANIFEST_BYTE_LIMIT = 2 * 1024 * 1024;
 const RESOURCE_KINDS = new Set(['skill', 'agent', 'instruction']);
 
 const ROOTS = {
@@ -59,13 +61,6 @@ function repositoryPath(root, file) {
     .join('/');
 }
 
-function parseMetadata(match) {
-  const parsed = match ? parse(match[1]) : {};
-  if (parsed === null) return new Map();
-  if (typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Resource frontmatter must be a mapping');
-  return new Map(Object.entries(parsed));
-}
-
 function resourceDescription(metadata, text, match, id) {
   const rawDescription = metadata.get('description');
   return (
@@ -77,14 +72,6 @@ function resourceDescription(metadata, text, match, id) {
       ?.replace(/^#\s*/, '')
       .trim() ||
     id
-  );
-}
-
-function validApplyTo(applyTo) {
-  return (
-    applyTo === undefined ||
-    typeof applyTo === 'string' ||
-    (Array.isArray(applyTo) && applyTo.every((pattern) => typeof pattern === 'string'))
   );
 }
 
@@ -102,40 +89,49 @@ function resourceLicense(metadata) {
   return { license_status: status, ...(spdx ? { license_spdx: spdx } : {}) };
 }
 
+// Another tool can give these fields another meaning, so what is not a Kitia value is ignored.
 function resourceMetadata(metadata) {
   const tags = metadata.get('tags');
   const status = metadata.get('status');
-  if (tags !== undefined && (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')))
-    throw new Error('Resource tags must be an array of strings');
-  if (status !== undefined && !RESOURCE_STATUSES.has(status)) throw new Error('Invalid resource status');
-  return { ...(tags === undefined ? {} : { tags }), ...(status === undefined ? {} : { status }) };
+  const hasTags = Array.isArray(tags) && tags.every((tag) => typeof tag === 'string');
+  return { ...(hasTags ? { tags } : {}), ...(RESOURCE_STATUSES.has(status) ? { status } : {}) };
 }
 
 function contentDigest(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function destinationDigests(kind, bytes, path) {
-  if (kind === 'skill') return {};
-  if (kind === 'agent') return { destination_digests: { default: contentDigest(bytes) } };
+/** The digest of each form in which a resource is installed. A skill is known by its Git tree instead. */
+export function destinationDigests(kind, bytes, path) {
+  if (kind === 'skill') return undefined;
+  if (kind === 'agent') return { default: contentDigest(bytes) };
   const { render } = prepareInstruction(bytes, path);
   return {
-    destination_digests: {
-      applyTo: contentDigest(render('.github/instructions/entry')),
-      paths: contentDigest(render('.claude/rules/entry')),
-    },
+    applyTo: contentDigest(render('.github/instructions/entry')),
+    paths: contentDigest(render('.claude/rules/entry')),
   };
 }
 
-function markdown(root, file, kind, id) {
+// Agents and instructions are named by their file, which can hold any character. An identifier is also a file name.
+function resourceId(kind, name) {
+  if (kind === 'skill') return name;
+  const id = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return id || name;
+}
+
+function markdown(root, file, kind, name) {
+  const id = resourceId(kind, name);
   const bytes = readFileSync(file);
   const text = bytes.toString('utf8');
   const path = repositoryPath(root, file);
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  const metadata = parseMetadata(match);
+  const instruction = kind === 'instruction' ? prepareInstruction(bytes, path) : undefined;
+  const metadata = instruction?.values ?? readFrontmatter(text, file);
   resourceName(metadata, kind, id, file);
-  const applyTo = metadata.get('applyTo') ?? metadata.get('apply-to');
-  if (!validApplyTo(applyTo)) throw new Error(`${file} has invalid applyTo frontmatter`);
+  const digests = destinationDigests(kind, bytes, path);
   return {
     id,
     kind,
@@ -143,8 +139,8 @@ function markdown(root, file, kind, id) {
     description: resourceDescription(metadata, text, match, id),
     ...resourceLicense(metadata),
     ...resourceMetadata(metadata),
-    ...destinationDigests(kind, bytes, path),
-    ...(applyTo === undefined ? {} : { apply_to: applyTo }),
+    ...(digests ? { destination_digests: digests } : {}),
+    ...(instruction ? { apply_to: instruction.applyTo } : {}),
   };
 }
 
@@ -201,63 +197,36 @@ function discoverSkills(root) {
   return found;
 }
 
-function validMarketplace(data) {
-  return (
-    typeof data?.name === 'string' &&
-    /^[a-z\d][a-z\d._-]{0,63}$/i.test(data.name) &&
-    Array.isArray(data.plugins) &&
-    typeof data.owner?.name === 'string' &&
-    Boolean(data.owner.name)
-  );
-}
-
-function validPluginDeclaration(declaration) {
-  return declaration && typeof declaration.name === 'string' && /^[a-z\d][a-z\d._-]{0,63}$/i.test(declaration.name);
-}
-
-function pluginSourcePath(root, declaration) {
-  const source = typeof declaration.source === 'string' ? declaration.source : undefined;
-  if (source === '.' || source === './') return '.';
-  const packageSource = source?.replace(/^\.\//, '');
-  return packageSource &&
-    packageSource !== source &&
-    packageSource.split('/').every((part) => part && part !== '.' && part !== '..') &&
-    existsSync(join(root, ...packageSource.split('/')))
-    ? packageSource
-    : undefined;
+function pluginText(value) {
+  if (typeof value !== 'string') return undefined;
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').trim();
+  return text.slice(0, 1024) || undefined;
 }
 
 function pluginMetadata(declaration) {
+  const { version } = declaration;
+  const description = pluginText(declaration.description);
   return {
     ...resourceMetadata(new Map(Object.entries(declaration))),
-    ...(typeof declaration.version === 'string' && /^[a-z\d][a-z\d._+-]{0,127}$/i.test(declaration.version)
-      ? { version: declaration.version }
-      : {}),
-    ...(typeof declaration.description === 'string' && declaration.description.trim()
-      ? { description: declaration.description.trim().slice(0, 1024) }
-      : {}),
+    ...(typeof version === 'string' && /^[a-z\d][a-z\d._+-]{0,127}$/i.test(version) ? { version } : {}),
+    ...(description ? { description } : {}),
   };
 }
 
-function addManifestPlugins(root, client, marketplace, declarations, plugins) {
-  const seen = new Set();
-  for (const declaration of declarations) {
-    if (!validPluginDeclaration(declaration)) continue;
-    const key = declaration.name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const sourcePath = pluginSourcePath(root, declaration);
-    plugins.push({
-      client,
-      id: `${declaration.name}@${marketplace}`,
-      marketplace,
-      ...(sourcePath ? { sourcePath } : {}),
-      ...pluginMetadata(declaration),
-    });
+// A regular file or directory of the repository, reached without a symbolic link.
+function repositoryEntry(root, path) {
+  let current = root;
+  let stat;
+  for (const part of path.split('/')) {
+    if (stat && !stat.isDirectory()) return null;
+    current = join(current, part);
+    stat = lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return undefined;
   }
+  return stat;
 }
 
-function readManifest(file) {
+function parsedManifest(file) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
@@ -265,32 +234,29 @@ function readManifest(file) {
   }
 }
 
-function loadMarketplace(root, client, relative) {
-  const file = join(root, ...relative.split('/'));
-  if (!existsSync(file)) return null;
-  const data = readManifest(file);
-  return validMarketplace(data) ? data : null;
+// Undefined for a missing manifest, null for one that cannot be used.
+function readManifest(root, path) {
+  const stat = repositoryEntry(root, path);
+  if (stat === undefined) return undefined;
+  return stat?.isFile() && stat.size <= MANIFEST_BYTE_LIMIT ? parsedManifest(join(root, path)) : null;
 }
 
 function declaredPlugins(root) {
-  const plugins = [];
-  const marketplaces = new Set();
-  const manifests = [
-    ['claude', '.claude-plugin/marketplace.json'],
-    ['copilot', 'marketplace.json'],
-    ['copilot', '.plugin/marketplace.json'],
-    ['copilot', '.github/plugin/marketplace.json'],
-    ['copilot', '.claude-plugin/marketplace.json'],
-    ['omp', '.omp-plugin/marketplace.json'],
-    ['omp', '.claude-plugin/marketplace.json'],
-  ];
-  for (const [client, relative] of manifests) {
-    const data = loadMarketplace(root, client, relative);
-    if (!data) continue;
-    marketplaces.add(data.name);
-    addManifestPlugins(root, client, data.name, data.plugins, plugins);
-  }
-  return { plugins, marketplaces: [...marketplaces] };
+  const isDirectory = (path) => Boolean(repositoryEntry(root, path)?.isDirectory());
+  const marketplaces = declaredMarketplaces((path) => readManifest(root, path));
+  const plugins = marketplaces.flatMap(({ client, manifest, declarations }) =>
+    declarations.map((declaration) => {
+      const sourcePath = pluginSourcePath(declaration, { client, manifest, isDirectory });
+      return {
+        client,
+        id: `${declaration.name}@${manifest.name}`,
+        marketplace: manifest.name,
+        ...(sourcePath ? { sourcePath } : {}),
+        ...pluginMetadata(declaration),
+      };
+    }),
+  );
+  return { plugins, marketplaces: [...new Set(marketplaces.map(({ manifest }) => manifest.name))] };
 }
 
 function defaultResources(root) {

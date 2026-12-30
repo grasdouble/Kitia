@@ -111,29 +111,6 @@ async function verifyManifestSignature(manifest, signature, trustedKey) {
     throw new Error(`Collection signature verification failed for ${manifest.signature.key_id}`);
 }
 
-function hasCatalogIdentityConflict(existing, catalog, repositoryId) {
-  return existing.name !== catalog.name || normalizedRepository(existing.url) !== repositoryId;
-}
-
-function hasCatalogConfigurationConflict(existing, catalog) {
-  const currentMode = existing.setup ?? 'basic';
-  const suppliedMode = catalog.mode ?? 'basic';
-  if (currentMode !== suppliedMode) return true;
-  return (
-    suppliedMode === 'custom' &&
-    canonicalizeCollection(catalogEntries(existing)) !== canonicalizeCollection(catalog.entries ?? [])
-  );
-}
-
-function assertCatalogCompatibility(existing, catalog) {
-  const repositoryId = normalizedRepository(catalog.repository);
-  if (existing && hasCatalogIdentityConflict(existing, catalog, repositoryId))
-    throw new Error(`Catalog name or repository conflict: ${catalog.name}`);
-  if (existing && hasCatalogConfigurationConflict(existing, catalog))
-    throw new Error(`Catalog configuration conflict: ${catalog.name}`);
-  return repositoryId;
-}
-
 function importedCatalogDefinition(catalog, id) {
   const custom = catalog.mode === 'custom';
   return {
@@ -174,16 +151,16 @@ function findExistingCatalog(catalog, definitions, repositoryId) {
   );
 }
 
+// The index of a collection only holds what it references, so it never replaces the one of a configured catalog.
 function planCatalogImport(catalog, definitions, additions) {
   const repositoryId = normalizedRepository(catalog.repository);
-  const existing = findExistingCatalog(catalog, definitions, repositoryId);
-  assertCatalogCompatibility(existing, catalog);
-  let id = existing?.id;
-  if (!existing) {
-    id = catalogIdFromName(catalog.name);
-    if (definitions.some((item) => item.id === id)) throw new Error(`Catalog identifier conflict: ${catalog.name}`);
-    additions.push(importedCatalogDefinition(catalog, id));
-  }
+  if (findExistingCatalog(catalog, definitions, repositoryId))
+    throw new Error(
+      `Cannot import collection: catalog name or repository is already configured (${catalog.name}). Nothing was changed.`,
+    );
+  const id = catalogIdFromName(catalog.name);
+  if (definitions.some((item) => item.id === id)) throw new Error(`Catalog identifier conflict: ${catalog.name}`);
+  additions.push(importedCatalogDefinition(catalog, id));
   return { id, index: importedCatalogIndex(catalog, repositoryId) };
 }
 

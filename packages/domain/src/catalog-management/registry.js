@@ -87,10 +87,22 @@ export function readRegistryDocument(value) {
   return value.sources.map((input) => {
     const source = registryCatalog(input);
     const name = source.name.toUpperCase();
-    const repository = catalogRepositoryId(source.repository).toUpperCase();
+    // Registrations are compared without case. Earlier versions did compare it, so what they saved still reads.
+    const repository = catalogRepositoryId(source.repository);
     if (names.has(name) || repositories.has(repository)) throw new Error(`Duplicate catalog: ${source.name}`);
     names.add(name);
     repositories.add(repository);
     return source;
   });
+}
+
+/** Checks a registry before it replaces the saved one: what it adds must not repeat a repository, whatever its case. */
+export function checkRegistryChange(value, { sources: saved = [] }) {
+  const key = ({ repository }) => catalogRepositoryId(repository).toUpperCase();
+  const isSaved = (source) =>
+    saved.some(({ name, repository }) => name === source.name && repository === source.repository);
+  const sources = readRegistryDocument(value);
+  for (const source of sources.filter((item) => !isSaved(item)))
+    if (sources.some((other) => other !== source && key(other) === key(source)))
+      throw new Error(`Duplicate catalog: ${source.name}`);
 }

@@ -134,13 +134,14 @@ test('mounted catalog action installs after review and refreshes a stale conflic
     kind: 'agent',
     id: 'reviewer',
     sourceRepository: 'example/team',
-    sourceRef: 'ref-one',
+    sourceRef: '1'.repeat(40),
     path: 'agents/reviewer',
     entry: 'reviewer.md',
+    destinations: ['copilot'],
   };
 
   try {
-    const installedTarget = join(root, '.agents', 'agents', 'reviewer', 'reviewer.md');
+    const installedTarget = join(root, '.github', 'agents', 'reviewer.agent.md');
     const first = renderAction(lifecycle, {
       operation: 'install',
       root,
@@ -148,7 +149,7 @@ test('mounted catalog action installs after review and refreshes a stale conflic
       scope: 'project',
     });
     await waitForOutput(first, /\[Install\]/);
-    assert.match(first.output(), /example\/team@ref-one/);
+    assert.match(first.output(), /example\/team@1{7}/);
     first.stdin.write('\r');
     await waitForOutput(first, /Operation completed/);
     assert.equal(await readFile(installedTarget, 'utf8'), 'installed reviewer\n');
@@ -156,7 +157,7 @@ test('mounted catalog action installs after review and refreshes a stale conflic
     first.io.unmount();
 
     const changedResource = { ...resource, id: 'changed', path: 'agents/changed' };
-    const changedTarget = join(root, '.agents', 'agents', 'changed', 'reviewer.md');
+    const changedTarget = join(root, '.github', 'agents', 'changed.agent.md');
     const second = renderAction(lifecycle, {
       operation: 'install',
       root,
@@ -164,7 +165,7 @@ test('mounted catalog action installs after review and refreshes a stale conflic
       scope: 'project',
     });
     await waitForOutput(second, /\[Install\]/);
-    await mkdir(join(root, '.agents', 'agents', 'changed'), { recursive: true });
+    await mkdir(join(root, '.github', 'agents'), { recursive: true });
     await writeFile(changedTarget, 'user changed bytes\n');
     second.stdin.write('\r');
     await waitForOutput(second, /changed since review/);
@@ -190,7 +191,7 @@ test('TUI catalog action blocks installation when mandatory audit is incomplete'
     kind: 'skill',
     id: 'unsafe',
     sourceRepository: 'example/team',
-    sourceRef: 'ref-one',
+    sourceRef: '1'.repeat(40),
     path: 'skills/unsafe',
     entry: 'SKILL.md',
   };

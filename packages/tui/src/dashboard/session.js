@@ -1,3 +1,4 @@
+import { matchesLicense } from '@grasdouble/kitia-domain/catalogs';
 import { createDashboard } from '@grasdouble/kitia-react-ui/dashboard';
 import { Box, render } from 'ink';
 import { createElement as h, useMemo } from 'react';
@@ -71,6 +72,7 @@ export async function drawDashboard(io, host) {
     DashboardTabs,
     InventoryScreen,
     presentInventory,
+    matchesLicense,
     CatalogList: createCatalogBrowser(),
     CatalogManager: createCatalogManagementScreen(),
     SourcePreview,

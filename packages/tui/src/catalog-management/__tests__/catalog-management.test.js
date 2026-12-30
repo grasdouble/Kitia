@@ -74,7 +74,16 @@ async function open(t, props, Screen = createCatalogManagementScreen()) {
     }
   };
   await settle();
-  return { send, settle, close, frame: io.frame };
+  // Separate reads, without the time to draw between them.
+  const burst = async (inputs) => {
+    for (const input of inputs) {
+      io.stdin.write(input);
+      // Ink reads each one on the next tick.
+      for (let tick = 0; tick < 3; tick += 1) await new Promise((resolve) => process.nextTick(resolve));
+      assert.equal(io.stdin.readableLength, 0, 'the input was read on its own');
+    }
+  };
+  return { send, burst, settle, close, frame: io.frame };
 }
 
 // One key press per character, as typing does.
@@ -309,6 +318,35 @@ test('a pasted configuration of up to 2 MiB is reviewed, and a larger one is ref
   await screen.send('I', document.padStart(limit + 1), save);
   assert.match(screen.frame(), /Catalog configuration must be a JSON file no larger than 2 MiB/);
   assert.doesNotMatch(screen.frame(), /Choose which catalogs to import:/);
+});
+
+test('a pasted text on one long line leaves room for the reason why it is refused', async (t) => {
+  const screen = await open(t, { catalogs: [] });
+  await screen.send('I', `${'🐈'.repeat(300_000)}${'x'.repeat(1_000_000)}THE END`, save);
+  assert.match(screen.frame(), /│ …x+[\s\S]*THE END[\s\S]*no larger than 2 MiB/);
+  assert.ok(screen.frame().split('\n').length <= 50, screen.frame().slice(0, 5000));
+});
+
+test('the parts of a paste that arrive together are all kept, in order', async (t) => {
+  const calls = [];
+  const screen = await open(t, { catalogs: [], onImportConfiguration: (value) => (calls.push(value), {}) });
+  const sources = ['Start', 'Middle', 'End'].map((name) => ({ name, repository: `https://github.com/acme/${name}` }));
+  const configuration = { catalog_version: 1, sources, note: 'x'.repeat(200_000) };
+  const text = JSON.stringify(configuration, null, 2);
+  await screen.send('I');
+  const size = Math.ceil(text.length / 7);
+  await screen.burst(Array.from({ length: 7 }, (_, index) => text.slice(index * size, (index + 1) * size)));
+  await screen.settle();
+  await screen.send(save, save);
+  assert.deepEqual(calls, [configuration]);
+});
+
+test('keys read together all edit the pasted text, and the review reads all of it', async (t) => {
+  const screen = await open(t, { catalogs: [] });
+  await screen.send('I', 'START\x7fMIDDLE\x7fEND');
+  assert.match(screen.frame(), /│ STARMIDDLEND /);
+  await screen.send(escape, 'I', `${JSON.stringify({ catalog_version: 1, sources: [team] })}!\x7f\x1b[115;5u`);
+  assert.match(screen.frame(), /Choose which catalogs to import:[\s\S]*\[x\] Team/);
 });
 
 test('a refused import stays in the review with its reason', async (t) => {

@@ -5,6 +5,8 @@ import {
 } from '@grasdouble/kitia-domain/installations';
 import { assertSupportedInventory } from '@grasdouble/kitia-domain/inventory';
 
+import { ownedRecord, verifiedCopies } from './ownership.js';
+
 export async function reviewUpdate({ root, paths, kind, scope, client }, { files }) {
   const target = validateInstallationTarget({ kind, scope, client });
   return { ...target, paths, expected: await files.fingerprint(root, paths) };
@@ -75,6 +77,7 @@ function setOwnership(lock, resource, source, fingerprints, previous = {}, repla
     source_path: sourcePath(resource),
     source_ref: source.sourceRef,
     ...ownershipMetadata(resource.kind, source, fingerprints, replacements, previous),
+    ...licenseMetadata(resource, previous),
     files: Object.fromEntries(
       Object.entries(fingerprints).map(([path, sha256]) => [
         path,
@@ -87,6 +90,20 @@ function setOwnership(lock, resource, source, fingerprints, previous = {}, repla
   };
 }
 
+// Kept with the copies, which can outlive their catalog. A record written without it takes it from the next change.
+function licenseMetadata({ licenseStatus }, { license_status: recorded }) {
+  const license = licenseStatus ?? recorded;
+  return license === undefined ? {} : { license_status: license };
+}
+
+// An empty collection is not kept: it says nothing.
+function forgetRecord(lock, { catalog, kind, id }) {
+  const collections = lock.sources[catalog];
+  delete collections[`${kind}s`][id];
+  if (!Object.keys(collections[`${kind}s`]).length) delete collections[`${kind}s`];
+  if (!Object.keys(collections).length) delete lock.sources[catalog];
+}
+
 function keepTree(trees, path, tree) {
   if (tree) trees[path] = tree;
 }
@@ -95,7 +112,7 @@ function skillTreeMetadata({ sourceTree, checkedTree }, fingerprints, replacemen
   const installed = {};
   const checked = {};
   for (const path of Object.keys(fingerprints)) {
-    if (!path.endsWith('/SKILL.md')) continue;
+    if (!/^[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(path)) continue;
     const replaced = Object.hasOwn(replacements, path);
     keepTree(installed, path, replaced ? sourceTree : previous.installed_skill_trees?.[path]);
     keepTree(checked, path, replaced ? checkedTree : previous.checked_catalog_trees?.[path]);
@@ -103,6 +120,7 @@ function skillTreeMetadata({ sourceTree, checkedTree }, fingerprints, replacemen
   return {
     ...(Object.keys(installed).length && { installed_skill_trees: installed }),
     ...(Object.keys(checked).length && { checked_catalog_trees: checked }),
+    ...verifiedCopies('skill', fingerprints, replacements, previous),
   };
 }
 
@@ -117,7 +135,9 @@ async function resourcePayload({ resource, scope, audit, ref }, operation, { sou
   validateResourceRequest(resource, scope);
   const sourceRef = ref ?? (await latestSkillRef(resource, source, operation));
   const inspection = await inspectResource(resource, source, sourceRef);
-  const replacements = buildReplacements(resource, inspection.files, scope, files.prepareInstruction);
+  // A symbolic link or a submodule has no content of its own to install.
+  const installable = inspection.files.filter(({ skippedReason }) => !skippedReason);
+  const replacements = buildReplacements(resource, installable, scope, files.prepareInstruction);
   return {
     sourceRef,
     sourceTree: inspection.sourceTree,
@@ -185,8 +205,12 @@ async function latestSkillRef(resource, source, operation) {
   return latest.ref;
 }
 
-function ownedPaths(operation, replacements, previous) {
-  const paths = operation === 'install' ? Object.keys(replacements) : Object.keys(previous.files ?? {});
+// The files that an operation can change. One that may be the user's own is left out, unless it is replaced.
+function ownedPaths(operation, replacements, previous, unproven) {
+  if (operation === 'install') return Object.keys(replacements);
+  const paths = Object.keys(previous.files ?? {}).filter(
+    (path) => !unproven.includes(path) || Object.hasOwn(replacements ?? {}, path),
+  );
   if (!paths.length) throw new Error('Installed resource has no owned files.');
   return paths;
 }
@@ -196,6 +220,8 @@ function modifiedFiles(paths, expected, expectedExecutable, previous) {
   return paths.filter((path) => {
     const { sha256, executable } = previous.files?.[path] ?? {};
     const permissions = expectedExecutable[path];
+    // A missing file is restored, or already removed.
+    if (expected[path] === null) return false;
     return expected[path] !== sha256 || (permissions !== undefined && permissions !== executable);
   });
 }
@@ -215,7 +241,7 @@ async function applyLifecycle(
   if (operation === 'uninstall') {
     return uninstallResource(request, files, lock, paths, expected, expectedExecutable);
   }
-  validateDestinations(operation, previous, replacements, expected);
+  validateDestinations(operation, previous, replacements, expected, request.force);
   const fingerprints = await files.replace(request.root, expected, replacements, expectedExecutable);
   const ownedFingerprints =
     operation === 'install' && previous
@@ -241,20 +267,23 @@ async function applyLifecycle(
 async function uninstallResource(request, files, lock, paths, expected, expectedExecutable) {
   const { root, resource } = request;
   await files.remove(root, expected, expectedExecutable);
-  delete lock.sources[resource.catalog][`${resource.kind}s`][resource.id];
+  forgetRecord(lock, resource);
   await files.writeLock(root, lock);
   return { removed: paths };
 }
 
-function validateDestinations(operation, previous, replacements, expected) {
+function untrackedDestinations(previous, replacements, expected) {
+  return Object.keys(replacements).filter((path) => !Object.hasOwn(previous.files, path) && expected[path] !== null);
+}
+
+function validateDestinations(operation, previous, replacements, expected, force) {
   if (operation === 'install' && Object.values(expected).some(Boolean)) {
     throw localConflict('Installation destination already exists.');
   }
-  if (operation !== 'update') return;
-  for (const path of Object.keys(replacements)) {
-    if (!Object.hasOwn(previous.files, path) && expected[path] !== null) {
-      throw localConflict(`Installation destination already exists: ${path}`);
-    }
+  if (operation !== 'update' || force) return;
+  const paths = untrackedDestinations(previous, replacements, expected);
+  if (paths.length) {
+    throw localConflict(`Installation destination already exists: ${paths[0]}`, { reviewConflict: true, paths });
   }
 }
 
@@ -277,24 +306,21 @@ function installationResult(operation, replacements, removed) {
 export async function reviewCatalogResourceLifecycle({ operation, ...request }, { source, files }) {
   validateOperation(operation);
   const payload = operation === 'uninstall' ? null : await resourcePayload(request, operation, { source, files });
-  const { lock, previous } = await readResourceLock(request, files);
-  validateResourceOwnership(operation, previous, request.resource);
+  const { lock, previous: recorded } = await readResourceLock(request, files);
+  validateResourceOwnership(operation, recorded, request.resource);
+  if (operation === 'install') validateSingleCatalog(lock, request.resource);
+  const { record: previous, ...ownership } = await recordFor(operation, request, recorded, { source, files });
   if (operation === 'install') validateSharedPin(previous, payload.sourceRef);
   const replacements = payload?.replacements;
-  const paths = ownedPaths(operation, replacements, previous);
+  const paths = ownedPaths(operation, replacements, previous, ownership.unproven);
   const reviewPaths = lifecycleReviewPaths(operation, paths, replacements);
   const expected = await files.fingerprint(request.root, reviewPaths);
   const expectedExecutable = files.executable ? await files.executable(request.root, reviewPaths) : {};
-  const modified = verifyReviewOwnership(
-    operation,
-    request.resource,
-    paths,
-    expected,
-    expectedExecutable,
-    previous,
-    request.force,
-  );
-  if (operation !== 'uninstall') validateDestinations(operation, previous, replacements, expected);
+  const modified = verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous, request.force);
+  if (operation !== 'uninstall') {
+    validateDestinations(operation, previous, replacements, expected, request.force);
+    if (operation === 'update') modified.push(...untrackedDestinations(previous, replacements, expected));
+  }
   return createLifecycleReview(
     operation,
     request,
@@ -306,6 +332,7 @@ export async function reviewCatalogResourceLifecycle({ operation, ...request }, 
     expectedExecutable,
     replacements,
     modified,
+    keptPaths(recorded, { operation, ownership, paths, replacements }),
   );
 }
 
@@ -332,6 +359,30 @@ function validateSharedPin(previous, sourceRef) {
   }
 }
 
+// A copy of the record that only holds what the catalog shipped, for the operations that replace or remove files.
+function recordFor(operation, { resource, root }, record, ports) {
+  if (operation === 'install') return { record, kept: [], unproven: [] };
+  return ownedRecord({ resource, root, record }, ports);
+}
+
+// The recorded files that stay on disk, and leave the lock.
+function keptPaths(recorded, { operation, ownership, paths, replacements }) {
+  if (operation === 'install') return [];
+  const kept = new Set([...ownership.kept, ...ownership.unproven]);
+  return Object.keys(recorded.files).filter(
+    (path) => kept.has(path) && !paths.includes(path) && !Object.hasOwn(replacements ?? {}, path),
+  );
+}
+
+// The same identifier from two catalogs would write to the same places.
+function validateSingleCatalog(lock, { catalog, kind, id }) {
+  const other = Object.keys(lock.sources).find((name) => name !== catalog && lock.sources[name][`${kind}s`]?.[id]);
+  if (other === undefined) return;
+  throw localConflict(
+    `${kind} ${id} is already installed from catalog ${other}; uninstall it before installing this one.`,
+  );
+}
+
 function validateResourceOwnership(operation, previous, resource) {
   if (operation === 'install') {
     validateAdditionalInstall(previous, resource);
@@ -346,20 +397,9 @@ function lifecycleReviewPaths(operation, paths, replacements) {
   return operation === 'update' ? [...new Set([...paths, ...Object.keys(replacements)])] : paths;
 }
 
-function isMissingEntryPoint(resource, path, expected) {
-  if (expected[path] !== null) return false;
-  if (resource.kind === 'skill') return path.endsWith('/SKILL.md');
-  return resource.kind === 'agent' || resource.kind === 'instruction';
-}
-
-function pathsToVerify(operation, resource, paths, expected) {
-  return operation === 'uninstall' ? paths.filter((path) => !isMissingEntryPoint(resource, path, expected)) : paths;
-}
-
-function verifyReviewOwnership(operation, resource, paths, expected, expectedExecutable, previous, force) {
+function verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous, force) {
   if (operation === 'install') return [];
-  const ownedPaths = pathsToVerify(operation, resource, paths, expected);
-  const modified = modifiedFiles(ownedPaths, expected, expectedExecutable, previous);
+  const modified = modifiedFiles(paths, expected, expectedExecutable, previous);
   if (modified.length && !force) {
     throw localConflict(`Installed file was modified: ${modified[0]}`, { reviewConflict: true, paths: modified });
   }
@@ -377,11 +417,12 @@ function createLifecycleReview(
   expectedExecutable,
   replacements,
   modified,
+  kept,
 ) {
   return {
     operation,
     request,
-    sourceRef: payload?.sourceRef ?? request.resource.sourceRef,
+    sourceRef: payload?.sourceRef ?? request.resource.sourceRef ?? previous?.source_ref,
     ...(payload?.sourceTree && { sourceTree: payload.sourceTree }),
     ...checkedTreeMetadata(operation, request, payload),
     lockSnapshot: JSON.stringify(lock),
@@ -391,6 +432,7 @@ function createLifecycleReview(
     expectedExecutable,
     replacements,
     modified,
+    kept,
     audit: payload?.audit,
     auditBlocked: payload?.auditBlocked ?? false,
   };

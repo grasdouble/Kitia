@@ -52,12 +52,12 @@ test('imports a new basic catalog with validated pinned references and no resour
   assert.equal('content' in published[0].indexes[0].index.resources[0], false);
 });
 
-test('reuses an identical custom catalog and publishes only the new pinned snapshot', async () => {
+test('refuses a configured catalog, whose index would be reduced to the references, even with the same settings', async () => {
   const source = collection('Team Tools');
   source.catalogs[0].mode = 'custom';
   source.catalogs[0].entries = [{ kind: 'skill', id: 'review', path: 'skills/review' }];
   const published = [];
-  await importCollection(source, {
+  const importing = importCollection(source, {
     catalogDefinitions: {
       async list() {
         return [
@@ -73,11 +73,11 @@ test('reuses an identical custom catalog and publishes only the new pinned snaps
     },
     collectionPublisher: publisherPort(published),
   });
-  assert.deepEqual(published[0].definitions, []);
-  assert.equal(published[0].indexes.length, 1);
+  await assert.rejects(importing, /already configured \(Team Tools\)/);
+  assert.deepEqual(published, []);
 });
 
-test('rejects import identity, configuration, and generated ID conflicts before publication', async () => {
+test('rejects a generated ID conflict before publication', async () => {
   let published = false;
   const ports = {
     catalogDefinitions: {
@@ -92,28 +92,6 @@ test('rejects import identity, configuration, and generated ID conflicts before 
     },
   };
   await assert.rejects(importCollection(collection(), ports), /identifier conflict/);
-  const conflict = collection('Team Tools');
-  conflict.catalogs[0].mode = 'custom';
-  conflict.catalogs[0].entries = [{ kind: 'skill', id: 'review', path: 'skills/review' }];
-  await assert.rejects(
-    importCollection(conflict, {
-      ...ports,
-      catalogDefinitions: {
-        async list() {
-          return [
-            {
-              id: 'team-tools',
-              name: 'Team Tools',
-              url: 'https://github.com/acme/new-tools',
-              setup: 'custom',
-              entries: [{ kind: 'skill', id: 'other', path: 'skills/other' }],
-            },
-          ];
-        },
-      },
-    }),
-    /configuration conflict/,
-  );
   assert.equal(published, false);
 });
 

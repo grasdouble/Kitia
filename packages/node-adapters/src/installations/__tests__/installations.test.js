@@ -18,12 +18,14 @@ import { createSourceInspection } from '../../source-inspection/index.js';
 import { createInstallationFiles, createStandaloneInstallations } from '../index.js';
 
 const exec = promisify(execFile);
+const refOne = '1'.repeat(40);
+const refTwo = '2'.repeat(40);
 
 test('standalone agent lifecycle follows pinned I5 records and lock ownership', async () => {
   const repository = await mkdtemp(join(tmpdir(), 'kitia-install-source-'));
   const root = await mkdtemp(join(tmpdir(), 'kitia-install-project-'));
-  const target = join(root, '.agents', 'agents', 'reviewer', 'reviewer.md');
-  const unrelated = join(root, '.agents', 'agents', 'reviewer', 'notes.txt');
+  const target = join(root, '.github', 'agents', 'reviewer.agent.md');
+  const unrelated = join(root, '.github', 'agents', 'notes.txt');
 
   try {
     await exec('git', ['init', '-q', repository]);
@@ -38,10 +40,11 @@ test('standalone agent lifecycle follows pinned I5 records and lock ownership', 
       catalog: 'Team',
       kind: 'agent',
       id: 'reviewer',
-      sourceRepository: repository,
+      sourceRepository: 'example/team',
       sourceRef: firstRef,
       path: 'agents/reviewer',
       entry: 'reviewer.md',
+      destinations: ['copilot'],
     };
     const lifecycle = createStandaloneInstallations({ source: createSourceInspection({ repositoryRoot: repository }) });
     await lifecycle.install({ root, resource, scope: 'project' });
@@ -54,7 +57,7 @@ test('standalone agent lifecycle follows pinned I5 records and lock ownership', 
     await rm(operationLock);
     const lockPath = join(root, '.agents', 'kitia-lock.json');
     let lock = JSON.parse(await readFile(lockPath, 'utf8'));
-    let fingerprint = lock.sources.Team.agents.reviewer.files['.agents/agents/reviewer/reviewer.md'].sha256;
+    let fingerprint = lock.sources.Team.agents.reviewer.files['.github/agents/reviewer.agent.md'].sha256;
     assert.equal(fingerprint, createHash('sha256').update('version one\n').digest('hex'));
 
     await writeFile(join(repository, 'agents', 'reviewer', 'reviewer.md'), 'version two\n');
@@ -67,7 +70,7 @@ test('standalone agent lifecycle follows pinned I5 records and lock ownership', 
     assert.equal(await readFile(target, 'utf8'), 'version two\n');
     lock = JSON.parse(await readFile(lockPath, 'utf8'));
     assert.equal(
-      lock.sources.Team.agents.reviewer.files['.agents/agents/reviewer/reviewer.md'].sha256,
+      lock.sources.Team.agents.reviewer.files['.github/agents/reviewer.agent.md'].sha256,
       createHash('sha256').update('version two\n').digest('hex'),
     );
     await lifecycle.uninstall({ root, resource: updated, scope: 'project' });
@@ -87,19 +90,19 @@ test(
       kind: 'skill',
       id: 'review',
       sourceRepository: 'example/team',
-      sourceRef: 'ref-one',
+      sourceRef: refOne,
       path: 'skills/review',
       entry: 'SKILL.md',
     };
     const source = {
       async latest() {
-        return { ref: 'ref-two' };
+        return { ref: refTwo };
       },
       async inspect(_resource, ref) {
         return {
           ref,
           files:
-            ref === 'ref-one'
+            ref === refOne
               ? [
                   { path: 'skills/review/SKILL.md', contents: 'version one\n', executable: true },
                   { path: 'skills/review/notes.md', contents: 'notes one\n' },
@@ -130,7 +133,7 @@ test(
         async publishLock(temporary, target) {
           assert.equal(await readFile(entry, 'utf8'), 'version two\n');
           assert.deepEqual(await readFile(target), oldLock);
-          assert.ok((await readFile(temporary, 'utf8')).includes('ref-two'));
+          assert.ok((await readFile(temporary, 'utf8')).includes(refTwo));
           throw new Error('injected inventory publication failure');
         },
       });
@@ -153,12 +156,12 @@ test(
 
 test('reviewed catalog agent update refuses a changed file and preserves bytes before apply', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-reviewed-agent-'));
-  const target = join(root, '.agents', 'agents', 'reviewer', 'reviewer.md');
+  const target = join(root, '.github', 'agents', 'reviewer.agent.md');
   const source = {
     async inspect(_resource, ref) {
       return {
         ref,
-        files: [{ path: 'agents/reviewer/reviewer.md', contents: ref === 'ref-one' ? 'version one' : 'version two' }],
+        files: [{ path: 'agents/reviewer/reviewer.md', contents: ref === refOne ? 'version one' : 'version two' }],
       };
     },
   };
@@ -168,9 +171,10 @@ test('reviewed catalog agent update refuses a changed file and preserves bytes b
     kind: 'agent',
     id: 'reviewer',
     sourceRepository: 'example/team',
-    sourceRef: 'ref-one',
+    sourceRef: refOne,
     path: 'agents/reviewer',
     entry: 'reviewer.md',
+    destinations: ['copilot'],
   };
 
   try {
@@ -178,7 +182,7 @@ test('reviewed catalog agent update refuses a changed file and preserves bytes b
     const review = await lifecycle.review({
       operation: 'update',
       root,
-      resource: { ...resource, sourceRef: 'ref-two' },
+      resource: { ...resource, sourceRef: refTwo },
       scope: 'project',
     });
     await writeFile(target, 'changed after review');
@@ -201,7 +205,7 @@ test(
       kind: 'skill',
       id: 'formatter',
       sourceRepository: 'example/team',
-      sourceRef: 'ref-one',
+      sourceRef: refOne,
       path: 'skills/formatter',
       entry: 'SKILL.md',
     };
@@ -210,7 +214,7 @@ test(
         return { ref, files: [{ path: 'skills/formatter/SKILL.md', contents: 'same content', executable: false }] };
       },
       async latest() {
-        return { ref: 'ref-two' };
+        return { ref: refTwo };
       },
     };
     const lifecycle = createStandaloneInstallations({ source });
@@ -220,7 +224,7 @@ test(
       const review = await lifecycle.review({
         operation: 'update',
         root,
-        resource: { ...resource, sourceRef: 'ref-two' },
+        resource: { ...resource, sourceRef: refTwo },
         scope: 'project',
       });
       await chmod(target, 0o755);
@@ -255,7 +259,7 @@ test('skill update follows latest upstream and safely reconciles its owned file 
       catalog: 'Team',
       kind: 'skill',
       id: 'formatter',
-      sourceRepository: repository,
+      sourceRepository: 'example/team',
       sourceRef: catalogRef,
       path: 'skills/formatter',
       entry: 'SKILL.md',
@@ -312,7 +316,7 @@ test('skill update follows repository HEAD when only a companion file changes', 
       catalog: 'Team',
       kind: 'skill',
       id: 'formatter',
-      sourceRepository: repository,
+      sourceRepository: 'example/team',
       sourceRef,
       path: 'skills/formatter',
       entry: 'SKILL.md',
@@ -336,10 +340,34 @@ test('skill update follows repository HEAD when only a companion file changes', 
     await Promise.all([rm(repository, { recursive: true, force: true }), rm(root, { recursive: true, force: true })]);
   }
 });
-for (const { kind, id, scope, path, entry } of [
-  { kind: 'skill', id: 'formatter', scope: 'user', path: 'skills/formatter', entry: 'SKILL.md' },
-  { kind: 'agent', id: 'reviewer', scope: 'user', path: 'agents/reviewer', entry: 'reviewer.md' },
-  { kind: 'instruction', id: 'review', scope: 'project', path: 'instructions/review', entry: 'review.md' },
+for (const { kind, id, scope, path, entry, destination, installed } of [
+  {
+    kind: 'skill',
+    id: 'formatter',
+    scope: 'user',
+    path: 'skills/formatter',
+    entry: 'SKILL.md',
+    destination: 'mistral',
+    installed: '.vibe/skills/formatter/SKILL.md',
+  },
+  {
+    kind: 'agent',
+    id: 'reviewer',
+    scope: 'user',
+    path: 'agents/reviewer',
+    entry: 'reviewer.md',
+    destination: 'copilot',
+    installed: '.copilot/agents/reviewer.agent.md',
+  },
+  {
+    kind: 'instruction',
+    id: 'review',
+    scope: 'project',
+    path: 'instructions/review',
+    entry: 'review.md',
+    destination: 'claude',
+    installed: '.claude/rules/review.md',
+  },
 ]) {
   test(`${kind} ${scope} lifecycle installs its supported destination`, async () => {
     const root = await mkdtemp(join(tmpdir(), `kitia-${kind}-${scope}-`));
@@ -353,15 +381,17 @@ for (const { kind, id, scope, path, entry } of [
       kind,
       id,
       sourceRepository: 'example/team',
-      sourceRef: 'pinned-ref',
+      sourceRef: refOne,
       path,
       entry,
+      destinations: [destination],
     };
-    const target = join(root, '.agents', `${kind}s`, id, entry);
+    const target = join(root, installed);
 
     try {
       await createStandaloneInstallations({ source }).install({ root, resource, scope });
-      assert.equal(await readFile(target, 'utf8'), `${kind} payload`);
+      const text = await readFile(target, 'utf8');
+      assert.equal(text, kind === 'instruction' ? `---\npaths: ["**"]\n---\n\n${kind} payload` : `${kind} payload`);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -370,15 +400,16 @@ for (const { kind, id, scope, path, entry } of [
 
 test('standalone lifecycle refuses modified owned files and mismatched provenance', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-install-safety-'));
-  const target = join(root, '.agents', 'agents', 'reviewer', 'reviewer.md');
+  const target = join(root, '.github', 'agents', 'reviewer.agent.md');
   const resource = {
     catalog: 'Team',
     kind: 'agent',
     id: 'reviewer',
     sourceRepository: 'org/team',
-    sourceRef: 'pinned-ref',
+    sourceRef: refOne,
     path: 'agents/reviewer',
     entry: 'reviewer.md',
+    destinations: ['copilot'],
   };
   const source = {
     async inspect(record, ref) {

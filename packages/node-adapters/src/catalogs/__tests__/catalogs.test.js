@@ -249,7 +249,7 @@ test('refreshes a pinned repository snapshot with configured resources and nativ
         ['not-declared', undefined],
       ],
     );
-    assert.equal(snapshot.resources[2].apply_to, '**/*.js');
+    assert.deepEqual(snapshot.resources[2].apply_to, ['**/*.js']);
     assert.equal(snapshot.resources[2].description, 'Rules for JavaScript files. Keep changes local.');
     assert.deepEqual(
       snapshot.plugins.map(({ client }) => client),
@@ -498,6 +498,8 @@ test('reads plugin offers and keeps offers without preview paths', async () => {
         name: 'review',
         marketplace: 'market',
         repository: 'org/team',
+        sourceRepository: 'org/team',
+        sourceRef,
         ref: sourceRef,
         packagePath: 'plugins/review',
         version: '1.2.0',
@@ -513,6 +515,8 @@ test('reads plugin offers and keeps offers without preview paths', async () => {
         name: 'review',
         marketplace: 'market',
         repository: 'org/team',
+        sourceRepository: 'org/team',
+        sourceRef,
         ref: sourceRef,
       },
     ]);

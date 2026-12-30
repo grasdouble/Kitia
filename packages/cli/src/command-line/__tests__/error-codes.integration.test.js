@@ -241,7 +241,15 @@ test('AMBIGUOUS_RESOURCE is reported when both scopes share the replaced copy', 
     lock_version: 1,
     catalog: 'grasdouble/Kitia',
     sources: {
-      Team: { skills: { review: { files: { [entryPath]: { sha256: '0'.repeat(64), executable: false } } } } },
+      Team: {
+        skills: {
+          review: {
+            source_repository: 'fixture/team',
+            source_path: 'skills/review',
+            files: { [entryPath]: { sha256: '0'.repeat(64), executable: false } },
+          },
+        },
+      },
     },
   });
   const before = await filesIn(target);

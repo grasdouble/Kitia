@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { createContributionAdapter } from '../index.js';
@@ -49,5 +49,19 @@ test('native plugin contribution rejects a file above the plugin package file li
     await assert.rejects(adapter.inspect(request), (error) => error.code === 'size-limit');
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('native plugin contribution refuses local dependencies and caches, which it would not publish', async () => {
+  for (const path of ['node_modules/x/index.js', '.cache/x', 'lib/__pycache__/x.pyc']) {
+    const { root, adapter } = await pluginFixture(10);
+    try {
+      const file = join(root, path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, 'local');
+      await assert.rejects(adapter.inspect(request), /Remove local metadata or dependencies before reviewing/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   }
 });

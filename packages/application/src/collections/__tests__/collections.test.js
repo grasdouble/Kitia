@@ -75,7 +75,7 @@ test('rejects a configured catalog identity conflict before atomic publication',
         },
       },
     }),
-    /catalog name or repository conflict/i,
+    /already configured \(Team Tools\)/,
   );
   assert.equal(published, false);
 });

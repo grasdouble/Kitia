@@ -119,7 +119,7 @@ async function fixture(t, github = {}) {
   );
   const skill = join(root, 'project', '.agents/skills/review/SKILL.md');
   await mkdir(dirname(skill), { recursive: true });
-  await writeFile(skill, '# Review\n');
+  await writeFile(skill, '---\nname: review\ndescription: Review changes\n---\n# Review\n');
   const resolver = createContributionResolver({
     cwd: join(root, 'project'),
     home: join(root, 'home'),
@@ -316,10 +316,11 @@ test('the commit is of the GitHub account, and the local Git settings do not cha
   Object.assign(process.env, Object.fromEntries(added), { GIT_CONFIG_COUNT: '4' });
   t.after(() => added.forEach(([key]) => delete process.env[key]));
 
-  await writeFile(skill, '# Review\r\n');
+  const text = '---\r\nname: review\r\ndescription: Review changes\r\n---\r\n# Review\r\n';
+  await writeFile(skill, text);
   assert.equal((await send(await review())).submitted, true);
   const [branch] = await branches('acme/tools');
   const person = 'Me Myself <7+me@users.noreply.github.com>';
   assert.equal(await log('acme/tools', branch, '%an <%ae>|%cn <%ce>'), `${person}|${person}`);
-  assert.equal(await show('acme/tools', `${branch}:skills/review/SKILL.md`), '# Review\r\n');
+  assert.equal(await show('acme/tools', `${branch}:skills/review/SKILL.md`), text);
 });

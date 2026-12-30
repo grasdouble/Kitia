@@ -29,27 +29,29 @@ function facetOptions(resources, field) {
   return uniqueValues(resources.flatMap(facetValues[field]));
 }
 
-function matchesInventoryFacets(resource, { kind, catalog, license }) {
+function matchesInventoryFacets(resource, { kind, catalog, license }, matchesLicense) {
   return (
     (!kind || resource.kind === kind) &&
     (!catalog || resource.catalog === catalog) &&
-    (!license || [resource.licenseStatus, resource.licenseSpdx].includes(license))
+    (!license || matchesLicense(resource, license))
   );
 }
 
 // As in the legacy terminal, each facet offers only what the other facets leave listed. Cycling through the
 // catalogs follows the kind alone.
-function narrowedFacets(resources, { filter, showUnmanaged }) {
+function narrowedFacets(resources, { filter, showUnmanaged }, matchesLicense) {
   const listed = resources.filter((resource) => showUnmanaged || resource.managed);
   const offered = (field, others) =>
     facetOptions(
-      listed.filter((resource) => matchesInventoryFacets(resource, others)),
+      listed.filter((resource) => matchesInventoryFacets(resource, others, matchesLicense)),
       field,
     );
+  // A license written in an unusual way is offered as it can be matched.
+  const matched = (license) => listed.some((resource) => matchesLicense(resource, license));
   return {
     kind: offered('kind', { ...filter, kind: '' }),
     catalog: offered('catalog', { ...filter, catalog: '' }),
-    license: offered('license', { ...filter, license: '' }),
+    license: offered('license', { ...filter, license: '' }).filter(matched),
     cycledCatalog: offered('catalog', { kind: filter.kind }),
   };
 }
@@ -92,12 +94,12 @@ function orderedRows(rows, sort) {
   return rows;
 }
 
-function filterResources(resources, { scope, filter, showUnmanaged }) {
+function filterResources(resources, { scope, filter, showUnmanaged }, matchesLicense) {
   const terms = filter.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const rows = resources.filter(
     (resource) =>
       (showUnmanaged || resource.managed) &&
-      matchesInventoryFacets(resource, filter) &&
+      matchesInventoryFacets(resource, filter, matchesLicense) &&
       matchesSearch(resource, scope, terms),
   );
   return orderedRows(rows, filter.sort);
@@ -125,12 +127,13 @@ function useSelectedResource(visible, selected) {
 }
 
 // `presentInventory` shows the resources in the way of the host, which the filters, the order and the search follow.
-export function createInstalledDashboardView({ InventoryScreen, presentInventory }) {
+// `matchesLicense` tells whether a resource has the chosen license.
+export function createInstalledDashboardView({ InventoryScreen, presentInventory, matchesLicense }) {
   return function InstalledDashboard(props) {
     const [view, setView] = props.view;
     const current = useMemo(() => presentInventory(props.current, props.other), [props.current, props.other]);
     const resources = current?.resources ?? [];
-    const visible = filterResources(resources, { ...view, scope: props.scope });
+    const visible = filterResources(resources, { ...view, scope: props.scope }, matchesLicense);
     return h(InventoryScreen, {
       ...props,
       current,
@@ -141,7 +144,7 @@ export function createInstalledDashboardView({ InventoryScreen, presentInventory
       switchScope: scopeSwitch(props, setView),
       scopes: scopeChoices,
       orders: orderChoices,
-      facets: narrowedFacets(resources, view),
+      facets: narrowedFacets(resources, view, matchesLicense),
       resources,
       visible,
       resource: useSelectedResource(visible, view.selected),

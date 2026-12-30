@@ -172,7 +172,7 @@ test('standalone install argv emits warning report and dry-run leaves target unt
     JSON.stringify({
       catalog_version: 1,
       catalog_name: 'Team',
-      source_repository: repository,
+      source_repository: 'example/team',
       source_ref: sourceRef,
       resources: [
         {
@@ -226,7 +226,7 @@ test('standalone install argv emits warning report and dry-run leaves target unt
     catalog: 'Team',
     kind: 'skill',
     id: 'review',
-    sourceRepository: repository,
+    sourceRepository: 'example/team',
     sourceRef,
     path: 'skills/review',
     entry: 'SKILL.md',
@@ -482,7 +482,7 @@ test('force updates and uninstalls only reviewed owned changes and operation loc
   assert.equal(removed.code, 0);
   await assert.rejects(readFile(target), { code: 'ENOENT' });
   const lock = JSON.parse(await readFile(join(fixture.project, '.agents', 'kitia-lock.json'), 'utf8'));
-  assert.equal(lock.sources.Team.skills.review, undefined);
+  assert.deepEqual(lock.sources, {});
 });
 
 test('standalone argv honors User and Project destination rules and reports invalid combinations', async (t) => {

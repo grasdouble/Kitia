@@ -36,6 +36,20 @@ function restoreMetadata(edited, original) {
   if (isMap(metadata) && !metadata.items.length && !original.has('metadata')) edited.delete('metadata');
 }
 
+// The GitHub CLI writes the address of the repository, and older versions its name.
+function repositoryName(value) {
+  return String(value)
+    .toLowerCase()
+    .replace(/^https:\/\/github\.com\//, '')
+    .replace(/(?:\.git)?\/?$/, '');
+}
+
+// Installing removes the blank lines before the text and ends its last line.
+function restoredBody(body, original) {
+  const installed = original.replace(/^[\r\n]+/, '').replace(/([^\n])$/, '$1\n');
+  return body === installed ? original : body;
+}
+
 export function normalizeNativeSkillEntry(contents, { source, repository, path, pin, tree }) {
   const original = skillEntry(source);
   const edited = skillEntry(contents);
@@ -43,7 +57,7 @@ export function normalizeNativeSkillEntry(contents, { source, repository, path, 
   if (
     !isMap(metadata) ||
     metadata.get('github-path') !== path ||
-    String(metadata.get('github-repo')).toLowerCase() !== repository ||
+    repositoryName(metadata.get('github-repo')) !== repository ||
     (metadata.get('github-pinned') !== pin && (!tree || metadata.get('github-tree-sha') !== tree))
   ) {
     throw new Error('Native skill entry provenance does not match the pinned catalog source');
@@ -52,5 +66,5 @@ export function normalizeNativeSkillEntry(contents, { source, repository, path, 
   const header = isDeepStrictEqual(edited.document.toJS(), original.document.toJS())
     ? original.header
     : `---\n${edited.document.toString()}---\n`;
-  return Buffer.from(header + edited.body);
+  return Buffer.from(header + restoredBody(edited.body, original.body));
 }

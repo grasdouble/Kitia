@@ -21,6 +21,7 @@ import { createNativeMarketplaceClients } from '@grasdouble/kitia-node-adapters/
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { writeJson } from '../command-line/output.js';
 import { findCatalogResource } from '../command-line/resources.js';
+import { pluginHelp, wantsHelp } from './help.js';
 import { runNativePluginLifecycleCommand } from './lifecycle.js';
 
 const nativeClients = ['claude', 'copilot', 'omp'];
@@ -528,6 +529,10 @@ async function runPluginCommand(args, ctx) {
 }
 
 export async function runPluginArgv(command, args, ctx) {
+  if (wantsHelp(args)) {
+    ctx.stdout.write(pluginHelp);
+    return 0;
+  }
   if (command === 'plugin') return runPluginCommand(args, ctx);
   if (command === 'check') return runPluginInventory(args, ctx, { check: true });
   if (pluginOperations.has(command)) return runLifecycleArgv(command, args, ctx);

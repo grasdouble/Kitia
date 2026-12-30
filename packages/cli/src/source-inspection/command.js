@@ -7,6 +7,7 @@ import {
 import { parseOptions, invalidArgument } from '../command-line/options.js';
 import { writeJson } from '../command-line/output.js';
 import { unavailableCatalog } from '../command-line/resources.js';
+import { auditLines } from './audit.js';
 
 const standaloneKinds = new Set(['skill', 'agent', 'instruction']);
 const pluginClients = new Set(['claude', 'copilot', 'omp']);
@@ -118,11 +119,7 @@ function printResource(resource, stdout) {
 
 function printAudit(audit, stdout) {
   stdout.write(`Audit: ${audit.complete ? 'complete' : 'incomplete'}; ${audit.findings.length} finding(s)\n`);
-  for (const finding of audit.findings) {
-    stdout.write(
-      `  ${terminalText(finding.code)}${finding.path ? ` · ${terminalText(finding.path)}` : ''}${finding.reason ? ` · ${terminalText(finding.reason)}` : ''}\n`,
-    );
-  }
+  for (const line of auditLines(audit)) stdout.write(`  ${terminalText(line)}\n`);
 }
 
 function printPreview(inspection, stdout, audit = true) {

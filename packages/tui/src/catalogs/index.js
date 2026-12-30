@@ -1,3 +1,4 @@
+import { matchesLicense } from '@grasdouble/kitia-domain/catalogs';
 import { catalogFacetOptions, catalogSortChoices, createCatalogList } from '@grasdouble/kitia-react-ui/catalogs';
 import { Box, useBoxMetrics, useFocusManager, useInput } from 'ink';
 import {
@@ -104,7 +105,10 @@ function matchingLicenses(resources, catalog, kind) {
   const matching = resources.filter(
     (resource) => (!catalog || resource.catalog === catalog) && (!kind || resource.kind === kind),
   );
-  return catalogFacetOptions(matching, []).licenses;
+  // As in the legacy TUI, a license written in an unusual way is offered as it can be matched.
+  return catalogFacetOptions(matching, []).licenses.filter((license) =>
+    matching.some((resource) => matchesLicense(resource, license)),
+  );
 }
 
 // Each facet offers the values that can still match under the catalog and kind already chosen.
@@ -376,14 +380,17 @@ function CatalogLayout({ controls, options }) {
   return catalogLayout(screen, { controls, rows, resource, bounded, onScroll, menu });
 }
 
-const CatalogList = createCatalogList({
-  Controls: CatalogControls,
-  Filter: CatalogSearch,
-  Facet: CatalogFacet,
-  Sort: CatalogSort,
-  Layout: CatalogLayout,
-  Option: CatalogOption,
-});
+const CatalogList = createCatalogList(
+  {
+    Controls: CatalogControls,
+    Filter: CatalogSearch,
+    Facet: CatalogFacet,
+    Sort: CatalogSort,
+    Layout: CatalogLayout,
+    Option: CatalogOption,
+  },
+  matchesLicense,
+);
 
 function useSearch(props, selected, patch) {
   const search = (filter) => {

@@ -6,7 +6,7 @@ import {
   listPluginSourceRevisions,
   listSourceRevisions,
 } from '@grasdouble/kitia-application/source-inspection';
-import { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
+import { groupPluginOffers, spdxExpression } from '@grasdouble/kitia-domain/catalogs';
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { createSourceInspection } from '../source-inspection/index.js';
@@ -53,12 +53,14 @@ async function catalogResources(catalogIndex, catalogDefinitions) {
 
 function decorate(resource, all, localDescription) {
   const source = resource.managed ? matchInstalledResource(resource, all) : undefined;
+  // The catalog tells the license while it lists the resource, then the installation does.
+  const licenseStatus = source?.licenseStatus ?? resource.licenseStatus;
   return {
     ...resource,
     key: identity(resource),
     name: source?.name ?? resource.id,
-    licenseStatus: source?.licenseStatus,
-    licenseSpdx: source?.licenseSpdx,
+    licenseStatus,
+    licenseSpdx: spdxExpression(licenseStatus),
     description: source?.description ?? localDescription,
     sourceKey: source ? identity(source) : undefined,
     updateAvailable: resource.issues.some(({ code }) => code === 'UPDATE_AVAILABLE') && resource.issues.length === 1,

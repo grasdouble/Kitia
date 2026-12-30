@@ -85,8 +85,17 @@ test('installation inspection is read-only and reports changed managed files und
       join(target, '.agents/kitia-lock.json'),
       JSON.stringify({
         lock_version: 1,
+        catalog: 'grasdouble/Kitia',
         sources: {
-          Alpha: { skills: { review: { files: { [file]: { sha256: '0'.repeat(64), executable: false } } } } },
+          Alpha: {
+            skills: {
+              review: {
+                source_repository: 'acme/tools',
+                source_path: 'skills/review',
+                files: { [file]: { sha256: '0'.repeat(64), executable: false } },
+              },
+            },
+          },
         },
       }),
     );

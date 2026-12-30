@@ -63,7 +63,8 @@ function validateIndex(value, definition) {
 }
 
 function applyToValue(value) {
-  if (typeof value === 'string') return value;
+  // Indexes of earlier versions can hold a single pattern as text.
+  if (typeof value === 'string') return [value];
   if (Array.isArray(value)) return value.filter((pattern) => typeof pattern === 'string');
   throw new Error('Invalid applyTo');
 }
@@ -125,6 +126,7 @@ function retainedDescriptionFields(resource) {
   for (const key of discoveryMetadata) {
     if (Object.hasOwn(resource, key)) fields[key] = resource[key];
   }
+  if (typeof fields.apply_to === 'string') fields.apply_to = [fields.apply_to];
   return fields;
 }
 
@@ -186,6 +188,8 @@ function pluginRecord(plugin, index, catalog) {
     name,
     marketplace,
     repository: index.source_repository,
+    sourceRepository: index.source_repository,
+    sourceRef: index.source_ref,
     ref: index.source_ref,
     ...pluginDetails(value),
   };

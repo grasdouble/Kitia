@@ -2,7 +2,7 @@ import { catalogRepositoryId } from './registry.js';
 
 export { assertImportSize } from './import-size.js';
 export { CATALOG_PRESETS } from './presets.js';
-export { catalogRepositoryId, readRegistryDocument, registryCatalog } from './registry.js';
+export { catalogRepositoryId, checkRegistryChange, readRegistryDocument, registryCatalog } from './registry.js';
 
 // The entries of a definition. Forms give them as mappings, the paths of each kind, where a blank one maps nothing.
 export function catalogEntries({ entries, mappings = {} }) {

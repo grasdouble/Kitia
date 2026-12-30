@@ -17,7 +17,9 @@ function print(stdout, text) {
 }
 
 function fail(stderr, message) {
-  stderr.write(`kitia: ${terminalLine(message)}\n`);
+  // Several problems, or what Git says, take a line each.
+  const lines = message.trimEnd().split(/\r?\n/).map(terminalLine);
+  stderr.write(`kitia: ${lines.join('\n')}\n`);
   return 1;
 }
 

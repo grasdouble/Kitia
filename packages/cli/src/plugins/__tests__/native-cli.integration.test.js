@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { createCatalogIndexReader } from '@grasdouble/kitia-node-adapters/catalogs';
+
+import { runCli } from '../../command-line/index.js';
 import { runPluginArgv } from '../command.js';
 import { claudeHelp } from './claude-help.js';
 import { nativeFixtureEnvironment } from './native-fixture.js';
@@ -11,6 +14,22 @@ import { nativeFixtureEnvironment } from './native-fixture.js';
 function stream() {
   let value = '';
   return { write: (chunk) => (value += chunk), read: () => value };
+}
+
+// The offers as a refresh writes them, read by the reader of the product.
+async function indexedPlugins(indexDirectory, plugins) {
+  await mkdir(indexDirectory, { recursive: true });
+  const index = {
+    catalog_version: 1,
+    catalog_name: 'Team',
+    source_repository: 'acme/team',
+    source_ref: 'a'.repeat(40),
+    resources: [],
+    plugins,
+  };
+  await writeFile(join(indexDirectory, 'team.json'), JSON.stringify(index));
+  const catalogDefinitions = { list: async () => [{ id: 'team', name: 'Team' }] };
+  return createCatalogIndexReader({ catalogDefinitions, indexDirectory });
 }
 
 const nativeFixture = `
@@ -109,27 +128,9 @@ async function fixture(t, { failCopilot = false, confirm = async () => true } = 
     stdin: process.stdin,
     confirm,
     catalogDefinitions: { list: async () => [] },
-    catalogIndex: {
-      async read() {
-        return {
-          resources: [
-            {
-              kind: 'plugin',
-              catalog: 'Team',
-              client: 'claude',
-              id: 'review@team',
-              name: 'review',
-              marketplace: 'team',
-              sourceRepository: 'https://github.com/acme/team',
-              sourceRef: 'a'.repeat(40),
-              packagePath: 'plugins/review',
-            },
-          ],
-          unavailable: [],
-          empty: [],
-        };
-      },
-    },
+    catalogIndex: await indexedPlugins(join(root, 'indexes'), [
+      { client: 'claude', id: 'review@team', marketplace: 'team', sourcePath: 'plugins/review' },
+    ]),
   };
   t.after(() => rm(root, { recursive: true, force: true }));
   return { ctx, calls, stdout, stderr };
@@ -216,19 +217,11 @@ const catalogPlugins = { claude: 'review@team', copilot: 'review@copilot-team', 
 // Runs `install plugin` for the offer of one client, against clients in the state that `env` describes.
 async function installFor(t, client, env, confirm) {
   const setup = await fixture(t, { confirm });
-  const { read } = setup.ctx.catalogIndex;
   Object.assign(setup.ctx.env, env);
   const id = catalogPlugins[client];
-  setup.ctx.catalogIndex.read = async () => {
-    const snapshot = await read();
-    const resources = snapshot.resources.map((resource) => ({
-      ...resource,
-      client,
-      id,
-      marketplace: id.split('@')[1],
-    }));
-    return { ...snapshot, resources };
-  };
+  setup.ctx.catalogIndex = await indexedPlugins(join(setup.ctx.cwd, 'indexes'), [
+    { client, id, marketplace: id.split('@')[1], sourcePath: 'plugins/review' },
+  ]);
   const run = () => runPluginArgv('install', ['plugin', id, '--catalog', 'Team', '--client', client], setup.ctx);
   const changes = async () =>
     (await callLog(setup.calls)).split('\n').filter((call) => / plugin (marketplace add|install) /.test(call));
@@ -325,4 +318,18 @@ test('Claude command approvals require a second exact-digest confirmation', asyn
   assert.match(prompts[1], /claude plugin install review@team/);
   assert.match(prompts[1], /f{64}/);
   assert.match(log, /--accept-command f{64}/);
+});
+
+test('every form of the plugin help succeeds', async (t) => {
+  const { ctx, calls } = await fixture(t);
+  const forms = ['plugin', 'plugin list', 'plugin marketplace', 'plugin marketplace list', 'plugin contribute'];
+  for (const form of [...forms, 'plugin enable', 'install plugin', 'enable plugin', 'enable', 'check --kind plugin']) {
+    for (const flag of ['--help', '-h']) {
+      const stdout = stream();
+      const status = await runCli([...form.split(' '), flag], { ...ctx, stdout });
+      assert.equal(status, 0, form);
+      assert.match(stdout.read(), /^Usage:\n {2}kitia plugin list /, form);
+    }
+  }
+  assert.equal(await callLog(calls), '');
 });

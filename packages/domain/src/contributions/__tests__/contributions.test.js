@@ -190,3 +190,9 @@ test('a placeholder in a URL, or a URL without a password, is not a secret', () 
     assert.equal(quotedAsMessage(text), undefined, text);
   }
 });
+
+test('a Google key is a secret, also with a dash or an underscore', () => {
+  for (const key of ['AIzaSyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY', 'AIzaSyD_9tSrke72PouQMnMX_a7eZSW0jkFMBWY'])
+    assert.equal(mayContainSecret(`The key is ${key}.`), true, key);
+  assert.equal(mayContainSecret('AIzaSyD-9tSrke72'), false);
+});

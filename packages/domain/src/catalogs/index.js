@@ -22,13 +22,15 @@ function containsLicenseIdentifier(node, identifier) {
   );
 }
 
-function matchesLicense(resource, license) {
+/** Whether a resource has the license: one identifier of its SPDX expression, the whole expression, or the exact value that it declares. */
+export function matchesLicense(resource, license) {
+  const licenseSpdx = resource.licenseSpdx ?? spdxExpression(resource.licenseStatus);
   const filterExpression = parseSpdxExpression(license);
   if (filterExpression?.license && Object.keys(filterExpression).length === 1) {
-    const resourceExpression = parseSpdxExpression(resource.licenseSpdx);
+    const resourceExpression = parseSpdxExpression(licenseSpdx);
     return Boolean(resourceExpression && containsLicenseIdentifier(resourceExpression, filterExpression.license));
   }
-  if (filterExpression) return resource.licenseSpdx === license;
+  if (filterExpression) return licenseSpdx === license;
   return resource.licenseStatus === license;
 }
 

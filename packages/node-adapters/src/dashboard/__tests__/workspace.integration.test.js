@@ -51,7 +51,7 @@ async function fixture(t) {
     JSON.stringify({
       catalog_version: 1,
       catalog_name: 'Team',
-      source_repository: repository,
+      source_repository: 'fixture/team',
       source_ref: ref,
       resources: [
         {
@@ -181,6 +181,52 @@ test('dashboard lifecycle apply requires confirmation and maintenance actions us
   await assert.rejects(actions.requestUpdate(), /Update with your original installer/);
   assert.equal(takeUpdate(), undefined);
   assert.equal(fetchCalls, 1);
+});
+
+test('an installed resource keeps its license once its catalog is gone, and an old lock without one still reads', async (t) => {
+  const { create, project, config } = await fixture(t);
+  const { actions } = create();
+  const index = join(config, 'source-catalogs/team.json');
+  const listed = async () =>
+    (await actions.inventory({ scope: 'project' })).resources.find(({ id }) => id === 'review');
+  const shown = async () => {
+    const { licenseStatus, licenseSpdx } = await listed();
+    return [licenseStatus, licenseSpdx];
+  };
+  const document = JSON.parse(await readFile(index, 'utf8'));
+  const offer = async (license) => {
+    document.resources[0].license_status = license;
+    await writeFile(index, JSON.stringify(document));
+  };
+  await offer('MIT  OR Apache-2.0');
+  const skill = (await actions.browse()).resources.find(({ id }) => id === 'review');
+  const review = await actions.review({ id: skill.key, scope: 'project', operation: 'install' });
+  await actions.apply({ token: review.token, confirmed: true });
+
+  // The catalog tells the license as long as it lists the resource.
+  await offer('Apache-2.0');
+  assert.deepEqual(await shown(), ['Apache-2.0', 'Apache-2.0']);
+  await rm(index);
+  assert.deepEqual(await shown(), ['MIT  OR Apache-2.0', 'MIT OR Apache-2.0']);
+
+  const lock = join(project, '.agents/kitia-lock.json');
+  const old = JSON.parse(await readFile(lock, 'utf8'));
+  delete old.sources.Team.skills.review.license_status;
+  await writeFile(lock, JSON.stringify(old));
+  assert.deepEqual(await shown(), [undefined, undefined]);
+  await offer('MIT');
+  assert.deepEqual(await shown(), ['MIT', 'MIT']);
+});
+
+test('an unmanaged copy whose frontmatter is not strict YAML still shows its description', async (t) => {
+  const { create, project } = await fixture(t);
+  await put(
+    project,
+    '.claude/skills/project-only/SKILL.md',
+    '---\nname: project-only\ndescription: Use when: it breaks\n---\n',
+  );
+  const [resource] = (await create().actions.inventory({ scope: 'project' })).resources;
+  assert.equal(resource.description, 'Use when: it breaks');
 });
 
 test('a version that cannot be compared is not offered, and a registry failure is told apart', async (t) => {

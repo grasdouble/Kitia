@@ -2,6 +2,8 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 
+import { managedPath } from '../installations/paths.js';
+
 const FILE_LIMIT = 500;
 const BYTE_LIMIT = 1024 * 1024;
 export const INSTALLED_TOTAL_BYTE_LIMIT = 2 * 1024 * 1024;
@@ -186,7 +188,8 @@ async function readInstalledFile(root, path, index, remainingBytes) {
 }
 
 export async function readInstalledEntryHeader(root, path) {
-  const { absolute, stat } = await checkedPath(root, path, 'file');
+  const absolute = await managedPath(root, path);
+  const stat = await lstat(absolute);
   const bytes = await readBoundedBytes(absolute, stat, Math.min(stat.size, 16 * 1024));
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: bytes.length < stat.size });
 }

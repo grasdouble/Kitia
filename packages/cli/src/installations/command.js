@@ -16,6 +16,7 @@ import { createInstalledInventoryReader, resolveInventoryRoot } from '@grasdoubl
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { createReport, errorDiagnostic, writeJson } from '../command-line/output.js';
 import { failure, findCatalogResource, standaloneKinds } from '../command-line/resources.js';
+import { auditLines } from '../source-inspection/audit.js';
 import { terminalLine } from '../source-inspection/installed.js';
 
 const optionSpec = {
@@ -136,7 +137,8 @@ function forceConflicts(review) {
   const owned = review.previous?.files ?? {};
   return Object.entries(review.expected ?? {}).flatMap(([path, current]) => {
     const baseline = owned[path];
-    if (!baseline) return [];
+    if (current === null) return [];
+    if (!baseline) return review.replacements?.[path] ? [{ path, current, modeChanged: false }] : [];
     const contentChanged = current !== baseline.sha256;
     const modeChanged =
       baseline.executable !== undefined &&
@@ -163,7 +165,7 @@ function isResourceEntryPath(resource, path) {
 }
 
 function isForgottenEntry(review, resource, path) {
-  return review.expected?.[path] === null && isResourceEntryPath(resource, path);
+  return review.operation === 'uninstall' && review.expected?.[path] === null && isResourceEntryPath(resource, path);
 }
 
 function addUninstallPathAction(report, identity, resource, review, path, forgotEntry) {
@@ -198,12 +200,16 @@ function addPlannedActions(report, identity, resource, review) {
 function addReviewPlan(report, resource, review, unchanged = false) {
   const identity = reportIdentity(resource);
   report.resources.push({ ...identity, status: unchanged ? 'current' : 'planned' });
+  report.messages.push(...keptLines(review));
   addForceWarnings(report, review);
   if (review.auditBlocked) {
     report.status = 'attention';
     report.warnings.push({
       code: 'AUDIT_BLOCKED',
-      message: 'Standalone resource audit findings or incomplete coverage block installation.',
+      message: [
+        'Standalone resource audit findings or incomplete coverage block installation.',
+        ...auditLines(review.audit),
+      ].join(' '),
     });
     return;
   }
@@ -250,9 +256,7 @@ async function selectedRef(resource, source, requestedRef) {
 function appendAuditPrompt(lines, audit) {
   if (!audit) return;
   lines.push(`  Audit coverage: ${audit.complete ? 'complete' : 'incomplete'}`);
-  for (const finding of audit.findings ?? []) {
-    lines.push(terminalLine(`  Finding ${finding.code}${finding.path ? ` (${finding.path})` : ''}`));
-  }
+  lines.push(...auditLines(audit).map((line) => terminalLine(`  ${line}`)));
 }
 
 function appendReviewPaths(lines, resource, review) {
@@ -260,6 +264,11 @@ function appendReviewPaths(lines, resource, review) {
     const description = isForgottenEntry(review, resource, path) ? `Forget missing entry point: ${path}` : path;
     lines.push(`  ${terminalLine(description)}`);
   }
+}
+
+// Files that an earlier version recorded with the skill.
+function keptLines({ kept = [] }) {
+  return kept.map((path) => `Keep ${path} (not known to come from the catalog)`);
 }
 
 function appendForceReview(lines, review) {
@@ -275,10 +284,10 @@ function appendForceReview(lines, review) {
 
 function appendReviewEntry(lines, entry) {
   const { operation, resource, review } = entry;
-  lines.push(
-    terminalLine(`${operation} ${resource.kind} ${resource.id} (${resource.catalog}) at ${review.sourceRef}:`),
-  );
+  const revision = review.sourceRef ? ` at ${review.sourceRef}` : '';
+  lines.push(terminalLine(`${operation} ${resource.kind} ${resource.id} (${resource.catalog})${revision}:`));
   appendReviewPaths(lines, resource, review);
+  lines.push(...keptLines(review).map((line) => terminalLine(`  ${line}`)));
   appendForceReview(lines, review);
   appendAuditPrompt(lines, review.audit);
 }
@@ -458,7 +467,7 @@ function wantsBulkUpdate(resource, availableOnly, snapshot) {
   return resource.kind === 'skill' && catalogSkillUpdateAvailable(resource, snapshot);
 }
 
-function addBulkSelectionWarning(report, error) {
+function addMissedWarning(report, error) {
   report.warnings.push({
     code: error.code === 'RESOURCE_NOT_FOUND' ? 'CATALOG_RESOURCE_MISSING' : error.code,
     message: error.message,
@@ -470,59 +479,55 @@ function isBulkCatalogMiss(error) {
   return error.code === 'RESOURCE_NOT_FOUND' || error.code === unavailableCatalogCode(error);
 }
 
-async function selectBulkResource(command, installed, ctx, report) {
-  try {
-    const resource = await findCatalogResource(ctx.catalogIndex, {
-      kind: installed.kind,
-      id: installed.id,
-      catalog: installed.catalog,
-    });
-    return { resource: { ...resource, destinations: inferDestinations(installed) }, installed, operation: command };
-  } catch (error) {
-    return handleBulkCatalogMiss(error, report);
-  }
+// The catalog entry of an installed resource. It can be gone, with its catalog or alone.
+function catalogEntryOf({ kind, id, catalog }, ctx) {
+  return findCatalogResource(ctx.catalogIndex, { kind, id, catalog }).catch((error) => {
+    if (error.code !== 'RESOURCE_NOT_FOUND') throw error;
+    throw failure(`Removed from catalog: ${catalog} ${kind} ${id}. Use uninstall to remove it explicitly.`, error.code);
+  });
 }
 
-function handleBulkCatalogMiss(error, report) {
+async function updateEntry(command, installed, ctx) {
+  const resource = await catalogEntryOf(installed, ctx);
+  return { resource: { ...resource, destinations: inferDestinations(installed) }, installed, operation: command };
+}
+
+function missedEntry(error) {
   if (!isBulkCatalogMiss(error)) throw error;
-  addBulkSelectionWarning(report, error);
-  return null;
+  return { missed: error };
 }
 
-async function selectBulkResources(command, options, ctx, inventory, snapshot, report) {
+function selectBulkResources(command, options, ctx, inventory, snapshot) {
   const selected = inventory.resources.filter((resource) =>
     wantsBulkUpdate(resource, options['available-skills'], snapshot),
   );
-  const entries = [];
-  for (const installed of selected) {
-    const entry = await selectBulkResource(command, installed, ctx, report);
-    if (entry) entries.push(entry);
-  }
-  return entries;
+  return Promise.all(selected.map((installed) => updateEntry(command, installed, ctx).catch(missedEntry)));
 }
 
 async function selectInstalledResource(command, positionals, options, ctx, inventory) {
   const installed = findInstalled(inventory.resources, resourceSelector(positionals, options.catalog));
   if (command === 'uninstall') return [{ resource: installedLockResource(installed), installed, operation: command }];
-  const resource = await findCatalogResource(ctx.catalogIndex, {
-    kind: installed.kind,
-    id: installed.id,
-    catalog: installed.catalog,
-  });
-  return [{ resource: { ...resource, destinations: inferDestinations(installed) }, installed, operation: command }];
+  return [await updateEntry(command, installed, ctx)];
 }
 
-async function selectionFor(command, positionals, options, ctx, inventory, snapshot, report, scope, root) {
+async function selectionFor(command, positionals, options, ctx, inventory, snapshot, scope, root) {
   if (command === 'install') return selectInstallResource(positionals, options, ctx, inventory, scope, root);
   if (options['available-skills'] || !positionals.length) {
-    return selectBulkResources(command, options, ctx, inventory, snapshot, report);
+    return selectBulkResources(command, options, ctx, inventory, snapshot);
   }
   return selectInstalledResource(command, positionals, options, ctx, inventory);
 }
 
+// A copy at the wanted revision still needs an update to restore a missing file or to repair an older lock.
+function isUpToDate(installed, { sourceRef, previous, paths, expected }) {
+  if (installed?.sourceRef !== sourceRef || paths.some((path) => expected[path] === null)) return false;
+  const entries = paths.filter((path) => /^[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(path));
+  return entries.every((entry) => previous.verified_skill_copies?.includes(entry));
+}
+
 async function reviewResource(operation, resource, installed, options, root, scope, ctx) {
   validateInstallationTarget({ kind: resource.kind, scope });
-  const source = operation === 'uninstall' ? undefined : ctx.sourceFor(resource);
+  const source = ctx.sourceFor(resource);
   const revision = options.ref ? await selectedRef(resource, source, options.ref) : undefined;
   const installations = createStandaloneInstallations({ source });
   const review = await installations.review({
@@ -534,7 +539,7 @@ async function reviewResource(operation, resource, installed, options, root, sco
     force: Boolean(options.force),
     ...(revision ? { ref: revision } : {}),
   });
-  const unchanged = operation === 'update' && !options.force && installed?.sourceRef === review.sourceRef;
+  const unchanged = operation === 'update' && !options.force && isUpToDate(installed, review);
   return { operation, resource, review, installations, unchanged };
 }
 
@@ -550,7 +555,10 @@ async function prepareReviews(command, positionals, options, ctx, root, scope, r
   const snapshot = await ctx.catalogIndex.read();
   requireRegisteredCatalog(command, options.catalog, snapshot);
   reportWarnings(report, snapshot.unavailable);
-  const resources = await selectionFor(command, positionals, options, ctx, inventory, snapshot, report, scope, root);
+  const selection = await selectionFor(command, positionals, options, ctx, inventory, snapshot, scope, root);
+  const missed = selection.flatMap((entry) => entry.missed ?? []);
+  for (const error of missed) addMissedWarning(report, error);
+  const resources = selection.filter((entry) => !entry.missed);
   if (command === 'update' && positionals.length === 0 && resources.length === 0) {
     report.messages.push('No managed standalone resources need updating.');
   }
@@ -560,7 +568,7 @@ async function prepareReviews(command, positionals, options, ctx, root, scope, r
     reviewed.push(entry);
     addReviewPlan(report, resource, entry.review, entry.unchanged);
   }
-  return reviewed;
+  return { reviewed, missed };
 }
 
 function confirmLifecycle(command, root, options, entries, ctx) {
@@ -573,26 +581,31 @@ function confirmLifecycle(command, root, options, entries, ctx) {
   return true;
 }
 
-async function completeLifecycle(command, root, options, reviewed, report, ctx) {
+function assertAuditsPass(reviewed, ctx) {
+  const blocked = reviewed.filter(({ review }) => review.auditBlocked);
+  if (!blocked.length) return;
+  for (const line of blocked.flatMap(({ review }) => auditLines(review.audit)))
+    ctx.stderr.write(`${terminalLine(line)}\n`);
+  throw new Error('Standalone resource audit blocks this installation.');
+}
+
+async function changeResources(command, root, options, reviewed, ctx) {
+  const actionable = reviewed.filter(({ unchanged }) => !unchanged);
+  if (!actionable.length) return [];
+  if (!(await confirmLifecycle(command, root, options, actionable, ctx))) return { cancelled: true };
+  return applyReviewedEntries(actionable);
+}
+
+async function completeLifecycle(command, root, options, { reviewed, missed }, report, ctx) {
   if (options['dry-run']) {
     writeJson(ctx.stdout, report);
     return 0;
   }
-  if (reviewed.some(({ review }) => review.auditBlocked)) {
-    throw new Error('Standalone resource audit blocks this installation.');
-  }
-  const actionable = reviewed.filter(({ unchanged }) => !unchanged);
-  if (!actionable.length) {
-    displayResults(command, [], ctx.stdout);
-    return 0;
-  }
-  if (!(await confirmLifecycle(command, root, options, actionable, ctx))) {
-    displayResults(command, { cancelled: true }, ctx.stdout);
-    return 0;
-  }
-  const changed = await applyReviewedEntries(actionable);
-  displayResults(command, changed, ctx.stdout);
-  return 0;
+  assertAuditsPass(reviewed, ctx);
+  displayResults(command, await changeResources(command, root, options, reviewed, ctx), ctx.stdout);
+  // The other resources are updated all the same.
+  for (const error of missed) ctx.stderr.write(`${terminalLine(error.message)}\n`);
+  return missed.length ? 1 : 0;
 }
 
 function handleExecutionError(options, report, ctx, error) {

@@ -313,7 +313,7 @@ test('force reviews current owned bytes but still rejects post-review changes', 
   assert.equal(removalReview.expected[path], 'locally-modified-before-uninstall');
   await applyReviewedCatalogResourceLifecycle(removalReview, { files });
   assert.equal(state.fingerprint, null);
-  assert.equal(state.lock.sources.Team.skills.reviewer, undefined);
+  assert.deepEqual(state.lock.sources, {});
 });
 
 test('adding an install destination preserves existing ownership and updates every copy', async () => {
@@ -577,5 +577,53 @@ test('standalone install pins skills, updates to upstream HEAD, reconciles files
   const removed = await uninstallCatalogResource(request, { source, files });
   assert.deepEqual(removed, { removed: [entryPath, scriptPath] });
   assert.equal(state.files[entryPath], undefined);
-  assert.equal(state.lock.sources.Team.skills.reviewer, undefined);
+  assert.deepEqual(state.lock.sources, {});
+});
+
+test('the lock keeps the license of every kind through an update, and an old record without one takes it', async () => {
+  for (const kind of ['skill', 'agent', 'instruction']) {
+    const entry = kind === 'skill' ? 'SKILL.md' : 'demo.md';
+    const resource = {
+      catalog: 'Team',
+      kind,
+      id: 'demo',
+      sourceRepository: 'example/team',
+      sourceRef: 'a',
+      path: kind === 'skill' ? 'skills/demo' : `${kind}s`,
+      entry,
+      licenseStatus: 'MIT',
+    };
+    let lock = null;
+    let contents = {};
+    const source = {
+      latest: async () => ({ ref: 'b' }),
+      inspect: async (_resource, ref) => ({ ref, files: [{ path: `${resource.path}/${entry}`, contents: ref }] }),
+    };
+    const files = {
+      readLock: async () => structuredClone(lock),
+      writeLock: async (_root, value) => (lock = value),
+      fingerprint: async (_root, paths) => Object.fromEntries(paths.map((path) => [path, contents[path] ?? null])),
+      replace: async (_root, _expected, replacements) =>
+        (contents = Object.fromEntries(
+          Object.entries(replacements).map(([path, file]) => [path, `sha-${file.contents}`]),
+        )),
+      remove: async () => {},
+    };
+    const record = () => lock.sources.Team[`${kind}s`].demo;
+    const request = (licenseStatus) => ({
+      root: '/project',
+      scope: 'project',
+      resource: { ...resource, sourceRef: 'b', licenseStatus },
+    });
+    await installCatalogResource({ root: '/project', scope: 'project', resource }, { source, files });
+    assert.equal(record().license_status, 'MIT', kind);
+    await updateCatalogResource(request('Apache-2.0'), { source, files });
+    assert.equal(record().license_status, 'Apache-2.0', kind);
+    // The catalog no longer tells it.
+    await updateCatalogResource(request(undefined), { source, files });
+    assert.equal(record().license_status, 'Apache-2.0', kind);
+    delete record().license_status;
+    await updateCatalogResource(request('MIT'), { source, files });
+    assert.equal(record().license_status, 'MIT', kind);
+  }
 });

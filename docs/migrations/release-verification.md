@@ -8,8 +8,9 @@
 | [Live contribution](#live-contribution) | Not done |
 | [Other platforms](#other-platforms) | Not done |
 | [Known gaps in automated coverage](#known-gaps-in-automated-coverage) | Not done |
+| [Pending decisions](#pending-decisions) | Not done |
 
-The first three need something the automated tests do not have: a real client, a real remote repository, or another operating system. The last one lists missing or unreliable tests. Each section keeps its own status and results. The document is done only when all four are.
+The first three need something the automated tests do not have: a real client, a real remote repository, or another operating system. The fourth lists missing or unreliable tests, and the last one the differences from Kitia 5.3.3 that the user still has to accept or refuse. Each section keeps its own status and results. The document is done only when all five are.
 
 ## Native clients
 
@@ -108,3 +109,21 @@ Before a release, confirm Linux and Windows from CI on the pull request.
 - **Skill with several files from the TUI:** in the same file, extend the "installed Ink installs a … skill from below the first Add rows with the …" journeys with a skill that has companion files, and check every installed file and the lock entry.
 - **Ambiguous `--ref` prefix in the CLI:** in `packages/cli/src/command-line/__tests__/error-codes.integration.test.js`, use a prefix that matches two listed revisions and check for `AMBIGUOUS_RESOURCE`, exit 1, and unchanged files. The code is in `packages/cli/src/installations/command.js`.
 - **Possibly flaky facet menu test:** run "Add at 140x50 opens a facet menu under its control and applies the clicked option" in `packages/tui/src/catalogs/__tests__/catalog-input.integration.test.js` repeatedly under CPU load. It failed once in a full run. If it fails again, find the cause before changing the test.
+
+## Pending decisions
+
+**Status:** Not done. The user has not decided on any of these.
+
+A review of the business rules compared Kitia 5.3.3 with the new packages. The regressions it found are fixed. What follows is a difference that can be wanted, so the current behaviour was kept and not changed.
+
+| Subject | Kitia 5.3.3 | Current behaviour |
+| --- | --- | --- |
+| `install --audit --dry-run --json` when the audit finds something | Exit code 1, with an error | Exit code 0, with an `AUDIT_BLOCKED` warning. A CI job that only reads the exit code passes. The installation itself is still refused. |
+| Installing an agent or instruction that is already there | An identical file is adopted, with exit code 0, and `install --force` replaces a different one | Refused with `LOCAL_CONFLICT`, exit code 1, also when the file is identical. `install --force` does not exist. A setup script cannot be run twice. |
+| Case of the repository in the installation lock | Kept as configured (`Org/Tools`) | Stored in lower case (`org/tools`). Kitia 5.3.3 then reports the resource as removed from its catalog and refuses to change it, which matters to a team that uses both versions. `lock_version` is still 1. |
+| License warnings when installing from the CLI | Warns that a resource is proprietary or has no declared license | Says nothing. Only the dashboard warns. |
+| `--dry-run` without `--json` | Prints the plan as text | Refused: `--dry-run` requires `--json`. |
+| Text such as `API_KEY=your-api-key-goes-here` or `password = process.env.DB_PASSWORD` in a contribution | Accepted: only a quoted value is a possible secret | Blocks the proposal, as an unquoted value is a possible secret too. |
+| Limits of a contributed plugin package | 2 MiB per file, 8 MiB in total, 512 entries | 8 MiB per file, 64 MiB in total, 2048 entries |
+| `show` and `preview` | Print the source path and the upstream address | Do not print them |
+| Scope of a catalog plugin for Claude Code and Oh My Pi, without `--scope` | Refused: a native scope has to be chosen | `user` |

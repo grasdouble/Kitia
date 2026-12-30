@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { registryDocument } from '@grasdouble/kitia-application/catalog-management';
-import { readRegistryDocument } from '@grasdouble/kitia-domain/catalog-management';
+import { checkRegistryChange, readRegistryDocument } from '@grasdouble/kitia-domain/catalog-management';
 import { groupPluginOffers } from '@grasdouble/kitia-domain/catalogs';
 
 import {
@@ -50,9 +50,10 @@ async function writeRegistry(filePath, value) {
 function createRegistryStore(filePath) {
   // Every registry write goes through here: what the reader would reject is never saved.
   async function encode(definitions) {
-    if (Array.isArray(await readRegistry(filePath))) return definitions;
+    const saved = await readRegistry(filePath);
+    if (Array.isArray(saved)) return definitions;
     const document = registryDocument(definitions);
-    readRegistryDocument(document);
+    checkRegistryChange(document, saved);
     return document;
   }
   return {

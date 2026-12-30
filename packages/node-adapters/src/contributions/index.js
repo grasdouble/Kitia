@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { mayContainSecret } from '@grasdouble/kitia-domain/contributions';
 
 import { restoreInstructionSource } from '../installations/instructions.js';
+import { watchCatalog } from './catalog-check.js';
 import { gitEnvironment } from './git-environment.js';
 import { createGithubRunner, readableGithub } from './github.js';
 import { addMarketplaceEntry, updateMarketplaceVersion } from './marketplace-manifest.js';
@@ -27,7 +28,8 @@ const PLUGIN_ENTRY_LIMIT = 2048;
 const SECRET_FILENAME =
   /^(?:\.env(?:\.(?!(?:example|sample|template)$).+)?|id_(?:rsa|dsa|ecdsa|ed25519)|credentials\.json|\.netrc|\.npmrc)$/i;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.DS_Store']);
+// What tools leave beside the files of the user.
+const IGNORED = /^(?:\.git|\.hg|\.svn|\.DS_Store|\.cache|\.pytest_cache|__pycache__|node_modules)$/i;
 const PLUGIN_MANIFESTS = {
   claude: ['.claude-plugin/plugin.json'],
   copilot: ['plugin.json', '.plugin/plugin.json', '.github/plugin/plugin.json', '.claude-plugin/plugin.json'],
@@ -72,20 +74,20 @@ async function collect(
 async function collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked, excluded) {
   const path = relativePath ? `${relativePath}/${entry.name}` : entry.name;
   if (excluded.has(path)) return total.omitted?.push(path);
-  if (skipGitMetadata(entry.name, rejectIgnored) || (IGNORED.has(entry.name) && !tracked.has(path)))
-    return total.automatic?.push(path);
+  if (skipIgnored(entry.name, path, rejectIgnored, tracked)) return total.automatic?.push(path);
   if (!safePath(path)) throw Object.assign(new Error(`Unsafe contribution path: ${path}`), { code: 'unsafe-path' });
   if (await skipGitIgnored(root, path, rejectIgnored, tracked)) return total.automatic?.push(path);
   await collectPath(root, path, files, total, rejectIgnored, tracked, excluded);
 }
 
-function skipGitMetadata(name, rejectIgnored) {
-  if (name !== '.git') return false;
+function skipIgnored(name, path, rejectIgnored, tracked) {
+  if (!IGNORED.test(name)) return false;
+  // A package is published whole, so a client would not get what was tested.
   if (rejectIgnored)
-    throw Object.assign(new Error(`Git metadata or submodule in plugin package: ${name}`), {
-      code: 'git-metadata',
+    throw Object.assign(new Error(`Remove local metadata or dependencies before reviewing: ${path}`), {
+      code: name.toLowerCase() === '.git' ? 'git-metadata' : 'local-metadata',
     });
-  return true;
+  return name.toLowerCase() === '.git' || !tracked.has(path);
 }
 
 async function skipGitIgnored(root, path, rejectIgnored, tracked) {
@@ -429,17 +431,20 @@ async function recoverPullRequest(head, branch, review, runGithubCommand, error)
   }
 }
 
-// The patch of each reviewed file against the base branch, from the same staging as the pull request.
-async function reviewPatches(review, forceAdditions) {
+// The patch of each reviewed file against the base branch, from the same staging as the pull request, and what would
+// make the catalog unusable.
+async function stagedReview(review, { request, context, forceAdditions }) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-'));
   try {
     const checkout = join(root, 'repo');
     if ((await prepareCheckout(checkout, review)) !== review.base) throw staleReview();
+    const catalogProblem = context.provenance?.setup ? watchCatalog(checkout, request, context) : () => undefined;
     await stageReviewedFiles(checkout, review.files, forceAdditions);
+    const problem = catalogProblem(review);
     await runGit(['-C', checkout, 'add', '--all']);
     const patches = new Map();
     for (const { path } of review.files) patches.set(path, await stagedPatch(checkout, path));
-    return patches;
+    return { patches, problem };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -813,14 +818,27 @@ export function createContributionAdapter({ resolveRequest, runGithubCommand, wa
     return saved && JSON.stringify(saved.review) === JSON.stringify(proposal.review) ? saved : undefined;
   };
   const forcesAdditions = ({ request }) => request.kind === 'skill' && request.mode === 'installed';
+  // The same staging tells both, so it is kept with the review.
+  async function stage(saved) {
+    const { review, request, context } = saved;
+    saved.staged ??= await stagedReview(review, { request, context, forceAdditions: forcesAdditions(saved) });
+    return saved.staged;
+  }
+  async function checkCatalog(saved) {
+    if (!saved.context.provenance?.setup) return;
+    const { problem } = await stage(saved);
+    if (problem) saved.review.findings.push({ code: 'catalog', message: problem, blocking: true });
+  }
   return {
     async inspect(request) {
       const context = await resolveRequest(request);
       const inspected = await inspectContribution(request, context);
       const { review } = inspected;
-      reviewed.set(review.reviewId, { request, context, ...inspected });
+      const saved = { request, context, ...inspected };
+      reviewed.set(review.reviewId, saved);
       if (review.findings.length) return review;
       await runGithub(['auth', 'status']);
+      await checkCatalog(saved);
       return review;
     },
     async isCurrent(proposal) {
@@ -834,7 +852,7 @@ export function createContributionAdapter({ resolveRequest, runGithubCommand, wa
       const saved = savedReview(proposal);
       if (!saved) throw staleReview();
       const { review, automatic } = saved;
-      const patches = review.findings.length ? new Map() : await reviewPatches(review, forcesAdditions(saved));
+      const { patches } = review.findings.length ? { patches: new Map() } : await stage(saved);
       return { patches, excluded: automatic };
     },
     publish(proposal) {

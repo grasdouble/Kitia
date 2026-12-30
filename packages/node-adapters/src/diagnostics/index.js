@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
-import { assertSupportedInventory } from '@grasdouble/kitia-domain/inventory';
 import { createCatalogIndexReader } from '@grasdouble/kitia-node-adapters/catalogs';
 
+import { readInstallationLock as readLock } from '../installations/lock.js';
+import { managedPath, statOrMissing } from '../installations/paths.js';
+import { ownedSkillFiles } from '../installations/skill-files.js';
 import { resolveInventoryRoot } from '../inventory/index.js';
 
 export { createCliEnvironmentInspector, withCliTargetChecks } from './cli-environment.js';
@@ -96,124 +98,39 @@ export function createEnvironmentInspector({ nodeVersion = process.versions.node
   };
 }
 
-function assertRelativeLockPath(path) {
-  if (typeof path !== 'string' || path.includes('\\') || path.includes('\0') || isAbsolute(path)) {
-    throw new Error('Invalid managed installation path');
-  }
-  if (path.split('/').some((part) => !part || part === '.' || part === '..')) {
-    throw new Error('Invalid managed installation path');
-  }
-}
-
-function assertLockPath(root, path) {
-  assertRelativeLockPath(path);
-  const target = resolve(root, path);
-  const fromRoot = relative(root, target);
-  if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${sep}`))
-    throw new Error('Invalid managed installation path');
-  return target;
-}
-
-function invalidLockStructure() {
-  throw Object.assign(new Error('Invalid installation lock structure'), { lockIssue: { type: 'invalid' } });
-}
-
-function validateLockStructure(lock) {
-  assertSupportedInventory(validatedObject(lock));
-  if (lock.lock_version !== 1 || !lock.sources || typeof lock.sources !== 'object') invalidLockStructure();
-}
-
-async function readInstallationLockFile(lockPath) {
-  const stat = await lstat(lockPath);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Installation lock is not a regular file');
-  return JSON.parse(await readFile(lockPath, 'utf8'));
-}
-
-function installationLockReadError(error) {
-  if (error.code === 'ENOENT') return null;
+function unreadableLock(error) {
+  if (error.lockIssue) throw error;
   const lockIssue = { type: 'unreadable', reason: error.message };
   throw Object.assign(new Error(`Cannot read installation lock: ${error.message}`), { lockIssue });
 }
 
-async function readInstallationLock(root) {
-  const directory = resolve(root, '.agents');
-  const lockPath = resolve(directory, 'kitia-lock.json');
-  try {
-    const directoryStat = await lstat(directory);
-    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
-      throw new Error('Installation lock directory is not a regular directory');
-    }
-    return { value: await readInstallationLockFile(lockPath) };
-  } catch (error) {
-    return installationLockReadError(error);
-  }
-}
+const readInstallationLock = (root) => readLock(root).catch(unreadableLock);
 
-function validateFileMetadata(metadata) {
-  if (!metadata || !/^[a-f\d]{64}$/i.test(metadata.sha256)) throw new Error('Invalid installation lock fingerprint');
-}
-
-async function readManagedFile(target) {
-  const stat = await lstat(target);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Managed file is not a regular file');
-  return readFile(target);
-}
-
-async function verifyManagedParents(root, path) {
-  let parent = resolve(root);
-  for (const segment of path.split('/').slice(0, -1)) {
-    parent = resolve(parent, segment);
-    const stat = await lstat(parent);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`Unsafe managed installation path: ${path}`);
-  }
-}
-
-function missingManagedFile(error) {
-  if (error.code === 'ENOENT') return 'missing';
-  throw error;
+function sameFile({ mode }, contents, { sha256, executable }) {
+  // Windows has no executable files.
+  const sameMode = process.platform === 'win32' || Boolean(mode & 0o111) === executable;
+  return sameMode && createHash('sha256').update(contents).digest('hex') === sha256;
 }
 
 async function managedFileState(root, path, metadata) {
-  const target = assertLockPath(root, path);
-  validateFileMetadata(metadata);
-  try {
-    await verifyManagedParents(root, path);
-    const contents = await readManagedFile(target);
-    return createHash('sha256').update(contents).digest('hex') === metadata.sha256 ? 'current' : 'modified';
-  } catch (error) {
-    return missingManagedFile(error);
+  const target = await managedPath(root, path);
+  const info = await statOrMissing(target);
+  if (!info) return 'missing';
+  if (!info.isFile()) throw new Error(`Managed file is not a regular file: ${path}`);
+  return sameFile(info, await readFile(target), metadata) ? 'current' : 'modified';
+}
+
+async function inspectRecord(root, id, record, missing, modified) {
+  for (const [path, metadata] of Object.entries(await ownedSkillFiles(root, id, record))) {
+    const state = await managedFileState(root, path, metadata);
+    if (state === 'missing') missing.push(`${id}: ${path}`);
+    if (state === 'modified') modified.push(`${id}: ${path}`);
   }
 }
 
-async function inspectManagedFile(root, id, path, metadata, missing, modified) {
-  const state = await managedFileState(root, path, metadata);
-  if (state === 'missing') missing.push(`${id}: ${path}`);
-  if (state === 'modified') modified.push(`${id}: ${path}`);
-}
-
-function validatedObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalidLockStructure();
-  return value;
-}
-
-async function inspectFiles(root, id, resource, missing, modified) {
-  const files = validatedObject(resource?.files);
-  for (const [path, metadata] of Object.entries(files))
-    await inspectManagedFile(root, id, path, metadata, missing, modified);
-}
-
-async function inspectResources(root, resources, missing, modified) {
-  for (const [id, resource] of Object.entries(validatedObject(resources)))
-    await inspectFiles(root, id, resource, missing, modified);
-}
-
-async function inspectCatalogs(root, catalogs, missing, modified) {
-  for (const resources of Object.values(validatedObject(catalogs)))
-    await inspectResources(root, resources, missing, modified);
-}
-
 async function inspectLockResources(root, lock, missing, modified) {
-  for (const catalogs of Object.values(lock.sources)) await inspectCatalogs(root, catalogs, missing, modified);
+  const records = Object.values(lock.sources).flatMap(Object.values).flatMap(Object.entries);
+  for (const [id, record] of records) await inspectRecord(root, id, record, missing, modified);
 }
 
 function installationIssueResults(missing, modified) {
@@ -242,10 +159,8 @@ function installationIssueResults(missing, modified) {
 }
 
 async function installationIssues(root) {
-  const result = await readInstallationLock(root);
-  if (result === null) return [];
-  const lock = result.value;
-  validateLockStructure(lock);
+  const lock = await readInstallationLock(root);
+  if (lock === null) return [];
   const missing = [];
   const modified = [];
   await inspectLockResources(root, lock, missing, modified);
@@ -266,11 +181,9 @@ async function managedFileIssues(root, paths, files) {
   return issues;
 }
 
-async function managedResource(root, identity, record) {
-  const resource = validatedObject(record);
-  const files = validatedObject(resource.files);
+async function managedResource(root, identity, resource) {
+  const files = await ownedSkillFiles(root, identity.id, resource);
   const paths = Object.keys(files).sort();
-  if (!paths.length) invalidLockStructure();
   const issues = await managedFileIssues(root, paths, files);
   return {
     ...identity,
@@ -279,9 +192,10 @@ async function managedResource(root, identity, record) {
     paths,
     files,
     issues,
-    ...(typeof resource.source_repository === 'string' ? { sourceRepository: resource.source_repository } : {}),
-    ...(typeof resource.source_path === 'string' ? { sourcePath: resource.source_path } : {}),
-    ...(typeof resource.source_ref === 'string' ? { sourceRef: resource.source_ref } : {}),
+    sourceRepository: resource.source_repository,
+    sourcePath: resource.source_path,
+    ...(resource.source_ref === undefined ? {} : { sourceRef: resource.source_ref }),
+    ...(resource.license_status === undefined ? {} : { licenseStatus: resource.license_status }),
     ...managedSkillMetadata(resource),
   };
 }
@@ -301,21 +215,19 @@ const installationKinds = new Map([
 ]);
 
 async function collectCatalogResources(root, catalog, collections, resources) {
-  for (const [collection, value] of Object.entries(validatedObject(collections))) {
+  for (const [collection, value] of Object.entries(collections)) {
     const kind = installationKinds.get(collection);
-    for (const [id, record] of Object.entries(validatedObject(value))) {
+    for (const [id, record] of Object.entries(value)) {
       resources.push(await managedResource(root, { catalog, kind, id }, record));
     }
   }
 }
 
 async function inspectInstallationResources(root) {
-  const result = await readInstallationLock(root);
-  if (result === null) return [];
-  const lock = result.value;
-  validateLockStructure(lock);
+  const lock = await readInstallationLock(root);
+  if (lock === null) return [];
   const resources = [];
-  for (const [catalog, collections] of Object.entries(validatedObject(lock.sources))) {
+  for (const [catalog, collections] of Object.entries(lock.sources)) {
     await collectCatalogResources(root, catalog, collections, resources);
   }
   return resources;

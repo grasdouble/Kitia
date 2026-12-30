@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, sign, verify, createPublicKey } from '
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
-import { readImportFile } from '../catalog-management/import-file.js';
+import { readImportText } from '../catalog-management/import-file.js';
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 function publicKey(key) {
@@ -143,6 +143,14 @@ async function readJson(file, fallback) {
   }
 }
 
+function parseCollection(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error('Resource collection is not valid JSON', { cause: error });
+  }
+}
+
 async function stageAndPublish(files, staged, published) {
   for (const [destination, contents] of files) staged.push(await stageFile(destination, contents));
   for (const item of staged) {
@@ -175,7 +183,7 @@ export function createCollectionAdapter({
     signature,
     collectionFiles: {
       async read(filePath) {
-        return readImportFile(filePath, 'Resource collection');
+        return parseCollection(await readImportText(filePath, 'Resource collection'));
       },
       async write(filePath, manifest) {
         await mkdir(dirname(filePath), { recursive: true });

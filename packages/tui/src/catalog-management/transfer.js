@@ -35,14 +35,19 @@ function parsed(content) {
   throw new Error('Configuration must include catalog_version 1 and a sources array.');
 }
 
-function review(dialog, { catalogs, set }) {
+function reviewed(dialog, catalogs) {
   try {
     const configuration = parsed(dialog.content);
     const selected = configuration.sources.map((source) => !catalogImportConflict(source, catalogs));
-    set({ ...dialog, step: 'select', configuration, selected, index: 0, message: '' });
+    return { ...dialog, step: 'select', configuration, selected, index: 0, message: '' };
   } catch (error) {
-    set({ ...dialog, message: error.message });
+    return { ...dialog, message: error.message };
   }
+}
+
+function edited(dialog, input, key) {
+  const content = pasted(dialog.content, input, key);
+  return content === undefined ? dialog : { ...dialog, content, message: '' };
 }
 
 function submitImport(dialog, { props, set }) {
@@ -65,10 +70,10 @@ function toggled(dialog, index, catalogs) {
 }
 
 const importInputs = {
-  paste(dialog, input, key, context) {
-    if (isSave(input, key)) return review(dialog, context);
-    const content = pasted(dialog.content, input, key);
-    if (content !== undefined) context.set({ ...dialog, content, message: '' });
+  // The parts of a paste can arrive faster than the dialog is drawn: each one follows the last, not what is shown.
+  paste(_dialog, input, key, { catalogs, set }) {
+    const next = isSave(input, key) ? (dialog) => reviewed(dialog, catalogs) : (dialog) => edited(dialog, input, key);
+    set((dialog) => (dialog?.step === 'paste' ? next(dialog) : dialog));
   },
   select(dialog, input, key, context) {
     if (isSave(input, key)) return submitImport(dialog, context);
@@ -90,14 +95,23 @@ function importInput(dialog, input, key, context) {
 }
 
 const pastedRows = 6;
+const pastedColumns = 140;
 const choiceRows = 8;
 const more = (key) => line('…', null, key);
+
+// The end of a line. A whole configuration on one line would push the rest of the dialog out of view.
+function lineEnd(text) {
+  if (text.length <= pastedColumns) return text;
+  return `…${Array.from(text.slice(-2 * pastedColumns))
+    .slice(-pastedColumns)
+    .join('')}`;
+}
 
 // The end of the text, where typing goes.
 function pastedText(content) {
   const lines = content.split('\n');
   return [
-    ...lines.slice(-pastedRows).map((text, index) => line(`│ ${text}`, null, index)),
+    ...lines.slice(-pastedRows).map((text, index) => line(`│ ${lineEnd(text)}`, null, index)),
     lines.length > pastedRows ? more('more') : null,
   ];
 }

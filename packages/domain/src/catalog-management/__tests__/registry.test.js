@@ -70,3 +70,11 @@ test('registry rejects unsafe, ambiguous, or inapplicable discovery mappings', (
     /Duplicate catalog mapping/,
   );
 });
+
+test('two saved repositories that only differ by case still read, so that one can be removed', () => {
+  const sources = ['acme/tools', 'Acme/Tools'].map((id, index) => ({
+    name: `T${index}`,
+    repository: `https://github.com/${id}`,
+  }));
+  assert.equal(readRegistryDocument({ catalog_version: 1, sources }).length, 2);
+});

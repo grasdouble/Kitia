@@ -434,6 +434,15 @@ test('collection argv imports a file of up to 2 MiB and refuses a larger one bef
   }
 });
 
+test('collection argv says that a file is not valid JSON, without the words of the parser', async (t) => {
+  const options = await fixture(t);
+  await writeFile(join(options.cwd, 'broken.json'), '{bad');
+  const refused = await invoke(['collection', 'import', 'broken.json'], options);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.out, '');
+  assert.equal(refused.err, 'kitia: Resource collection is not valid JSON\n');
+});
+
 test('collection argv requires the explicitly trusted key for signed imports and leaves rejected targets unchanged', async (t) => {
   const options = await fixture(t);
   await jsonFile(join(options.configDir, 'catalogSources.json'), { catalog_version: 1, sources: [source] });

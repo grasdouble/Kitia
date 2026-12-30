@@ -62,6 +62,7 @@ test('installed inventory verifies lock paths, deduplicates managed copies, and 
       '.agents/kitia-lock.json',
       JSON.stringify({
         lock_version: 1,
+        catalog: 'grasdouble/Kitia',
         sources: {
           Team: {
             skills: {
@@ -113,12 +114,47 @@ test('installed inventory rejects malformed lock syntax and unsupported lock ver
     await writeFile(lockPath, JSON.stringify({ lock_version: 2, sources: {} }));
     await assert.rejects(
       createInstalledInventoryReader().inspect({ scope: 'project', root }),
-      /Invalid installation lock structure/,
+      /inventory version 2 is not supported by this CLI \(supported: 1\)\. Use a compatible version/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'a client directory linked to another one lists each file once',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'kitia-linked-inventory-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const entry = '.copilot/agents/managed.agent.md';
+    await put(root, entry, 'managed');
+    await put(root, '.copilot/agents/helper.agent.md', 'helper');
+    await put(root, 'dotfiles/claude/skills/mine/SKILL.md', 'mine');
+    await symlink('dotfiles/claude', join(root, '.claude'));
+    await symlink('../../.copilot/agents', join(root, 'dotfiles/claude/agents'));
+    const record = {
+      source_repository: 'team/catalog',
+      source_path: 'agents/managed.md',
+      files: { [entry]: { sha256: fingerprint('managed'), executable: false } },
+    };
+    await put(
+      root,
+      '.agents/kitia-lock.json',
+      JSON.stringify({
+        lock_version: 1,
+        catalog: 'grasdouble/Kitia',
+        sources: { Team: { agents: { managed: record } } },
+      }),
+    );
+    const resources = await createInstalledInventoryReader().inspect({ scope: 'user', root });
+    assert.deepEqual(resources.map(({ id, managed, paths }) => [id, managed, paths]).sort(), [
+      ['helper', false, ['.copilot/agents/helper.agent.md']],
+      ['managed', true, [entry]],
+      ['mine', false, ['.claude/skills/mine/SKILL.md']],
+    ]);
+  },
+);
 
 test('installed inventory rejects symlinked Markdown copies', { skip: process.platform === 'win32' }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'kitia-symlink-inventory-'));

@@ -215,6 +215,34 @@ export async function scanManagedSkill(root, baseline, historical, automatic) {
   }
 }
 
+async function withIgnoreRules(root, find) {
+  const scratch = await mkdtemp(join(tmpdir(), 'kitia-skill-ignore-'));
+  try {
+    const options = isolatedGitOptions(scratch);
+    await exec('git', ['init', '--quiet', '--template='], options);
+    return await find({ root, scratch, options, fileLimit: SKILL_LIMITS.fileLimit, loaded: new Set() });
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Which of these files of a skill its own ignore rules leave out. */
+export async function ignoredSkillFiles(root, paths) {
+  const directories = new Set(paths.flatMap(ancestorDirectories));
+  const rules = [...directories].map((directory) => statIfPresent(join(root, directory, '.gitignore')));
+  if (!(await Promise.all(rules)).some((info) => info?.isFile())) return new Set();
+  return withIgnoreRules(root, async (state) => {
+    for (const directory of directories) await loadRules(state, directory);
+    return ignoredPaths(paths, join(state.scratch, '.git', 'empty-excludes'), state.options);
+  });
+}
+
+function ancestorDirectories(path) {
+  const directories = [''];
+  for (let parent = posix.dirname(path); parent !== '.'; parent = posix.dirname(parent)) directories.push(parent);
+  return directories;
+}
+
 async function skillFileDigest(root, path, restoreEntry) {
   const bytes = await readFile(join(root, path));
   const normalized = path === 'SKILL.md' && restoreEntry ? restoreEntry(bytes) : bytes;

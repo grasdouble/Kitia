@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -290,4 +291,41 @@ test('an unreadable installation record is reported once above an empty table', 
   assert.ok(shown(io).indexOf('USER · ') > shown(io).indexOf('Hide unmanaged'), shown(io));
   assert.match(shown(io), /No matching resources\./);
   assert.match(shown(io), /No resource selected; see scan/);
+});
+
+test('the License filter matches one license of an expression, as in Add', async (t) => {
+  const files = {};
+  const skills = {};
+  for (const [id, license_status] of [
+    ['one-license', 'MIT'],
+    ['two-licenses', 'MIT  OR Apache-2.0'],
+    ['other-license', 'Acme commercial'],
+  ]) {
+    const path = `.agents/skills/${id}/SKILL.md`;
+    files[`user/${path}`] = '';
+    skills[id] = {
+      source_repository: 'fixture/team-tools',
+      source_path: `skills/${id}`,
+      source_ref: 'b'.repeat(40),
+      license_status,
+      files: { [path]: { sha256: createHash('sha256').update('').digest('hex'), executable: false } },
+    };
+  }
+  files['user/.agents/kitia-lock.json'] = JSON.stringify({
+    lock_version: 1,
+    catalog: 'grasdouble/Kitia',
+    sources: { Fixture: { skills } },
+  });
+  const io = await open(t, { files });
+  await waitFor(io, /3 results/);
+  // Acme commercial, then MIT.
+  await press(io, 'l', 2);
+  await waitFor(io, /│ MIT▾/);
+  assert.match(shown(io), /2 results/);
+  assert.match(shown(io), /one-license[\s\S]*two-licenses/);
+  assert.doesNotMatch(shown(io), /other-license/);
+  await send(io, 'l');
+  await waitFor(io, /1 results/);
+  await send(io, 'l');
+  await waitFor(io, /│ All licenses▾/);
 });

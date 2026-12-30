@@ -5,6 +5,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const Ajv = require('ajv');
 const { test } = require('node:test');
 
@@ -43,9 +44,14 @@ function writeCatalog(name, repository, resources, sourceRef = 'b'.repeat(40), l
   };
   fs.rmSync(indexDirectory, { recursive: true, force: true });
   fs.mkdirSync(indexDirectory, { recursive: true });
-  const definitions = localRepository
-    ? [{ id: path.basename(localRepository), name, url: localRepository, setup: 'basic' }]
-    : registry;
+  const url = `https://github.com/${repository}`;
+  const definitions = localRepository ? [{ id: path.basename(localRepository), name, url, setup: 'basic' }] : registry;
+  if (localRepository)
+    Object.assign(environment, {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${pathToFileURL(localRepository).href}.insteadOf`,
+      GIT_CONFIG_VALUE_0: url,
+    });
   fs.writeFileSync(path.join(config, 'catalogSources.json'), `${JSON.stringify(definitions)}\n`);
   fs.writeFileSync(path.join(indexDirectory, 'catalogSources.json'), `${JSON.stringify(registry)}\n`);
   const indexPath = path.join(indexDirectory, `${name}.json`);
@@ -198,6 +204,79 @@ test('packaged CLI filters by license an index saved without license_spdx', () =
     })),
   );
   assertLicenseFilters();
+});
+
+// `Use when: it breaks` is not strict YAML: a plain value cannot hold a colon and a space.
+const looseHeader = (name) => `---\nname: "${name}"\ndescription: Use when: it breaks\nlicense: 'MIT'\n---\n# Body\n`;
+
+function sourceRepository(files) {
+  const repository = fs.mkdtempSync(path.join(temporary, 'source-'));
+  for (const [file, contents] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(repository, file)), { recursive: true });
+    fs.writeFileSync(path.join(repository, file), contents);
+  }
+  commitFixture(repository);
+  return repository;
+}
+
+test('packaged CLI indexes, previews and installs a skill or an agent whose frontmatter is not strict YAML', () => {
+  const skill = looseHeader('loose-skill');
+  const repository = sourceRepository({
+    'skills/loose-skill/SKILL.md': skill,
+    'agents/loose-agent.agent.md': looseHeader('Loose agent').replaceAll('\n', '\r\n'),
+    'instructions/rule.instructions.md': '---\nname: rule\ndescription: Strict.\n---\nBody\n',
+  });
+  writeCatalog('Loose', 'example/loose', [], undefined, repository);
+  const refreshed = invoke(['catalog', 'refresh', 'Loose'], { parseJson: false });
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  const { json } = invoke(['list', '--json']);
+  assertSchema(validateDiscovery, json);
+  assert.deepEqual(
+    json.map(({ id, description, license_spdx: license }) => [id, description, license]),
+    [
+      ['loose-skill', 'Use when: it breaks', 'MIT'],
+      ['loose-agent', 'Use when: it breaks', 'MIT'],
+      ['rule', 'Strict.', undefined],
+    ],
+  );
+
+  const target = path.join(temporary, 'loose-target');
+  fs.mkdirSync(target);
+  for (const [kind, id] of [
+    ['skill', 'loose-skill'],
+    ['agent', 'loose-agent'],
+  ]) {
+    const preview = invoke(['preview', kind, id, '--audit'], { parseJson: false });
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /Use when: it breaks[\s\S]*Audit: complete/);
+    const installed = invoke(['install', kind, id, '--non-interactive'], { cwd: target, parseJson: false });
+    assert.equal(installed.status, 0, installed.stderr);
+  }
+  assert.equal(fs.readFileSync(path.join(target, '.agents/skills/loose-skill/SKILL.md'), 'utf8'), skill);
+});
+
+test('packaged CLI refuses a catalog whose frontmatter cannot be recovered, and keeps its index', () => {
+  const refused = {
+    'skills/bad/SKILL.md': '---\nname: bad\nsummary: Use when: it breaks\n---\n',
+    'agents/bad.agent.md': '---\ndescription: Use when: it breaks\n---\n',
+    // Its scope decides where it applies, so the header of an instruction is never guessed.
+    'instructions/bad.instructions.md': looseHeader('bad'),
+  };
+  for (const [file, contents] of Object.entries(refused)) {
+    const repository = sourceRepository({
+      [file]: contents,
+      'skills/good/SKILL.md': '---\nname: good\ndescription: Good.\n---\n',
+    });
+    writeCatalog('Loose', 'example/loose', [fixtureResource], undefined, repository);
+    const refreshed = invoke(['catalog', 'refresh', 'Loose'], { parseJson: false });
+    assert.equal(refreshed.status, 1, file);
+    assert.match(refreshed.stderr, /Catalog refresh failed for Loose: /);
+    assert.deepEqual(
+      invoke(['list', '--json']).json.map(({ id }) => id),
+      ['demo'],
+      file,
+    );
+  }
 });
 
 test('packaged CLI check report matches the version-1 baseline', () => {
@@ -417,6 +496,11 @@ test('packaged CLI writes locks of the published schema, and still owns the copi
   const written = JSON.parse(fs.readFileSync(lock, 'utf8'));
   assert.deepEqual(Object.keys(written.sources.Fixture).sort(), ['agents', 'instructions', 'skills']);
   assertSchema(validateLock, written);
+  const records = Object.values(written.sources.Fixture).flatMap(Object.values);
+  assert.deepEqual(
+    records.map(({ license_status: license }) => license),
+    ['not-declared', 'not-declared', 'not-declared'],
+  );
 
   const removed = invoke(['catalog', 'remove', 'Fixture'], { parseJson: false });
   assert.equal(removed.status, 0, removed.stderr);

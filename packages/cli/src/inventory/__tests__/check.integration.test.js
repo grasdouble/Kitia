@@ -36,13 +36,13 @@ test('check reports managed project artifacts with lock paths and v1 status', as
   const stderr = stream();
   try {
     const skillPath = '.agents/skills/review/SKILL.md';
-    const agentPath = '.agents/agents/helper.agent.md';
-    const instructionPath = '.agents/instructions/guide.instructions.md';
+    const agentPath = '.github/agents/helper.agent.md';
+    const instructionPath = '.github/instructions/guide.instructions.md';
     await writeResource(cwd, skillPath, 'edited skill');
     await writeResource(cwd, agentPath, 'agent stays current');
     const lock = {
       lock_version: 1,
-      catalog: 'Kitia',
+      catalog: 'grasdouble/Kitia',
       sources: {
         Team: {
           skills: {
@@ -56,7 +56,7 @@ test('check reports managed project artifacts with lock paths and v1 status', as
           },
           agents: {
             helper: {
-              source_repository: 'https://github.com/Team/Catalog.git',
+              source_repository: 'Team/Catalog',
               source_path: 'agents/helper.agent.md',
               source_ref: 'b'.repeat(40),
               files: { [agentPath]: { sha256: fingerprint('agent stays current'), executable: false } },
@@ -157,7 +157,7 @@ test('check reports managed project artifacts with lock paths and v1 status', as
     const managedAgent = installed.find(
       ({ catalog, kind, id }) => catalog === 'Team' && kind === 'agent' && id === 'helper',
     );
-    assert.equal(managedAgent.sourceRepository, 'https://github.com/Team/Catalog.git');
+    assert.equal(managedAgent.sourceRepository, 'Team/Catalog');
     assert.equal(managedAgent.sourcePath, 'agents/helper.agent.md');
     const unmanagedSkill = installed.find(({ managed, kind, id }) => !managed && kind === 'skill' && id === 'local');
     assert.equal(unmanagedSkill.status, 'unmanaged');
@@ -210,7 +210,13 @@ test('check applies kind filtering to user scope and renders human attention sta
         catalog: 'grasdouble/Kitia',
         sources: {
           Team: {
-            skills: { missing: { files: { [path]: { sha256: fingerprint('missing skill'), executable: false } } } },
+            skills: {
+              missing: {
+                source_repository: 'team/catalog',
+                source_path: 'skills/missing',
+                files: { [path]: { sha256: fingerprint('missing skill'), executable: false } },
+              },
+            },
           },
         },
       }),
@@ -352,7 +358,7 @@ test('check distinguishes unavailable catalogs, removed resources, and deprecate
   const stderr = stream();
   const records = [
     ['Team', 'skills', 'current', '.agents/skills/current/SKILL.md'],
-    ['Gone', 'agents', 'removed', '.agents/agents/removed.md'],
+    ['Gone', 'agents', 'removed', '.github/agents/removed.agent.md'],
     ['Unknown', 'skills', 'unknown', '.agents/skills/unknown/SKILL.md'],
   ];
   try {
@@ -371,7 +377,11 @@ test('check distinguishes unavailable catalogs, removed resources, and deprecate
         },
       };
     }
-    await writeResource(cwd, '.agents/kitia-lock.json', JSON.stringify({ lock_version: 1, sources }));
+    await writeResource(
+      cwd,
+      '.agents/kitia-lock.json',
+      JSON.stringify({ lock_version: 1, catalog: 'grasdouble/Kitia', sources }),
+    );
     const exitCode = await runCheckCommand(['--json'], {
       cwd,
       home,

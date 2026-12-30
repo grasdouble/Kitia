@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
+import { createSourceInspection } from '../../source-inspection/index.js';
 import { createContributionAdapter } from '../index.js';
 import { createContributionResolver } from '../resolver.js';
 
 const run = promisify(execFile);
 const repository = 'https://github.com/acme/team.git';
-const base = '1'.repeat(40);
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-resolution-'));
@@ -22,6 +24,29 @@ async function fixture(t) {
     await writeFile(file, text);
     return file;
   };
+  const upstreamDirectory = join(root, 'github/acme/team.git');
+  await run('git', ['init', '-q', '-b', 'main', upstreamDirectory]);
+  const git = async (...args) => (await run('git', ['-C', upstreamDirectory, ...args])).stdout.trim();
+  const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
+  const commit = async (files = {}) => {
+    for (const [path, text] of Object.entries(files)) await put(`github/acme/team.git/${path}`, text);
+    await git('add', '.');
+    await git(...identity, 'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'base');
+    return git('rev-parse', 'HEAD');
+  };
+  const base = await commit();
+  const settings = {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(join(root, 'github')).href}/.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/',
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
   const index = await put(
     'catalog.json',
     JSON.stringify({
@@ -63,7 +88,7 @@ async function fixture(t) {
     runGithubCommand,
     runGitCommand: async (args) => {
       assert.deepEqual(args, ['ls-remote', '--heads', repository, 'refs/heads/main']);
-      return { stdout: `${base}\trefs/heads/main\n` };
+      return { stdout: `${await git('rev-parse', 'HEAD')}\trefs/heads/main\n` };
     },
   };
   const resolverFor = (overrides = {}) => createContributionResolver({ ...context, ...overrides });
@@ -71,11 +96,11 @@ async function fixture(t) {
     const resolver = resolverFor(overrides);
     return createContributionAdapter({ resolveRequest: resolver.resolveRequest, runGithubCommand });
   };
-  return { root, put, index, manifests, calls, adapter, resolverFor };
+  return { root, put, index, base, git, commit, manifests, calls, adapter, resolverFor };
 }
 
 test('dashboard standalone reviews select the exact scoped copy and only the catalog layout', async (t) => {
-  const { put, index, adapter, calls } = await fixture(t);
+  const { put, index, base, adapter, calls } = await fixture(t);
   const contribution = adapter();
   const cases = [
     ['skill', 'project', '.vibe/skills/demo/SKILL.md', 'skills/demo/SKILL.md'],
@@ -85,11 +110,11 @@ test('dashboard standalone reviews select the exact scoped copy and only the cat
     ['instruction', 'project', '.github/instructions/demo.instructions.md', 'instructions/demo.instructions.md'],
   ];
   for (const [kind, scope, copy, destination] of cases) {
-    await put(scope === 'user' ? `home/${copy}` : copy, `# ${scope} ${kind}\n`);
+    await put(scope === 'user' ? `home/${copy}` : copy, `---\nname: demo\ndescription: ${scope} ${kind}\n---\n`);
     const review = await contribution.inspect({ kind, scope, mode: 'unmanaged', id: 'demo' });
     assert.deepEqual(
       review.files.map(({ path, text }) => [path, text]),
-      [[destination, `# ${scope} ${kind}\n`]],
+      [[destination, `---\nname: demo\ndescription: ${scope} ${kind}\n---\n`]],
     );
   }
   const request = { kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'demo' };
@@ -115,6 +140,129 @@ test('dashboard standalone reviews select the exact scoped copy and only the cat
     await assert.rejects(contribution.inspect(request), /index provenance/);
   }
   assert.equal(calls.length, previousCalls);
+});
+
+test('a new skill or agent whose frontmatter is not strict YAML can be proposed as it is', async (t) => {
+  const { put, adapter } = await fixture(t);
+  const text = '---\nname: demo\ndescription: Use when: it breaks\n---\n';
+  for (const [kind, copy] of [
+    ['skill', '.agents/skills/demo/SKILL.md'],
+    ['agent', '.github/agents/demo.agent.md'],
+  ]) {
+    await put(copy, text);
+    const review = await adapter().inspect({ kind, scope: 'project', mode: 'unmanaged', id: 'demo' });
+    assert.deepEqual(
+      review.files.map((file) => file.text),
+      [text],
+    );
+  }
+});
+
+test('a proposal that the catalog could not index says why, and is blocked', async (t) => {
+  const { put, commit, adapter } = await fixture(t);
+  const inspect = (kind, options) =>
+    adapter().inspect({ kind, scope: 'project', mode: 'unmanaged', id: 'demo', ...options });
+  const messages = ({ findings }) => findings.map(({ code, message, blocking }) => [code, message, blocking]);
+
+  await put('.agents/skills/demo/SKILL.md', '# No frontmatter\n');
+  await put('.github/agents/demo.agent.md', '---\ndescription: No name\n---\n');
+  assert.deepEqual(messages(await inspect('skill')), [
+    ['catalog', 'skills/demo/SKILL.md must define a non-empty name', true],
+  ]);
+  assert.deepEqual(messages(await inspect('agent')), [
+    ['catalog', 'agents/demo.agent.md must define a non-empty name', true],
+  ]);
+
+  await put('.github/agents/demo.agent.md', '---\nname: demo\n---\n');
+  assert.deepEqual(messages(await inspect('agent')), []);
+  await commit({ '.github/agents/Demo.md': '---\nname: demo\n---\n' });
+  assert.match(messages(await inspect('agent'))[0][1], /already contains agent:demo/);
+});
+
+for (const [name, repo] of [
+  ['the address that the GitHub CLI writes', 'https://github.com/Acme/Team'],
+  ['the name that older versions wrote', 'acme/team'],
+]) {
+  test(`the changes of a skill installed without a commit, by a tool that recorded ${name}, can be proposed`, async (t) => {
+    const { root, put, index, git, commit, adapter } = await fixture(t);
+    const header = '---\nname: demo\ndescription: Demo\n';
+    await commit({ 'skills/demo/SKILL.md': `${header}---\n\n# Demo`, 'skills/demo/ref.md': 'ref\n' });
+    const tree = await git('rev-parse', 'HEAD:skills/demo');
+    const head = await commit({ 'skills/demo/ref.md': 'newer ref\n' });
+    const native = [
+      'metadata:',
+      '  github-path: skills/demo',
+      '  github-ref: refs/heads/main',
+      `  github-repo: ${repo}`,
+      `  github-tree-sha: ${tree}`,
+    ];
+    const installed = `${header}${native.join('\n')}\n---\n# Demo\n`;
+    const digest = (text) => createHash('sha256').update(text).digest('hex');
+    const entry = '.agents/skills/demo/SKILL.md';
+    const file = (text) => ({ sha256: digest(text), executable: false });
+    const record = {
+      source_repository: 'acme/team',
+      source_path: 'skills/demo',
+      installed_skill_trees: { [entry]: tree },
+      verified_skill_copies: [entry],
+      files: { [entry]: file(installed), '.agents/skills/demo/ref.md': file('ref\n') },
+    };
+    await put(entry, installed);
+    await put('.agents/skills/demo/ref.md', 'ref\n');
+    await put(
+      '.agents/kitia-lock.json',
+      JSON.stringify({
+        lock_version: 1,
+        catalog: 'grasdouble/Kitia',
+        sources: { Team: { skills: { demo: record } } },
+      }),
+    );
+    const { resources: _none, ...identity } = JSON.parse(await readFile(index, 'utf8'));
+    const resource = {
+      kind: 'skill',
+      id: 'demo',
+      source_path: 'skills/demo',
+      description: 'Demo',
+      license_status: 'MIT',
+    };
+    await writeFile(index, JSON.stringify({ ...identity, source_ref: head, resources: [resource] }));
+    const cataloged = {
+      ...{ catalog: 'Team', kind: 'skill', id: 'demo', path: 'skills/demo', entry: 'SKILL.md' },
+      ...{ sourceRepository: 'acme/team', sourceRef: head },
+    };
+    const contribution = adapter({
+      catalogIndex: { read: async () => ({ resources: [cataloged], unavailable: [] }) },
+      sourceFor: () => createSourceInspection({ repositoryRoot: join(root, 'github/acme/team.git') }),
+    });
+    const request = { kind: 'skill', scope: 'project', mode: 'installed', id: 'demo' };
+    await assert.rejects(contribution.inspect(request), /No local changes/);
+
+    await put('.agents/skills/demo/extra.md', 'extra\n');
+    const review = await contribution.inspect(request);
+    assert.deepEqual(review.findings, []);
+    assert.deepEqual(
+      review.files.map(({ path, change }) => [path, change]),
+      [['skills/demo/extra.md', 'add']],
+    );
+    await put(entry, installed.replace('# Demo', '# Better demo'));
+    const edited = await contribution.inspect({ ...request, exclude: ['extra.md'] });
+    assert.deepEqual(
+      edited.files.map(({ path, text }) => [path, text]),
+      [['skills/demo/SKILL.md', `${header}---\n# Better demo\n`]],
+    );
+  });
+}
+
+test('the caches of tools are left out of a new skill', async (t) => {
+  const { put, adapter } = await fixture(t);
+  await put('.agents/skills/demo/SKILL.md', '---\nname: demo\n---\n');
+  for (const path of ['.cache/a', '.pytest_cache/b', '.svn/c', '.hg/d', 'node_modules/e/f.js', 'lib/__pycache__/g'])
+    await put(`.agents/skills/demo/${path}`, 'cached\n');
+  const review = await adapter().inspect({ kind: 'skill', scope: 'project', mode: 'unmanaged', id: 'demo' });
+  assert.deepEqual(
+    review.files.map(({ path }) => path),
+    ['skills/demo/SKILL.md'],
+  );
 });
 
 test('dashboard native package reviews require a verified client-specific marketplace and reject stale identities', async (t) => {

@@ -5,7 +5,7 @@ import { handleReloadKeys } from './reload.js';
 import { openTerminal } from './terminal.js';
 
 async function showDashboard(container, secret) {
-  const connection = createConnection(secret);
+  const connection = createConnection(secret, { onInputLost: () => showNotice(container, 'input') });
   const terminal = openTerminal(container);
   terminal.focus();
   terminal.onData((keys) => connection.type(keys));

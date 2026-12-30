@@ -271,6 +271,20 @@ function scriptCatalog(configDir = config, sourceRepository = 'acme/tools', plug
   return repo;
 }
 
+// The same catalog as a user has it: registered by its GitHub address, which Git reads from the local repository.
+function githubCatalog(configDir, environment, added) {
+  const repo = scriptCatalog(configDir, 'acme/tools', undefined, added);
+  const url = 'https://github.com/acme/tools';
+  put(configDir, 'catalogSources.json', JSON.stringify([{ id: 'team', name: 'Team Tools', url, setup: 'basic' }]));
+  Object.assign(environment, {
+    GIT_ALLOW_PROTOCOL: 'file',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(repo).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: url,
+  });
+  return repo;
+}
+
 test('tarball contains public schemas, docs and runnable assets but not workspace packages or legacy modules', () => {
   for (const file of [
     'README.md',
@@ -636,8 +650,7 @@ test('installed Ink dashboard restores the legacy screen structure', { skip: win
 
 test('installed Ink dashboard matches the legacy reference viewport', { skip: windows, timeout: 24_000 }, () => {
   const { cwd, environment, configDir, entry } = interactiveFixture('pty-reference-viewport');
-  environment.GIT_ALLOW_PROTOCOL = 'file';
-  scriptCatalog(configDir, 'upstream');
+  githubCatalog(configDir, environment);
   const actions = [
     { wait: ['1/3 · CATALOG'], layout: ['┌─ 1/3 · CATALOG'] },
     { send: '\x1b[C', wait: ['2/3 · ADD', 'ADD FROM CATALOG'], layout: ['┌─ 2/3 · ADD'] },
@@ -852,8 +865,12 @@ function interactiveFixture(name) {
   const user = join(dir, 'home');
   const configDir = join(dir, 'config');
   const environment = { ...env, HOME: user, USERPROFILE: user, KITIA_CONFIG_DIR: configDir, TERM: 'xterm-256color' };
-  const entry = put(cwd, '.agents/skills/local-review/SKILL.md', 'Local review file for packaged dashboard.\n');
-  put(user, '.claude/agents/user-review.md', 'User review agent.\n');
+  const entry = put(
+    cwd,
+    '.agents/skills/local-review/SKILL.md',
+    '---\nname: local-review\n---\nLocal review file for packaged dashboard.\n',
+  );
+  put(user, '.claude/agents/user-review.md', '---\nname: user-review\n---\nUser review agent.\n');
   return { cwd, environment, entry, configDir };
 }
 
@@ -1088,8 +1105,7 @@ test(
   () => {
     const { cwd, environment, configDir } = interactiveFixture('pty-revisions');
     put(configDir, 'onboarding-complete', '1\n');
-    environment.GIT_ALLOW_PROTOCOL = 'file';
-    const upstream = scriptCatalog(configDir, 'upstream');
+    const upstream = githubCatalog(configDir, environment);
     const ref = execFileSync('git', ['-C', upstream, 'rev-parse', 'HEAD'], { encoding: 'utf8', env }).trim();
     const run = (...args) => execFileSync(shim, args, { cwd, env: environment, encoding: 'utf8' });
     const copies = [
@@ -1185,7 +1201,7 @@ function longCatalogFixture(name) {
       return [kind, id, ...source(id)];
     }),
   );
-  const upstream = scriptCatalog(configDir, 'upstream', undefined, resources);
+  const upstream = githubCatalog(configDir, environment, resources);
   const lockOf = (root) => join(root, '.agents/kitia-lock.json');
   const contents = Object.fromEntries(resources.map(([kind, id, , , text]) => [id, installed[kind]?.(id) ?? text]));
   const roots = { project: cwd, user: environment.HOME };
@@ -1520,7 +1536,7 @@ test(
 
 function catalogFreshnessFixture(name) {
   const { cwd, environment, configDir } = interactiveFixture(name);
-  const upstream = scriptCatalog(configDir, 'upstream');
+  const upstream = githubCatalog(configDir, environment);
   const index = join(configDir, 'source-catalogs', 'Team Tools.json');
   const original = readFileSync(index, 'utf8');
   return {
@@ -1821,7 +1837,7 @@ for (const [
         const file = join(root, copy);
         const managed = mode === 'installed';
         const text = `# ${mode} ${scope} ${kind} contribution\nSee https://example.com/docs\n`;
-        const local = managed ? `${readFileSync(file, 'utf8')}\n${text}` : text;
+        const local = managed ? `${readFileSync(file, 'utf8')}\n${text}` : `---\nname: ${id}\n---\n${text}`;
         put(root, copy, local);
         const checkSkillRules = managed && projectSkill;
         if (checkSkillRules) {
@@ -1861,7 +1877,7 @@ for (const [
         const paths = checkSkillRules ? [mapped, 'skills/review/outer.md'] : [mapped];
         assert.deepEqual(git('diff', '--name-only', 'main', branch).trim().split('\n'), paths);
         if (checkSkillRules) assert.equal(git('show', `${branch}:skills/review/outer.md`), '# Skill addition\n');
-        assert.equal(git('show', `${branch}:${mapped}`), managed ? `${git('show', `main:${mapped}`)}\n${text}` : text);
+        assert.equal(git('show', `${branch}:${mapped}`), managed ? `${git('show', `main:${mapped}`)}\n${text}` : local);
         assert.equal(readFileSync(file, 'utf8'), local);
       }
     },
@@ -1904,7 +1920,8 @@ test(
       ],
     ]) {
       const root = scope === 'user' ? environment.HOME : cwd;
-      if (!existsSync(join(root, copy))) put(root, copy, `# Unmanaged ${id}\nSee https://example.com/docs\n`);
+      if (!existsSync(join(root, copy)))
+        put(root, copy, `---\nname: ${id}\n---\n# Unmanaged ${id}\nSee https://example.com/docs\n`);
       const preview = (identifier, path, ...options) =>
         run(
           'contribute',
@@ -2007,6 +2024,7 @@ for (const historical of [false, true]) {
         const skillEntry = `${folder}/SKILL.md`;
         const tree = git('rev-parse', 'main:skills/review').trim();
         record.installed_skill_trees = { [skillEntry]: tree };
+        delete record.verified_skill_copies;
         const native = readFileSync(join(cwd, skillEntry), 'utf8').replace(
           '\n---\n',
           `\nmetadata:\n  github-repo: acme/tools\n  github-path: skills/review\n  github-pinned: ${record.source_ref}\n---\n`,
@@ -2869,7 +2887,7 @@ test(
   { skip: windows, timeout: 40_000 },
   async (t) => {
     const { cwd, environment, entry, configDir } = interactiveFixture('browser-journey');
-    scriptCatalog(configDir, 'upstream');
+    githubCatalog(configDir, environment);
     environment.GIT_ALLOW_PROTOCOL = 'file';
     put(cwd, '.claude/agents/wide.md', '---\ndescription: A cat 🐈 and 日本語. 👨‍👩‍👧 🇫🇷\n---\n');
     const web = await launchWeb(t, cwd, environment);
@@ -2961,6 +2979,82 @@ test(
     await wait('ADD FROM CATALOG', 'CONFIRM INSTALL');
     await untilExists(installed, true);
     assert.deepEqual(terminal.failures, []);
+  },
+);
+
+test(
+  'installed Web takes a paste over the size of a request, applies the 2 MiB limit and tells when input is lost',
+  { skip: windows, timeout: 60_000 },
+  async (t) => {
+    const { cwd, environment, configDir } = interactiveFixture('browser-paste');
+    put(configDir, 'onboarding-complete', '1\n');
+    const web = await launchWeb(t, cwd, environment);
+    const { page, press, wait, failures } = await openTerminal(await launchBrowser(t), web.url);
+    // As the browser does, but without the clipboard of the machine.
+    const paste = (text) =>
+      page.evaluate((pasted) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', pasted);
+        const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+        document.querySelector('.xterm-helper-textarea').dispatchEvent(event);
+      }, text);
+    const mebibyte = 1024 * 1024;
+    const configuration = (bytes) => {
+      // A source between the notes, and one at each end: they are all listed only if every part is there.
+      const source = (name) => ({ name, repository: `https://github.com/acme/${name}` });
+      const document = (first, second) =>
+        JSON.stringify({
+          catalog_version: 1,
+          sources: [{ ...source('start'), first }, source('middle'), { second, ...source('end') }],
+        });
+      const room = bytes - Buffer.byteLength(document('', ''));
+      const cats = '🐈'.repeat(Math.floor(room / 8));
+      return document(cats, cats + 'x'.repeat(room - 2 * Buffer.byteLength(cats)));
+    };
+    const requests = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/terminal/input')) requests.push(Buffer.byteLength(request.postData()));
+    });
+    const review = async (text) => {
+      await press('Shift+I');
+      await wait('Paste the JSON catalog configuration below:');
+      await paste(text);
+      await press('Control+S');
+    };
+    await wait('user-review');
+    await press('g');
+    await wait('CONNECTED CATALOGS');
+    for (const bytes of [1.5 * mebibyte, 2 * mebibyte]) {
+      await review(configuration(bytes));
+      await wait(['Choose which catalogs to import:', '[x] start', '[x] middle', '[x] end']);
+      await press('Escape');
+      await wait('Paste the JSON catalog configuration below:');
+      await press('Escape');
+      await wait('CONNECTED CATALOGS', 'IMPORT CATALOGS');
+    }
+    for (const bytes of [2 * mebibyte + 1, 3 * mebibyte]) {
+      await review(configuration(bytes));
+      await wait('Catalog configuration must be a JSON file no larger than 2 MiB');
+      await press('Escape');
+      await wait('CONNECTED CATALOGS', 'IMPORT CATALOGS');
+    }
+    assert.ok(requests.length > 8);
+    assert.ok(requests.every((bytes) => bytes <= mebibyte));
+    assert.deepEqual(failures, []);
+
+    // The server refuses the second part: the page says so, and what was typed after it is not an answer.
+    let parts = 0;
+    await page.route('**/api/terminal/input', (route) => {
+      parts += 1;
+      return parts === 3 ? route.fulfill({ status: 400, body: '{}' }) : route.continue();
+    });
+    await review(configuration(1.5 * mebibyte));
+    const notice = page.getByRole('alert');
+    await notice.filter({ hasText: 'Kitia did not receive all of your last input.' }).waitFor();
+    await notice.getByRole('button', { name: 'Continue' }).click();
+    await wait('Paste the JSON catalog configuration below:', 'Choose which catalogs');
+    await press('Escape');
+    await wait('CONNECTED CATALOGS', 'IMPORT CATALOGS');
   },
 );
 

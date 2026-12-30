@@ -173,14 +173,17 @@ function removedFile({ kind, catalog }, path) {
   return `Removed ${catalog} catalog skill ${path.endsWith('/SKILL.md') ? 'entry point' : 'file'}: ${path}`;
 }
 
+function keptFiles({ kept = [] }) {
+  return kept.length ? `Kept, as not known to come from the catalog: ${kept.join(', ')}` : undefined;
+}
+
 const resultLines = {
   install: installedMessage,
-  update: ({ resource }, { unchanged }) => [
-    unchanged
-      ? `No source ${resource.kind} updates available.`
-      : `Updated ${resource.catalog} catalog ${resource.kind}: ${resource.id}`,
-  ],
-  uninstall: ({ resource }, { paths }) => paths.map((path) => removedFile(resource, path)),
+  update: ({ resource }, review) =>
+    review.unchanged
+      ? [`No source ${resource.kind} updates available.`]
+      : [`Updated ${resource.catalog} catalog ${resource.kind}: ${resource.id}`, keptFiles(review)],
+  uninstall: ({ resource }, review) => [...review.paths.map((path) => removedFile(resource, path)), keptFiles(review)],
   remove: ({ resource }, { paths }) => paths.map((path) => `Removed unmanaged ${named(resource)} (${path}).`),
 };
 

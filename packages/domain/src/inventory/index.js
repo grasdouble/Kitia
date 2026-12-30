@@ -1,3 +1,5 @@
+export { isInstallationInventory } from './lock.js';
+
 export function isInventoryScope(scope) {
   return scope === 'project' || scope === 'user';
 }
@@ -5,8 +7,9 @@ export function isInventoryScope(scope) {
 const collections = new Set(['skills', 'agents', 'instructions']);
 
 // `lockIssue` says what is not supported, for a client that words it itself.
-function unsupportedInventory(code, lockIssue) {
-  return Object.assign(new Error('Invalid installation lock structure'), { code, lockIssue });
+function unsupportedInventory(code, reason, lockIssue) {
+  const message = `${reason} Use a compatible version of Kitia; do not rewrite the inventory.`;
+  return Object.assign(new Error(message), { code, lockIssue });
 }
 
 function unknownCollections(catalog) {
@@ -17,11 +20,13 @@ function unknownCollections(catalog) {
 /** Refuses an inventory from a newer CLI: it must be neither read in part nor rewritten. */
 export function assertSupportedInventory({ lock_version: version, sources }) {
   if (Number.isSafeInteger(version) && version > 1) {
-    throw unsupportedInventory('UNSUPPORTED_INVENTORY_VERSION', { type: 'version', version });
+    const reason = `Installation inventory version ${version} is not supported by this CLI (supported: 1).`;
+    throw unsupportedInventory('UNSUPPORTED_INVENTORY_VERSION', reason, { type: 'version', version });
   }
   const [collection] = Object.values(sources ?? {}).flatMap(unknownCollections);
   if (collection !== undefined) {
-    throw unsupportedInventory('UNSUPPORTED_RESOURCE_KIND', { type: 'collection', collection });
+    const reason = `Installation inventory contains unsupported resource collection '${collection}'.`;
+    throw unsupportedInventory('UNSUPPORTED_RESOURCE_KIND', reason, { type: 'collection', collection });
   }
 }
 

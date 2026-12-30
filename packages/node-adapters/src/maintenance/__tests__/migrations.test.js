@@ -80,12 +80,18 @@ test(
     await mkdir(project);
     await mkdir(join(outside, '.agents'), { recursive: true });
     await symlink(outside, join(project, '.agents'));
-    await assert.rejects(createInventoryMigrationAdapter().inspectTargets(project, root), /regular directory/);
+    await assert.rejects(
+      createInventoryMigrationAdapter().inspectTargets(project, root),
+      /symbolic link leaves the root/,
+    );
 
     await rm(join(project, '.agents'));
     await mkdir(join(project, '.agents'));
     await writeFile(join(outside, '.agents', 'kitia-lock.json'), currentInventory);
     await symlink(join(outside, '.agents', 'kitia-lock.json'), join(project, '.agents', 'kitia-lock.json'));
-    await assert.rejects(createInventoryMigrationAdapter().inspectTargets(project, root), /regular file/);
+    await assert.rejects(
+      createInventoryMigrationAdapter().inspectTargets(project, root),
+      /Refusing to follow a symbolic link/,
+    );
   },
 );

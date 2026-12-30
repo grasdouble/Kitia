@@ -18,6 +18,7 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Removing a catalog, from the CLI or the dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
     - Exchange catalog configurations between the CLI and the dashboard in one format. Imports say why each ignored catalog was skipped, and the dashboard also lists what was added, refreshed, or failed.
     - A catalog configuration larger than 2 MiB is no longer imported, from a file or pasted in the dashboard, as was already the case for resource collections.
+    - The dashboard still shows the license of an installed resource after its catalog is removed. Resources installed without a recorded license show it once they are updated.
     - Catalogs keep working when Git rewrites repository URLs with `url.<base>.insteadOf`.
     - See whether a configured catalog is current or behind upstream in the dashboard without changing the saved index.
     - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count.
@@ -47,5 +48,13 @@ Ship the new Kitia CLI, terminal dashboard, and local Web interface in one packa
     - Uninstalling a Claude plugin warns that its saved data can be deleted, and declaring a Copilot plugin for a project names the settings file it changes, in the CLI and the dashboard.
     - Registering a marketplace in the terminal dashboard shows the result for every selected client, including why it failed.
     - Contribution pull requests describe their change by default instead of having an empty body, and those that update a resource or plugin are titled `fix(...)` instead of `feat(...)`.
+    - `update` and `uninstall` never delete a file that the catalog did not ship. Files of yours that Kitia 5.3.2 or older recorded with a skill are kept and named in the review.
+    - `update` restores missing files, repairs older inventories, and names the resources that left their catalog, with exit code 1.
+    - An inventory that names files outside a resource's own destinations is refused, and installing the same identifier from a second catalog too.
+    - A client directory can be a symbolic link to another directory of the same project or home directory.
+    - Catalog refreshes follow a changed default branch, repair a damaged local copy, and never wait for Git credentials. Line endings set by Git no longer cause a false "update available".
+    - Importing a collection is refused when it holds a catalog that you already configured.
+    - An audited install says which rule, file, and line blocks it.
+    - Skills installed by an earlier Kitia through the GitHub CLI can be contributed, and a proposal that would make its catalog unreadable is blocked.
   - **Technical**
     - The npm tarball includes the executable and local browser assets; it does not require the Kitia workspace or its private packages.

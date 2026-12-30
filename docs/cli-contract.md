@@ -233,6 +233,10 @@ fixes the repository and artifact path; `--destination` cannot override them.
 The original GitHub catalog must still be configured with the same repository
 and artifact mapping.
 
+The result is indexed as a refresh would do before it can be sent. A proposal
+that would make the catalog unreadable, or change which other artifacts it
+offers, is blocked with the reason.
+
 Review the exact additions, modifications and deletions before confirmation.
 Kitia records all safely installed regular files from the exact catalog skill
 revision, including shipped dotfiles and files matched by `.gitignore`. Files
@@ -285,7 +289,9 @@ document says of the dashboard applies to it. What differs is around it:
   still too small, the dashboard says so, as in a terminal.
 - **Copy and paste:** hold Shift, or Option on macOS, to select text with the
   mouse. `Ctrl+C` copies the selected text; without a selection it goes to the
-  dashboard, which it leaves. Paste as usual in the browser.
+  dashboard, which it leaves. Paste as usual in the browser. A large text is sent
+  in parts, and the dashboard receives all of it, as in a terminal. If the command
+  does not take what was typed or pasted, the page says so.
 - **Clipboard export:** uses the clipboard of the machine that runs the command.
 - **Not supported:** phones, screen readers, and a layout that follows the window.
 
@@ -562,7 +568,7 @@ where Kitia writes an artifact, not which clients can discover it. Skills
 default to `standard`; agents and instructions default to `copilot`.
 
 | Destination | Skills: project / user | Agents: project / user | Instructions: project only |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `standard` | `.agents/skills/` / `~/.agents/skills/` | — | — |
 | `copilot` | `.github/skills/` / `~/.copilot/skills/` | `.github/agents/<id>.agent.md` / `~/.copilot/agents/<id>.agent.md` | `.github/instructions/<id>.instructions.md` |
 | `claude` | `.claude/skills/` / `~/.claude/skills/` | `.claude/agents/<id>.md` / `~/.claude/agents/<id>.md` | `.claude/rules/<id>.md` |
@@ -584,6 +590,30 @@ and instructions, use `--destination copilot` or
 scope. Updating does not add destinations or silently remove resources absent
 from the catalog. `--force` remains explicit and does not bypass path safety,
 operation locks, or unsupported inventory formats.
+
+Neither command deletes a file that the catalog did not ship. Kitia up to 5.3.2
+could record files that it found next to a skill. For a copy that such a version
+wrote, Kitia compares the lock with the installed Git revision: other files stay
+on disk, leave the lock, and are listed in the review as kept. When that revision
+can no longer be read, `uninstall` only removes the skill's `SKILL.md`, and
+`update` only replaces files of the new revision. An update restores a missing
+file. It reports a file that the lock does not know, at a path the new revision
+needs, as a conflict, which `--force` replaces. `uninstall` ignores missing files
+and removes the directories of the skill that it leaves empty.
+
+`update` without a name updates what it can. It then names each resource that
+left its catalog, or whose catalog cannot be read, and exits with `1`. The same
+identifier cannot be installed from two catalogs.
+
+The inventory in `.agents/kitia-lock.json` can come from a cloned project, so
+Kitia refuses the whole file, and changes nothing, when it holds an unknown field
+or a path outside the destinations of its resource. An inventory of a newer
+version asks for a compatible version of Kitia.
+
+A client directory such as `~/.claude` can be a symbolic link to another
+directory of the same root. A link that leaves the root, the directory of a
+skill, and an installed file that is a link are refused.
+
 JSON maintenance previews do not write files. Ordinary skill updates review the
 upstream HEAD independently of the catalog snapshot. New installs use the
 catalog pin; ordinary agent and instruction updates also use that pin.
@@ -610,7 +640,10 @@ rejected. Full 40-character commit SHAs remain accepted.
 `check`, interactive inventory and skill update plans compare installations
 with the last saved catalog indexes, without GitHub requests. A catalog
 refresh records the full skill tree SHA and the expected installed-file
-fingerprints for agents and instructions. Unrelated commits do not count as
+fingerprints for agents and instructions, as the commit holds them, whatever
+the line endings of the local copy. It follows the default branch of the
+repository and makes a damaged local copy again. Git never asks for credentials.
+Unrelated commits do not count as
 updates; changes to a skill's supporting files do. If an older index or
 installation lacks the data for comparison, Kitia reports an unknown update
 status instead of guessing. Refresh older catalogs to populate the fingerprints.
@@ -890,8 +923,9 @@ clears the query and License filter, preserves Catalog and Kind, and stays in
 Add. Outside search mode, `F` starts search, `C`/`K`/`L`/`T`/`S` cycle catalog,
 kind, license, tag, and status, and `O` cycles the sort order. Search and all
 filters intersect when selecting visible resources, and changing the query or a
-filter selects the first result. License offers the values that can match the
-active Catalog and Kind, and changing either one resets License to `ALL`. Each
+filter selects the first result. License matches as `--license` does: `MIT` also
+lists `MIT OR Apache-2.0`. It offers the values that can match the active Catalog
+and Kind, and changing either one resets License to `ALL`. Each
 filter also opens a menu under its control with a click, or with `Enter` or
 `Space` once it has `Tab` focus: arrows move, `Enter` or `Space` chooses, `Esc`
 or an outside click closes it without a change, and `Tab` closes it and moves to
@@ -922,7 +956,11 @@ are warnings, not a safety guarantee. These interactive presentation changes do
 not change CLI command syntax, options, output contracts, or audit semantics.
 Selected-resource details expose license status and, when source provenance is
 available, the pinned repository/path/commit. Missing license metadata is shown
-as undeclared; incomplete pin metadata may show as unknown.
+as undeclared; incomplete pin metadata may show as unknown. An installation
+records the license in its lock as `license_status`, and each update refreshes it.
+Installed Catalog shows the license that the catalog tells, or the recorded one
+once the catalog no longer lists the resource. A lock written without a license
+stays valid. The License filter of installed Catalog matches as in Add.
 
 In installed Catalog, `INSTALLED FOR` lists the destinations matching the selected
 artifact's recorded or detected paths, including unmanaged copies in recognized
@@ -1035,6 +1073,13 @@ artifacts from that source stay in place.
   an explicit kind and repository-relative path. Skills use the directory
   containing `SKILL.md`; agents and instructions use a Markdown file. IDs come
   from the basename.
+- **Frontmatter** that is not strict YAML, such as `description: Use when: it breaks`,
+  does not exclude a skill or an agent: its `name`, `description`, and `license` are
+  read line by line, and nothing else. Without a `name` and a `description`, the
+  refresh of the whole catalog fails and keeps the previous index. The frontmatter
+  of an instruction must be strict YAML, because it decides where the instruction
+  applies; otherwise the refresh fails too. Preview, audit, and installation use the
+  file as it is.
 
 The dashboard inventory scans the project and user installation locations
 listed above, plus `.agents/agents/` and `.agents/instructions/` for unmanaged
@@ -1088,9 +1133,9 @@ and metadata. The manifest contains no upstream resource content. The optional
 version-1 manifest before writing it.
 
 `kitia collection import <file> [--trusted-key <public-pem>]` refuses a file
-larger than 2 MiB. It validates the entire manifest and all catalog conflicts
-before publishing any files. The optional public PEM file is the importer's
-out-of-band approved key; the
+larger than 2 MiB or that is not valid JSON. It validates the entire manifest and
+all catalog conflicts before publishing any files. The optional public PEM file
+is the importer's out-of-band approved key; the
 manifest's `key_id` is its `sha256:` fingerprint (SHA-256 of DER/SPKI public
 key bytes), not a key or trust assertion. Signed imports fail closed without
 that key, on fingerprint mismatch, or after any signed-content alteration.
@@ -1209,7 +1254,7 @@ so its ownership, conflict and path checks remain in force.
 ## Exit codes and errors
 
 | Operation | Success | Attention required | Execution/argument failure |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Human-readable `check` and `doctor` | `0` | `1` | `1` |
 | JSON `check` and `doctor` | `0` | `2` | `1` |
 | JSON lifecycle preview | `0` | N/A | `1` |
@@ -1273,6 +1318,7 @@ Within report version 1:
 
 The schema version covers the wire format; the package version covers the
 implementation. Pin a full Git commit when callers need a reproducible CLI version.
+
 ## Catalog and inventory compatibility
 
 Inventory schema and migration details are documented in the

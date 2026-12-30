@@ -1,8 +1,9 @@
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { posix, resolve } from 'node:path';
 
 import { createInstallationResourceInspector } from '../diagnostics/index.js';
+import { managedPath, statOrMissing } from '../installations/paths.js';
 
 export function resolveInventoryRoot(scope, { cwd = process.cwd(), home = homedir() } = {}) {
   if (scope === 'project') return cwd;
@@ -43,44 +44,14 @@ const artifactLocations = {
   ],
 };
 
-function statOrMissing(error) {
-  if (error.code === 'ENOENT') return null;
-  throw error;
+async function directoryEntries(root, directory, linkedDirectory) {
+  const target = await managedPath(root, directory, { linkedDirectory });
+  return (await statOrMissing(target)) ? readdir(target, { withFileTypes: true }) : [];
 }
 
-async function readStatOrMissing(path) {
-  try {
-    return await lstat(path);
-  } catch (error) {
-    return statOrMissing(error);
-  }
-}
-
-async function checkedDirectoryPath(current, segment) {
-  const target = resolve(current, segment);
-  const entryStat = await readStatOrMissing(target);
-  if (!entryStat) return null;
-  if (entryStat.isSymbolicLink() || !entryStat.isDirectory()) {
-    throw new Error(`Unsafe inventory path: ${target}`);
-  }
-  return target;
-}
-
-async function safeDirectoryEntries(root, directory) {
-  let current = root;
-  for (const segment of directory.split('/')) {
-    current = await checkedDirectoryPath(current, segment);
-    if (!current) return [];
-  }
-  return readdir(current, { withFileTypes: true });
-}
-
-async function safeRegularFile(root, path) {
-  const target = resolve(root, path);
-  const entryStat = await readStatOrMissing(target);
-  if (!entryStat) return false;
-  if (entryStat.isSymbolicLink()) throw new Error(`Unsafe inventory path: ${target}`);
-  return entryStat.isFile();
+async function isRegularFile(root, path) {
+  const target = await managedPath(root, path);
+  return Boolean((await statOrMissing(target))?.isFile());
 }
 
 function unmanagedArtifact(kind, id, paths) {
@@ -102,8 +73,8 @@ async function collectSkillChild(root, directory, entry) {
 
 async function collectSkillFiles(root, directory) {
   const skillPath = posix.join(directory, 'SKILL.md');
-  if (await safeRegularFile(root, skillPath)) return [skillPath];
-  const entries = await safeDirectoryEntries(root, directory);
+  if (await isRegularFile(root, skillPath)) return [skillPath];
+  const entries = await directoryEntries(root, directory, false);
   return (await Promise.all(entries.map((entry) => collectSkillChild(root, directory, entry)))).flat();
 }
 
@@ -115,7 +86,7 @@ async function collectMarkdownChild(root, directory, entry) {
 }
 
 async function collectMarkdownFiles(root, directory) {
-  const entries = await safeDirectoryEntries(root, directory);
+  const entries = await directoryEntries(root, directory, true);
   return (await Promise.all(entries.map((entry) => collectMarkdownChild(root, directory, entry)))).flat();
 }
 
@@ -133,10 +104,25 @@ async function artifactPaths(root, location) {
     : collectMarkdownFiles(root, location.directory);
 }
 
-function unmanagedArtifactRecord(location, path, managedPaths) {
-  if (managedPaths.has(path)) return null;
+// Two paths can be the same file when a client directory is a link to another one.
+async function realPaths(root, resources) {
+  const paths = resources.flatMap((resource) => resource.paths);
+  return new Set(await Promise.all(paths.map((path) => managedPath(root, path))));
+}
+
+async function artifactRecord(root, location, path) {
   const id = artifactId(location, path);
-  return id ? { kind: location.kind, id, path } : null;
+  return id ? { kind: location.kind, id, path, realPath: await managedPath(root, path) } : null;
+}
+
+// A file that is reached by two paths is listed once.
+function withoutKnownFiles(records, knownPaths) {
+  const known = new Set(knownPaths);
+  return records.filter((record) => {
+    if (!record || known.has(record.realPath)) return false;
+    known.add(record.realPath);
+    return true;
+  });
 }
 
 function groupUnmanagedArtifacts(records) {
@@ -152,13 +138,12 @@ function groupUnmanagedArtifacts(records) {
 
 async function unmanagedArtifacts(root, managedPaths, scope) {
   const records = await Promise.all(
-    artifactLocations[scope].map(async (location) =>
-      (await artifactPaths(root, location))
-        .map((path) => unmanagedArtifactRecord(location, path, managedPaths))
-        .filter(Boolean),
-    ),
+    artifactLocations[scope].map(async (location) => {
+      const paths = await artifactPaths(root, location);
+      return Promise.all(paths.map((path) => artifactRecord(root, location, path)));
+    }),
   );
-  return groupUnmanagedArtifacts(records.flat());
+  return groupUnmanagedArtifacts(withoutKnownFiles(records.flat(), managedPaths));
 }
 
 export function createInstalledInventoryReader({
@@ -172,8 +157,7 @@ export function createInstalledInventoryReader({
       if (!(await stat(target)).isDirectory()) throw new Error(`Target must be an existing directory: ${target}`);
       const managed = await installations.inspect({ scope, root: target });
       if (!includeUnmanaged) return managed;
-      const managedPaths = new Set(managed.flatMap(({ paths }) => paths));
-      return [...managed, ...(await unmanagedArtifacts(target, managedPaths, scope))];
+      return [...managed, ...(await unmanagedArtifacts(target, await realPaths(target, managed), scope))];
     },
   };
 }

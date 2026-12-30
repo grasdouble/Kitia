@@ -1,3 +1,5 @@
+import { catalogRepositoryId } from '@grasdouble/kitia-domain/catalog-management';
+
 import { createSourceInspection } from '../source-inspection/index.js';
 
 function configuredSource(catalogDefinitions, resource) {
@@ -26,6 +28,23 @@ function sourceForResource(repositories, resource) {
         await repositories.open(await getDefinition(), ref);
       }
       return (await getPort()).inspect(input, ref, report);
+    },
+    // What was installed, by its Git tree or its commit. A catalog name can be used again for another repository.
+    async skillFiles({ sourceRepository, ...revision }) {
+      const definition = await getDefinition();
+      if (catalogRepositoryId(definition.url).toLowerCase() !== sourceRepository.toLowerCase())
+        throw new Error(`Catalog ${definition.name} is no longer ${sourceRepository}`);
+      const read = async (ref) => {
+        const repositoryRoot = await repositories.open(definition, ref);
+        return createSourceInspection({ repositoryRoot }).skillFiles(revision);
+      };
+      // The clone usually has the tree, also when the recorded commit was rewritten.
+      if (revision.tree) return read().catch(() => read(revision.ref));
+      return read(revision.ref);
+    },
+    async skillRevision(...args) {
+      const repositoryRoot = await repositories.open(await getDefinition());
+      return createSourceInspection({ repositoryRoot }).skillRevision(...args);
     },
     async list(...args) {
       return (await getPort()).list(...args);

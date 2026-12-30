@@ -4,6 +4,8 @@ import { inspectInstalledResource } from '@grasdouble/kitia-application/source-i
 import { resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 import { createSourceInspection } from '@grasdouble/kitia-node-adapters/source-inspection';
 
+import { auditLines } from './audit.js';
+
 export const installedHelp = `Usage: kitia inspect <skill|agent|instruction> <entry-path> [--scope <project|user>] [--target <dir>] [--file <path>]
 
 Audit one installed copy and list its files. Select one listed file with --file to show its contents.
@@ -70,15 +72,10 @@ function terminalSource(text) {
   return text.replaceAll('\r\n', '\n').replace(/[^\P{Cc}\t\n]/gu, escapedControl);
 }
 
-function findingLine({ code, path, reason }) {
-  return `Finding ${code}${path ? ` (${terminalLine(path)})` : ''}${reason ? `: ${terminalLine(reason)}` : ''}`;
-}
-
 function formatReport({ files, audit }, selected) {
   const lines = [
     `Audit: ${audit.complete ? 'complete' : 'incomplete'} (${audit.analyzed}/${audit.discovered} files analyzed)`,
-    ...audit.findings.map(findingLine),
-    ...audit.skipped.map(({ path, reason }) => `Skipped ${terminalLine(path)}: ${terminalLine(reason)}`),
+    ...auditLines(audit).map(terminalLine),
     'Files:',
     ...files.map(({ path }) => `  ${terminalLine(path)}`),
   ];

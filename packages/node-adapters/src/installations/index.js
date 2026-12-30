@@ -10,7 +10,10 @@ import { localConflict } from '@grasdouble/kitia-domain/installations';
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { prepareInstruction } from './instructions.js';
+import { LOCK_PATH, readInstallationLock } from './lock.js';
 import { OPERATION_LOCK, withOperationLock } from './operation-lock.js';
+import { managedPath, statOrMissing } from './paths.js';
+import { ownedSkillFiles } from './skill-files.js';
 
 function safeRemovalPath(path) {
   return (
@@ -149,7 +152,7 @@ async function hashRemovalEntry(path, label, digest, kind) {
 }
 
 async function snapshotRemovalTarget(root, relativePath, kind) {
-  const target = await targetPath(root, relativePath);
+  const target = await managedPath(root, relativePath);
   const digest = createHash('sha256');
   await hashRemovalEntry(target, '', digest, kind);
   return { path: relativePath, fingerprint: digest.digest('hex') };
@@ -168,14 +171,6 @@ async function reviewedRemovalTargets(review) {
   return targets.sort();
 }
 
-async function readStat(path) {
-  try {
-    return await lstat(path);
-  } catch (error) {
-    return missingOrThrow(error);
-  }
-}
-
 function rethrowUnlessExists(error) {
   if (error.code !== 'EEXIST') throw error;
 }
@@ -189,29 +184,6 @@ async function createDirectory(path, createdDirectories) {
   }
 }
 
-async function assertSafeParents(rootPath, fromRoot, relativePath) {
-  let parent = rootPath;
-  for (const segment of fromRoot.split(sep).slice(0, -1)) {
-    parent = resolve(parent, segment);
-    const stat = await readStat(parent);
-    if (!stat) return;
-    if (!stat.isDirectory() || stat.isSymbolicLink()) {
-      throw new Error(`Unsafe installation path: ${relativePath}`);
-    }
-  }
-}
-
-async function targetPath(root, relativePath) {
-  if (isAbsolute(relativePath)) throw new Error(`Invalid installation path: ${relativePath}`);
-  const rootPath = await realpath(root);
-  const target = resolve(rootPath, relativePath);
-  const fromRoot = relative(rootPath, target);
-  if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${sep}`)) {
-    throw new Error(`Invalid installation path: ${relativePath}`);
-  }
-  await assertSafeParents(rootPath, fromRoot, relativePath);
-  return target;
-}
 async function createSafeParents(root, target, createdDirectories) {
   const rootPath = await realpath(root);
   let parent = rootPath;
@@ -259,19 +231,9 @@ async function currentExecutable(path) {
   return Boolean(stat.mode & 0o111);
 }
 
-async function readInstallationLock(path) {
-  const stat = await readStat(path);
-  if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error('Unsafe installation lock file.');
-  try {
-    return JSON.parse(await readFile(path, 'utf8'));
-  } catch (error) {
-    return missingOrThrow(error);
-  }
-}
-
 async function stageInstallationLock(root, path, lock, createdDirectories) {
   await createSafeParents(root, path, createdDirectories);
-  const stat = await readStat(path);
+  const stat = await statOrMissing(path);
   if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error('Unsafe installation lock file.');
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
@@ -316,8 +278,8 @@ function replacementFingerprints(replacements) {
 }
 
 async function captureTargetBackup(root, path, expected, expectedExecutable) {
-  const target = await targetPath(root, path);
-  const stat = await readStat(target);
+  const target = await managedPath(root, path);
+  const stat = await statOrMissing(target);
   if (!stat) {
     if (expected[path] !== null) throw localConflict(`Installation target changed since review: ${path}`);
     return { exists: false };
@@ -340,7 +302,7 @@ async function captureTargetBackups(root, paths, expected, expectedExecutable) {
 }
 
 async function stageReplacement(root, path, replacement, createdDirectories, staged) {
-  const target = await targetPath(root, path);
+  const target = await managedPath(root, path);
   await createSafeParents(root, target, createdDirectories);
   const temporary = `${target}.${randomUUID()}.tmp`;
   staged.push(temporary);
@@ -352,7 +314,7 @@ async function stageReplacement(root, path, replacement, createdDirectories, sta
 }
 
 async function restoreTargetBackup(root, path, backup, createdDirectories) {
-  const target = await targetPath(root, path);
+  const target = await managedPath(root, path);
   if (!backup.exists) {
     await rm(target, { force: true });
     return;
@@ -425,7 +387,7 @@ async function applyStagedReplacements(staged, applied) {
 async function applyStagedRemovals(root, removals, applied) {
   for (const path of removals) {
     applied.push(path);
-    await rm(await targetPath(root, path), { force: true });
+    await rm(await managedPath(root, path), { force: true });
   }
 }
 
@@ -479,7 +441,7 @@ async function commitFileTransaction(
     await verifyExpectedTargets(root, expected, expectedExecutable);
     const backups = await captureTargetBackups(root, paths, expected, expectedExecutable);
     const staged = await stageReplacementEntries(root, replacements, createdDirectories, temporaryFiles);
-    const lockTarget = await targetPath(root, lockPath);
+    const lockTarget = await managedPath(root, lockPath);
     lockTemporary = await stageInstallationLock(root, lockTarget, lock, createdDirectories);
     await verifyExpectedTargets(root, expected, expectedExecutable);
     await applyStagedChanges(
@@ -499,6 +461,7 @@ async function commitFileTransaction(
     cleanupErrors.push(...(await removeCreatedDirectories(createdDirectories)));
     transactionFailure(error, cleanupErrors);
   }
+  await removeEmptySkillDirectories(root, [...removals]);
 }
 
 function createFileTransaction(root) {
@@ -533,7 +496,7 @@ function createFileTransaction(root) {
 }
 
 async function withInstallationOperationLock(root, operation, apply) {
-  return withOperationLock(await targetPath(root, OPERATION_LOCK), operation, apply);
+  return withOperationLock(await managedPath(root, OPERATION_LOCK), operation, apply);
 }
 
 async function applyLifecycle(request, operation, ports, withTransaction) {
@@ -545,7 +508,6 @@ async function applyLifecycle(request, operation, ports, withTransaction) {
 
 export function createStandaloneInstallations({ source, publishLock = publishInstallationLock } = {}) {
   const baseFiles = createInstallationFiles();
-  const lockPath = '.agents/kitia-lock.json';
   let transaction;
   const withTransaction = async (root, apply) => {
     if (transaction) throw new Error('A standalone installation transaction is already active.');
@@ -570,11 +532,12 @@ export function createStandaloneInstallations({ source, publishLock = publishIns
         return transaction.remove(expected, expectedExecutable);
       },
       async readLock(root) {
-        return readInstallationLock(await targetPath(root, lockPath));
+        return readInstallationLock(root);
       },
+      ownedSkillFiles,
       async writeLock(root, lock) {
-        if (transaction) return transaction.writeLock(lockPath, lock, publishLock);
-        return writeInstallationLock(root, await targetPath(root, lockPath), lock, publishLock);
+        if (transaction) return transaction.writeLock(LOCK_PATH, lock, publishLock);
+        return writeInstallationLock(root, await managedPath(root, LOCK_PATH), lock, publishLock);
       },
     },
   };
@@ -607,7 +570,7 @@ export function createStandaloneInstallations({ source, publishLock = publishIns
         }
       }
       for (const path of currentPaths) {
-        await rm(await targetPath(root, path), { recursive: kind === 'skill' });
+        await rm(await managedPath(root, path), { recursive: kind === 'skill' });
       }
       return { removed: currentPaths };
     });
@@ -639,7 +602,7 @@ async function assertReviewedPaths(expected, replacements) {
 
 async function verifyExpectedTargets(root, expected, expectedExecutable) {
   for (const [relativePath, reviewedFingerprint] of Object.entries(expected)) {
-    const target = await targetPath(root, relativePath);
+    const target = await managedPath(root, relativePath);
     const actual = await currentFingerprint(target);
     if (actual !== reviewedFingerprint)
       throw localConflict(`Installation target changed since review: ${relativePath}`);
@@ -656,7 +619,7 @@ async function verifyExecutable(target, relativePath, expectedExecutable) {
 
 async function writeReplacementEntries(root, entries) {
   for (const [relativePath, replacement] of entries) {
-    const target = await targetPath(root, relativePath);
+    const target = await managedPath(root, relativePath);
     const { contents, executable } = replacementPayload(replacement);
     await createSafeParents(root, target);
     await writeFile(target, contents);
@@ -666,14 +629,31 @@ async function writeReplacementEntries(root, entries) {
 
 async function fingerprintsOf(root, entries) {
   return Object.fromEntries(
-    await Promise.all(entries.map(async ([path]) => [path, fingerprint(await readFile(await targetPath(root, path)))])),
+    await Promise.all(
+      entries.map(async ([path]) => [path, fingerprint(await readFile(await managedPath(root, path)))]),
+    ),
   );
+}
+
+// The directories inside a skill, deepest first, down to the one of the skill.
+function skillDirectories(path) {
+  const parts = path.split('/');
+  if (parts[1] !== 'skills') return [];
+  return parts.slice(3).map((_part, index) => parts.slice(0, parts.length - 1 - index).join('/'));
+}
+
+async function removeEmptySkillDirectories(root, paths) {
+  const directories = [...new Set(paths.flatMap(skillDirectories))];
+  for (const directory of directories.sort((left, right) => right.length - left.length)) {
+    await removeEmptyDirectory(await managedPath(root, directory));
+  }
 }
 
 async function removeVerifiedTargets(root, expected) {
   for (const relativePath of Object.keys(expected)) {
-    await rm(await targetPath(root, relativePath), { force: true });
+    await rm(await managedPath(root, relativePath), { force: true });
   }
+  await removeEmptySkillDirectories(root, Object.keys(expected));
 }
 
 export function createInstallationFiles() {
@@ -683,7 +663,7 @@ export function createInstallationFiles() {
         await Promise.all(
           paths.map(async (relativePath) => [
             relativePath,
-            await currentFingerprint(await targetPath(root, relativePath)),
+            await currentFingerprint(await managedPath(root, relativePath)),
           ]),
         ),
       );
@@ -694,7 +674,7 @@ export function createInstallationFiles() {
         await Promise.all(
           paths.map(async (relativePath) => [
             relativePath,
-            await currentExecutable(await targetPath(root, relativePath)),
+            await currentExecutable(await managedPath(root, relativePath)),
           ]),
         ),
       );

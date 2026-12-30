@@ -1,3 +1,4 @@
+import { wantsHelp } from '../plugins/help.js';
 import { invalidArgument, parseOptions } from './options.js';
 
 function isInteractiveDashboard({ stdin, stdout }) {
@@ -33,7 +34,7 @@ async function runCheck(args, ctx) {
 }
 
 async function runPlugin(args, ctx) {
-  if (args[0] === 'contribute') {
+  if (args[0] === 'contribute' && !wantsHelp(args)) {
     return (await import('../contributions/command.js')).runPluginContributionArgv(args.slice(1), ctx);
   }
   return (await import('../plugins/command.js')).runPluginArgv('plugin', args, ctx);
@@ -45,7 +46,8 @@ async function runLifecycle(command, args, ctx) {
 }
 
 async function runActivation(command, args, ctx) {
-  if (args[0] !== 'plugin') throw invalidArgument(`kitia ${command} is only supported for native plugins`);
+  if (args[0] !== 'plugin' && !wantsHelp(args))
+    throw invalidArgument(`kitia ${command} is only supported for native plugins`);
   return (await import('../plugins/command.js')).runPluginArgv(command, args, ctx);
 }
 

@@ -1,6 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 
+import { clientManifests, marketplacePaths, pluginSourcePath } from '../catalogs/plugin-manifests.js';
 import { INSTALLED_TOTAL_BYTE_LIMIT, readInstalledFiles } from './local-files.js';
 
 const run = promisify(execFile);
@@ -94,11 +96,12 @@ async function git(root, args) {
   return stdout;
 }
 
-async function gitBuffer(root, args) {
-  const { stdout } = await run('git', ['--no-replace-objects', '-C', root, ...args], {
-    encoding: null,
-    maxBuffer: 8 * 1024 * 1024,
-  });
+// A skill can ship a large asset.
+const BLOB_BYTE_LIMIT = 256 * 1024 * 1024;
+
+async function blobBytes(root, blob) {
+  const args = ['--no-replace-objects', '-C', root, 'cat-file', 'blob', blob];
+  const { stdout } = await run('git', args, { encoding: null, maxBuffer: BLOB_BYTE_LIMIT });
   return stdout;
 }
 function validUtf8(bytes) {
@@ -191,30 +194,28 @@ async function inspectGitHubPackage(offer, ref, fetcher) {
   }
 }
 
+async function treeEntries(root, object, path) {
+  const output = await git(root, [
+    '--literal-pathspecs',
+    'ls-tree',
+    '-r',
+    '-z',
+    '--format=%(objectmode) %(objecttype) %(objectname) %(path)',
+    object,
+    ...(path === undefined ? [] : ['--', path]),
+  ]);
+  return output
+    .split('\0')
+    .map((entry) => /^\n?(\d+) (\w+) ([\da-f]+) ([\s\S]*)$/.exec(entry))
+    .filter(Boolean)
+    .map(([, mode, type, blob, name]) => ({ mode, type, blob, path: name }));
+}
+
 async function filesAt(root, commit, base) {
-  const output = (
-    await git(root, [
-      '--literal-pathspecs',
-      'ls-tree',
-      '-r',
-      '-z',
-      '--format=%(objectmode) %(objecttype) %(objectname) %(path)',
-      commit,
-      '--',
-      base,
-    ])
-  ).trim();
-  const entries = output
-    ? output
-        .split('\0')
-        .filter(Boolean)
-        .map((entry) => entry.replace(/\n$/, ''))
-    : [];
   const files = [];
-  for (const entry of entries) {
-    const [, mode, type, blob, path] = entry.match(/^(\d+) (\w+) ([\da-f]+) (.*)$/);
+  for (const { mode, type, blob, path } of await treeEntries(root, commit, base)) {
     const unsupportedReason = type === 'commit' ? 'is a submodule' : mode === '120000' ? 'is a symbolic link' : null;
-    const bytes = unsupportedReason ? Buffer.alloc(0) : await gitBuffer(root, ['cat-file', 'blob', blob]);
+    const bytes = unsupportedReason ? Buffer.alloc(0) : await blobBytes(root, blob);
     const file = { path, contents: bytes.toString('utf8') };
     Object.defineProperties(file, {
       contentsBytes: { value: bytes },
@@ -224,6 +225,40 @@ async function filesAt(root, commit, base) {
     });
     files.push(file);
   }
+  return files;
+}
+
+// The last commit that changed the skill to this tree, or undefined.
+async function skillRevisionAt(root, resource, tree) {
+  const path = packagePath(resource);
+  const log = await git(root, ['--literal-pathspecs', 'log', '--format=%H', 'HEAD', '--', path]);
+  const commits = log.split('\n').filter(Boolean);
+  if (!commits.length) return undefined;
+  const options = ['cat-file', '--batch-check=%(objectname)'];
+  const checking = run('git', ['--no-replace-objects', '-C', root, ...options], { maxBuffer: 8 * 1024 * 1024 });
+  checking.child.stdin.on('error', () => {});
+  checking.child.stdin.end(commits.map((commit) => `${commit}:${path}\n`).join(''));
+  const trees = (await checking).stdout.split('\n');
+  return commits.find((_commit, index) => trees[index] === tree.toLowerCase());
+}
+
+// The regular files of a skill at a revision, as the lock records them.
+async function skillFilesAt(root, { tree, ref, path }) {
+  const known =
+    tree &&
+    (await git(root, ['cat-file', '-t', tree]).then(
+      (type) => type.trim() === 'tree',
+      () => false,
+    ));
+  const files = new Map();
+  for (const entry of await treeEntries(root, known ? tree : `${ref}:${path}`)) {
+    if (entry.type !== 'blob' || entry.mode === '120000') continue;
+    const sha256 = createHash('sha256')
+      .update(await blobBytes(root, entry.blob))
+      .digest('hex');
+    files.set(entry.path, { sha256, executable: entry.mode === '100755' });
+  }
+  if (!files.has('SKILL.md')) throw new Error(`No skill at ${path} in the recorded revision`);
   return files;
 }
 
@@ -422,15 +457,6 @@ const PLUGIN_MANIFESTS = [
   '.omp-plugin/plugin.json',
   'package.json',
 ];
-const MARKETPLACE_MANIFESTS = [
-  ['claude', '.claude-plugin/marketplace.json'],
-  ['copilot', 'marketplace.json'],
-  ['copilot', '.plugin/marketplace.json'],
-  ['copilot', '.github/plugin/marketplace.json'],
-  ['copilot', '.claude-plugin/marketplace.json'],
-  ['omp', '.omp-plugin/marketplace.json'],
-  ['omp', '.claude-plugin/marketplace.json'],
-];
 const PLUGIN_METADATA_BYTE_LIMIT = 2 * 1024 * 1024;
 const PLUGIN_HISTORY_BATCH_BYTE_LIMIT = 32 * 1024 * 1024;
 
@@ -481,51 +507,27 @@ function parseBatchObjects(output, entries) {
   return entries;
 }
 
-function marketplacePackagePath(source, client, pluginRoot) {
-  if (typeof source !== 'string') return undefined;
-  if (source.startsWith('./')) return source.slice(2);
-  return unprefixedMarketplacePackagePath(source, client, pluginRoot);
-}
-
-function unprefixedMarketplacePackagePath(source, client, pluginRoot) {
-  const hasPluginRoot = Boolean(pluginRoot && pluginRoot !== '.');
-  if (client === 'copilot' && !hasPluginRoot) return source;
-  if (hasPluginRoot && !source.includes('/')) return `${pluginRoot}/${source}`;
-  return undefined;
-}
-
 function validPluginVersion(version) {
   return typeof version === 'string' && /^[a-z\d][a-z\d._+-]{0,127}$/i.test(version) ? version : undefined;
 }
 
-function marketplaceVersion(path, value, plugin, packagePath, client) {
-  if (!path.endsWith('marketplace.json')) return undefined;
-  const pluginName = plugin.name ?? plugin.id?.split('@')[0];
-  const matches = Array.isArray(value.plugins)
-    ? value.plugins.filter((item) => item?.name === pluginName || item?.name === plugin.id)
-    : [];
-  if (matches.length !== 1) return undefined;
-  const pluginRoot = typeof value.metadata?.pluginRoot === 'string' ? value.metadata.pluginRoot : undefined;
-  const sourcePath = marketplacePackagePath(matches[0].source, client, pluginRoot);
-  return sourcePath === packagePath ? validPluginVersion(matches[0].version) : undefined;
+function parsedManifest(contents) {
+  try {
+    return JSON.parse(contents);
+  } catch {
+    return null;
+  }
 }
 
-function manifestVersions(path, contents, plugin, packagePath, client) {
-  let value;
-  try {
-    value = JSON.parse(contents);
-  } catch {
-    return [];
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  const versions = [];
-  if (!path.endsWith('marketplace.json')) {
-    const version = validPluginVersion(value.version);
-    if (version) versions.push(version);
-  }
-  const offerVersion = marketplaceVersion(path, value, plugin, packagePath, client);
-  if (offerVersion) versions.push(offerVersion);
-  return [...new Set(versions)];
+// The version that a marketplace gives to the plugin, when it means the package at this path.
+function offeredVersion({ client, manifest }, plugin, packagePath) {
+  const name = plugin.name ?? plugin.id?.split('@')[0];
+  const plugins = Array.isArray(manifest?.plugins) ? manifest.plugins : [];
+  const matches = plugins.filter((item) => item?.name === name || item?.name === plugin.id);
+  if (matches.length !== 1) return undefined;
+  const isDirectory = (path) => path === packagePath;
+  const sourcePath = pluginSourcePath(matches[0], { client, manifest, isDirectory });
+  return sourcePath === packagePath ? validPluginVersion(matches[0].version) : undefined;
 }
 
 function uniqueRevisionPrefixes(revisions) {
@@ -608,7 +610,6 @@ async function pluginHistoryChecks(root, objects) {
 }
 
 async function pluginHistorySnapshots(root, history, base) {
-  const marketplacePaths = [...new Set(MARKETPLACE_MANIFESTS.map(([, path]) => path))];
   const paths = [...PLUGIN_MANIFESTS.map((path) => pluginPath(base, path)), ...marketplacePaths];
   const treePath = base === '.' ? '' : base;
   const objects = history.flatMap(({ sha }) => [`${sha}:${treePath}`, ...paths.map((path) => `${sha}:${path}`)]);
@@ -626,19 +627,15 @@ async function pluginHistorySnapshots(root, history, base) {
 }
 
 function pluginVersions(snapshot, decoded, resource, base) {
-  const versions = [];
-  for (const manifest of PLUGIN_MANIFESTS) {
-    const path = pluginPath(base, manifest);
+  const read = (path) => {
     const object = snapshot.files.get(path);
-    if (object) versions.push(...manifestVersions(path, decoded.get(object), resource, base));
-  }
-  for (const [client, path] of MARKETPLACE_MANIFESTS) {
-    const object = snapshot.files.get(path);
-    if (client === resource.client && object) {
-      versions.push(...manifestVersions(path, decoded.get(object), resource, base, client));
-    }
-  }
-  return [...new Set(versions)].sort();
+    return object ? parsedManifest(decoded.get(object)) : undefined;
+  };
+  const packaged = PLUGIN_MANIFESTS.map((path) => validPluginVersion(read(pluginPath(base, path))?.version));
+  const offered = clientManifests(read)
+    .filter(({ client }) => client === resource.client)
+    .map((offer) => offeredVersion(offer, resource, base));
+  return [...new Set([...packaged, ...offered].filter(Boolean))].sort();
 }
 
 function pluginHistorySelection(resource) {
@@ -711,6 +708,8 @@ export function createSourceInspection({ repositoryRoot, fetch = globalThis.fetc
       if (resource.url || resource.gitSubdir) return inspectGitHubPackage(resource, ref, fetch);
       return inspectRepositoryResource(repositoryRoot, resource, ref, report);
     },
+    skillFiles: (revision) => skillFilesAt(repositoryRoot, revision),
+    skillRevision: (resource, tree) => skillRevisionAt(repositoryRoot, resource, tree),
     inspectInstalled(resource, { root }) {
       return inspectInstalledCopy(resource, root);
     },

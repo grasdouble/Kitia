@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
+import { createCommandContext } from '../context.js';
 import { runCli } from '../index.js';
 
 const version = '4.2.0';
@@ -268,3 +269,10 @@ test(
     assert.match(result.err, /Refusing symbolic link/);
   },
 );
+
+test('an empty KITIA_CONFIG_DIR means the default directory, and never the project', async (t) => {
+  const cwd = await fixture(t);
+  const home = join(cwd, 'home');
+  const { configDir } = createCommandContext({ cwd, home, env: { KITIA_CONFIG_DIR: '' } });
+  assert.equal(configDir, join(home, '.config', 'kitia'));
+});

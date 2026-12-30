@@ -42,7 +42,7 @@ export function createCommandContext({
   cwd = process.cwd(),
   home = homedir(),
   env = process.env,
-  configDir = env.KITIA_CONFIG_DIR ?? resolve(home, '.config', 'kitia'),
+  configDir = env.KITIA_CONFIG_DIR || resolve(home, '.config', 'kitia'),
   stdout = process.stdout,
   stderr = process.stderr,
   stdin = process.stdin,

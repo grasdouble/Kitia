@@ -3,7 +3,8 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { runContributionArgv, runPluginContributionArgv } from '../index.js';
@@ -38,7 +39,21 @@ function streams() {
   };
 }
 
+// The checkout of a review comes from the local repository.
+const settings = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
+const previous = settings.map((name) => process.env[name]);
+afterEach(() => {
+  for (const [index, name] of settings.entries())
+    if (previous[index] === undefined) delete process.env[name];
+    else process.env[name] = previous[index];
+});
+
 async function catalogContext(fixture, streamsForTest) {
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(fixture.remote).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/acme/repo.git',
+  });
   const definition = { id: 'basics', name: 'Basics', url: 'https://github.com/acme/repo', setup: 'basic' };
   const indexFile = join(fixture.root, 'index.json');
   await writeFile(
@@ -78,7 +93,7 @@ test('standalone contribution preview reviews an isolated artifact without a rem
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   const source = join(fixture.root, '.agents', 'skills', 'review');
   await mkdir(source, { recursive: true });
-  await writeFile(join(source, 'SKILL.md'), '# Review\n\u001b[31mred\u001b[0m\n');
+  await writeFile(join(source, 'SKILL.md'), '---\nname: review\n---\n# Review\n\u001b[31mred\u001b[0m\n');
   await writeFile(join(source, 'optional.md'), 'See https://example.invalid\n');
   const output = streams();
   const context = await catalogContext(fixture, output);
@@ -121,7 +136,7 @@ test('non-preview contribution cancellation never publishes', async (t) => {
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   const source = join(fixture.root, '.agents', 'skills', 'review');
   await mkdir(source, { recursive: true });
-  await writeFile(join(source, 'SKILL.md'), '# Review\n');
+  await writeFile(join(source, 'SKILL.md'), '---\nname: review\n---\n# Review\n');
   const output = streams();
   const context = await catalogContext(fixture, output);
   let confirmations = 0;
@@ -156,7 +171,7 @@ test('changed catalog pins invalidate reviewed contributions before publication'
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   const source = join(fixture.root, '.agents', 'skills', 'review');
   await mkdir(source, { recursive: true });
-  await writeFile(join(source, 'SKILL.md'), '# Review\n');
+  await writeFile(join(source, 'SKILL.md'), '---\nname: review\n---\n# Review\n');
   const output = streams();
   const context = await catalogContext(fixture, output);
   const calls = [];

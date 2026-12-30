@@ -72,6 +72,8 @@ function publicReview(token, review) {
     auditBlocked: review.auditBlocked,
     // What a forced update replaces.
     modified: review.modified,
+    // Files of an older inventory that stay, as the catalog is not known to have shipped them.
+    kept: review.kept,
     unchanged: changesNothing(review),
   };
 }

@@ -441,7 +441,7 @@ async function verifyNativeEntry(selected, inspected, resource, baseline) {
     source: sourceFileBytes(file),
     repository: recordedRepositoryName(record.sourceRepository),
     path: record.sourcePath,
-    pin: record.sourceRef,
+    pin: record.sourceRef ?? null,
     tree: inspected.sourceTree,
   };
   try {
@@ -524,11 +524,21 @@ function verifyManagedRecord(record, definition, index, resource) {
   if (
     indexedContributionPath(index, resource) !== sourcePath ||
     !matchesCatalogRepository(record.sourceRepository, definition.url) ||
-    record.sourcePath !== sourcePath ||
-    !/^(?:[\da-f]{40}|[\da-f]{64})$/i.test(record.sourceRef ?? '')
+    record.sourcePath !== sourcePath
   ) {
     throw new Error('Installation lock provenance does not match the configured catalog resource');
   }
+}
+
+// An update by an earlier version recorded the Git tree of a skill, and not the commit.
+async function installedRevision(ctx, { record, path }, resource) {
+  if (record.sourceRef) return record.sourceRef.toLowerCase();
+  const tree = record.installedSkillTrees?.[path] ?? record.checkedCatalogTrees?.[path];
+  const revision = tree && (await ctx.sourceFor(resource).skillRevision(resource, tree));
+  if (revision) return revision;
+  throw new Error(
+    `The installed revision of ${resource.kind} ${resource.id} is not known. Back up your edits, reinstall it from the catalog, then reapply them.`,
+  );
 }
 
 async function inspectManagedBaseline(ctx, resource, selected, scopeRoot) {
@@ -579,7 +589,7 @@ async function resolveInstalledSelection(request, options, ctx, scopeRoot, recor
   const entries = managedEntryPaths(matching, request.kind);
   const verify = async (selected) => {
     verifyManagedRecord(selected.record, records.definition, records.index, existing);
-    const sourceRef = selected.record.sourceRef.toLowerCase();
+    const sourceRef = await installedRevision(ctx, selected, existing);
     const resource = { ...existing, path: sourceDirectory(existing), ref: sourceRef, sourceRef };
     return { selected, resource, verified: await inspectManagedBaseline(ctx, resource, selected, scopeRoot) };
   };

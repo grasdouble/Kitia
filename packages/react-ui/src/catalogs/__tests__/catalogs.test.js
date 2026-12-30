@@ -6,15 +6,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { createCatalogList } from '../index.js';
 
-const CatalogList = createCatalogList({
-  Layout: ({ controls, options }) => createElement('main', null, controls, createElement('ul', null, options)),
-  Controls: 'nav',
-  Filter: ({ value }) => createElement('i', null, `Search ${value}`),
-  Facet: ({ label, options }) => createElement('i', null, `${label}: ${options.join()}`),
-  Sort: ({ value }) => createElement('i', null, `Sort ${value}`),
-  Option: ({ resource, selected, onInstall }) =>
-    createElement('li', null, `${resource.name}${selected ? ' selected' : ''}${onInstall ? ' installable' : ''}`),
-});
+const CatalogList = createCatalogList(
+  {
+    Layout: ({ controls, options }) => createElement('main', null, controls, createElement('ul', null, options)),
+    Controls: 'nav',
+    Filter: ({ value }) => createElement('i', null, `Search ${value}`),
+    Facet: ({ label, options }) => createElement('i', null, `${label}: ${options.join()}`),
+    Sort: ({ value }) => createElement('i', null, `Sort ${value}`),
+    Option: ({ resource, selected, onInstall }) =>
+      createElement('li', null, `${resource.name}${selected ? ' selected' : ''}${onInstall ? ' installable' : ''}`),
+  },
+  ({ licenseSpdx, licenseStatus }, license) => [licenseSpdx, licenseStatus].includes(license),
+);
 const resources = [
   { id: 'skill', kind: 'skill', name: 'Skill', catalog: 'Team', tags: ['release'], status: 'stable' },
   { id: 'agent', kind: 'agent', name: 'Agent', catalog: 'Team', tags: ['release'], licenseSpdx: 'MIT' },

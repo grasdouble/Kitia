@@ -29,6 +29,9 @@ function blockedFindings(findings = []) {
   return findings.filter((finding) => finding.blocking === true || ['secret', 'unsafe-path'].includes(finding.code));
 }
 
+const findingText = ({ code, message, path }) =>
+  message ?? `${code === 'secret' ? 'possible secret' : code} in ${path}`;
+
 export async function prepareContributionProposal(request, ports, options = {}) {
   const validation = validateContributionRequest(request);
   if (!validation.valid) throw Object.assign(new Error(validation.reason), { code: validation.reason });
@@ -36,10 +39,13 @@ export async function prepareContributionProposal(request, ports, options = {}) 
   const blocked = blockedFindings(review.findings);
   // An interface that can leave files out shows what blocks the proposal, which cannot be submitted meanwhile.
   if (blocked.length && !options.keepBlocked)
-    throw Object.assign(new Error('Contribution review contains blocked findings'), {
-      code: 'blocked-review',
-      findings: blocked,
-    });
+    throw Object.assign(
+      new Error(`Contribution review contains blocked findings: ${blocked.map(findingText).join('; ')}`),
+      {
+        code: 'blocked-review',
+        findings: blocked,
+      },
+    );
   const title = options.title ?? defaultTitle(request);
   const body = options.body ?? defaultBody(request, review);
   const problem = contributionMessageProblem({ title, body });
