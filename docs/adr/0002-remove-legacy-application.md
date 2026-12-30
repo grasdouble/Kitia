@@ -4,7 +4,7 @@
 
 ## Recovery
 
-The annotated Git tag `legacy-app-final` marks commit `ad55d82`, the last one that has `app/`. The tag was created locally; until the user pushes it, use the commit.
+The annotated Git tag `legacy-app-final` marks commit `ad55d82`, the last one that has `app/`. It is on GitHub.
 
 ```sh
 # Read one file
