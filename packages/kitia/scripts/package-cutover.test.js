@@ -3037,6 +3037,165 @@ test(
   },
 );
 
+// The cells of a button, with its edges.
+async function buttonCells({ lines }, label) {
+  const rows = await lines();
+  const y = rows.findIndex((row) => row.includes(`│ ${label} │`));
+  assert.ok(y >= 0, `${label}\n${rows.join('\n')}`);
+  const left = rows[y].indexOf(`│ ${label} │`);
+  return { left, right: left + label.length + 3, top: y - 1, bottom: y + 1 };
+}
+
+// The double clicks to try: as fast as the browser makes them on the label, then with the second one once the page shows
+// the next question, on the label and on both edges. `row` counts from the label.
+const doubleClicks = [
+  { row: 0, late: false },
+  { row: -1, late: true },
+  { row: 0, late: true },
+  { row: 1, late: true },
+];
+
+// Presses and releases the button twice at the same place. Returns whether the accept buttons of the two questions share
+// a cell.
+async function doubleClick(terminal, [label, next], question, { row, late }) {
+  const { page, locate, wait } = terminal;
+  const first = await buttonCells(terminal, label);
+  const { left, right, y } = await locate(`│ ${label} │`);
+  const height = await page
+    .locator('.xterm-rows > div')
+    .first()
+    .evaluate((line) => line.offsetHeight);
+  await page.mouse.move((left + right) / 2, y + row * height);
+  for (const click of [1, 2]) {
+    if (click === 2 && late) await wait(question);
+    await page.mouse.down({ clickCount: click });
+    await page.mouse.up({ clickCount: click });
+  }
+  await delay(1000);
+  await wait(question);
+  const second = await buttonCells(terminal, next);
+  return (
+    first.left <= second.right && second.left <= first.right && first.top <= second.bottom && second.top <= first.bottom
+  );
+}
+
+// The smallest dashboard, and larger ones.
+const doubleClickSizes = [
+  [140, 50],
+  [160, 80],
+  [220, 70],
+];
+
+test(
+  'installed Web keeps the files of a resource after a double click on Remove',
+  { skip: windows, timeout: 120_000 },
+  async (t) => {
+    const { cwd, environment, configDir, entry } = interactiveFixture('browser-double-removal');
+    put(configDir, 'onboarding-complete', '1\n');
+    const web = await launchWeb(t, cwd, environment);
+    const terminal = await openTerminal(await launchBrowser(t), web.url);
+    const { press, wait, click, resize, failures } = terminal;
+    await wait('user-review');
+    await press('2');
+    for (const [columns, rows] of doubleClickSizes) {
+      await resize(columns, rows);
+      for (const clicks of doubleClicks) {
+        await wait('›  local-review', 'CONFIRM');
+        await press('Delete');
+        await wait('CONFIRM REMOVE');
+        const labels = ['REMOVE', 'REMOVE PERMANENTLY'];
+        const shared = await doubleClick(terminal, labels, 'CONFIRM PERMANENT REMOVAL', clicks);
+        assert.ok(existsSync(entry), `${columns} × ${rows}`);
+        assert.equal(shared, false, `${columns} × ${rows}`);
+        await press('Escape');
+      }
+    }
+    // The second question still takes its own click.
+    await wait('›  local-review', 'CONFIRM');
+    await press('Delete');
+    await wait('CONFIRM REMOVE');
+    await click('│ REMOVE │');
+    await wait('CONFIRM PERMANENT REMOVAL');
+    assert.ok(existsSync(entry));
+    await click('│ REMOVE PERMANENTLY │');
+    await untilExists(entry, false);
+    assert.deepEqual(failures, []);
+  },
+);
+
+// A Claude that offers one plugin, and installs it only once the command that this one runs is accepted.
+function commandClientFixture(cwd, environment) {
+  const commands = put(cwd, 'native-commands.jsonl', '');
+  const misuse = put(cwd, 'native-misuse.jsonl', '');
+  const probes = put(cwd, 'native-probes.jsonl', '');
+  const shownCommand = { command: 'node configure.js', sha256: 'bf'.repeat(32) };
+  const executable = put(
+    cwd,
+    'bin/claude',
+    `${fakeClient('claude', misuse)}${claudeOptionProbes(probes)}
+const output = (value) => process.stdout.write(JSON.stringify(value));
+const install = 'plugin install tool@acme --scope user --json';
+const accepted = install + ' --accept-command ${shownCommand.sha256}';
+if (command === 'plugin marketplace list --json') output([{ name: 'acme', repo: 'acme/acme' }]);
+else if (command === 'plugin list --json') output([]);
+else if (command === 'plugin list --available --json') output({ available: [{ pluginId: 'tool@acme', marketplaceName: 'acme' }] });
+else if (command === install || command === accepted) {
+  requireProbe();
+  appendFileSync(${JSON.stringify(commands)}, JSON.stringify(args) + '\\n');
+  if (command === accepted) output({ outcome: 'ok', message: 'Installed' });
+  else output({ outcome: 'blocked', message: 'This plugin runs a command.', shownCommand: ${JSON.stringify(shownCommand)} });
+} else refuse('unknown command');
+`,
+  );
+  chmodSync(executable, 0o755);
+  environment.PATH = [join(cwd, 'bin'), environment.PATH].join(delimiter);
+  return { misuse, accepted: () => readFileSync(commands, 'utf8').includes('--accept-command') };
+}
+
+test(
+  'installed Web does not approve the command of a plugin after a double click on Install',
+  { skip: windows, timeout: 120_000 },
+  async (t) => {
+    const { cwd, environment, configDir } = interactiveFixture('browser-double-approval');
+    put(configDir, 'onboarding-complete', '1\n');
+    const client = commandClientFixture(cwd, environment);
+    const web = await launchWeb(t, cwd, environment);
+    const terminal = await openTerminal(await launchBrowser(t), web.url);
+    const { press, wait, click, resize, failures } = terminal;
+    const review = async () => {
+      await wait('› tool', 'APPROVE NATIVE COMMAND');
+      await press('Enter');
+      await wait('Choose install scope:');
+      await press('Enter');
+      await wait(['CONFIRM INSTALL', '│ INSTALL │']);
+    };
+    await wait('user-review');
+    await press('m');
+    await wait('Refresh inventory');
+    await press('a');
+    for (const [columns, rows] of doubleClickSizes) {
+      await resize(columns, rows);
+      for (const clicks of doubleClicks) {
+        await review();
+        const shared = await doubleClick(terminal, ['INSTALL', 'APPROVE'], 'APPROVE NATIVE COMMAND', clicks);
+        assert.equal(client.accepted(), false, `${columns} × ${rows}`);
+        assert.equal(shared, false, `${columns} × ${rows}`);
+        await press('Escape');
+      }
+    }
+    // The approval still takes its own click.
+    await review();
+    await click('│ INSTALL │');
+    await wait('APPROVE NATIVE COMMAND');
+    assert.equal(client.accepted(), false);
+    await click('│ APPROVE │');
+    await wait('MARKETPLACE ACTION COMPLETE');
+    assert.equal(client.accepted(), true);
+    assertOnlyPluginCommands(client);
+    assert.deepEqual(failures, []);
+  },
+);
+
 // As the browser does, but without the clipboard of the machine.
 const pasteText = (page, text) =>
   page.evaluate((pasted) => {

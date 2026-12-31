@@ -13,6 +13,7 @@ Every assigned task must state:
 - acceptance scenarios and edge cases;
 - scoped verification commands;
 - the functional assertion and command expected to produce RED;
+- the [rules for safe tests and probes](../AGENTS.md#safe-tests-and-probes), for any task that runs the dashboard or another interactive program;
 - dependencies on earlier tasks or iterations.
 
 Do not silently expand the task. If another package, interface, rule, threshold, exclusion, or unrelated production file must change, stop and request an explicit scope update before editing it. Directly related tests and callers are in scope when required to preserve the agreed behavior.

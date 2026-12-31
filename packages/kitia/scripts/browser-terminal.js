@@ -29,6 +29,13 @@ async function openTerminal(context, url) {
   page.on('console', (message) => {
     if (message.type() === 'error' && !message.location().url.endsWith('/favicon.ico')) failures.push(message.text());
   });
+  // The columns and rows of the dashboard, as the page tells the server.
+  let size;
+  page.on('request', (request) => {
+    if (!/\/api\/terminal\/(attach|resize)$/.test(request.url())) return;
+    const { columns, rows } = request.postDataJSON();
+    size = { columns, rows };
+  });
   await page.goto(url.href);
   const lines = async () => {
     const rows = await page.locator('.xterm-rows > div').allTextContents();
@@ -77,10 +84,32 @@ async function openTerminal(context, url) {
     return box;
   }
 
+  // Gives the window the size that shows exactly these columns and rows.
+  async function resize(columns, rows) {
+    const deadline = performance.now() + 10_000;
+    while (performance.now() < deadline) {
+      if (size?.columns === columns && size.rows === rows) return;
+      const { width, height } = page.viewportSize();
+      const cell = await page
+        .locator('.xterm-screen')
+        .evaluate(
+          (screen, now) => ({ width: screen.clientWidth / now.columns, height: screen.clientHeight / now.rows }),
+          size,
+        );
+      await page.setViewportSize({
+        width: Math.ceil(width + (columns - size.columns) * cell.width),
+        height: Math.ceil(height + (rows - size.rows) * cell.height),
+      });
+      await delay(200);
+    }
+    assert.fail(`The page shows ${JSON.stringify(size)} instead of ${columns} × ${rows}`);
+  }
+
   return {
     page,
     failures,
     lines,
+    resize,
     wait,
     locate,
     press: (...keys) => keys.reduce((done, key) => done.then(() => page.keyboard.press(key)), Promise.resolve()),
