@@ -19,9 +19,60 @@ async function launchBrowser(t) {
   return context;
 }
 
+// Counts, in the page, how often it tells the dashboard where the cursor is: `kitia web` posts it, and the demo of the
+// website gives it to the input that it creates for the dashboard.
+function countCursorReports() {
+  const report = /\[44;\d+R/;
+  const {
+    fetch,
+    Object: { assign },
+  } = window;
+  window.cursorReports = 0;
+  window.fetch = (address, options) => {
+    if (report.test(options?.body)) window.cursorReports += 1;
+    return fetch(address, options);
+  };
+  Object.assign = (target, ...sources) => {
+    const assigned = assign(target, ...sources);
+    if (!sources.some((source) => source?.setRawMode)) return assigned;
+    const { push } = assigned;
+    assigned.push = function pushed(keys) {
+      if (report.test(keys)) window.cursorReports += 1;
+      return push.call(this, keys);
+    };
+    return assigned;
+  };
+}
+
+const dialogTitle = /┌─ .+? ─|RESOURCE REVISIONS/;
+const dialogButton = /│ [A-Z]+(?: [A-Z]+)* │/g;
+// How long a dialog is given to ask where the cursor is, in milliseconds. In a page, the next frame can come after 500.
+const askedWithin = 1200;
+
+// Tells whether the dialog on the screen takes keys: one that must be seen before it is answered does only once the page
+// has told where the cursor is. What the page sends arrives in order, so a key that follows counts.
+function createDialogWatch() {
+  let dialog = '';
+  let reports = 0;
+  let before = 0;
+  let since = 0;
+  return (shown, counted) => {
+    const title = shown.match(dialogTitle)?.[0] ?? '';
+    const parts = title && [title, ...(shown.match(dialogButton) ?? [])].join();
+    if (parts !== dialog) {
+      dialog = parts;
+      before = Math.min(reports, counted);
+      since = performance.now();
+    }
+    reports = counted;
+    return !dialog || counted > before || performance.now() - since > askedWithin;
+  };
+}
+
 // A page that shows the dashboard, driven as a user does: by what it draws, its keys and its mouse.
 async function openTerminal(context, url) {
   const page = await context.newPage();
+  await page.addInitScript(countCursorReports);
   page.setDefaultTimeout(6_000);
   const failures = [];
   page.on('pageerror', (error) => failures.push(error.message));
@@ -42,6 +93,7 @@ async function openTerminal(context, url) {
     return rows.map((row) => row.replaceAll('\u00a0', ' ').trimEnd());
   };
   const screen = async () => (await lines()).slice(brandRows).join('\n');
+  const takesKeys = createDialogWatch();
 
   // Waits until the screen shows every text, and holds still.
   async function wait(expected, without) {
@@ -49,9 +101,12 @@ async function openTerminal(context, url) {
     const deadline = performance.now() + 10_000;
     let previous;
     while (performance.now() < deadline) {
+      // The count comes first: a report that it misses is seen the next time.
+      const reports = await page.evaluate(() => window.cursorReports);
       const shown = await screen();
+      const ready = takesKeys(shown, reports);
       const accepted = texts.every((text) => shown.includes(text)) && !(without && shown.includes(without));
-      if (accepted && shown === previous) return shown;
+      if (accepted && ready && shown === previous) return shown;
       previous = shown;
       await delay(80);
     }

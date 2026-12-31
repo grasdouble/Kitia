@@ -23,6 +23,11 @@ REPEATED_RETURN = re.compile(rb'\r+\n')
 BRAND_ROWS = 6
 # Asks where the cursor is, right after moving it there. A terminal tells it, and the dashboard waits for that.
 CURSOR_QUESTION = re.compile(rb'\x1b\[(\d+);(\d+)H\x1b\[6n')
+OUTPUT = re.compile(rb'%s|%s' % (REPAINT.pattern, CURSOR_QUESTION.pattern), re.DOTALL)
+DIALOG_TITLE = re.compile(r'┌─ .+? ─|RESOURCE REVISIONS')
+DIALOG_BUTTON = re.compile(r'│ [A-Z]+(?: [A-Z]+)* │')
+# How long, in seconds, a screen that does not move at all is given to ask where the cursor is.
+STILL = 0.3
 
 
 def body(frame):
@@ -34,18 +39,32 @@ class Terminal:
     def __init__(self, master):
         self.master = master
         self.pending = b''
-        self.unanswered = b''
         self.frame = ''
+        self.dialog = []
+        self.repaints = 0
+        self.asked = False
         self.answered = None
 
-    def report_cursor(self, chunk):
-        self.unanswered += chunk
-        end = 0
-        for question in CURSOR_QUESTION.finditer(self.unanswered):
-            end = question.end()
-            os.write(self.master, b'\x1b[%s;%sR' % question.groups())
-        # A question can be cut between two reads.
-        self.unanswered = self.unanswered[end:][-32:]
+    def show(self, text):
+        header = FRAME_HEADER.search(text)
+        if not text.strip():
+            return
+        self.frame = text[header.start():] if header else text
+        title = DIALOG_TITLE.findall(self.frame)
+        dialog = title and title + DIALOG_BUTTON.findall(self.frame)
+        if dialog != self.dialog:
+            self.dialog, self.repaints, self.asked = dialog, 0, False
+        self.repaints += 1
+
+    def report_cursor(self, row, column):
+        self.asked = True
+        os.write(self.master, b'\x1b[%s;%sR' % (row, column))
+
+    def takes_keys(self, still):
+        # The dashboard asks where the cursor is after the first frame of a dialog that must be seen before it is answered,
+        # or after the next one: when two more frames bring no question, it is another dialog. The answer is sent at once,
+        # so a key that follows counts.
+        return not self.dialog or self.asked or self.repaints > 2 or still >= STILL
 
     def write(self, text):
         self.answered = body(self.frame)
@@ -67,15 +86,15 @@ class Terminal:
             if not chunk:
                 return False
             self.pending += chunk
-            self.report_cursor(chunk)
             seconds = 0
         end = 0
-        for repaint in REPAINT.finditer(self.pending):
-            end = repaint.end()
-            text = REPEATED_RETURN.sub(b'\r\n', CONTROL.sub(b'', repaint[1])).decode(errors='replace')
-            header = FRAME_HEADER.search(text)
-            if text.strip():
-                self.frame = text[header.start():] if header else text
+        for output in OUTPUT.finditer(self.pending):
+            end = output.end()
+            repaint, row, column = output.groups()
+            if repaint is None:
+                self.report_cursor(row, column)
+            else:
+                self.show(REPEATED_RETURN.sub(b'\r\n', CONTROL.sub(b'', repaint)).decode(errors='replace'))
         self.pending = self.pending[end:]
         return True
 
@@ -89,16 +108,19 @@ class Terminal:
         # A visible frame precedes Ink's passive input subscriptions: act on it only once its text holds still. The
         # wordmark repaints for its colors alone, so silence is not the signal. After an input, a frame that still
         # shows the previous text is not the answer. Only a step that expects no change accepts it, after two seconds.
-        started = held = time.monotonic()
+        started = held = drawn = time.monotonic()
         previous, self.answered = self.answered, None
         while time.monotonic() < started + within:
             shown = body(self.frame)
+            repaints = self.repaints
             opened = self.read(quiet)
             now = time.monotonic()
+            if self.repaints != repaints:
+                drawn = now
             if body(self.frame) != shown:
                 held = now
             fresh = previous is None or body(self.frame) != previous or (unchanged and now > started + 2)
-            if fresh and now >= held + quiet and accept(self.frame):
+            if fresh and now >= held + quiet and self.takes_keys(now - drawn) and accept(self.frame):
                 return True
             if not opened:
                 return False

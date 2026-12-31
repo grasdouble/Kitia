@@ -6,7 +6,7 @@ import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { cursorReports } from '../../__tests__/cursor-reports.js';
+import { cursorReports, keysCount } from '../../__tests__/cursor-reports.js';
 import { quiet } from '../../__tests__/quiet.js';
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 
@@ -39,6 +39,7 @@ async function sendKey(io, key) {
   // Ink paints before React's passive input subscriptions settle. The title never stops moving, and under coverage a
   // slow machine has no idle time: a few frames are enough.
   await quiet(() => io.output().split('\x1b[?2026h').length);
+  await keysCount(io);
   io.stdin.write(key);
 }
 
@@ -47,9 +48,11 @@ function terminal() {
   stdin.isTTY = true;
   stdin.setRawMode = () => {};
   let rendered = '';
+  const chunks = [];
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
       rendered += chunk.toString();
+      chunks.push(chunk.toString());
       for (const report of cursorReports(chunk.toString())) stdin.write(report);
       callback();
     },
@@ -62,7 +65,7 @@ function terminal() {
       callback();
     },
   });
-  return { stdin, stdout, stderr, output: () => rendered };
+  return { stdin, stdout, stderr, chunks, unanswered: 0, output: () => rendered };
 }
 
 async function dashboardFixture(t, { firstRun = false, projectAgent, userAgent } = {}) {

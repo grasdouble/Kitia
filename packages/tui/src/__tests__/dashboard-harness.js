@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay, setImmediate as yieldToInput } from 'node:timers/promises';
 
-import { cursorReports } from './cursor-reports.js';
+import { cursorReports, keysCount } from './cursor-reports.js';
 import { quiet } from './quiet.js';
 
 const previousCi = process.env.CI;
@@ -62,7 +62,14 @@ function terminal(columns, rows) {
   });
   const show = (text) => {
     chunks.push(text);
-    if (!io.mute) for (const report of cursorReports(text)) typeLate(io, report);
+    if (io.mute) return;
+    for (const report of cursorReports(text)) {
+      io.unanswered += 1;
+      later(io, () => {
+        io.unanswered -= 1;
+        io.stdin.write(report);
+      });
+    }
   };
   Object.assign(stdout, { columns, rows, isTTY: true });
   const stderr = new Writable({
@@ -70,7 +77,7 @@ function terminal(columns, rows) {
       callback();
     },
   });
-  const io = { stdin, stdout, stderr, chunks, latency: 0, mute: false };
+  const io = { stdin, stdout, stderr, chunks, unanswered: 0, latency: 0, mute: false };
   return io;
 }
 
@@ -100,6 +107,7 @@ export async function settle(io) {
     // pending Escape is flushed, and the next key press would then be read as Alt+key.
     await yieldToInput();
     await quiet(() => io.chunks.filter((chunk) => chunk.includes('\n')).length);
+    await keysCount(io);
   }
 }
 

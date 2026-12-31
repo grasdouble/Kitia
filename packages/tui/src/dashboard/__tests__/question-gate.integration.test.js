@@ -54,6 +54,13 @@ const isDrawn = (io, start, pattern) => io.chunks.slice(start).some((chunk) => p
 // How long something that is expected can take on a slow machine.
 const patience = 60_000;
 
+// Waits for the effect of what was sent, and sends nothing itself.
+async function waitForClosed(io, dialog) {
+  const deadline = performance.now() + patience;
+  while (dialog.test(lastFrame(io)) && performance.now() < deadline) await delay(10);
+  assert.doesNotMatch(lastFrame(io), dialog);
+}
+
 // Presses Y until it counts, once in a while as a user does.
 async function answerUntil(io, next) {
   const deadline = performance.now() + patience;
@@ -222,8 +229,8 @@ test('Enter held from the revisions on replaces nothing', async (t) => {
   assert.equal(await installed(), old);
   // Still held once they are shown, it chooses one, and then takes Cancel.
   await sendUntil(io, enter, /┌─ CONFIRM UPDATE ─/, { pause: turn });
-  await send(io, enter);
-  assert.doesNotMatch(lastFrame(io), /CONFIRM UPDATE|LOADING/);
+  io.stdin.write(enter);
+  await waitForClosed(io, /CONFIRM UPDATE|LOADING/);
   assert.equal(await installed(), old);
 });
 

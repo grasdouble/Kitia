@@ -43,5 +43,5 @@ export function openPage(t, page) {
     frames.close();
     pointer.close();
   });
-  return { stdin, stdout, chunks, rerender: () => instance.rerender(tree()) };
+  return { stdin, stdout, chunks, unanswered: 0, rerender: () => instance.rerender(tree()) };
 }
