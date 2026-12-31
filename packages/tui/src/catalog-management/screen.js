@@ -9,7 +9,7 @@ import { isAltKey, usePastedText } from '../dashboard/dialog-keys.js';
 import { useAnimationFrame } from '../dashboard/dialog.js';
 import { ActionStop, ListStop } from '../dashboard/focus.js';
 import { sortWidth } from '../dashboard/layout.js';
-import { useKeyboardOwners } from '../dashboard/ownership.js';
+import { isUnseen, useKeyboardOwners } from '../dashboard/ownership.js';
 import {
   Action,
   Box as DashboardBox,
@@ -295,7 +295,7 @@ export function CatalogScreen(props) {
   useBlockNavigation(Boolean(dialog));
   useInput(
     (input, key) => {
-      if (dialog) return dialogInput(dialog, input, key, context);
+      if (dialog) return isUnseen(owners) && !key.escape ? undefined : dialogInput(dialog, input, key, context);
       // A focused search field owns the keys.
       if (owners?.size || key.ctrl || isAltKey(key)) return;
       commands[commandFor(input, key)]?.();

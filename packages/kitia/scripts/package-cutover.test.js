@@ -2985,6 +2985,58 @@ test(
   },
 );
 
+test(
+  'installed Web takes no answer to a removal that was typed before the page showed the question',
+  { skip: windows, timeout: 60_000 },
+  async (t) => {
+    const { cwd, environment, configDir, entry } = interactiveFixture('browser-early-answer');
+    put(configDir, 'onboarding-complete', '1\n');
+    const web = await launchWeb(t, cwd, environment);
+    const { page, press, wait, failures } = await openTerminal(await launchBrowser(t), web.url);
+    await wait('user-review');
+    await press('2');
+    await wait('›  local-review');
+    // Every request comes late, as over a slow link.
+    await page.route('**/api/terminal/input', (route) => delay(150).then(() => route.continue()));
+    // Keys that leave the page while it does not show the question, as those of a held key.
+    const holdUntil = (question) =>
+      page.evaluate(async (awaited) => {
+        const rows = document.querySelector('.xterm-rows');
+        const input = document.querySelector('.xterm-helper-textarea');
+        while (!rows.textContent.replaceAll('\u00a0', ' ').includes(awaited)) {
+          const init = {
+            key: 'y',
+            code: 'KeyY',
+            charCode: 121,
+            keyCode: 121,
+            which: 121,
+            bubbles: true,
+            cancelable: true,
+          };
+          input.dispatchEvent(new KeyboardEvent('keypress', init));
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }, question);
+    for (const [key, question] of [
+      ['Delete', 'CONFIRM REMOVE'],
+      ['y', 'CONFIRM PERMANENT REMOVAL'],
+    ]) {
+      await press(key);
+      await holdUntil(question);
+      await delay(1000);
+      await wait(question);
+      assert.ok(existsSync(entry));
+    }
+    // A page loaded again while the question is open shows it, and answers it.
+    await page.unroute('**/api/terminal/input');
+    await page.reload();
+    await wait('CONFIRM PERMANENT REMOVAL');
+    await press('y');
+    await untilExists(entry, false);
+    assert.deepEqual(failures, []);
+  },
+);
+
 // As the browser does, but without the clipboard of the machine.
 const pasteText = (page, text) =>
   page.evaluate((pasted) => {

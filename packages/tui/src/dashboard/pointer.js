@@ -5,6 +5,7 @@ import { measureElement } from 'ink';
 import { createContext, createElement, useContext, useLayoutEffect, useRef } from 'react';
 
 import { useKeyboardOwners } from './ownership.js';
+import { cursorReport, partialReport as partialCursorReport } from './shown-frames.js';
 import { isTooSmall } from './size-gate.js';
 
 const Pointer = createContext(null);
@@ -12,6 +13,8 @@ const Clip = createContext(null);
 const prefix = '\x1b[<';
 const report = /^\x1b\[<(\d{1,5});(\d{1,5});(\d{1,5})([Mm])/;
 const partialReport = /^\x1b\[<\d{0,5}(?:;\d{0,5}){0,2}$/;
+// What goes on until the end of a report of the terminal, and is no key without it.
+const isPartialReport = (text) => partialReport.test(text) || partialCursorReport.test(text);
 // The keys in a text: an escape sequence, a key with Alt, an erase, or a run of plain text, which a paste keeps whole.
 // Some terminals send Alt with an arrow as an Escape before its sequence: the two stay together.
 const keyPresses =
@@ -23,13 +26,6 @@ export const PointerClip = Clip.Provider;
 export function PointerEnabled({ active, children }) {
   const regions = useContext(Pointer);
   return createElement(PointerProvider, { value: active ? regions : null }, children);
-}
-
-const atOnce = (action) => action();
-
-// Runs an action once the keys and clicks received so far have acted.
-export function useReceivedInput() {
-  return useContext(Pointer)?.received ?? atOnce;
 }
 
 function within({ x, y, width, height }, column, row) {
@@ -64,7 +60,7 @@ function scanMouse(input, emit, onReport) {
       cursor = start;
       continue;
     }
-    if (prefix.startsWith(remainder) || pasteStart.startsWith(remainder) || partialReport.test(remainder)) {
+    if (prefix.startsWith(remainder) || pasteStart.startsWith(remainder) || isPartialReport(remainder)) {
       emit(input.slice(start, marker));
       return remainder;
     }
@@ -162,7 +158,7 @@ function createPasteReader(onPaste) {
   };
 }
 
-function inputDecoder(onReport, hidden, turns) {
+function inputDecoder({ onReport, onCursor, hidden, turns }) {
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let timer;
@@ -195,10 +191,29 @@ function inputDecoder(onReport, hidden, turns) {
     return '';
   }
 
-  function expire() {
-    if (!pending.startsWith(prefix)) emit(pending);
+  // The start of a sequence that did not go on is a key, unless only a report starts like it.
+  function flush() {
+    if (!isPartialReport(pending)) emit(pending);
     pending = '';
+  }
+
+  function expire() {
+    flush();
     paste.close();
+  }
+
+  // Takes the reports of the cursor out of the text, even out of a paste that goes on. Each one waits for its turn, behind
+  // the keys that came before.
+  function readAround(text) {
+    let rest = text;
+    for (let match = cursorReport.exec(rest); match; match = cursorReport.exec(rest)) {
+      const [report, column] = match;
+      pending = read(rest.slice(0, match.index));
+      if (!paste.isOpen()) flush();
+      turns.add(() => onCursor(Number(column)));
+      rest = pending + rest.slice(match.index + report.length);
+    }
+    pending = read(rest);
   }
 
   function waitForPaste() {
@@ -208,9 +223,13 @@ function inputDecoder(onReport, hidden, turns) {
 
   return new Transform({
     transform(chunk, _encoding, done) {
-      reset();
       output = this;
-      pending = read(pending + decoder.write(chunk));
+      const text = decoder.write(chunk);
+      // Only what is typed or pasted tells that a paste goes on.
+      const goesOn = pending || text.replace(cursorReport, '');
+      if (goesOn) reset();
+      readAround(pending + text);
+      if (!goesOn) return done();
       if (pending) timer = setTimeout(expire, sequencePatience);
       else if (paste.isOpen()) timer = setTimeout(waitForPaste, pastePatience);
       done();
@@ -226,16 +245,40 @@ function inputDecoder(onReport, hidden, turns) {
   });
 }
 
-export function createTerminalPointer(stdin, stdout, frame) {
+// A click is taken when the button is released. `drop` leaves out the ones that have begun, if any: some terminals do not
+// tell that a button is pressed.
+function createPress() {
+  const held = new Set();
+  const dropped = new Set();
+  return {
+    drop: () => held.forEach((button) => dropped.add(button)),
+    // Whether a report of the mouse is to be read: the wheel, or the end of a click.
+    takes(button, end) {
+      if (button >= 64) return true;
+      if (end === 'M') {
+        held.add(button);
+        dropped.delete(button);
+        return false;
+      }
+      held.delete(button);
+      return !dropped.delete(button);
+    },
+  };
+}
+
+// `onCursor` gets the column of each report of the cursor.
+export function createTerminalPointer(stdin, stdout, frame, onCursor = () => {}) {
   const turns = createTurns();
-  const regions = { layers: new Set(), controls: new Set(), received: turns.add };
+  const regions = { layers: new Set(), controls: new Set() };
   const hidden = () => isTooSmall(stdout);
-  const report = (button, column, row, end) => {
+  const press = createPress();
+  const onReport = (button, column, row, end) => {
+    if (!press.takes(button, end)) return;
     if (!frame.current || hidden()) return;
     const overflow = Math.max(0, measureElement(frame.current).height - (stdout.rows || 24));
     dispatch(regions, button, column, row + overflow, end);
   };
-  const transport = inputDecoder(report, hidden, turns);
+  const transport = inputDecoder({ onReport, onCursor, hidden, turns });
   const input = new PassThrough();
   input.isTTY = true;
   input.setRawMode = (mode) => stdin.setRawMode(mode);
@@ -248,6 +291,10 @@ export function createTerminalPointer(stdin, stdout, frame) {
   return {
     input,
     regions,
+    // Runs an action once the keys and clicks received so far have acted.
+    received: turns.add,
+    // A click that has begun is not one on what is shown from now on.
+    dropPress: press.drop,
     close() {
       stdout.write('\x1b[?1006l\x1b[?1000l');
       stdin.off('error', onError);

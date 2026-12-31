@@ -40,6 +40,9 @@ function SizeWarning({ size }) {
   );
 }
 
+// Whether the terminal is too small to draw anything of the dashboard.
+export const TooSmall = createContext(false);
+
 // While the terminal is too small the dashboard stays mounted and laid out as before, only clipped out of view, so
 // that no screen, filter, selection, dialog or editor changes. Its input is discarded by the terminal input.
 export function SizeGate({ children }) {
@@ -58,7 +61,7 @@ export function SizeGate({ children }) {
       h(
         Box,
         { flexDirection: 'column', flexShrink: 0, width: columns, paddingX: margin },
-        h(LaidOutSize.Provider, { value: laidOut }, children),
+        h(LaidOutSize.Provider, { value: laidOut }, h(TooSmall, { value: hidden }, children)),
       ),
     ),
     hidden && h(SizeWarning, { size: terminal }),

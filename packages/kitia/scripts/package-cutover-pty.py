@@ -21,6 +21,8 @@ CONTROL = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b
 # A terminal whose buffer fills up in the middle of a line break writes its carriage return again.
 REPEATED_RETURN = re.compile(rb'\r+\n')
 BRAND_ROWS = 6
+# Asks where the cursor is, right after moving it there. A terminal tells it, and the dashboard waits for that.
+CURSOR_QUESTION = re.compile(rb'\x1b\[(\d+);(\d+)H\x1b\[6n')
 
 
 def body(frame):
@@ -32,8 +34,18 @@ class Terminal:
     def __init__(self, master):
         self.master = master
         self.pending = b''
+        self.unanswered = b''
         self.frame = ''
         self.answered = None
+
+    def report_cursor(self, chunk):
+        self.unanswered += chunk
+        end = 0
+        for question in CURSOR_QUESTION.finditer(self.unanswered):
+            end = question.end()
+            os.write(self.master, b'\x1b[%s;%sR' % question.groups())
+        # A question can be cut between two reads.
+        self.unanswered = self.unanswered[end:][-32:]
 
     def write(self, text):
         self.answered = body(self.frame)
@@ -55,6 +67,7 @@ class Terminal:
             if not chunk:
                 return False
             self.pending += chunk
+            self.report_cursor(chunk)
             seconds = 0
         end = 0
         for repaint in REPAINT.finditer(self.pending):

@@ -21,7 +21,8 @@ import { DashboardTabs } from './navigation.js';
 import { VersionNotice, WorkspaceStop } from './notices.js';
 import { createTerminalPointer, PointerProvider } from './pointer.js';
 import { Box as DashboardBox, Enabled, Frame, Overlay, Text } from './primitives.js';
-import { createDrawnFrames, DrawnFrames, useSettledFrames } from './settled-frames.js';
+import { useSettledFrames } from './settled-frames.js';
+import { createShownFrames, ShownFrames } from './shown-frames.js';
 import { SizeGate } from './size-gate.js';
 import { HostStatements } from './statements.js';
 import { Brand, TitleInterval } from './workspace.js';
@@ -56,9 +57,12 @@ function untilAborted(signal, stop) {
 // Draws the dashboard on `io` until the user leaves or `signal` aborts. This module does no I/O of its own, so that a
 // browser can run it too: `host` supplies the `actions` of the workspace, the `marketplace` ports of the plugin clients,
 // and the `contributions`. Its `statements` replace those of Kitia where it does not do what they say. `titleInterval` is
-// the time between two colors of the title, in milliseconds.
+// the time between two colors of the title, in milliseconds. `reportsCursor` tells that the terminal is known to report the
+// place of its cursor: no question is then answered before it does, however long that takes. `holdInput` keeps what the
+// terminal still sends once Ink has given it back from the screen, and then gives it back again.
 export async function drawDashboard(io, host) {
-  const { stdin, stdout, stderr, signal, titleInterval, patchConsole = false } = io;
+  const { stdin, stdout, stderr, signal, titleInterval, reportsCursor, patchConsole = false } = io;
+  const { holdInput = (held) => stdin.setRawMode(held) } = io;
   const { actions, marketplace, contributions, statements } = host;
   const Dashboard = createDashboard({
     Box: DashboardBox,
@@ -86,8 +90,15 @@ export async function drawDashboard(io, host) {
   });
   const terminal = stdin.isTTY === true && stdout.isTTY === true;
   const frame = { current: null };
-  const frames = createDrawnFrames();
-  const pointer = terminal ? createTerminalPointer(stdin, stdout, frame) : undefined;
+  const pointer = terminal
+    ? createTerminalPointer(stdin, stdout, frame, (column) => frames.reported(column))
+    : undefined;
+  const frames = createShownFrames({
+    write: (text) => stdout.write(text),
+    received: pointer?.received,
+    reports: reportsCursor,
+    onShown: pointer?.dropPress,
+  });
   const dashboard = h(Dashboard, {
     actions,
     onExit: () => ui.unmount(),
@@ -101,7 +112,7 @@ export async function drawDashboard(io, host) {
         PointerProvider,
         { value: pointer?.regions },
         h(
-          DrawnFrames,
+          ShownFrames,
           { value: frames },
           h(
             Screen,
@@ -130,6 +141,7 @@ export async function drawDashboard(io, host) {
     await ui.waitUntilExit();
   } finally {
     release?.();
+    await frames.close(holdInput);
     pointer?.close();
   }
 }

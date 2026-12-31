@@ -88,7 +88,8 @@ const confirmationLines = {
 };
 const dangerous = new Set(['uninstall', 'remove']);
 
-// `{ title, lines, action }` of the question asked before a change. `statements` tell what the host does for an install.
+// `{ title, lines, action }` of the question asked before a change. A question that follows another one has its buttons on
+// the `right`: the second click of a double click must not find one there. `statements` tell what the host does for an install.
 export function confirmation(change, { statements } = {}) {
   const { label } = operations[change.operation];
   return {
@@ -102,6 +103,7 @@ export function permanentRemoval({ resource }) {
   const lost = resource.kind === 'skill' ? 'all data in its skill directory' : 'the artifact file';
   return {
     title: 'CONFIRM PERMANENT REMOVAL',
+    right: true,
     lines: [
       `Permanently remove unmanaged ${named(resource)}?`,
       `This artifact is not managed by a Kitia catalog. This action is irreversible; ${lost} will be permanently lost.`,
@@ -120,6 +122,7 @@ export function localConflict({ resource, payload }, paths) {
   const hidden = paths.length - listedConflicts;
   return {
     title: 'LOCAL CONFLICT',
+    right: true,
     lines: [
       `Conflict detected while updating ${named(resource)} (catalog ${resource.catalog} · scope ${payload.scope}). Force update and retry?`,
       conflictReason(resource, paths),

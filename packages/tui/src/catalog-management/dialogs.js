@@ -256,5 +256,7 @@ export function CatalogDialog({ dialog, context }) {
   if (view.element) return view.element;
   // A change in progress has no dialog of its own.
   if (!view.body) return h(Busy, null, view.message);
-  return h(Modal, { ...view, press: (input, key) => dialogInput(dialog, input, key, context) });
+  // What is typed ahead goes to the text of the next step.
+  const question = editsText(dialog, {}) ? undefined : `${dialog.kind} ${dialog.step}`;
+  return h(Modal, { ...view, question, press: (input, key) => dialogInput(dialog, input, key, context) });
 }

@@ -5,6 +5,7 @@ import { ButtonFace, ButtonRow, DialogFrame, DialogLayout, dialogWidth } from '.
 import { wrapText } from '../dashboard/layout.js';
 import { usePointer } from '../dashboard/pointer.js';
 import { DialogText, safeText, useRevealed } from '../dashboard/primitives.js';
+import { QuestionGate } from '../dashboard/question-gate.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
 import { DASHBOARD_THEME } from '../dashboard/theme.js';
 
@@ -58,8 +59,10 @@ export function choices(labels, selected, onPick) {
 }
 
 // A button stands for the key that does the same: `press` hands it to the dialog. `active` is the highlighted one,
-// which Enter takes.
-export function Modal({ title, tone, body, buttons = [], active = 0, hint, width = 80, press }) {
+// which Enter takes. They are on the `right`, unless the dialog follows one whose button would be in the same place: a
+// double click takes one only. `question` names what the dialog asks, which takes no answer before the user can see it.
+export function Modal(props) {
+  const { title, tone, body, buttons = [], active = 0, right = true, hint, width = 80, question, press } = props;
   const { columns } = useTerminalSize();
   return h(
     DialogLayout,
@@ -68,9 +71,10 @@ export function Modal({ title, tone, body, buttons = [], active = 0, hint, width
       DialogFrame,
       { title, tone, width: dialogWidth(width, columns), hint },
       body,
+      question ? h(QuestionGate, { key: question }) : null,
       buttons.length
         ? h(ButtonRow, {
-            right: true,
+            right,
             children: buttons.map(({ label, input = '', key = {}, tone: color }, index) =>
               h(Button, { key: label, label, tone: color, active: index === active, onPress: () => press(input, key) }),
             ),

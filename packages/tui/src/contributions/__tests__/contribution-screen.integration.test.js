@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 
-import { Box, render } from 'ink';
 import { createElement as h } from 'react';
 
 import {
@@ -16,12 +15,12 @@ import {
   paste,
   press,
   send,
+  sendUntil,
   tab,
   type,
   waitFor,
 } from '../../__tests__/dashboard-harness.js';
-import { createTerminalPointer, PointerProvider } from '../../dashboard/pointer.js';
-import { Frame } from '../../dashboard/primitives.js';
+import { openPage } from '../../__tests__/page-host.js';
 import { ContributionScreen } from '../screen.js';
 
 const shiftTab = '\x1b[Z';
@@ -89,40 +88,10 @@ function fakeActions(world) {
 function mount(t, { request = unmanaged, ...changes } = {}) {
   const world = { files, ...changes };
   const actions = fakeActions(world);
-  const stdin = new PassThrough();
-  Object.assign(stdin, { isTTY: true, setRawMode: () => {} });
-  const chunks = [];
-  const output = (write) => new Writable({ write: (chunk, _encoding, done) => done(void write(chunk.toString())) });
-  const stdout = Object.assign(
-    output((text) => chunks.push(text)),
-    { columns: 160, rows: 50, isTTY: true },
-  );
-  const io = { stdin, stdout, chunks, world, calls: actions.calls, left: 0 };
-  const root = { current: null };
-  const pointer = createTerminalPointer(stdin, stdout, root);
+  const io = { world, calls: actions.calls, left: 0 };
   // Like the dashboard, each render gives another function to leave with.
-  const tree = () => {
-    const page = h(ContributionScreen, { actions, request, onBack: () => (io.left += 1) });
-    return h(
-      PointerProvider,
-      { value: pointer.regions },
-      h(Box, { ref: root, flexDirection: 'column' }, h(Frame, {}, page)),
-    );
-  };
-  const instance = render(tree(), {
-    stdin: pointer.input,
-    stdout,
-    stderr: output(() => {}),
-    interactive: true,
-    patchConsole: false,
-    exitOnCtrlC: false,
-  });
-  io.rerender = () => instance.rerender(tree());
-  t.after(() => {
-    instance.unmount();
-    pointer.close();
-  });
-  return io;
+  const page = () => h(ContributionScreen, { actions, request, onBack: () => (io.left += 1) });
+  return Object.assign(io, openPage(t, page));
 }
 
 async function openReview(t, options) {
@@ -233,6 +202,16 @@ test('the title and the description are edited in place', async (t) => {
   await send(io, enter);
   const [{ args }] = io.calls.submissions;
   assert.deepEqual([args[0].title, args[0].body, args[1]], ['feat(skill): add tider', 'Adds tidy. Now\ntidier.', true]);
+});
+
+test('Enter held before the last question is drawn sends nothing', async (t) => {
+  const io = await openReview(t);
+  io.stdin.write('s');
+  await sendUntil(io, enter, /Confirm publication/, { pause: turn });
+  assert.match(lastFrame(io), /│ CREATE PR │/);
+  assert.deepEqual(io.calls.submissions, []);
+  await send(io, enter);
+  assert.equal(io.calls.submissions.length, 1);
 });
 
 test('a contribution is asked once more, sent once, and then only closes', async (t) => {

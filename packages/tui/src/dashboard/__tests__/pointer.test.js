@@ -15,9 +15,9 @@ function decoder(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const stdin = Object.assign(new PassThrough(), { setRawMode() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 140, rows: 50 });
-  const pointer = createTerminalPointer(stdin, stdout, { current: null });
-  t.after(() => pointer.close());
   let read = [];
+  const pointer = createTerminalPointer(stdin, stdout, { current: null }, (column) => read.push(column));
+  t.after(() => pointer.close());
   pointer.input.on('data', (chunk) => read.push(String(chunk)));
   const settle = async () => {
     for (let count = 0; count < 20; count += 1) await turn();
@@ -129,4 +129,47 @@ test('Escape and Ctrl+C act at once, during a paste and while its rest is discar
       await write('k');
       assert.deepEqual(read(), [key, 'k'], `${JSON.stringify(key)} ${late}`);
     }
+});
+
+const report = '\x1b[44;7R';
+
+test('a report of the cursor is no key, wherever it is cut, and keeps its place among the keys', async (t) => {
+  const { write, read, pass } = decoder(t);
+  await write(`a${report}b${report}${report}\x1b[C`);
+  assert.deepEqual(read(), ['a', 7, 'b', 7, 7, '\x1b[C']);
+  for (let cut = 1; cut < report.length; cut += 1) {
+    await write(`a${report.slice(0, cut)}`, `${report.slice(cut)}b`);
+    assert.deepEqual(read(), ['a', 7, 'b'], `cut at ${cut}`);
+  }
+  // Escape is not the start of the report that follows it.
+  await write(`\x1b${report}`);
+  assert.deepEqual(read(), ['\x1b', 7]);
+  // The rest never comes.
+  await write('\x1b[44;');
+  await pass(patience);
+  await write('b');
+  assert.deepEqual(read(), ['b']);
+});
+
+test('F3 with a modifier, End and the other keys that look like a report are still keys', async (t) => {
+  const { write, read } = decoder(t);
+  const keys = ['\x1b[1;2R', '\x1b[1;5R', '\x1b[4~', '\x1b[44;5u', '\x1b[3;5~', '\x1b[24;2~'];
+  await write(...keys);
+  assert.deepEqual(read(), keys);
+});
+
+test('a report that comes during a paste is told, and does not keep the paste open', async (t) => {
+  const { write, read, pass } = decoder(t);
+  await write(`${start}one${report}two${end}`);
+  assert.deepEqual(read(), [7, `${start}onetwo${end}`]);
+  await write(`${start}lost`);
+  for (let count = 0; count < 10; count += 1) {
+    await pass(patience / 5);
+    await write(report);
+  }
+  assert.deepEqual(read(), Array(10).fill(7));
+  // The end of the paste did not come in time.
+  await pass(patience / 5);
+  await write('y');
+  assert.deepEqual(read(), ['y']);
 });

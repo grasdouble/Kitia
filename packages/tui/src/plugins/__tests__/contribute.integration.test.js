@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
-import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 
-import { render } from 'ink';
 import { createElement as h } from 'react';
 
-import { down, enter, escape, lastFrame, press, send, type, waitFor } from '../../__tests__/dashboard-harness.js';
+import {
+  down,
+  enter,
+  escape,
+  lastFrame,
+  press,
+  send,
+  sendUntil,
+  type,
+  waitFor,
+} from '../../__tests__/dashboard-harness.js';
+import { openPage } from '../../__tests__/page-host.js';
 import { ContributePlugin } from '../contribute.js';
 
 const pageDown = '\x1b[6~';
@@ -27,21 +37,14 @@ const review = {
   ],
 };
 
-function openFlow(t, { registrations = [claude], submission } = {}) {
-  const stdin = new PassThrough();
-  Object.assign(stdin, { isTTY: true, setRawMode: () => {} });
-  const chunks = [];
-  const output = (write) => new Writable({ write: (chunk, _encoding, done) => done(write(chunk.toString())) });
-  const stdout = Object.assign(
-    output((text) => void chunks.push(text)),
-    { columns: 160, rows: 50, isTTY: true },
-  );
-  const io = { stdin, stdout, chunks, requests: [], submissions: [], closed: 0 };
+function openFlow(t, { registrations = [claude], submission, files = review.files } = {}) {
+  const io = { requests: [], submissions: [], closed: 0 };
   const actions = {
     async review(request) {
       io.requests.push(request);
       const pluginName = 'fresh';
-      return { review, request: { ...request, pluginName }, title: 'Add fresh', body: 'A new plugin.' };
+      const proposed = { ...review, files };
+      return { review: proposed, request: { ...request, pluginName }, title: 'Add fresh', body: 'A new plugin.' };
     },
     describe: async () => ({
       patches: new Map([['plugins/fresh/plugin.json', `@@ -0,0 +1,40 @@\n+{"name":"fresh"}${'\n+x'.repeat(40)}`]]),
@@ -52,21 +55,18 @@ function openFlow(t, { registrations = [claude], submission } = {}) {
       return submission ?? { submitted: true, pullRequest: { url: 'https://github.com/acme/team-tools/pull/7' } };
     },
   };
-  const page = h(ContributePlugin, { registrations, actions, onClose: () => (io.closed += 1) });
-  const options = { interactive: true, patchConsole: false, exitOnCtrlC: false };
-  const instance = render(page, { stdin, stdout, stderr: output(() => undefined), ...options });
-  t.after(() => instance.unmount());
-  return io;
+  const page = () => h(ContributePlugin, { registrations, actions, onClose: () => (io.closed += 1) });
+  return Object.assign(io, openPage(t, page));
 }
 
-async function reachReview(io) {
+async function reachReview(io, show = () => send(io, enter)) {
   await send(io, enter);
   await waitFor(io, /Editable plugin directory \(not installed cache\)/);
   await type(io, '../fresh');
   await send(io, enter);
   await waitFor(io, /New repository package path/);
   await type(io, 'plugins/fresh');
-  await send(io, enter);
+  await show();
   await waitFor(io, /REVIEW MARKETPLACE CONTRIBUTION/);
 }
 
@@ -136,4 +136,16 @@ test('a source that changed after its review is told, and is not a success', asy
   await send(io, 'y');
   await waitFor(io, /The plugin source or marketplace changed/);
   assert.doesNotMatch(lastFrame(io), /CONTRIBUTION SUBMITTED/);
+});
+
+test('Y held before the review is drawn sends nothing', async (t) => {
+  const io = openFlow(t, { files: review.files.slice(0, 1) });
+  await send(io, enter);
+  await reachReview(io, () => {
+    io.stdin.write(enter);
+    return sendUntil(io, 'y', /CREATE PULL REQUEST/, { pause: turn });
+  });
+  assert.deepEqual(io.submissions, []);
+  await send(io, 'y');
+  assert.equal(io.submissions.length, 1);
 });

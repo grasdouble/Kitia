@@ -49,23 +49,27 @@ export const isSearching = searching;
 // While something owns the keyboard (a text editor, an open menu, an inline prompt), page shortcuts and
 // navigation keys are ignored, and a click on a control closes every owner before the control acts.
 // `handlesEscape` keeps the surrounding dialog open: the owner consumes Escape itself. `passesArrows` leaves the
-// arrows to the list behind, as a search field does. `blocksClicks` also keeps the pointer from every control.
+// arrows to the list behind, as a search field does. `blocksClicks` also keeps the pointer from every control. `unseen`
+// tells a question that the user cannot see yet.
 export function useKeyboardOwner(
   owns,
-  { close, handlesEscape = true, passesArrows = false, blocksClicks = false } = {},
+  { close, handlesEscape = true, passesArrows = false, blocksClicks = false, unseen = false } = {},
 ) {
   const owners = useContext(Owners);
   useLayoutEffect(() => {
     if (!owns || !owners) return;
-    const owner = { close, handlesEscape, passesArrows, blocksClicks };
+    const owner = { close, handlesEscape, passesArrows, blocksClicks, unseen };
     owners.add(owner);
     announce(owners);
     return () => {
       owners.delete(owner);
       announce(owners);
     };
-  }, [blocksClicks, close, handlesEscape, owners, owns, passesArrows]);
+  }, [blocksClicks, close, handlesEscape, owners, owns, passesArrows, unseen]);
 }
+
+// Whether a question is open that the user cannot see yet: no key answers it, but Escape leaves it.
+export const isUnseen = (owners) => Boolean(owners) && [...owners].some(({ unseen }) => unseen);
 
 // As in the legacy TUI, the guide does not open from the pages of the native marketplaces.
 export function useWithoutGuide() {

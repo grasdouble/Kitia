@@ -106,11 +106,6 @@ function reviewChange(review, view, input, key) {
   return pageKeys[review.page]?.(review, view, input, key) ?? {};
 }
 
-function questionKey(key, flow) {
-  if (key.escape) flow.set({ confirming: false, message: '' });
-  else if (key.return && !isAltKey(key)) flow.submit();
-}
-
 function pageKey(input, key, { review, view, flow }) {
   if (isAltKey(key)) return;
   const letter = input.toLowerCase();
@@ -126,7 +121,8 @@ export const writesText = ({ confirming, picker, editor }) => !confirming && Boo
 // What one key does on the page: a change of the review, or a step of the contribution.
 export function reviewKey(input, key, page) {
   const { review, view, flow } = page;
-  if (review.confirming) return questionKey(key, flow);
+  // The question answers its own keys.
+  if (review.confirming) return;
   if (review.picker) return flow.set((now) => (now.picker ? pickerKey(now, view, input, key) : {}));
   if (review.editor) return flow.set((now) => (now.editor ? editorKey(now, input, key) : {}));
   pageKey(input, key, page);

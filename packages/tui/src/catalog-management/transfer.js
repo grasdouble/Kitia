@@ -154,6 +154,7 @@ const importViews = {
   select: (dialog, context) => ({
     body: [line('Choose which catalogs to import:'), ...choices(dialog, context), warning(dialog.message), blank],
     buttons: [{ label: 'Import', input: 's', key: { ctrl: true } }, back],
+    right: false,
     hint: 'SPACE/ENTER TOGGLE · CTRL+S IMPORT · ESC BACK',
   }),
   working: () => ({ message: 'Importing catalog configuration...' }),

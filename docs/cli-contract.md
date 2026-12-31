@@ -987,6 +987,25 @@ the active filters and selected resource.
 A key pressed with Alt answers no question of the dashboard and starts no action, such as
 updating every resource. Terminals send `Escape`
 followed at once by another key in the same way, so that key is ignored too.
+Before you can see a question, a key or a click does not answer it; only `Escape` and
+`Ctrl+C` act, and leave it. For that, the dashboard asks the terminal for a cursor position
+report after it draws the question, and takes no answer until the report comes. This also
+holds in the browser, and when a slow connection separates your terminal from the
+dashboard, with two exceptions:
+
+- **A terminal multiplexer on the remote machine**, such as tmux or GNU Screen, sends the
+  report itself as far as we know, before your own terminal shows the question. What you
+  type ahead over a slow connection can then still answer it. This was reproduced with a
+  stand-in that answers in this way, not with a real multiplexer.
+- **A terminal that never sends a report** gets its first question answered after about
+  5 seconds. From then on, a key counts as soon as the question is drawn.
+
+What you send once a question is shown is an answer, however soon, and so is a key that you
+still hold. A double click does not accept two dialogs in a row where the second one removes
+files for good, approves a command of Claude Code, uninstalls a plugin, or imports catalogs:
+its button is not where the previous one was. A double click on a commit in the list of
+revisions is not covered: it can choose the commit and accept its update. The update to a
+chosen commit starts on **Cancel**, which `Enter` then takes.
 Update and uninstall confirmations show the tracked destination paths. The final
 review of the dashboard also names the source catalog, resource,
 and repository, the source revision (marked as selected, with the catalog pin

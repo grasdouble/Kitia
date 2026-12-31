@@ -11,9 +11,13 @@ function useFlow(run, wording, onCancel) {
     const show = (next) => {
       if (open) setStep(next);
     };
+    let asked = 0;
     const host = {
       wait: (message) => show({ message }),
-      ask: (question) => new Promise((answer) => show({ question, answer })),
+      ask(question) {
+        asked += 1;
+        return new Promise((answer) => show({ question, answer, asked }));
+      },
     };
     void Promise.resolve(run(host))
       .catch((error) => ({ title: wording.failed, lines: [failureText(error)], ok: false }))
@@ -29,7 +33,7 @@ function useFlow(run, wording, onCancel) {
 // Runs a change from its preparation to its result. `run` gets what shows a wait and what asks a question, and gives
 // the result dialog, or nothing when a question was refused. `onCancel` follows a refusal, and `onClose` the result.
 export function ActionFlow({ run, wording, onCancel, onClose }) {
-  const { message, question, answer, result } = useFlow(run, wording, onCancel);
+  const { message, question, answer, asked, result } = useFlow(run, wording, onCancel);
   const { panel, exits, interval } = wording;
   if (message) return h(Busy, { interval }, message);
   if (result) {
@@ -37,6 +41,10 @@ export function ActionFlow({ run, wording, onCancel, onClose }) {
     return h(PluginReview, { title, lines, tone: ok ? 'success' : 'danger', panel, exits, onClose });
   }
   return h(PluginReview, {
+    // Another question, even with the same title. Its buttons change sides, and the first one has them away from those of
+    // the options before it: the second click of a double click must not find one there.
+    key: asked,
+    right: asked % 2 === 0,
     tone: 'warning',
     ...question,
     panel,

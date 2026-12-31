@@ -6,6 +6,7 @@ import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { cursorReports } from '../../__tests__/cursor-reports.js';
 import { quiet } from '../../__tests__/quiet.js';
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 
@@ -49,6 +50,7 @@ function terminal() {
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
       rendered += chunk.toString();
+      for (const report of cursorReports(chunk.toString())) stdin.write(report);
       callback();
     },
   });

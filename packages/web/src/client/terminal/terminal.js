@@ -8,6 +8,7 @@ import { handleClipboardKeys } from './copy.js';
 import { fitTerminal } from './fit.js';
 import { askToOpen } from './link.js';
 import { handlePastes } from './paste.js';
+import { reportCursorOnceShown } from './shown.js';
 import { theme } from './theme.js';
 
 // The terminal that shows the dashboard in a page, wherever its output comes from. It follows the size of `container`,
@@ -41,5 +42,6 @@ export function openTerminal(container) {
   terminal.loadAddon({ activate() {}, dispose: () => observer.disconnect() });
   terminal.loadAddon({ activate() {}, dispose: handlePastes(container, terminal) });
   handleClipboardKeys(terminal);
+  reportCursorOnceShown(terminal);
   return terminal;
 }

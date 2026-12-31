@@ -4,6 +4,7 @@ import { createElement as h, useContext, useMemo, useState } from 'react';
 import { useAnswerKeys, verticalStep } from '../dashboard/dialog-keys.js';
 import { Dialog, DialogOption, dialogWidth } from '../dashboard/dialog.js';
 import { fitText, wrapText } from '../dashboard/layout.js';
+import { isUnseen, useKeyboardOwners } from '../dashboard/ownership.js';
 import { DialogText, usePageTop } from '../dashboard/primitives.js';
 import { safeText } from '../dashboard/safe-text.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
@@ -63,11 +64,13 @@ const marksOther = ({ leftArrow, rightArrow, tab }) => leftArrow || rightArrow |
 function useReview({ lines, panel, action }) {
   const { move, ...pages } = useReviewPages(lines, panel);
   const [marked, mark] = useState(false);
+  const owners = useKeyboardOwners();
   const turn = (step) => {
     move(step);
     if (!panel) mark(false);
   };
   useAnswerKeys((_input, key) => {
+    if (isUnseen(owners)) return;
     const step = pageStep(key);
     if (step) turn(step);
     else if (marksOther(key)) mark(!marked && Boolean(panel || (action && pages.last)));
@@ -96,7 +99,7 @@ function reviewButtons({ action, panel, onAccept }, { last }) {
 }
 
 function ReviewPages(props) {
-  const { title, tone, panel, exits, onClose } = props;
+  const { title, tone, panel, exits, right = true, onClose } = props;
   const pages = useReview(props);
   return h(
     Dialog,
@@ -104,7 +107,7 @@ function ReviewPages(props) {
       title,
       tone,
       kind: 'confirm',
-      right: true,
+      right,
       question: { space: true, marked: pages.marked },
       onWheel: pages.pages > 1 ? pages.turn : undefined,
       exits,

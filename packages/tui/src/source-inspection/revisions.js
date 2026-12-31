@@ -5,7 +5,9 @@ import { useAnswerKeys, verticalStep } from '../dashboard/dialog-keys.js';
 import { Busy, DialogFrame, DialogLayout, dialogWidth, useDialogCancel } from '../dashboard/dialog.js';
 import { FailureDialog } from '../dashboard/failure.js';
 import { columnWidths, fitText, tableLine } from '../dashboard/layout.js';
+import { isUnseen, useKeyboardOwners } from '../dashboard/ownership.js';
 import { usePointer } from '../dashboard/pointer.js';
+import { useQuestionGate } from '../dashboard/question-gate.js';
 import { safeText } from '../dashboard/safe-text.js';
 import { hintLines, Rule, ShortcutsPanel } from '../dashboard/shortcuts.js';
 import { useTerminalSize } from '../dashboard/size-gate.js';
@@ -63,9 +65,13 @@ function RevisionLine({ line, selected, onSelect }) {
 
 function useRevisionKeys({ revisions, space, onSelect, onBack }) {
   const [selected, setSelected] = useState(0);
+  const owners = useKeyboardOwners();
   useDialogCancel(onBack);
+  // The list replaces a wait, during which Enter can be held.
+  useQuestionGate();
   useAnswerKeys((input, key) => {
     if (key.escape) return onBack();
+    if (isUnseen(owners)) return;
     if (key.return || (space && input === ' ')) return onSelect(revisions[selected]);
     const step = verticalStep(key);
     if (step) setSelected((index) => wrappedIndex(index, step, revisions.length));

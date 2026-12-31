@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay, setImmediate as yieldToInput } from 'node:timers/promises';
 
+import { cursorReports } from './cursor-reports.js';
 import { quiet } from './quiet.js';
 
 const previousCi = process.env.CI;
@@ -46,6 +47,8 @@ export const wordyCatalog = catalog.map((resource) => ({
   description: `Description for ${resource.id}. ${'A long detail sentence. '.repeat(40)}`,
 }));
 
+// `latency` is how late the user sees what is drawn, and the dashboard gets what is sent back, in milliseconds. A `mute`
+// terminal never answers.
 function terminal(columns, rows) {
   const stdin = new PassThrough();
   stdin.isTTY = true;
@@ -53,18 +56,31 @@ function terminal(columns, rows) {
   const chunks = [];
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
-      chunks.push(chunk.toString());
+      later(io, () => show(chunk.toString()));
       callback();
     },
   });
+  const show = (text) => {
+    chunks.push(text);
+    if (!io.mute) for (const report of cursorReports(text)) typeLate(io, report);
+  };
   Object.assign(stdout, { columns, rows, isTTY: true });
   const stderr = new Writable({
     write(_chunk, _encoding, callback) {
       callback();
     },
   });
-  return { stdin, stdout, stderr, chunks };
+  const io = { stdin, stdout, stderr, chunks, latency: 0, mute: false };
+  return io;
 }
+
+function later({ latency }, act) {
+  if (latency) setTimeout(act, latency);
+  else act();
+}
+
+// Types as the user of a terminal that is far away: the dashboard gets the key late.
+export const typeLate = (io, key) => later(io, () => io.stdin.write(key));
 
 export function lastFrame({ chunks }) {
   return (chunks.findLast((chunk) => chunk.replace(escapes, '').includes('\n')) ?? '').replace(escapes, '');
@@ -229,6 +245,7 @@ export async function openDashboard(
     files = {},
     fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0' }) }),
     started,
+    session = {},
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-dashboard-'));
@@ -278,6 +295,7 @@ export async function openDashboard(
     env: { ...env, KITIA_CONFIG_DIR: config },
     version: '1.0.0',
     fetch,
+    ...session,
   });
   io.completion = completion;
   io.root = root;

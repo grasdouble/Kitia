@@ -27,6 +27,7 @@ import {
   usePageTop,
   useRevealed,
 } from './primitives.js';
+import { useQuestionGate } from './question-gate.js';
 import { safeText } from './safe-text.js';
 import { hintLines, ShortcutsPanel } from './shortcuts.js';
 import { useTerminalSize } from './size-gate.js';
@@ -255,8 +256,9 @@ function nextButton(marked, step, count, bounded) {
 }
 
 // The buttons of a question: the arrows mark one, and Enter takes it. Tab does nothing, nor Space without `space`, so
-// that neither accepts a change by accident. Whoever gives `marked` moves it.
+// that neither accepts a change by accident. Whoever gives `marked` moves it. Nothing answers before the user can see it.
 function QuestionButtons({ buttons, right, start, sideways, space, bounded, marked: given }) {
+  useQuestionGate();
   const [chosen, mark] = useState(start);
   const marked = given ?? chosen;
   const active = useDashboardActive();

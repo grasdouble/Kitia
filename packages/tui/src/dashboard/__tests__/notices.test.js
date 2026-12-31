@@ -10,7 +10,7 @@ import { scheduleMascot } from '../mascot.js';
 import { VersionNotice, WorkspaceStop } from '../notices.js';
 import { Frame } from '../primitives.js';
 
-async function open(t, element) {
+async function open(t, element, early = []) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
   let frame = '';
   const stdout = new Writable({
@@ -24,6 +24,7 @@ async function open(t, element) {
   const options = { stdin, stdout, stderr: stdout, interactive: true, patchConsole: false, exitOnCtrlC: false };
   const instance = render(h(Frame, { page: 'inventory' }, element), options);
   t.after(() => instance.unmount());
+  for (const key of early) stdin.write(key);
   await quiet();
   return {
     text: () => frame.replace(/[│\s]+/g, ' '),
@@ -107,6 +108,16 @@ test('a key with Alt does not start an update of Kitia', async (t) => {
   const offer = await open(t, h(VersionNotice, { ...handlers, installed: '1.0.0', notice }));
   await offer.press('\x1b[C');
   for (const key of ['\x1bu', '\x1bU', '\x1b\r', '\x1b ']) await offer.press(key);
+  assert.deepEqual(calls, []);
+  await offer.press('u');
+  assert.deepEqual(calls, ['update']);
+});
+
+test('no key pressed before the version offer is drawn starts the update', async (t) => {
+  const calls = [];
+  const handlers = { dismiss: () => calls.push('later'), requestUpdate: () => calls.push('update') };
+  const notice = { latest: '2.0.0', manager: 'npm' };
+  const offer = await open(t, h(VersionNotice, { ...handlers, installed: '1.0.0', notice }), ['u', '\x1b[C', '\r']);
   assert.deepEqual(calls, []);
   await offer.press('u');
   assert.deepEqual(calls, ['update']);

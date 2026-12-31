@@ -35,7 +35,8 @@ export function main(args = process.argv.slice(2)) {
         clientRoot: fileURLToPath(new URL('../local-web/', import.meta.url)),
         runSession: async (io) => {
           const { runDashboardSession } = await loadBrowserDashboard();
-          return runDashboardSession({ ...io, version, titleInterval: browserTitleInterval });
+          // The terminal of the page always reports its cursor, even late.
+          return runDashboardSession({ ...io, version, titleInterval: browserTitleInterval, reportsCursor: true });
         },
       });
     },
