@@ -23,7 +23,8 @@ test(
     });
     const offline = await inspector.inspect({ network: false });
     assert.equal(offline.find(({ id }) => id === 'network').status, 'skipped');
-    assert.equal(await readFile(trace, 'utf8'), '--version\nskill --help\n');
+    assert.equal(offline.find(({ id }) => id === 'git').status, 'ok');
+    assert.equal(await readFile(trace, 'utf8'), '--version\n');
     const online = await inspector.inspect({ network: true });
     assert.equal(online.find(({ id }) => id === 'access:acme/catalog').status, 'ok');
     assert.match(

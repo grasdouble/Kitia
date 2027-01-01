@@ -14,7 +14,7 @@ Rebuild Kitia around one dashboard for the terminal and the browser, with safer 
     - Breaking: a JSON dry run that adds a copy of an agent or instruction at another revision than the tracked ones reports `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN`.
     - Breaking: a catalog configuration larger than 2 MiB is not imported, and a client directory that links into a `.git` directory is refused.
     - Teams: Kitia 5.3.3 cannot update or uninstall a skill that this version installed or updated, so upgrade together. Agents and instructions are not affected.
-    - Skills are previewed, installed, and updated with Git, without the GitHub CLI. Only contributions and `doctor` still use it.
+    - Skills are previewed, installed, and updated with Git, without the GitHub CLI. Only contributions and `doctor` still use it, and `doctor` no longer reports the `gh-skill` check.
     - Use `kitia inspect` to audit one installed skill, agent, or instruction, and `kitia --version` to print the running version.
     - In the dashboard, sort installed and available resources, and filter available ones by tag and status.
     - `update` and `uninstall` keep files that the catalog did not ship, also those that Kitia 5.3.2 or older recorded with a skill, and name them in the review. Updating such a skill can ask for `--force` when its installed revision can no longer be read.

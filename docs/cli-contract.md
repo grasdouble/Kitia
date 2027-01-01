@@ -1349,7 +1349,8 @@ Current issue codes are `MISSING_FILES`,
 `LOCAL_MODIFICATIONS`, `REMOVED_FROM_CATALOG`, `DEPRECATED`,
 `UPDATE_STATUS_UNKNOWN` and `UPDATE_AVAILABLE`.
 Doctor reports additionally include `checks` with `id`, `status`
-(`ok`, `warning`, `error`, `skipped`) and `message`.
+(`ok`, `warning`, `error`, `skipped`) and `message`. Older releases also
+reported a `gh-skill` check; skills use Git, so it no longer exists.
 Reports for an explicit `--scope` additionally include `scope` and the absolute
 `target` root. Action paths remain relative to that root on every platform.
 Older releases used `delegate_install` and `delegate_update` actions with

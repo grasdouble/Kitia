@@ -587,12 +587,7 @@ test('top-level help and doctor network probes use the executable argument contr
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  assert.ok(noNetworkCalls.some((args) => args[0] === '--version'));
-  assert.ok(noNetworkCalls.some((args) => args[0] === 'skill' && args[1] === '--help'));
-  assert.equal(
-    noNetworkCalls.some((args) => ['auth', 'api'].includes(args[0])),
-    false,
-  );
+  assert.deepEqual(noNetworkCalls, [['--version']]);
 
   fs.rmSync(invoked, { force: true });
   const network = invoke(['doctor', '--network', '--target', temporary, '--json'], { preload: true, env });

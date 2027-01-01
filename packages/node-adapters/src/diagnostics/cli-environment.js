@@ -17,8 +17,8 @@ function probe(program, args, env) {
   });
 }
 
-function check(id, ok, success, failure, severity = 'error') {
-  return { id, status: ok ? 'ok' : severity, message: ok ? success : failure };
+function check(id, ok, success, failure) {
+  return { id, status: ok ? 'ok' : 'error', message: ok ? success : failure };
 }
 
 function packageCheckIds(result) {
@@ -73,18 +73,6 @@ export function createCliEnvironmentInspector({ env, catalogDefinitions }) {
       const git = probe('git', ['--version'], env);
       checks.push(check('git', git.status === 0, git.stdout?.trim(), 'Git is unavailable; install Git and check PATH'));
       const gh = checks.some(({ id, status }) => id === 'gh' && status === 'ok');
-      if (gh) {
-        const skill = probe('gh', ['skill', '--help'], env);
-        checks.push(
-          check(
-            'gh-skill',
-            skill.status === 0,
-            'GitHub CLI supports gh skill',
-            'Upgrade GitHub CLI to a version supporting gh skill',
-            'warning',
-          ),
-        );
-      }
       checks.push(...(await networkChecks(gh, network, catalogDefinitions, env)));
       return checks;
     },
