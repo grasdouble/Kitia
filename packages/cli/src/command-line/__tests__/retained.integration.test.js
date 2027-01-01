@@ -285,11 +285,11 @@ async function scriptedInstallFixture(t) {
 
 const lockPath = '.agents/kitia-lock.json';
 
-test('scripted standalone install requires an explicit no-TTY opt-in for supported artifact scopes', async (t) => {
+test('scripted standalone install requires --yes for supported artifact scopes', async (t) => {
   const { options } = await scriptedInstallFixture(t);
   const withoutOptIn = await invoke(['install', 'skill', 'review'], options);
   assert.equal(withoutOptIn.code, 1);
-  assert.match(withoutOptIn.err, /interactive terminal/);
+  assert.match(withoutOptIn.err, /rerun with --yes/);
   await assert.rejects(readFile(join(options.cwd, lockPath)), { code: 'ENOENT' });
 
   for (const [kind, id, scope, path, text] of [
@@ -297,7 +297,7 @@ test('scripted standalone install requires an explicit no-TTY opt-in for support
     ['agent', 'helper', 'user', '.copilot/agents/helper.agent.md', /# Helper/],
     ['instruction', 'rules', 'project', '.github/instructions/rules.instructions.md', /applyTo: "\*\*"/],
   ]) {
-    const result = await invoke(['install', kind, id, '--scope', scope, '--non-interactive'], options);
+    const result = await invoke(['install', kind, id, '--scope', scope, '--yes'], options);
     assert.equal(result.code, 0, result.err);
     assert.equal(result.err, '');
     const root = scope === 'user' ? options.home : options.cwd;
@@ -305,24 +305,18 @@ test('scripted standalone install requires an explicit no-TTY opt-in for support
     const ownership = JSON.parse(await readFile(join(root, lockPath), 'utf8'));
     assert.ok(ownership.sources[source.name][`${kind}s`][id].files[path]);
   }
-  const userInstruction = await invoke(
-    ['install', 'instruction', 'rules', '--scope', 'user', '--non-interactive'],
-    options,
-  );
+  const userInstruction = await invoke(['install', 'instruction', 'rules', '--scope', 'user', '--yes'], options);
   assert.equal(userInstruction.code, 1);
   assert.match(userInstruction.err, /Project-only/);
-  const native = await invoke(['install', 'plugin', 'example', '--non-interactive'], options);
-  assert.equal(native.code, 1);
-  assert.match(native.err, /Unknown option.*--non-interactive/);
 });
 
-test('scripted standalone install still protects conflicts, audit and replacement consent', async (t) => {
+test('scripted standalone install protects conflicts and audit, and replaces a tracked copy with --yes only', async (t) => {
   const { options, repo } = await scriptedInstallFixture(t);
   const entry = join(options.cwd, '.agents/skills/review/SKILL.md');
   const lock = join(options.cwd, lockPath);
   await mkdir(dirname(entry), { recursive: true });
   await writeFile(entry, 'local unmanaged data');
-  const args = ['install', 'skill', 'review', '--non-interactive'];
+  const args = ['install', 'skill', 'review', '--yes'];
   const conflict = await invoke(args, options);
   assert.equal(conflict.code, 1);
   assert.equal(conflict.out, '');
@@ -330,7 +324,7 @@ test('scripted standalone install still protects conflicts, audit and replacemen
   assert.equal(await readFile(entry, 'utf8'), 'local unmanaged data');
   await assert.rejects(readFile(lock), { code: 'ENOENT' });
 
-  const audited = await invoke(['install', 'skill', 'audited', '--non-interactive', '--audit'], options);
+  const audited = await invoke(['install', 'skill', 'audited', '--yes', '--audit'], options);
   assert.equal(audited.code, 1);
   assert.match(audited.err, /installation blocked/);
   await assert.rejects(readFile(join(options.cwd, '.agents/skills/audited/SKILL.md')), { code: 'ENOENT' });
@@ -342,16 +336,19 @@ test('scripted standalone install still protects conflicts, audit and replacemen
   const before = await Promise.all([readFile(entry, 'utf8'), readFile(lock, 'utf8')]);
   await writeFile(join(repo, 'skills/review/SKILL.md'), '# Updated review\n');
   const ref = await commitCatalog(repo);
-  const replacement = await invoke([...args, '--ref', ref], options);
-  assert.equal(replacement.code, 1);
-  assert.equal(replacement.out, '');
-  assert.match(replacement.err, /Omit --non-interactive.*interactive terminal/);
+  const refused = await invoke(['install', 'skill', 'review', '--ref', ref], options);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.out, '');
+  assert.match(refused.err, /rerun with --yes/);
   assert.deepEqual(await Promise.all([readFile(entry, 'utf8'), readFile(lock, 'utf8')]), before);
+  const replacement = await invoke([...args, '--ref', ref], options);
+  assert.equal(replacement.code, 0, replacement.err);
+  assert.equal(await readFile(entry, 'utf8'), '# Updated review\n');
 });
 
 test('scripted standalone install leaves the JSON dry run read-only', async (t) => {
   const { options } = await scriptedInstallFixture(t);
-  for (const flags of [[], ['--non-interactive']]) {
+  for (const flags of [[], ['--yes']]) {
     const result = await invoke(['install', 'skill', 'review', '--dry-run', '--json', ...flags], options);
     assert.equal(result.code, 0, result.err || result.out);
     assert.equal(result.err, '');
@@ -365,6 +362,66 @@ test('scripted standalone install leaves the JSON dry run read-only', async (t) 
     await assert.rejects(readFile(join(options.cwd, '.agents/skills/review/SKILL.md')), { code: 'ENOENT' });
     await assert.rejects(readFile(join(options.cwd, lockPath)), { code: 'ENOENT' });
   }
+});
+
+const plugin = ['plugin', 'example@market', '--client', 'copilot'];
+
+test('--yes and -y are only options of the commands whose confirmation they give', async (t) => {
+  const { options } = await scriptedInstallFixture(t);
+  options.env = { ...process.env, PATH: '' };
+  for (const args of [
+    ['dashboard'],
+    ['web'],
+    ['list'],
+    ['search', 'review'],
+    ['show', 'skill', 'review'],
+    ['preview', 'skill', 'review'],
+    ['versions', 'skill', 'review'],
+    ['check'],
+    ['doctor'],
+    ['validate'],
+    ['migrate'],
+    ['contribute', 'skill', 'review'],
+    ['install', ...plugin],
+    ['update', ...plugin],
+    ['uninstall', ...plugin],
+    ['enable', ...plugin],
+    ['disable', ...plugin],
+    ['plugin', 'marketplace', 'add', 'acme/market', '--client', 'copilot'],
+    ['plugin', 'marketplace', 'remove', 'market', '--client', 'copilot'],
+    ['plugin', 'contribute', 'add', 'package', '--client', 'copilot'],
+  ]) {
+    for (const flag of ['-y', '--yes']) {
+      const { code, out, err } = await invoke([...args, flag], options);
+      assert.equal(code, 1, `${args.join(' ')} ${flag}`);
+      assert.equal(out, '', `${args.join(' ')} ${flag}`);
+      assert.match(err, new RegExp(`Unknown option: ${flag}\\n`), `${args.join(' ')} ${flag}`);
+    }
+  }
+});
+
+test('--non-interactive is an unknown option everywhere', async (t) => {
+  const { options } = await scriptedInstallFixture(t);
+  for (const args of [
+    ['dashboard'],
+    ['install', 'skill', 'review'],
+    ['update'],
+    ['uninstall', 'skill', 'review'],
+    ['show', 'skill', 'review'],
+    ['preview', 'skill', 'review'],
+    ['versions', 'skill', 'review'],
+    ['doctor'],
+    ['self-update'],
+  ]) {
+    const { code, out, err } = await invoke([...args, '--non-interactive'], options);
+    assert.equal(code, 1, args.join(' '));
+    assert.equal(out, '', args.join(' '));
+    assert.match(err, /Unknown option: --non-interactive/, args.join(' '));
+  }
+  const alone = await invoke(['--non-interactive'], options);
+  assert.equal(alone.code, 1);
+  assert.match(alone.err, /Unknown command: --non-interactive/);
+  await assert.rejects(readFile(join(options.cwd, lockPath)), { code: 'ENOENT' });
 });
 
 test('collection argv exports by catalog name and imports pinned references without fetching or installing', async (t) => {

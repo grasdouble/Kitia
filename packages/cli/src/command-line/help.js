@@ -1,6 +1,6 @@
 export const cliHelp = `Usage: kitia [command] [options]
 
-  dashboard [--non-interactive]  Open the terminal dashboard (default command)
+  dashboard                      Open the terminal dashboard (default command)
   web [--no-open]                Open the local Web dashboard
   list | search <query>          Discover catalog resources
   show | preview [<kind>] <id>   Inspect catalog metadata or pinned source
@@ -14,7 +14,7 @@ export const cliHelp = `Usage: kitia [command] [options]
   contribute                     Propose a standalone resource or local changes
   plugin                         Manage native plugins and marketplaces (kitia plugin --help)
   migrate                        Inspect or apply inventory format migrations
-  self-update [--yes]            Update an eligible global Kitia installation
+  self-update [-y, --yes]        Update an eligible global Kitia installation
 
 Catalog kinds: skill, agent, instruction, plugin
 Native clients: claude, copilot, omp
@@ -26,6 +26,7 @@ Inventory: check --scope <project|user> [--target <dir>] [--json]
 Diagnostics: doctor [--network] [--json]; validate [--catalog <name>]
 Lifecycle: --scope, --target, --ref, --dry-run, --json
 Install: --destination <standard|copilot|claude|mistral> (repeat for multiple copies)
+Consent: install, update, uninstall -y, --yes (skip the confirmation; not for native plugins)
 Use --target only with Project scope. Use --audit for pinned source or a new installation.
 
   --version                      Print the running Kitia version

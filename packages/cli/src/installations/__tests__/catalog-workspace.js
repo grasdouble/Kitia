@@ -50,20 +50,22 @@ export async function workspace(t, repository = 'acme/tools') {
     git('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'fixture');
     return git('rev-parse', 'HEAD');
   };
-  async function answers(answer, ...args) {
+  // `input` and `output` tell which ends are a terminal.
+  async function execute(args, { input = false, output = false, answer } = {}) {
     let out = '';
     let err = '';
-    const stdin = Object.assign(new PassThrough(), { isTTY: Boolean(answer) });
+    const stdin = Object.assign(new PassThrough(), { isTTY: input });
     const write = (chunk, _encoding, done) => {
       out += chunk;
       done();
     };
-    const stdout = Object.assign(new Writable({ write }), { isTTY: Boolean(answer) });
+    const stdout = Object.assign(new Writable({ write }), { isTTY: output });
     if (answer) stdin.write(`${answer}\n`);
     const stderr = { write: (text) => (err += text) };
     const status = await runCli(args, { cwd: project, home, configDir, env: process.env, stdin, stdout, stderr });
     return { status, out, err };
   }
+  const answers = (answer, ...args) => execute(args, { input: Boolean(answer), output: Boolean(answer), answer });
   const run = (...args) => answers(args.includes('--json') ? null : 'y', ...args);
   const succeeds = async (...args) => {
     const result = await run(...args);
@@ -91,6 +93,7 @@ export async function workspace(t, repository = 'acme/tools') {
     upstream,
     git,
     commit,
+    execute,
     answers,
     run,
     succeeds,

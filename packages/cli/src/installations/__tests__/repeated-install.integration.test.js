@@ -27,8 +27,8 @@ async function catalog(t, shipped = files, repository) {
     await context.succeeds('catalog', 'refresh', '--all');
   };
   await publish(shipped);
-  const install = (...args) => context.run('install', ...args, '--non-interactive');
-  const installs = (...args) => context.succeeds('install', ...args, '--non-interactive');
+  const install = (...args) => context.run('install', ...args, '--yes');
+  const installs = (...args) => context.succeeds('install', ...args, '--yes');
   const recorded = async (kind, id) => (await context.lock()).sources.Team[`${kind}s`][id];
   return { ...context, publish, install, installs, recorded };
 }
@@ -87,7 +87,7 @@ test('install --force replaces a different agent, instruction or skill, only in 
   assert.equal(await read(project, claudeAgent), 'not chosen\n');
   assert.equal(await read(project, '.agents/skills/s/mine.md'), 'mine\n');
   assert.deepEqual(Object.keys((await recorded('agent', 'a')).files), [agent]);
-  assert.equal((await run('install', 'skill', 's', '--non-interactive')).status, 1);
+  assert.equal((await run('install', 'skill', 's', '--yes')).status, 1);
 });
 
 test('an executable copy of an agent is not identical', { skip: process.platform === 'win32' }, async (t) => {
@@ -244,7 +244,7 @@ test('an audit that blocks an installation also fails its dry run', async (t) =>
   assert.deepEqual(report.warnings, []);
   assert.deepEqual(report.resources, [{ kind: 'agent', id: 'bad', catalog: 'Team', status: 'planned' }]);
   assert.match(report.messages.join('\n'), finding);
-  for (const flags of [['--dry-run'], ['--non-interactive']]) {
+  for (const flags of [['--dry-run'], ['--yes']]) {
     const { status, err } = await run('install', 'agent', 'bad', '--audit', ...flags);
     assert.equal(status, 1);
     assert.match(err, finding);

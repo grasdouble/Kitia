@@ -249,7 +249,7 @@ test('packaged CLI indexes, previews and installs a skill or an agent whose fron
     const preview = invoke(['preview', kind, id, '--audit'], { parseJson: false });
     assert.equal(preview.status, 0, preview.stderr);
     assert.match(preview.stdout, /Use when: it breaks[\s\S]*Audit: complete/);
-    const installed = invoke(['install', kind, id, '--non-interactive'], { cwd: target, parseJson: false });
+    const installed = invoke(['install', kind, id, '--yes'], { cwd: target, parseJson: false });
     assert.equal(installed.status, 0, installed.stderr);
   }
   assert.equal(fs.readFileSync(path.join(target, '.agents/skills/loose-skill/SKILL.md'), 'utf8'), skill);
@@ -490,7 +490,7 @@ test('packaged CLI writes locks of the published schema, and still owns the copi
   fs.mkdirSync(target);
   const lock = path.join(target, '.agents/kitia-lock.json');
   for (const { kind, id } of installationResources) {
-    const installed = invoke(['install', kind, id, '--non-interactive'], { cwd: target, parseJson: false });
+    const installed = invoke(['install', kind, id, '--yes'], { cwd: target, parseJson: false });
     assert.equal(installed.status, 0, installed.stderr);
   }
   const written = JSON.parse(fs.readFileSync(lock, 'utf8'));

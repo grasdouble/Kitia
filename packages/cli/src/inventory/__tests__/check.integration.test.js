@@ -306,7 +306,7 @@ test('dashboard inventory aggregates real project and user artifacts and ignores
   }
 });
 
-test('dashboard non-interactive argv uses the real host inventory route', async () => {
+test('a dashboard without a terminal prints the inventory instead of opening', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'kitia-dashboard-host-project-'));
   const home = await mkdtemp(join(tmpdir(), 'kitia-dashboard-host-home-'));
   const configDir = join(cwd, 'isolated-config');
@@ -325,13 +325,15 @@ test('dashboard non-interactive argv uses the real host inventory route', async 
     await writeResource(home, '.vibe/skills/user-vibe/SKILL.md', 'user vibe');
     await writeResource(home, '.copilot/instructions/ignored.instructions.md', 'user instructions are unsupported');
 
-    const exitCode = await runCli(['dashboard', '--non-interactive'], {
+    // Only the output is piped: no dashboard can be drawn there.
+    const exitCode = await runCli(['dashboard'], {
       cwd,
       home,
       configDir,
       stdout,
       stderr,
-      stdin: { isTTY: false },
+      stdin: { isTTY: true, setRawMode() {} },
+      launchDashboard: () => assert.fail('The dashboard must not open'),
     });
 
     assert.equal(exitCode, 0);

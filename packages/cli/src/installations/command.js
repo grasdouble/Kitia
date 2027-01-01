@@ -13,6 +13,7 @@ import { validateInstallationTarget } from '@grasdouble/kitia-domain/installatio
 import { createStandaloneInstallations } from '@grasdouble/kitia-node-adapters/installations';
 import { createInstalledInventoryReader, resolveInventoryRoot } from '@grasdouble/kitia-node-adapters/inventory';
 
+import { consents } from '../command-line/consent.js';
 import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { createReport, errorDiagnostic, writeJson } from '../command-line/output.js';
 import { failure, findCatalogResource, standaloneKinds } from '../command-line/resources.js';
@@ -27,19 +28,19 @@ const optionSpec = {
   audit: 'flag',
   'dry-run': 'flag',
   json: 'flag',
-  'non-interactive': 'flag',
+  yes: 'flag',
   force: 'flag',
   'available-skills': 'flag',
   destination: 'repeat',
 };
 
 const usage = `Usage:
-  kitia install <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--audit] [--destination <name> ...] [--force] [--non-interactive]
-  --non-interactive applies a reviewed install without prompting; replacing a tracked copy still requires confirmation.
-  kitia update [<skill|agent|instruction> <id>] [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--force]
-  kitia update --available-skills [--scope <project|user>]
+  kitia install <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--audit] [--destination <name> ...] [--force] [--yes]
+  kitia update [<skill|agent|instruction> <id>] [--catalog <name>] [--scope <project|user>] [--target <dir>] [--ref <sha>] [--force] [--yes]
+  kitia update --available-skills [--scope <project|user>] [--yes]
   --force is not supported with --available-skills.
-  kitia uninstall <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--force]
+  kitia uninstall <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--force] [--yes]
+  Each asks for confirmation in a terminal. -y or --yes accepts the change without asking, as a script needs; local conflicts, ownership and audits still stop it.
   --force also lets install replace a different file in its destinations.
   Add --dry-run to print the plan and change nothing, and --json for a machine-readable one.`;
 
@@ -59,7 +60,6 @@ function validateOutputOptions(options) {
 
 const operationOptionRules = [
   ['audit', new Set(['install']), '--audit is supported only for install'],
-  ['non-interactive', new Set(['install']), '--non-interactive is supported only for standalone install'],
   ['ref', new Set(['install', 'update']), '--ref is supported only for install and update'],
   ['available-skills', new Set(['update']), '--available-skills is supported only for update'],
 ];
@@ -589,16 +589,6 @@ async function prepareReviews(command, positionals, options, ctx, root, scope, r
   return { reviewed, missed };
 }
 
-function confirmLifecycle(command, root, options, entries, ctx) {
-  if (!options['non-interactive']) return ctx.confirm(reviewPrompt(command, root, entries));
-  if (entries.some(({ operation }) => operation !== 'install')) {
-    throw new Error(
-      'Replacing a tracked copy needs confirmation. Omit --non-interactive and rerun in an interactive terminal.',
-    );
-  }
-  return true;
-}
-
 function assertAuditsPass(reviewed, options, ctx) {
   const blocked = reviewed.filter(({ review }) => review.auditBlocked);
   if (!blocked.length) return;
@@ -637,7 +627,7 @@ function printPlan(command, reviewed, stdout) {
 async function changeResources(command, root, options, reviewed, ctx) {
   const actionable = reviewed.filter(({ unchanged }) => !unchanged);
   if (!actionable.length) return [];
-  if (!(await confirmLifecycle(command, root, options, actionable, ctx))) return { cancelled: true };
+  if (!(await consents(options, ctx, reviewPrompt(command, root, actionable)))) return { cancelled: true };
   return applyReviewedEntries(actionable);
 }
 

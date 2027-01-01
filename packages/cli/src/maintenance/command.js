@@ -1,3 +1,4 @@
+import { consents } from '../command-line/consent.js';
 import { parseOptions } from '../command-line/options.js';
 import { terminalLine } from '../source-inspection/installed.js';
 
@@ -5,9 +6,9 @@ const MIGRATION_HELP = `Usage: kitia migrate [--dry-run | --apply]
 
 Inspect Project and Home inventories. Version 1 is current and has no historical migration path.
 `;
-const SELF_UPDATE_HELP = `Usage: kitia self-update [--yes]
+const SELF_UPDATE_HELP = `Usage: kitia self-update [-y | --yes]
 
-Update only a verified global npm or pnpm installation. Confirmation is required unless --yes is passed.
+Update only a verified global npm or pnpm installation. Confirmation is required unless -y or --yes is passed.
 `;
 const MANUAL_UPDATE =
   'Update with your original installer. For one-off runs, use npx --yes @grasdouble/kitia@latest or pnpm dlx @grasdouble/kitia@latest.';
@@ -65,17 +66,13 @@ export async function runMigrationCommand(args, ctx) {
 }
 
 function confirmUpdate(options, ctx, update) {
-  if (options.yes) return true;
-  if (options['non-interactive'] || !ctx.stdin.isTTY || !ctx.stdout.isTTY) {
-    throw new Error('Confirmation is required; rerun with --yes to update non-interactively.');
-  }
-  return ctx.confirm(`Update Kitia globally with ${update.manager}?`);
+  return consents(options, ctx, `Update Kitia globally with ${update.manager}?`);
 }
 
 export async function runSelfUpdateCommand(args, ctx) {
   if (isHelp(args)) return write(ctx.stdout, SELF_UPDATE_HELP);
   try {
-    const { positionals, options } = parseOptions(args, { yes: 'flag', 'non-interactive': 'flag' });
+    const { positionals, options } = parseOptions(args, { yes: 'flag' });
     if (positionals.length) throw new Error(`Unexpected argument: ${positionals[0]}`);
     const selfUpdateAdapter = await getSelfUpdateAdapter(ctx);
 

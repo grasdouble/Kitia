@@ -22,7 +22,6 @@ const inspectionOptions = {
   version: 'value',
   audit: 'flag',
   json: 'flag',
-  'non-interactive': 'flag',
 };
 
 function writeWarnings(snapshot, stderr) {
@@ -70,7 +69,7 @@ function chooseStandalone(grouped, ctx, query) {
   if (!grouped.length)
     throw Object.assign(new Error(`Resource not found: ${query.id}`), { code: 'RESOURCE_NOT_FOUND' });
   if (grouped.length === 1) return grouped[0];
-  if (ctx.chooseResource && !query.nonInteractive) return ctx.chooseResource(grouped);
+  if (ctx.chooseResource) return ctx.chooseResource(grouped);
   const catalogs = [...new Set(grouped.map(({ catalog }) => catalog))];
   throw Object.assign(
     new Error(`Resource '${query.id}' is ambiguous across ${catalogs.join(', ')}; specify its kind or catalog.`),
@@ -299,7 +298,7 @@ const standaloneFlags = { versions: [], preview: ['audit'], show: [] };
 
 function validateInspectionFlags(command, options, pluginMode) {
   const extraFlags = pluginMode ? pluginFlags : standaloneFlags;
-  const allowed = new Set(['catalog', 'non-interactive', ...extraFlags[command]]);
+  const allowed = new Set(['catalog', ...extraFlags[command]]);
   if (command !== 'versions') allowed.add('kind');
   for (const key of Object.keys(options)) {
     if (!allowed.has(key))
@@ -350,7 +349,6 @@ export async function runCatalogInspectionCommand(command, args, ctx) {
   const { resource, status } = await selectResource(ctx, {
     ...selector,
     catalog: options.catalog,
-    nonInteractive: options['non-interactive'],
   });
   if (resource) await writeStandaloneInspection(command, resource, options, ctx);
   return status;

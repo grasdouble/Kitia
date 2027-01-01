@@ -88,6 +88,5 @@ export function runCli(args, options = {}) {
     return print(stdout, `${version}\n`);
   }
   if (args[0] === 'inspect') return runInspection(args.slice(1), { cwd, home, stdout, stderr });
-  if (args[0] === '--non-interactive') return runCommand(['dashboard', ...args], options);
   return runCommand(args, options);
 }

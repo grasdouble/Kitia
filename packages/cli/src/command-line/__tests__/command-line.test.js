@@ -66,7 +66,7 @@ test('migration argv rejects contradictory modes before inspecting inventories',
 });
 
 test(
-  'self-update requires --yes in a noninteractive shell even for a verified global installation',
+  'self-update requires --yes or -y without a terminal even for a verified global installation',
   { skip: process.platform === 'win32' },
   async (t) => {
     const cwd = await fixture(t);
@@ -94,14 +94,17 @@ esac
     const noPrompt = await invoke(['self-update'], options);
     assert.equal(noPrompt.code, 1);
     assert.equal(noPrompt.out, '');
-    assert.match(noPrompt.err, /Confirmation is required/);
+    assert.match(noPrompt.err, /Nothing was changed; rerun with --yes/);
     await assert.rejects(readFile(marker), { code: 'ENOENT' });
 
-    const confirmed = await invoke(['self-update', '--yes'], options);
-    assert.equal(confirmed.code, 0);
-    assert.equal(confirmed.err, '');
-    assert.match(confirmed.out, /Restart Kitia/);
-    assert.equal(await readFile(marker, 'utf8'), 'install\n--global\n@grasdouble/kitia@latest\n');
+    for (const flag of ['--yes', '-y']) {
+      const confirmed = await invoke(['self-update', flag], options);
+      assert.equal(confirmed.code, 0, confirmed.err);
+      assert.equal(confirmed.err, '');
+      assert.match(confirmed.out, /Restart Kitia/);
+      assert.equal(await readFile(marker, 'utf8'), 'install\n--global\n@grasdouble/kitia@latest\n');
+      await rm(marker);
+    }
   },
 );
 

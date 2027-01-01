@@ -79,7 +79,7 @@ async function workspace(t) {
     run,
     json,
     async install() {
-      const result = await run('install', 'skill', 'review', '--non-interactive');
+      const result = await run('install', 'skill', 'review', '--yes');
       assert.equal(result.status, 0, result.err);
     },
     // A refused command reports the code, exits with 1 and leaves every project file as it was.
@@ -128,7 +128,7 @@ async function refusesInventory(code, { project, json, refuses, run }) {
   await refuses(code, 'uninstall', 'skill', 'review', '--force', ...preview);
 
   const before = await filesIn(project);
-  const mutation = await run('install', 'skill', 'review', '--non-interactive');
+  const mutation = await run('install', 'skill', 'review', '--yes');
   assert.equal(mutation.status, 1);
   assert.deepEqual(await filesIn(project), before);
 
@@ -206,7 +206,7 @@ async function refusesLockedTarget(code, contents, { install, json, project, run
   const doctor = await json('doctor', '--json');
   assert.equal(doctor.status, 2);
   assert.ok(doctor.report.warnings.some((warning) => warning.code === code));
-  const mutation = await run('install', 'skill', 'review', '--destination', 'claude', '--non-interactive');
+  const mutation = await run('install', 'skill', 'review', '--destination', 'claude', '--yes');
   assert.equal(mutation.status, 1);
   assert.match(mutation.err, /operation lock exists/);
   assert.deepEqual(await filesIn(project), before);

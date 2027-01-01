@@ -18,7 +18,7 @@ kitia preview skill create-readme --catalog ai-kit
 kitia install skill create-readme --catalog ai-kit --destination standard --destination claude --dry-run
 ```
 
-After the dry run, remove `--dry-run` to install. Global installation adds the `kitia` command; if your shell cannot find it, add npm's global executable directory to `PATH`. To run Kitia without a global install, use `npx --yes @grasdouble/kitia <command>` instead.
+After the dry run, remove `--dry-run` to install. `install`, `update`, and `uninstall` ask for confirmation in a terminal; in a script, add `--yes` (or `-y`) to accept the change. Global installation adds the `kitia` command; if your shell cannot find it, add npm's global executable directory to `PATH`. To run Kitia without a global install, use `npx --yes @grasdouble/kitia <command>` instead.
 
 Kitia installs into the current project by default. Skills default to `standard`; agents and instructions default to `copilot`. Repeat `--destination` to install to multiple locations. Skills and agents also support `--scope user`; instructions remain project-only.
 

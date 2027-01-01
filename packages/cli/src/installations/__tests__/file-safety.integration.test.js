@@ -28,7 +28,7 @@ async function catalog(t, files) {
     await refresh();
   };
   await release(files);
-  const install = (...args) => context.succeeds('install', ...args, '--non-interactive');
+  const install = (...args) => context.succeeds('install', ...args, '--yes');
   const recorded = async () => Object.keys((await context.lock()).sources.Team.skills.review.files).sort();
   return { ...context, publish, release, install, recorded };
 }
@@ -337,12 +337,12 @@ test('a skill whose name cannot be recorded is refused before anything is writte
     [`skills/${'a'.repeat(65)}/SKILL.md`]: entry,
   });
   for (const id of ['My Skill', 'a'.repeat(65)]) {
-    const refused = await run('install', 'skill', id, '--non-interactive');
+    const refused = await run('install', 'skill', id, '--yes');
     assert.equal(refused.status, 1);
     assert.match(refused.err, /Unsupported resource identifier/);
   }
   assert.equal(await exists(project, '.agents'), false);
-  assert.equal((await run('install', 'skill', 'constructor', '--non-interactive')).status, 0);
+  assert.equal((await run('install', 'skill', 'constructor', '--yes')).status, 0);
   assert.ok(await exists(project, lockPath));
 });
 
@@ -640,7 +640,7 @@ test('an agent of another repository is not replaced without --force, also witho
       },
     },
   });
-  const refused = await run('install', 'agent', 'bot', '--non-interactive');
+  const refused = await run('install', 'agent', 'bot', '--yes');
   assert.equal(refused.status, 1);
   assert.match(refused.err, /already exists: \.github\/agents\/bot\.agent\.md/);
   assert.equal(await read(project, path), theirs);
@@ -663,7 +663,7 @@ test('a skill of another repository is refused, also with --force', async (t) =>
     },
   });
   const before = await lock();
-  const refused = await run('install', 'skill', 'review', '--force', '--non-interactive');
+  const refused = await run('install', 'skill', 'review', '--force', '--yes');
   assert.equal(refused.status, 1);
   assert.match(refused.err, /different source provenance/);
   assert.equal(await read(project, `${skill}/SKILL.md`), 'theirs\n');
@@ -688,15 +688,7 @@ for (const [link, target, destination] of [
     await mkdir(dirname(join(project, link)), { recursive: true });
     await symlink(target, join(project, link));
     for (const force of [[], ['--force']]) {
-      const refused = await run(
-        'install',
-        'skill',
-        'hooks',
-        '--destination',
-        destination,
-        ...force,
-        '--non-interactive',
-      );
+      const refused = await run('install', 'skill', 'hooks', '--destination', destination, ...force, '--yes');
       assert.equal(refused.status, 1);
       assert.match(refused.err, /Git directory.*\.(?:agents|claude)\/skills\/hooks/);
     }

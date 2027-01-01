@@ -6,13 +6,13 @@ function isInteractiveDashboard({ stdin, stdout }) {
 }
 
 async function runDashboard(args, ctx) {
-  const { positionals, options } = parseOptions(args, { 'non-interactive': 'flag' });
-  if (positionals.length) throw invalidArgument('Usage: kitia dashboard [--non-interactive]');
-  if (options['non-interactive'] || !isInteractiveDashboard(ctx)) {
+  const { positionals } = parseOptions(args, {});
+  if (positionals.length) throw invalidArgument('Usage: kitia dashboard');
+  if (!isInteractiveDashboard(ctx)) {
     return (await import('../inventory/command.js')).runDashboardInventory(ctx);
   }
   if (!ctx.launchDashboard) throw new Error('The package host must provide the interactive dashboard launcher');
-  return ctx.launchDashboard({ target: ctx.cwd, nonInteractive: false });
+  return ctx.launchDashboard({ target: ctx.cwd });
 }
 
 function runWeb(args, ctx) {

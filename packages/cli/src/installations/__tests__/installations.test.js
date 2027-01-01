@@ -105,7 +105,8 @@ async function lifecycleFixture(t) {
         ctx: {
           cwd: project,
           home,
-          stdout: { write: (text) => (stdout += text) },
+          stdin: { isTTY: true },
+          stdout: { isTTY: true, write: (text) => (stdout += text) },
           stderr: { write: (text) => (stderr += text) },
           catalogIndex: { read: async () => snapshot() },
           sourceFor: () => ({
@@ -235,7 +236,8 @@ test('standalone install argv emits warning report and dry-run leaves target unt
   const lifecycleContext = {
     cwd: root,
     home: root,
-    stdout: { write: (text) => (stdout += text) },
+    stdin: { isTTY: true },
+    stdout: { isTTY: true, write: (text) => (stdout += text) },
     stderr: { write: (text) => (stderr += text) },
     catalogIndex: { read: async () => ({ resources: [resource], unavailable: [], empty: [] }) },
     sourceFor: () => createSourceInspection({ repositoryRoot: repository }),

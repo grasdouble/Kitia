@@ -313,10 +313,11 @@ test('packaged scripted install protects audit, local files, and tracked replace
   const baseArgs = ['install', 'skill', 'review'];
   const denied = run(...baseArgs);
   assert.equal(denied.status, 1);
-  assert.match(denied.stderr, /interactive terminal/);
+  assert.match(denied.stderr, /rerun with --yes/);
+  assert.match(run(...baseArgs, '--non-interactive').stderr, /Unknown option: --non-interactive/);
   const entry = join(consumer, '.agents/skills/review/SKILL.md');
   const lock = join(consumer, '.agents/kitia-lock.json');
-  const dry = run(...baseArgs, '--non-interactive', '--dry-run', '--json');
+  const dry = run(...baseArgs, '--yes', '--dry-run', '--json');
   assert.equal(dry.status, 0, dry.stderr || dry.stdout);
   assert.equal(dry.stderr, '');
   const json = JSON.parse(dry.stdout);
@@ -328,12 +329,12 @@ test('packaged scripted install protects audit, local files, and tracked replace
   assert.equal(existsSync(entry), false);
   assert.equal(existsSync(lock), false);
   put(consumer, '.agents/skills/review/SKILL.md', 'local unmanaged data');
-  const conflict = run(...baseArgs, '--non-interactive');
+  const conflict = run(...baseArgs, '--yes');
   assert.equal(conflict.status, 1);
   assert.match(conflict.stderr, /destination already exists/);
   assert.equal(readFileSync(entry, 'utf8'), 'local unmanaged data');
   rmSync(entry);
-  const audited = run('install', 'skill', 'audited', '--audit', '--non-interactive');
+  const audited = run('install', 'skill', 'audited', '--audit', '--yes');
   assert.equal(audited.status, 1);
   assert.match(audited.stderr, /installation blocked/);
   assert.equal(existsSync(lock), false);
@@ -344,7 +345,7 @@ test('packaged scripted install protects audit, local files, and tracked replace
     ['agent', 'helper', 'user', '.copilot/agents/helper.agent.md'],
     ['instruction', 'rules', 'project', '.github/instructions/rules.instructions.md'],
   ]) {
-    const result = run('install', kind, id, '--scope', scope, '--non-interactive');
+    const result = run('install', kind, id, '--scope', scope, '--yes');
     assert.equal(result.status, 0, result.stderr);
     const root = scope === 'project' ? consumer : home;
     assert.ok(existsSync(join(root, path)));
@@ -353,12 +354,25 @@ test('packaged scripted install protects audit, local files, and tracked replace
   }
   const before = [readFileSync(entry, 'utf8'), readFileSync(lock, 'utf8')];
   put(repo, 'skills/review/SKILL.md', '# Updated review\n');
-  const replacement = run(...baseArgs, '--non-interactive', '--ref', commitCatalog(repo));
-  assert.equal(replacement.status, 1);
-  assert.match(replacement.stderr, /Omit --non-interactive.*interactive terminal/);
-  assert.deepEqual([readFileSync(entry, 'utf8'), readFileSync(lock, 'utf8')], before);
-  assert.match(run('install', 'instruction', 'rules', '--scope', 'user', '--non-interactive').stderr, /Project-only/);
-  assert.match(run('install', 'plugin', 'example', '--non-interactive').stderr, /Unknown option.*--non-interactive/);
+  const ref = commitCatalog(repo);
+  for (const args of [
+    [...baseArgs, '--ref', ref],
+    ['update', 'skill', 'review'],
+    ['uninstall', 'skill', 'review'],
+  ]) {
+    const refused = run(...args);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /rerun with --yes/);
+    assert.deepEqual([readFileSync(entry, 'utf8'), readFileSync(lock, 'utf8')], before);
+  }
+  const replacement = run(...baseArgs, '--ref', ref, '-y');
+  assert.equal(replacement.status, 0, replacement.stderr);
+  assert.equal(readFileSync(entry, 'utf8'), '# Updated review\n');
+  const removed = run('uninstall', 'skill', 'review', '--yes');
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.equal(existsSync(entry), false);
+  assert.match(run('install', 'instruction', 'rules', '--scope', 'user', '--yes').stderr, /Project-only/);
+  assert.match(run('install', 'plugin', 'example', '--yes').stderr, /Unknown option.*--yes/);
 });
 
 // The process has no terminal, and a group of its own: what it starts ends with it.
@@ -1124,7 +1138,7 @@ test(
         'instructions/rules.instructions.md',
       ],
     ].map(([kind, id, scope, path, source]) => {
-      run('install', kind, id, '--scope', scope, '--non-interactive');
+      run('install', kind, id, '--scope', scope, '--yes');
       const file = join(scope === 'project' ? cwd : environment.HOME, path);
       return { kind, id, scope, file, source, original: readFileSync(file, 'utf8') };
     });
@@ -1347,7 +1361,7 @@ function managedCopiesFixture(name) {
   const fixture = longCatalogFixture(name);
   const { cwd, environment } = fixture;
   const kitia = (...args) => execFileSync(shim, args, { cwd, env: environment, encoding: 'utf8' });
-  for (const [kind, id, scope] of managedCopies) kitia('install', kind, id, '--scope', scope, '--non-interactive');
+  for (const [kind, id, scope] of managedCopies) kitia('install', kind, id, '--scope', scope, '--yes');
   return {
     ...fixture,
     // Publishes a new revision of these resources and reads it into the catalog index.
@@ -1596,7 +1610,7 @@ function catalogCountsFixture(name) {
     }),
   );
   for (const scope of ['project', 'user']) {
-    const result = spawnSync(shim, ['install', 'skill', 'review', '--scope', scope, '--non-interactive'], {
+    const result = spawnSync(shim, ['install', 'skill', 'review', '--scope', scope, '--yes'], {
       cwd,
       env: environment,
       encoding: 'utf8',
@@ -1828,7 +1842,7 @@ for (const [
         undefined,
         projectSkill ? { '.gitignore': 'outer.md\n' } : {},
       );
-      execFileSync(shim, ['install', kind, managedId, '--scope', scope, '--non-interactive'], {
+      execFileSync(shim, ['install', kind, managedId, '--scope', scope, '--yes'], {
         cwd,
         env: environment,
       });
@@ -1944,7 +1958,7 @@ test(
       assert.ok(proposed.stdout.includes(id), proposed.stdout);
       const alternate = kind === 'instruction' || (kind === 'agent' && scope === 'user');
       const destinations = alternate ? ['--destination', 'copilot', '--destination', 'claude'] : [];
-      const installed = run('install', kind, managedId, '--scope', scope, '--non-interactive', ...destinations);
+      const installed = run('install', kind, managedId, '--scope', scope, '--yes', ...destinations);
       assert.equal(installed.status, 0, installed.stderr);
       const file = join(root, managedPath);
       writeFileSync(
@@ -2016,7 +2030,7 @@ for (const historical of [false, true]) {
         Object.fromEntries(Object.entries(shipped).map(([path, value]) => [`skills/review/${path}`, value])),
       );
       const run = (...args) => spawnSync(shim, args, { cwd, env: environment, encoding: 'utf8' });
-      const installed = run('install', 'skill', 'review', '--scope', 'project', '--non-interactive');
+      const installed = run('install', 'skill', 'review', '--scope', 'project', '--yes');
       assert.equal(installed.status, 0, installed.stderr);
       const preview = () =>
         run('contribute', 'skill', 'review', '--installed', '--catalog', 'Team Tools', '--preview-only');
@@ -2057,7 +2071,7 @@ for (const historical of [false, true]) {
         ];
         writeFileSync(lockPath, JSON.stringify(lock));
         for (const [kind, id, copy] of mapped) {
-          const installed = run('install', kind, id, '--scope', 'project', '--non-interactive');
+          const installed = run('install', kind, id, '--scope', 'project', '--yes');
           assert.equal(installed.status, 0, installed.stderr);
           put(cwd, copy, `${readFileSync(join(cwd, copy), 'utf8')}\nLocal mapped edit.\n`);
         }

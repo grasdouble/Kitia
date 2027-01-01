@@ -115,7 +115,7 @@ test('update asks before it replaces a file of the user, and restores a missing 
   await put(upstream, 'skills/review/ref.md', 'ref\n');
   commit();
   await succeeds('catalog', 'refresh', '--all');
-  await succeeds('install', 'skill', 'review', '--non-interactive');
+  await succeeds('install', 'skill', 'review', '--yes');
 
   await rm(join(project, skill, 'ref.md'));
   await succeeds('update', 'skill', 'review');
@@ -142,7 +142,7 @@ test('uninstall ignores missing files and removes the directories that it emptie
   await put(upstream, 'skills/review/ref.md', 'ref\n');
   commit();
   await succeeds('catalog', 'refresh', '--all');
-  await succeeds('install', 'skill', 'review', '--non-interactive');
+  await succeeds('install', 'skill', 'review', '--yes');
   await rm(join(project, skill, 'ref.md'));
   await succeeds('uninstall', 'skill', 'review');
   assert.equal(await exists(project, skill), false);
@@ -185,7 +185,7 @@ test(
     await succeeds('catalog', 'refresh', '--all');
     await mkdir(join(project, 'config/claude'), { recursive: true });
     await symlink('config/claude', join(project, '.claude'));
-    await succeeds('install', 'skill', 'review', '--destination', 'claude', '--non-interactive');
+    await succeeds('install', 'skill', 'review', '--destination', 'claude', '--yes');
     assert.equal(await read(project, 'config/claude/skills/review/SKILL.md'), review);
     assert.match(await succeeds('check'), /review/);
     await succeeds('uninstall', 'skill', 'review');
@@ -196,7 +196,7 @@ test(
     await mkdir(outside);
     await rm(join(project, '.claude'));
     await symlink(outside, join(project, '.claude'));
-    const refused = await run('install', 'skill', 'review', '--destination', 'claude', '--non-interactive');
+    const refused = await run('install', 'skill', 'review', '--destination', 'claude', '--yes');
     assert.equal(refused.status, 1);
     assert.match(refused.err, /symbolic link leaves the root/);
     assert.equal(await exists(outside, 'skills'), false);
@@ -210,9 +210,9 @@ test('a resource is not installed over the same one of another catalog', async (
   execFileSync('git', ['clone', '-q', upstream, join(directory, 'acme/other')]);
   await register(['Team', 'Other']);
   await succeeds('catalog', 'refresh', '--all');
-  await succeeds('install', 'skill', 'review', '--catalog', 'Team', '--non-interactive');
+  await succeeds('install', 'skill', 'review', '--catalog', 'Team', '--yes');
   const refused = await run(
-    ...['install', 'skill', 'review', '--catalog', 'Other', '--destination', 'claude', '--non-interactive'],
+    ...['install', 'skill', 'review', '--catalog', 'Other', '--destination', 'claude', '--yes'],
   );
   assert.equal(refused.status, 1);
   assert.match(refused.err, /skill review is already installed from catalog Team/);
@@ -229,12 +229,12 @@ test('neither --force nor identical content installs a resource over the one of 
   execFileSync('git', ['clone', '-q', upstream, join(directory, 'acme/other')]);
   await register(['Team', 'Other']);
   await succeeds('catalog', 'refresh', '--all');
-  await succeeds('install', 'agent', 'a', '--catalog', 'Team', '--non-interactive');
+  await succeeds('install', 'agent', 'a', '--catalog', 'Team', '--yes');
   const before = await lock();
   for (const text of [contents, 'mine\n']) {
     await put(project, path, text);
     for (const force of [[], ['--force']]) {
-      const refused = await run('install', 'agent', 'a', '--catalog', 'Other', '--non-interactive', ...force);
+      const refused = await run('install', 'agent', 'a', '--catalog', 'Other', '--yes', ...force);
       assert.equal(refused.status, 1);
       assert.match(refused.err, /agent a is already installed from catalog Team/);
       assert.equal(await read(project, path), text);
@@ -248,7 +248,7 @@ test('check reports a changed executable bit', posixOnly, async (t) => {
   await put(upstream, 'skills/review/SKILL.md', review);
   commit();
   await succeeds('catalog', 'refresh', '--all');
-  await succeeds('install', 'skill', 'review', '--non-interactive');
+  await succeeds('install', 'skill', 'review', '--yes');
   await chmod(join(project, skill, 'SKILL.md'), 0o755);
   const { resources } = JSON.parse((await run('check', '--json')).out);
   assert.deepEqual(resources[0].issues, [{ code: 'LOCAL_MODIFICATIONS', paths: [`${skill}/SKILL.md`] }]);
@@ -261,7 +261,7 @@ test('links and large files of a skill do not prevent its installation', posixOn
   await symlink('SKILL.md', join(upstream, 'skills/review/alias.md'));
   commit();
   await succeeds('catalog', 'refresh', '--all');
-  await succeeds('install', 'skill', 'review', '--non-interactive');
+  await succeeds('install', 'skill', 'review', '--yes');
   assert.equal((await stat(join(project, skill, 'asset.bin'))).size, 9 * 1024 * 1024);
   assert.equal(await exists(project, `${skill}/alias.md`), false);
 });

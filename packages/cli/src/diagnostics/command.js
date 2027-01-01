@@ -12,7 +12,7 @@ import { invalidArgument, parseOptions } from '../command-line/options.js';
 import { writeJson } from '../command-line/output.js';
 import { terminalLine } from '../source-inspection/installed.js';
 
-const doctorFlags = { json: 'flag', network: 'flag', scope: 'value', target: 'value', 'non-interactive': 'flag' };
+const doctorFlags = { json: 'flag', network: 'flag', scope: 'value', target: 'value' };
 const validateFlags = { catalog: 'value' };
 
 function diagnosticArgs(command, args) {

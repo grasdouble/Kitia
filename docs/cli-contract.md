@@ -11,8 +11,11 @@ The I9 package includes `inspect` and top-level `--version` and groups command
 families in top-level help. It retains the documented command families and
 version-1 report envelope, with the compatibility decisions below:
 
-- No arguments still select `dashboard`; `dashboard --non-interactive` and
-  `web --no-open` are retained. Update notices remain interactive only.
+- No arguments still select `dashboard`, and `web --no-open` is retained. Update
+  notices remain interactive only.
+- `--non-interactive` is removed from every command and is an unknown option. Scripts
+  accept a change with `--yes`. Selectors and the dashboard only open when standard
+  input and standard output are both terminals.
 - `migrate` remains an explicit maintenance command, including dry run and apply;
   it is now listed in top-level help. There are no historical migrations to apply.
 - `preview` still inspects pinned catalog source; `versions` still reports catalog
@@ -36,16 +39,11 @@ version-1 report envelope, with the compatibility decisions below:
   automation that matched delegated actions or GitHub CLI errors must migrate.
   The Changeset requests a major bump for that behavioral change at cutover;
   `inspect` and `--version` by themselves are additive.
-- Standalone `install --non-interactive` retains scripted installation without a
-  TTY. It applies the same reviewed plan, replaces a different file only with
-  `--force`, and does
-  not bypass a requested audit or checks for changed files or ownership. Replacing
-  a tracked copy with `install --ref` still requires interactive confirmation;
-  omit `--non-interactive` and rerun in a terminal. The flag does not apply to
-  native plugins, `update`, or `uninstall`. `--dry-run` remains read-only
-  with or without the flag.
+- Standalone `install`, `update`, and `uninstall` ask for
+  [confirmation](#confirmation-and-scripts), which scripts give with `--yes`.
 - Standalone `check` reports managed installations only, as the shipped command
-  does. Use `dashboard --non-interactive` to see unmanaged copies in both scopes;
+  does. Pipe the dashboard, for example `kitia dashboard | cat`, to see unmanaged
+  copies in both scopes;
   their presence does not affect the exit status. Catalog refresh saves skill
   trees and destination-specific agent and instruction fingerprints; `check`
   compares those with the installation record without fetching from a remote.
@@ -53,8 +51,8 @@ version-1 report envelope, with the compatibility decisions below:
   There is no standalone runtime probe in `check`; native plugin checks remain
   delegated to their client.
 
-The table maps public commands to package capabilities. The noninteractive
-dashboard reads both scopes directly. Internal handler records are not public
+The table maps public commands to package capabilities. Without a terminal, the
+dashboard prints the inventory of both scopes. Internal handler records are not public
 CLI output contracts.
 
 | Shipped CLI commands retained | Private capability modules from I4–I7 |
@@ -75,7 +73,7 @@ CLI output contracts.
 `kitia --version` prints just the running package version and a newline to
 stdout, exits 0, and does not start a dashboard, load configuration, or contact
 the registry. It must appear alone; extra arguments produce a stderr diagnostic,
-empty stdout, and exit 1. No short version flag is introduced. Top-level
+empty stdout, and exit 1. It has no short form. Top-level
 `--help` and `-h` still work without loading configuration and describe the new
 commands. The dashboard still displays the current version and check for
 new releases in their normal interactive flows.
@@ -134,19 +132,19 @@ release is announced in a separate modal; failed checks are silent. On matching
 global npm or pnpm installations, choose **Update** to close the dashboard and
 run the package manager. The dashboard reopens in the same terminal after a
 successful update. Choose **Later** to keep using the installed version.
-Other commands and non-interactive dashboard launches skip the notice.
+Other commands, and a dashboard launched without a terminal, skip the notice.
 Press `?` in the dashboard to reopen the getting-started guide.
 
 | Command family | Contract |
 |---|---|
 | `list`, `search` | Discover resources; support `--catalog`, `--kind`, `--tag`, `--status`, and `--license`; `--json` retains its existing array format |
 | `show`, `preview` | Human-readable inspection, with the source path at its commit and its address on GitHub; an omitted kind uses the normal ambiguity rules |
-| `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run` prints the plan and changes nothing, and `--json` makes it machine-readable |
+| `install`, `update`, `uninstall` | Review the change, then ask for [confirmation](#confirmation-and-scripts) unless `--yes` or `-y` is passed; `--dry-run` prints the plan and changes nothing, and `--json` makes it machine-readable |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
-| `dashboard` | Interactive Catalog and Marketplace tabs; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
+| `dashboard` | Interactive Catalog and Marketplace tabs, or a list of the inventory when standard input or output is not a terminal; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
 | `web [--no-open]` | Show the terminal dashboard in a browser, from a private local session |
-| `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
+| `self-update [-y \| --yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` or `-y` is passed |
 | `check` | Report installation state; `--json` returns a versioned report |
 | `doctor` | Read-only diagnostics; network probes require `--network` |
 | `validate` | Strict validation of all catalog sources |
@@ -171,7 +169,7 @@ detected local entry file, and a catalog discovery directory. Repeat
 `--exclude <path>` to omit optional skill files; a path that is not in the copy is
 refused. `--preview-only` can run without
 a terminal when these selections are supplied explicitly. `--title` and
-`--body` can set PR text; the CLI has no non-interactive submission option.
+`--body` can set PR text; the CLI cannot submit without a confirmation in a terminal.
 The pull request title defaults to `feat(<kind>): add <id>`. It also serves as
 the commit subject. Custom titles must follow Conventional Commits, for example
 `feat(skill): add review`, on one line of at most 256 characters; the description
@@ -237,7 +235,7 @@ Run `kitia contribute <skill|agent|instruction> <id> --installed`, or select
 recorded installations. Kitia selects the only changed copy automatically. If
 multiple copies have eligible changes, or one copy cannot be verified,
 explicitly choose a verified changed copy. In the dashboard, files of a skill can
-also be left out of the proposal. A non-interactive preview lists
+also be left out of the proposal. Without a terminal, a preview lists
 those choices and requires `--copy <path>`; it also accepts `--copy` to inspect
 a specific recorded copy without inspecting the others. If nothing eligible
 changed, Kitia stops without publishing.
@@ -339,7 +337,7 @@ installations get manual update instructions.
 
 `kitia self-update` leaves local dependencies, one-off caches, linked
 checkouts, and installations of unknown or ambiguous origin untouched.
-Confirmation is required; pass `--yes` when no terminal is attached. If you
+Confirmation is required; pass `--yes` or `-y` when no terminal is attached. If you
 run Kitia without installing it, use `npx --yes @grasdouble/kitia@latest` or
 `pnpm dlx @grasdouble/kitia@latest` instead. Restart Kitia after updating.
 This command updates Kitia itself, not installed skills, agents, or instructions.
@@ -631,7 +629,7 @@ scope. Updating does not add destinations or silently remove resources absent
 from the catalog. `--force` remains explicit and does not bypass path safety,
 operation locks, or unsupported inventory formats.
 
-`install` can be repeated, for example by a setup script. An agent or instruction
+`install` can be repeated, for example by a setup script with `--yes`. An agent or instruction
 that is already in its destination exactly as the catalog has it is recorded, and
 the command succeeds. A missing tracked file is restored. A different file is
 refused with `LOCAL_CONFLICT`; `--force` replaces it. For a skill, any existing file
@@ -952,7 +950,7 @@ Catalog shows unmanaged artifacts by default. Use the **Hide unmanaged** /
 **Show unmanaged** button beside the scope switch or press `H` to toggle them.
 The setting applies to all kinds and scopes and combines with the other Catalog
 filters. It changes only the result list and selection, not inventory totals,
-installed files, or non-interactive CLI output.
+installed files, or the output of the CLI.
 
 In installed Catalog, `Tab` starts at the tab bar, where `←`/`→` change section,
 then visits the scope switch, **Hide unmanaged**, the search and filters, the
@@ -1071,13 +1069,14 @@ and managed records without a source association display `-`.
 
 In Catalog, use **Refresh inventory** (`R` in the dashboard) to rescan both
 project and user installations without changing their files or refreshing catalog indexes.
-The CLI equivalent is a fresh `kitia dashboard --non-interactive` invocation.
+The CLI equivalent is a dashboard whose output is piped, for example
+`kitia dashboard | cat`, which prints the inventory.
 **Update all** below the filters updates only managed skills marked **Update
 available**, regardless of display filters. It covers both scopes in the
 dashboard (`Shift+U`). It does not override
 local conflicts or refresh catalog indexes. Use `kitia update --available-skills`
 for the CLI equivalent in the project scope, or pass `--scope user` for the
-user scope. `--dry-run` prints a plan; `--force` is not supported
+user scope, with `--yes` in a script. `--dry-run` prints a plan; `--force` is not supported
 with this selector. Plain `kitia update` also updates managed agents and
 instructions.
 From installed Catalog, `U` updates the selection and `Delete` uninstalls it or
@@ -1141,6 +1140,21 @@ catalog content can make an unqualified ID ambiguous. Unknown kinds are never
 reinterpreted as another kind.
 
 
+
+### Confirmation and scripts
+
+For a skill, an agent, or an instruction, `install`, `update`, and `uninstall` print a
+review and ask for confirmation. `--yes`, or `-y`, accepts the change without printing
+the review or asking, also when `install --ref` replaces a tracked copy. It does not
+replace `--force`: a local conflict, files of another resource, or a requested audit
+that blocks still stop the command.
+
+A question needs a terminal on both standard input and standard output. Without one and
+without `--yes`, the command changes nothing, names `--yes` in its error, and exits
+with `1`. A `--dry-run`, and a command with nothing to change, ask nothing.
+
+`-y` is the only short option besides `-h`. Native plugins, marketplaces, and
+contributions refuse both forms: they always ask in a terminal.
 
 ## User-registered catalogs
 
