@@ -11,16 +11,16 @@ const LOCAL_TIMEOUT = 30_000;
 const TRANSFER_TIMEOUT = 120_000;
 
 // Git never asks for credentials: a prompt would wait for an answer behind a dashboard or in a script.
-const gitOptions = (timeout, options) => ({
+const gitOptions = (timeout, env = process.env, options = {}) => ({
   timeout,
   encoding: 'utf8',
   maxBuffer: 8 * 1024 * 1024,
-  env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  env: { ...env, GIT_TERMINAL_PROMPT: '0' },
   ...options,
 });
 
-async function git(directory, args, timeout = LOCAL_TIMEOUT) {
-  return run('git', ['-C', directory, ...args], gitOptions(timeout));
+async function git(directory, args, { timeout = LOCAL_TIMEOUT, env } = {}) {
+  return run('git', ['-C', directory, ...args], gitOptions(timeout, env));
 }
 
 function repositoryIdentity(repository) {
@@ -42,8 +42,8 @@ function safeId(id) {
   return id;
 }
 
-async function cloneRepository(repository, checkout) {
-  await run('git', ['clone', '--quiet', '--', repository, checkout], gitOptions(TRANSFER_TIMEOUT));
+async function cloneRepository(repository, checkout, env) {
+  await run('git', ['clone', '--quiet', '--', repository, checkout], gitOptions(TRANSFER_TIMEOUT, env));
 }
 
 async function resetToFetchedHead(checkout) {
@@ -52,15 +52,15 @@ async function resetToFetchedHead(checkout) {
   });
 }
 
-async function verifyOwnedCheckout(checkout, repository) {
+async function verifyOwnedCheckout(checkout, repository, env) {
   const metadata = await lstat(checkout);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error('Catalog checkout must be a directory');
-  const actualRoot = (await git(checkout, ['rev-parse', '--show-toplevel'])).stdout.trim();
+  const actualRoot = (await git(checkout, ['rev-parse', '--show-toplevel'], { env })).stdout.trim();
   if ((await realpath(actualRoot)) !== (await realpath(checkout)))
     throw new Error('Catalog checkout is not the Git root');
   // Every stored URL, as written: git fetches the first configured one, whichever file holds it, and `remote get-url`
   // would show it as the user's `insteadOf` rules rewrite it.
-  const actualOrigin = (await git(checkout, ['config', '--get-all', 'remote.origin.url'])).stdout.trim();
+  const actualOrigin = (await git(checkout, ['config', '--get-all', 'remote.origin.url'], { env })).stdout.trim();
   if (actualOrigin !== repository) {
     const message = 'Catalog checkout origin does not match its configured repository';
     throw Object.assign(new Error(message), { otherOrigin: true });
@@ -69,9 +69,9 @@ async function verifyOwnedCheckout(checkout, repository) {
 
 async function updateCheckout(checkout, repository) {
   await verifyOwnedCheckout(checkout, repository);
-  await git(checkout, ['fetch', '--quiet', '--all', '--prune'], TRANSFER_TIMEOUT);
+  await git(checkout, ['fetch', '--quiet', '--all', '--prune'], { timeout: TRANSFER_TIMEOUT });
   // The default branch can have changed since the clone. Without one, the fetched head is used.
-  await git(checkout, ['remote', 'set-head', 'origin', '--auto'], TRANSFER_TIMEOUT).catch(() => {});
+  await git(checkout, ['remote', 'set-head', 'origin', '--auto'], { timeout: TRANSFER_TIMEOUT }).catch(() => {});
   await resetToFetchedHead(checkout);
 }
 
@@ -108,9 +108,9 @@ async function synchronizeExisting(checkout, repository) {
   await updateCheckout(checkout, repository).catch((error) => repairCheckout(checkout, repository, error));
 }
 
-async function cloneAfterMissingCheckout(repository, checkout, error) {
+async function cloneAfterMissingCheckout(repository, checkout, error, env) {
   if (error.code !== 'ENOENT') throw error;
-  await cloneRepository(repository, checkout);
+  await cloneRepository(repository, checkout, env);
 }
 
 async function synchronizeExistingOrClone(repository, checkout) {
@@ -127,47 +127,48 @@ async function synchronize(repository, checkout) {
   return (await git(checkout, ['rev-parse', 'HEAD'])).stdout.trim();
 }
 
-async function openOwnedCheckout(checkout, repository) {
+async function openOwnedCheckout(checkout, repository, env) {
   try {
-    await verifyOwnedCheckout(checkout, repository);
+    await verifyOwnedCheckout(checkout, repository, env);
   } catch (error) {
-    await cloneAfterMissingCheckout(repository, checkout, error);
+    await cloneAfterMissingCheckout(repository, checkout, error, env);
   }
 }
 
-async function fetchIfPinMissing(checkout, ref) {
+async function fetchIfPinMissing(checkout, ref, env) {
   if (!ref) return;
   if (!/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Invalid catalog revision pin');
   try {
-    await git(checkout, ['cat-file', '-e', `${ref}^{commit}`]);
+    await git(checkout, ['cat-file', '-e', `${ref}^{commit}`], { env });
   } catch {
-    await git(checkout, ['fetch', '--quiet', 'origin', ref], TRANSFER_TIMEOUT);
-    await git(checkout, ['cat-file', '-e', `${ref}^{commit}`]);
+    await git(checkout, ['fetch', '--quiet', 'origin', ref], { timeout: TRANSFER_TIMEOUT, env });
+    await git(checkout, ['cat-file', '-e', `${ref}^{commit}`], { env });
   }
 }
 
-async function readRemoteHead(repository, checkout) {
+async function readRemoteHead(repository, checkout, env) {
   const args = ['ls-remote', '--exit-code', '--', repository, 'HEAD'];
-  const { stdout } = checkout ? await git(checkout, args) : await run('git', args, gitOptions(LOCAL_TIMEOUT));
+  const { stdout } = checkout ? await git(checkout, args, { env }) : await run('git', args, gitOptions(LOCAL_TIMEOUT));
   const ref = stdout.split(/\s/u, 1)[0];
   if (!/^[\da-f]{40,64}$/i.test(ref)) throw new Error('Configured repository has no usable HEAD');
   return ref.toLowerCase();
 }
 
+// Each read takes the environment of Git, which is the one of the process by default.
 export function createCatalogRepositoryReader(repositoryDirectory) {
-  async function open({ id, url }, ref) {
+  async function open({ id, url }, ref, env) {
     const checkout = join(repositoryDirectory, safeId(id));
-    await openOwnedCheckout(checkout, url);
-    await fetchIfPinMissing(checkout, ref);
+    await openOwnedCheckout(checkout, url, env);
+    await fetchIfPinMissing(checkout, ref, env);
     return checkout;
   }
   return {
     open,
     head: ({ url }) => readRemoteHead(url),
-    async latest(definition) {
-      const checkout = await open(definition);
-      const ref = await readRemoteHead('origin', checkout);
-      await fetchIfPinMissing(checkout, ref);
+    async latest(definition, env) {
+      const checkout = await open(definition, undefined, env);
+      const ref = await readRemoteHead('origin', checkout, env);
+      await fetchIfPinMissing(checkout, ref, env);
       return { ref };
     },
   };
@@ -198,7 +199,7 @@ async function readBlobs(checkout, objects) {
   const reading = run(
     'git',
     ['-C', checkout, 'cat-file', '--batch'],
-    gitOptions(LOCAL_TIMEOUT, { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 }),
+    gitOptions(LOCAL_TIMEOUT, undefined, { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 }),
   );
   reading.child.stdin.on('error', () => {});
   reading.child.stdin.end(objects.map((object) => `${object}\n`).join(''));

@@ -77,11 +77,11 @@ async function copyRules(source, destination, observed, limit) {
   }
 }
 
-function isolatedGitOptions(scratch) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^git_/i.test(key)));
+function isolatedGitOptions(scratch, env = process.env) {
+  const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => !/^git_/i.test(key)));
   return {
     cwd: scratch,
-    env: { ...env, GIT_CONFIG_GLOBAL: join(scratch, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
+    env: { ...inherited, GIT_CONFIG_GLOBAL: join(scratch, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
     timeout: 10_000,
   };
 }
@@ -188,11 +188,11 @@ async function trackedPaths(root, baseline, historical) {
 }
 
 // The paths to propose with their size. The ones that the rules leave out are added to `automatic`.
-export async function scanManagedSkill(root, baseline, historical, automatic) {
+export async function scanManagedSkill(root, baseline, historical, env, automatic) {
   const { fileLimit, entryLimit } = SKILL_LIMITS;
   const scratch = await mkdtemp(join(tmpdir(), 'kitia-skill-ignore-'));
   try {
-    const options = isolatedGitOptions(scratch);
+    const options = isolatedGitOptions(scratch, env);
     await exec('git', ['init', '--quiet', '--template='], options);
     const excludes = join(scratch, '.git', 'kitia-excludes');
     await writeFile(excludes, DEFAULT_EXCLUDES);
@@ -252,8 +252,8 @@ async function skillFileDigest(root, path, restoreEntry) {
   return createHash('sha256').update(normalized).digest('hex');
 }
 
-export async function managedSkillHasChanges(root, { baseline, historical }, restoreEntry) {
-  const paths = await scanManagedSkill(root, baseline, historical);
+export async function managedSkillHasChanges(root, { baseline, historical }, restoreEntry, env) {
+  const paths = await scanManagedSkill(root, baseline, historical, env);
   if (paths.size !== Object.keys(baseline).length) return true;
   for (const [path, size] of paths) {
     if (!Object.hasOwn(baseline, path) || size > SKILL_LIMITS.fileLimit) return true;

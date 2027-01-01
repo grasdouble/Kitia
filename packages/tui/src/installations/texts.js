@@ -48,10 +48,9 @@ function installLines({ resource, payload }, { installSafeguards }) {
 const localChanges = 'Kitia checks local conflicts and asks separately before Kitia force can overwrite them.';
 
 function updateSafeguard({ kind }, { ref }) {
-  if (kind !== 'skill') return `This resource update does not use gh --force. ${localChanges}`;
-  return ref
-    ? localChanges
-    : 'Updates to the latest upstream version and releases the install pin. Kitia checks local changes first.';
+  return kind === 'skill' && !ref
+    ? 'Updates to the latest upstream version and releases the install pin. Kitia checks local changes first.'
+    : localChanges;
 }
 
 function updateLines({ resource, payload }) {

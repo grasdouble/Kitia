@@ -71,7 +71,7 @@ function reportError(stderr, error) {
   return 1;
 }
 
-function contributionPorts(resolveRequest, runGithub, initialContext) {
+function contributionPorts(resolveRequest, { runGithub, env, initialContext }) {
   let firstContext = initialContext;
   return createContributionAdapter({
     resolveRequest: async (currentRequest) => {
@@ -81,6 +81,7 @@ function contributionPorts(resolveRequest, runGithub, initialContext) {
       return current;
     },
     runGithubCommand: runGithub,
+    env,
   });
 }
 
@@ -99,7 +100,7 @@ function reportSubmission(result, ctx) {
 }
 
 async function runProposal(request, resolveRequest, options, ctx, runGithub, initialContext) {
-  const ports = contributionPorts(resolveRequest, runGithub, initialContext);
+  const ports = contributionPorts(resolveRequest, { runGithub, env: ctx.env, initialContext });
   const proposal = await prepareContributionProposal(request, ports, {
     title: options.title,
     body: options.body,

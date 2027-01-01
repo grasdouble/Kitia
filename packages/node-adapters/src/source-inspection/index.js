@@ -91,17 +91,19 @@ function entryPath(resource, base) {
   return base === '.' ? entry : `${base}/${entry}`;
 }
 
-async function git(root, args) {
-  const { stdout } = await run('git', ['--no-replace-objects', '-C', root, ...args], { maxBuffer: 8 * 1024 * 1024 });
+// A `repository` is its `root`, and the `env` that Git reads it with.
+async function git({ root, env }, args) {
+  const options = { env, maxBuffer: 8 * 1024 * 1024 };
+  const { stdout } = await run('git', ['--no-replace-objects', '-C', root, ...args], options);
   return stdout;
 }
 
 // A skill can ship a large asset.
 const BLOB_BYTE_LIMIT = 256 * 1024 * 1024;
 
-async function blobBytes(root, blob) {
+async function blobBytes({ root, env }, blob) {
   const args = ['--no-replace-objects', '-C', root, 'cat-file', 'blob', blob];
-  const { stdout } = await run('git', args, { encoding: null, maxBuffer: BLOB_BYTE_LIMIT });
+  const { stdout } = await run('git', args, { env, encoding: null, maxBuffer: BLOB_BYTE_LIMIT });
   return stdout;
 }
 function validUtf8(bytes) {
@@ -113,10 +115,10 @@ function validUtf8(bytes) {
   }
 }
 
-async function pinnedCommit(root, ref) {
+async function pinnedCommit(repository, ref) {
   if (typeof ref !== 'string' || !ref) return null;
   try {
-    const commit = (await git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
+    const commit = (await git(repository, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
     return /^[\da-f]{40,64}$/i.test(commit) ? commit : null;
   } catch {
     return null;
@@ -195,8 +197,8 @@ async function inspectGitHubPackage(offer, ref, fetcher) {
 }
 
 // Without `--format`, which quotes a name that is not ASCII even with `-z`.
-async function treeEntries(root, object, path) {
-  const output = await git(root, [
+async function treeEntries(repository, object, path) {
+  const output = await git(repository, [
     '--literal-pathspecs',
     'ls-tree',
     '-r',
@@ -211,11 +213,11 @@ async function treeEntries(root, object, path) {
     .map(([, mode, type, blob, name]) => ({ mode, type, blob, path: name }));
 }
 
-async function filesAt(root, commit, base) {
+async function filesAt(repository, commit, base) {
   const files = [];
-  for (const { mode, type, blob, path } of await treeEntries(root, commit, base)) {
+  for (const { mode, type, blob, path } of await treeEntries(repository, commit, base)) {
     const unsupportedReason = type === 'commit' ? 'is a submodule' : mode === '120000' ? 'is a symbolic link' : null;
-    const bytes = unsupportedReason ? Buffer.alloc(0) : await blobBytes(root, blob);
+    const bytes = unsupportedReason ? Buffer.alloc(0) : await blobBytes(repository, blob);
     const file = { path, contents: bytes.toString('utf8') };
     Object.defineProperties(file, {
       contentsBytes: { value: bytes },
@@ -229,13 +231,14 @@ async function filesAt(root, commit, base) {
 }
 
 // The last commit that changed the skill to this tree, or undefined.
-async function skillRevisionAt(root, resource, tree) {
+async function skillRevisionAt(repository, resource, tree) {
   const path = packagePath(resource);
-  const log = await git(root, ['--literal-pathspecs', 'log', '--format=%H', 'HEAD', '--', path]);
+  const log = await git(repository, ['--literal-pathspecs', 'log', '--format=%H', 'HEAD', '--', path]);
   const commits = log.split('\n').filter(Boolean);
   if (!commits.length) return undefined;
   const options = ['cat-file', '--batch-check=%(objectname)'];
-  const checking = run('git', ['--no-replace-objects', '-C', root, ...options], { maxBuffer: 8 * 1024 * 1024 });
+  const { root, env } = repository;
+  const checking = run('git', ['--no-replace-objects', '-C', root, ...options], { env, maxBuffer: 8 * 1024 * 1024 });
   checking.child.stdin.on('error', () => {});
   checking.child.stdin.end(commits.map((commit) => `${commit}:${path}\n`).join(''));
   const trees = (await checking).stdout.split('\n');
@@ -243,13 +246,13 @@ async function skillRevisionAt(root, resource, tree) {
 }
 
 // The regular files of a skill at a revision, as the lock records them.
-async function skillFilesAt(root, { tree, ref, path }) {
+async function skillFilesAt(repository, { tree, ref, path }) {
   const files = new Map();
   // Another revision never stands for a tree that is gone.
-  for (const entry of await treeEntries(root, tree ?? `${ref}:${path}`)) {
+  for (const entry of await treeEntries(repository, tree ?? `${ref}:${path}`)) {
     if (entry.type !== 'blob' || entry.mode === '120000') continue;
     const sha256 = createHash('sha256')
-      .update(await blobBytes(root, entry.blob))
+      .update(await blobBytes(repository, entry.blob))
       .digest('hex');
     files.set(entry.path, { sha256, executable: entry.mode === '100755' });
   }
@@ -376,18 +379,18 @@ function inspectAudit(resource, base, files) {
   };
 }
 
-async function inspectRepositoryResource(root, resource, ref, report) {
+async function inspectRepositoryResource(repository, resource, ref, report) {
   const base = packagePath(resource);
   if (!base) return unavailable();
-  const commit = await pinnedCommit(root, ref);
+  const commit = await pinnedCommit(repository, ref);
   if (!commit) return unavailable();
   const target = resource.kind === 'skill' || resource.kind === 'plugin' ? base : entryPath(resource, base);
   if (!target) return unavailable();
-  const files = await filesAt(root, commit, target);
+  const files = await filesAt(repository, commit, target);
   report?.('Auditing the pinned resource...');
   const audit = inspectAudit(resource, base, files);
   if (resource.kind !== 'skill' || !files.length) return { files, audit, ref: commit };
-  const sourceTree = (await git(root, ['rev-parse', '--verify', `${commit}:${base}`])).trim();
+  const sourceTree = (await git(repository, ['rev-parse', '--verify', `${commit}:${base}`])).trim();
   return { files, audit, ref: commit, sourceTree };
 }
 function installedEntryPath(resource) {
@@ -419,15 +422,15 @@ async function inspectInstalledCopy(resource, root) {
   };
 }
 
-async function revisionsAt(root, resource, limit) {
+async function revisionsAt(repository, resource, limit) {
   const base = packagePath(resource);
   if (!base || !resource.ref) return [];
-  const commit = await pinnedCommit(root, resource.ref);
+  const commit = await pinnedCommit(repository, resource.ref);
   if (!commit) return [];
   const historyPath = resource.kind === 'plugin' ? base : entryPath(resource, base);
   if (!historyPath) return [];
   const output = (
-    await git(root, [
+    await git(repository, [
       'log',
       '--first-parent',
       `--max-count=${limit}`,
@@ -474,13 +477,13 @@ function parseHistory(output) {
   });
 }
 
-async function sourceVersionsAt(root, resource, limit) {
+async function sourceVersionsAt(repository, resource, limit) {
   const historyPath = standaloneHistoryPath(resource);
   if (!historyPath || !resource.ref) return [];
-  const commit = await pinnedCommit(root, resource.ref);
+  const commit = await pinnedCommit(repository, resource.ref);
   if (!commit) return [];
   const output = (
-    await git(root, ['log', `--max-count=${limit}`, '--format=%H%x00%cI%x00%s', commit, '--', historyPath])
+    await git(repository, ['log', `--max-count=${limit}`, '--format=%H%x00%cI%x00%s', commit, '--', historyPath])
   ).trimEnd();
   return parseHistory(output);
 }
@@ -581,10 +584,11 @@ function validatePluginMetadataSize(blobSizes) {
     throw new Error('Plugin revision history exceeds the manifest metadata limit');
 }
 
-function loadPluginManifestBlobs(root, blobSizes) {
+function loadPluginManifestBlobs({ root, env }, blobSizes) {
   const entries = [...blobSizes.keys()].map((object) => ({ object }));
   if (!entries.length) return new Map();
   const stdout = execFileSync('git', ['-C', root, 'cat-file', '--batch'], {
+    env,
     encoding: null,
     input: `${entries.map(({ object }) => object).join('\n')}\n`,
     maxBuffer: PLUGIN_HISTORY_BATCH_BYTE_LIMIT,
@@ -594,8 +598,9 @@ function loadPluginManifestBlobs(root, blobSizes) {
   return new Map(entries.map(({ object, contents }) => [object, contents]));
 }
 
-async function pluginHistoryChecks(root, objects) {
+async function pluginHistoryChecks({ root, env }, objects) {
   const output = execFileSync('git', ['-C', root, 'cat-file', '--batch-check'], {
+    env,
     encoding: 'utf8',
     input: `${objects.join('\n')}\n`,
     maxBuffer: PLUGIN_HISTORY_BATCH_BYTE_LIMIT,
@@ -604,11 +609,11 @@ async function pluginHistoryChecks(root, objects) {
   return parseBatchChecks(output, objects.length);
 }
 
-async function pluginHistorySnapshots(root, history, base) {
+async function pluginHistorySnapshots(repository, history, base) {
   const paths = [...PLUGIN_MANIFESTS.map((path) => pluginPath(base, path)), ...marketplacePaths];
   const treePath = base === '.' ? '' : base;
   const objects = history.flatMap(({ sha }) => [`${sha}:${treePath}`, ...paths.map((path) => `${sha}:${path}`)]);
-  const checks = await pluginHistoryChecks(root, objects);
+  const checks = await pluginHistoryChecks(repository, objects);
   const snapshots = [];
   const blobSizes = new Map();
   for (let index = 0; index < history.length; index += 1) {
@@ -617,7 +622,7 @@ async function pluginHistorySnapshots(root, history, base) {
     snapshots.push(snapshot);
   }
   validatePluginMetadataSize(blobSizes);
-  const decoded = loadPluginManifestBlobs(root, blobSizes);
+  const decoded = loadPluginManifestBlobs(repository, blobSizes);
   return { snapshots, decoded };
 }
 
@@ -675,59 +680,62 @@ function pluginRevisionPrefixes(changes) {
   return changes.map((revision, index) => ({ ...revision, prefix: prefixes[index] }));
 }
 
-async function pluginRevisionsAt(root, resource, limit) {
+async function pluginRevisionsAt(repository, resource, limit) {
   const selection = pluginHistorySelection(resource);
   if (!selection) return [];
-  const commit = await pinnedCommit(root, selection.ref);
+  const commit = await pinnedCommit(repository, selection.ref);
   if (!commit) return [];
   const history = parseHistory(
-    (await git(root, ['log', '--first-parent', `--max-count=${limit}`, '--format=%H%x00%cI%x00%s', commit])).trimEnd(),
+    (
+      await git(repository, ['log', '--first-parent', `--max-count=${limit}`, '--format=%H%x00%cI%x00%s', commit])
+    ).trimEnd(),
   );
   if (!history.length || history[0].sha !== commit)
     throw new Error('Pinned plugin commit is missing from its source history');
-  const { snapshots, decoded } = await pluginHistorySnapshots(root, history, selection.base);
+  const { snapshots, decoded } = await pluginHistorySnapshots(repository, history, selection.base);
   const records = pluginRevisionRecords(history, snapshots, decoded, resource, selection.base);
   return pluginRevisionPrefixes(selectPluginRevisionChanges(records));
 }
 
-async function latestRepositoryRevision(root, resource) {
+async function latestRepositoryRevision(repository, resource) {
   if (resource.url || resource.gitSubdir || !packagePath(resource)) return null;
-  const ref = await pinnedCommit(root, 'HEAD');
+  const ref = await pinnedCommit(repository, 'HEAD');
   return ref ? { ref } : null;
 }
 
-export function createSourceInspection({ repositoryRoot, fetch = globalThis.fetch }) {
+export function createSourceInspection({ repositoryRoot, env = process.env, fetch = globalThis.fetch }) {
+  const repository = { root: repositoryRoot, env };
   return {
     // `report` receives the step that starts.
     inspect(resource, ref = resource.ref, report) {
       if (resource.url || resource.gitSubdir) return inspectGitHubPackage(resource, ref, fetch);
-      return inspectRepositoryResource(repositoryRoot, resource, ref, report);
+      return inspectRepositoryResource(repository, resource, ref, report);
     },
-    skillFiles: (revision) => skillFilesAt(repositoryRoot, revision),
-    skillRevision: (resource, tree) => skillRevisionAt(repositoryRoot, resource, tree),
+    skillFiles: (revision) => skillFilesAt(repository, revision),
+    skillRevision: (resource, tree) => skillRevisionAt(repository, resource, tree),
     inspectInstalled(resource, { root }) {
       return inspectInstalledCopy(resource, root);
     },
     latest(resource) {
-      return latestRepositoryRevision(repositoryRoot, resource);
+      return latestRepositoryRevision(repository, resource);
     },
     list(resource, limit = MAX_REVISIONS) {
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_REVISIONS) {
         return Promise.reject(new RangeError('Revision limit must be between 1 and 256'));
       }
-      return revisionsAt(repositoryRoot, resource, limit);
+      return revisionsAt(repository, resource, limit);
     },
     listStandalone(resource, limit = 500) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
         return Promise.reject(new RangeError('Standalone history limit must be between 1 and 500'));
       }
-      return sourceVersionsAt(repositoryRoot, resource, limit);
+      return sourceVersionsAt(repository, resource, limit);
     },
     listPluginRevisions(resource, limit = MAX_REVISIONS) {
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_REVISIONS) {
         return Promise.reject(new RangeError('Plugin history limit must be between 1 and 256'));
       }
-      return pluginRevisionsAt(repositoryRoot, resource, limit);
+      return pluginRevisionsAt(repository, resource, limit);
     },
   };
 }

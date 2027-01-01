@@ -43,39 +43,32 @@ function safePath(value) {
   );
 }
 
-async function ignoredByGit(root, path) {
+async function ignoredByGit(root, path, env) {
   try {
-    await command('git', ['-C', root, 'check-ignore', '--quiet', '--', path]);
+    await command('git', ['-C', root, 'check-ignore', '--quiet', '--', path], { env });
     return true;
   } catch {
     return false;
   }
 }
 
-async function collect(
-  root,
-  relativePath = '',
-  files = [],
-  total = { bytes: 0 },
-  rejectIgnored = false,
-  tracked = new Set(),
-  excluded = new Set(),
-) {
+// `rules` are `{ rejectIgnored, tracked, excluded }`, and the `env` of Git.
+async function collect(root, relativePath, files, total, rules) {
   const entries = await readdir(join(root, relativePath), { withFileTypes: true });
   for (const entry of entries) {
-    await collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked, excluded);
+    await collectEntry(root, entry, relativePath, files, total, rules);
   }
   return files;
 }
 
-async function collectEntry(root, entry, relativePath, files, total, rejectIgnored, tracked, excluded) {
+async function collectEntry(root, entry, relativePath, files, total, rules) {
   const path = relativePath ? `${relativePath}/${entry.name}` : entry.name;
-  if (excluded.has(path)) return total.omitted?.push(path);
-  if (skipIgnored(entry.name, path, rejectIgnored, tracked)) return total.automatic?.push(path);
+  if (rules.excluded.has(path)) return total.omitted?.push(path);
+  if (skipIgnored(entry.name, path, rules)) return total.automatic?.push(path);
   if (!safePath(path)) throw Object.assign(new Error(`Unsafe contribution path: ${path}`), { code: 'unsafe-path' });
-  if (await skipGitIgnored(root, path, rejectIgnored, tracked)) return total.automatic?.push(path);
-  if (rejectIgnored) countPackageEntry(path, total);
-  await collectPath(root, path, files, total, rejectIgnored, tracked, excluded);
+  if (await skipGitIgnored(root, path, rules)) return total.automatic?.push(path);
+  if (rules.rejectIgnored) countPackageEntry(path, total);
+  await collectPath(root, path, files, total, rules);
 }
 
 // The directories of a package count too.
@@ -84,7 +77,7 @@ function countPackageEntry(path, total) {
   if (total.entries > ENTRY_LIMIT) throw overLimit(path);
 }
 
-function skipIgnored(name, path, rejectIgnored, tracked) {
+function skipIgnored(name, path, { rejectIgnored, tracked }) {
   if (!IGNORED.test(name)) return false;
   // A package is published whole, so a client would not get what was tested.
   if (rejectIgnored)
@@ -94,26 +87,26 @@ function skipIgnored(name, path, rejectIgnored, tracked) {
   return name.toLowerCase() === '.git' || !tracked.has(path);
 }
 
-async function skipGitIgnored(root, path, rejectIgnored, tracked) {
-  if (!(await ignoredByGit(root, path)) || tracked.has(path)) return false;
+async function skipGitIgnored(root, path, { rejectIgnored, tracked, env }) {
+  if (!(await ignoredByGit(root, path, env)) || tracked.has(path)) return false;
   if (rejectIgnored) throw Object.assign(new Error(`Git-ignored contribution file: ${path}`), { code: 'ignored-path' });
   return true;
 }
 
-async function collectPath(root, path, files, total, rejectIgnored, tracked, excluded) {
+async function collectPath(root, path, files, total, rules) {
   const absolute = join(root, path);
   const info = await lstat(absolute);
   if (info.isSymbolicLink()) throw Object.assign(new Error(`Symlink in contribution: ${path}`), { code: 'symlink' });
-  if (info.isDirectory()) return collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded);
+  if (info.isDirectory()) return collectDirectory(root, path, files, total, rules);
   if (!info.isFile())
     throw Object.assign(new Error(`Unsupported contribution entry: ${path}`), { code: 'unsupported-entry' });
   await collectFile(absolute, path, info.size, files, total);
 }
 
-async function collectDirectory(root, path, files, total, rejectIgnored, tracked, excluded) {
+async function collectDirectory(root, path, files, total, rules) {
   const previousCount = files.length;
-  await collect(root, path, files, total, rejectIgnored, tracked, excluded);
-  if (rejectIgnored && files.length === previousCount) {
+  await collect(root, path, files, total, rules);
+  if (rules.rejectIgnored && files.length === previousCount) {
     throw Object.assign(new Error(`Empty plugin package directory: ${path}`), { code: 'empty-directory' });
   }
 }
@@ -148,21 +141,21 @@ function appendFile(path, bytes, files, total, executable) {
   total.bytes += bytes.length;
 }
 
-async function collectMappedEntry(root, request, context) {
+async function collectMappedEntry(root, request, context, env) {
   const { localEntry, mappedPath, instruction, provenance } = context;
   const info = await lstat(localEntry);
   if (!info.isFile() || !safePath(mappedPath)) {
     throw Object.assign(new Error(`Unsafe mapped contribution entry: ${mappedPath}`), { code: 'unsafe-path' });
   }
-  if (request.mode === 'unmanaged' && (await ignoredByGit(root, localEntry))) return [];
+  if (request.mode === 'unmanaged' && (await ignoredByGit(root, localEntry, env))) return [];
   const files = [];
   const restore = instruction ? (bytes) => restoreInstructionSource(bytes, instruction, provenance.copy) : undefined;
   await collectFile(localEntry, mappedPath, info.size, files, { bytes: 0 }, restore);
   return files;
 }
 
-async function collectManagedSkill(root, request, { baseline, historical, nativeEntry }, automatic, omitted) {
-  const paths = await scanManagedSkill(root, baseline ?? {}, historical, automatic);
+async function collectManagedSkill(root, request, { baseline, historical, nativeEntry }, env, automatic, omitted) {
+  const paths = await scanManagedSkill(root, baseline ?? {}, historical, env, automatic);
   const files = [];
   const total = { bytes: 0 };
   omitted.push(...(request.exclude ?? []).filter((path) => paths.delete(path)));
@@ -180,19 +173,17 @@ async function collectManagedSkill(root, request, { baseline, historical, native
 
 // The files to propose. The paths that the rules leave out are added to `automatic`, and those that the request leaves
 // out to `omitted`.
-function collectContribution(root, request, context, automatic, omitted = []) {
+function collectContribution(root, request, context, env, automatic, omitted = []) {
   if (request.kind === 'skill' && request.mode === 'installed')
-    return collectManagedSkill(root, request, context, automatic, omitted);
-  if (context.localEntry) return collectMappedEntry(root, request, context);
-  return collect(
-    root,
-    '',
-    [],
-    { bytes: 0, automatic, omitted },
-    request.kind === 'plugin',
-    new Set(Object.keys(context.baseline ?? {})),
-    new Set(request.exclude ?? []),
-  );
+    return collectManagedSkill(root, request, context, env, automatic, omitted);
+  if (context.localEntry) return collectMappedEntry(root, request, context, env);
+  const rules = {
+    rejectIgnored: request.kind === 'plugin',
+    tracked: new Set(Object.keys(context.baseline ?? {})),
+    excluded: new Set(request.exclude ?? []),
+    env,
+  };
+  return collect(root, '', [], { bytes: 0, automatic, omitted }, rules);
 }
 
 function contributionText(bytes) {
@@ -269,8 +260,8 @@ const checkoutSettings = [
   ['commit.gpgSign', 'false'],
 ];
 
-async function runGit(args, identity) {
-  return command('git', args, { env: { ...gitEnvironment(process.env, checkoutSettings), ...identity } });
+async function runGit(args, env, identity) {
+  return command('git', args, { env: { ...gitEnvironment(env, checkoutSettings), ...identity } });
 }
 
 async function assertSafeDestination(root, path) {
@@ -308,19 +299,19 @@ function validateDestinationInfo(info, isParent, path) {
     });
 }
 
-async function prepareCheckout(checkout, review) {
-  await runGit(['clone', '--no-checkout', review.repository, checkout]);
-  const { stdout: base } = await runGit(['-C', checkout, 'rev-parse', `origin/${review.baseBranch}`]);
+async function prepareCheckout(checkout, review, env) {
+  await runGit(['clone', '--no-checkout', review.repository, checkout], env);
+  const { stdout: base } = await runGit(['-C', checkout, 'rev-parse', `origin/${review.baseBranch}`], env);
   if (base !== review.base) return base;
-  await runGit(['-C', checkout, 'checkout', '-b', 'kitia/review', base]);
+  await runGit(['-C', checkout, 'checkout', '-b', 'kitia/review', base], env);
   return base;
 }
 
-async function stageReviewedFiles(checkout, files, forceAdditions) {
+async function stageReviewedFiles(checkout, files, forceAdditions, env) {
   for (const file of files) {
     await stageReviewedFile(checkout, file);
     if (forceAdditions && file.change === 'add') {
-      await runGit(['-C', checkout, '--literal-pathspecs', 'add', '--force', '--', file.path]);
+      await runGit(['-C', checkout, '--literal-pathspecs', 'add', '--force', '--', file.path], env);
     }
   }
 }
@@ -349,37 +340,38 @@ function commitIdentity(author) {
   return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 }
 
-async function commitReviewedFiles(checkout, title, author) {
-  await runGit(['-C', checkout, 'add', '--all']);
-  await runGit(['-C', checkout, 'commit', '-m', title], commitIdentity(author));
+async function commitReviewedFiles(checkout, title, author, env) {
+  await runGit(['-C', checkout, 'add', '--all'], env);
+  await runGit(['-C', checkout, 'commit', '-m', title], env, commitIdentity(author));
 }
 
 // The repository a branch is pushed to, as GitHub names it.
 const pushName = ({ pushRepositoryName, repositoryName, repository }) =>
   pushRepositoryName ?? repositoryName ?? repository;
 
-async function publishBranch(checkout, review, branch) {
+async function publishBranch(checkout, review, branch, env) {
   const pushRepository = review.pushRepository ?? review.repository;
   const pushRemote = pushRepository === review.repository ? 'origin' : 'kitia-push';
-  if (pushRemote !== 'origin') await runGit(['-C', checkout, 'remote', 'add', pushRemote, pushRepository]);
-  const { stdout: remoteBranch } = await runGit(['ls-remote', pushRepository, `refs/heads/${branch}`]);
-  if (remoteBranch) return assertMatchingRemoteBranch(checkout, { pushRepository, name: pushName(review), branch });
-  await runGit(['-C', checkout, 'push', pushRemote, `HEAD:refs/heads/${branch}`]);
+  if (pushRemote !== 'origin') await runGit(['-C', checkout, 'remote', 'add', pushRemote, pushRepository], env);
+  const { stdout: remoteBranch } = await runGit(['ls-remote', pushRepository, `refs/heads/${branch}`], env);
+  if (remoteBranch)
+    return assertMatchingRemoteBranch(checkout, { pushRepository, name: pushName(review), branch }, env);
+  await runGit(['-C', checkout, 'push', pushRemote, `HEAD:refs/heads/${branch}`], env);
 }
 
 // The changes of a commit: the path, and the mode and contents before and after of every file.
-async function committedChanges(checkout, commit) {
-  const { stdout: parents } = await runGit(['-C', checkout, 'rev-list', '--parents', '--max-count=1', commit]);
+async function committedChanges(checkout, commit, env) {
+  const { stdout: parents } = await runGit(['-C', checkout, 'rev-list', '--parents', '--max-count=1', commit], env);
   if (parents.split(' ').length !== 2) return undefined;
   const options = ['-r', '--no-renames', '--full-index', '--no-ext-diff'];
-  const { stdout } = await runGit(['-C', checkout, 'diff-tree', ...options, `${commit}^`, commit]);
+  const { stdout } = await runGit(['-C', checkout, 'diff-tree', ...options, `${commit}^`, commit], env);
   return stdout;
 }
 
 // The catalog can have moved since the branch was pushed, so its changes are compared and not its whole tree.
-async function assertMatchingRemoteBranch(checkout, { pushRepository, name, branch }) {
-  await runGit(['-C', checkout, 'fetch', pushRepository, branch]);
-  if ((await committedChanges(checkout, 'FETCH_HEAD')) !== (await committedChanges(checkout, 'HEAD')))
+async function assertMatchingRemoteBranch(checkout, { pushRepository, name, branch }, env) {
+  await runGit(['-C', checkout, 'fetch', pushRepository, branch], env);
+  if ((await committedChanges(checkout, 'FETCH_HEAD', env)) !== (await committedChanges(checkout, 'HEAD', env)))
     throw Object.assign(
       new Error(`The existing branch ${name}:${branch} does not match this contribution. It was not changed.`),
       { code: 'branch-conflict' },
@@ -435,17 +427,17 @@ async function recoverPullRequest(head, branch, review, runGithubCommand, error)
 
 // The patch of each reviewed file against the base branch, from the same staging as the pull request, and what would
 // make the catalog unusable.
-async function stagedReview(review, { request, context, forceAdditions }) {
+async function stagedReview(review, { request, context, forceAdditions, env }) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-'));
   try {
     const checkout = join(root, 'repo');
-    if ((await prepareCheckout(checkout, review)) !== review.base) throw staleReview();
+    if ((await prepareCheckout(checkout, review, env)) !== review.base) throw staleReview();
     const catalogProblem = context.provenance?.setup ? watchCatalog(checkout, request, context) : () => undefined;
-    await stageReviewedFiles(checkout, review.files, forceAdditions);
+    await stageReviewedFiles(checkout, review.files, forceAdditions, env);
     const problem = catalogProblem(review);
-    await runGit(['-C', checkout, 'add', '--all']);
+    await runGit(['-C', checkout, 'add', '--all'], env);
     const patches = new Map();
-    for (const { path } of review.files) patches.set(path, await stagedPatch(checkout, path));
+    for (const { path } of review.files) patches.set(path, await stagedPatch(checkout, path, env));
     return { patches, problem };
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -459,24 +451,26 @@ function staleReview() {
 }
 
 // A patch can also show what the repository had: a secret there is not shown either.
-async function stagedPatch(checkout, path) {
+async function stagedPatch(checkout, path, env) {
   const options = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--no-relative', '--unified=2'];
   const args = ['-C', checkout, '--literal-pathspecs', 'diff', '--cached', ...options, '--', path];
-  const env = gitEnvironment(process.env, checkoutSettings);
-  const { stdout } = await exec('git', args, { env, maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await exec('git', args, {
+    env: gitEnvironment(env, checkoutSettings),
+    maxBuffer: 8 * 1024 * 1024,
+  });
   return mayContainSecret(stdout) || SECRET_FILENAME.test(posix.basename(path)) ? undefined : stdout;
 }
 
 // The same proposal always has the same branch, so sending it again after a failure reuses what was already pushed. The
 // changes of an artifact stay the same proposal when the catalog moves. A plugin is reviewed against one base.
-async function proposalBranch(checkout, review, kind) {
+async function proposalBranch(checkout, review, kind, env) {
   const { account, repository, pushRepository, baseBranch, base } = review;
   const target = kind === 'plugin' ? [pushRepository, base] : [repository, baseBranch];
-  const identity = JSON.stringify([account, ...target, await committedChanges(checkout, 'HEAD')]);
+  const identity = JSON.stringify([account, ...target, await committedChanges(checkout, 'HEAD', env)]);
   return `kitia/contribute-${createHash('sha256').update(identity).digest('hex').slice(0, 32)}`;
 }
 
-async function publishProposal(proposal, runGithubCommand, { kind, author, forceAdditions, wait }) {
+async function publishProposal(proposal, runGithubCommand, { kind, author, forceAdditions, wait, env }) {
   const { review } = proposal;
   if (!review.repository || !review.baseBranch || !review.base)
     throw new Error('Review is missing repository/base provenance');
@@ -484,15 +478,15 @@ async function publishProposal(proposal, runGithubCommand, { kind, author, force
   const root = await mkdtemp(join(tmpdir(), 'kitia-contribution-'));
   try {
     const checkout = join(root, 'repo');
-    const base = await prepareCheckout(checkout, review);
+    const base = await prepareCheckout(checkout, review, env);
     if (base !== review.base) return { submitted: false, reason: 'stale-review' };
-    await stageReviewedFiles(checkout, review.files, forceAdditions);
-    await commitReviewedFiles(checkout, proposal.title, author);
-    const branch = await proposalBranch(checkout, review, kind);
+    await stageReviewedFiles(checkout, review.files, forceAdditions, env);
+    await commitReviewedFiles(checkout, proposal.title, author, env);
+    const branch = await proposalBranch(checkout, review, kind, env);
     // The first change outside this computer: everything that can fail locally is done.
     if (review.headOwner) await prepareFork(runGithubCommand, review, wait);
-    if (!(await isBaseCurrent(review))) return { submitted: false, reason: 'stale-review' };
-    await publishBranch(checkout, review, branch);
+    if (!(await isBaseCurrent(review, env))) return { submitted: false, reason: 'stale-review' };
+    await publishBranch(checkout, review, branch, env);
     return await createPullRequest(proposal, review, branch, runGithubCommand);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -527,18 +521,18 @@ function parsePluginManifest(file, path) {
   return { path, manifest };
 }
 
-async function isSavedReviewCurrent(saved, resolveRequest) {
+async function isSavedReviewCurrent(saved, resolveRequest, env) {
   const context = await resolveRequest(saved.request);
   if (!sameReviewContext(context, saved.context)) return false;
   const root = selectedRoot(saved.request, context);
   if (root !== saved.root) return false;
-  const current = await collectContribution(root, saved.request, context);
+  const current = await collectContribution(root, saved.request, context, env);
   if (JSON.stringify(snapshotFiles(current)) !== JSON.stringify(snapshotFiles(saved.all))) return false;
-  return isBaseCurrent(saved.review);
+  return isBaseCurrent(saved.review, env);
 }
 
-async function isBaseCurrent({ repository, baseBranch, base }) {
-  const { stdout } = await runGit(['ls-remote', repository, `refs/heads/${baseBranch}`]);
+async function isBaseCurrent({ repository, baseBranch, base }, env) {
+  const { stdout } = await runGit(['ls-remote', repository, `refs/heads/${baseBranch}`], env);
   return stdout.trim().split(/\s+/)[0] === base;
 }
 
@@ -605,12 +599,12 @@ function validateExclusionsFound({ exclude = [] }, { baseline = {} }, files, omi
   });
 }
 
-async function inspectContribution(request, context) {
+async function inspectContribution(request, context, env) {
   const root = selectedRoot(request, context);
   validatePluginPackagePath(request, context);
   const automatic = [];
   const omittedPaths = [];
-  const all = await collectContribution(root, request, context, automatic, omittedPaths);
+  const all = await collectContribution(root, request, context, env, automatic, omittedPaths);
   validateExclusionsFound(request, context, all, omittedPaths, automatic);
   validateCollectedEntries(request, context, all);
   const resolvedContext = resolvePluginVersion(request, context, all);
@@ -810,10 +804,11 @@ function marketplaceChange(descriptor, text) {
   };
 }
 
-export function createContributionAdapter({ resolveRequest, runGithubCommand, wait }) {
+// `env` is the environment of every Git and GitHub command.
+export function createContributionAdapter({ resolveRequest, runGithubCommand, wait, env = process.env }) {
   if (typeof resolveRequest !== 'function')
     throw new TypeError('resolveRequest must resolve catalog and installation provenance');
-  const runGithub = readableGithub(createGithubRunner({ runGithubCommand }));
+  const runGithub = readableGithub(createGithubRunner({ runGithubCommand, env }));
   const reviewed = new Map();
   const savedReview = (proposal) => {
     const saved = reviewed.get(proposal.review?.reviewId);
@@ -823,7 +818,7 @@ export function createContributionAdapter({ resolveRequest, runGithubCommand, wa
   // The same staging tells both, so it is kept with the review.
   async function stage(saved) {
     const { review, request, context } = saved;
-    saved.staged ??= await stagedReview(review, { request, context, forceAdditions: forcesAdditions(saved) });
+    saved.staged ??= await stagedReview(review, { request, context, forceAdditions: forcesAdditions(saved), env });
     return saved.staged;
   }
   async function checkCatalog(saved) {
@@ -834,7 +829,7 @@ export function createContributionAdapter({ resolveRequest, runGithubCommand, wa
   return {
     async inspect(request) {
       const context = await resolveRequest(request);
-      const inspected = await inspectContribution(request, context);
+      const inspected = await inspectContribution(request, context, env);
       const { review } = inspected;
       const saved = { request, context, ...inspected };
       reviewed.set(review.reviewId, saved);
@@ -846,7 +841,7 @@ export function createContributionAdapter({ resolveRequest, runGithubCommand, wa
     async isCurrent(proposal) {
       const saved = savedReview(proposal);
       if (!saved || saved.review.findings.length) return false;
-      return isSavedReviewCurrent(saved, resolveRequest);
+      return isSavedReviewCurrent(saved, resolveRequest, env);
     },
     // For an interface that shows changes rather than files: the patches of a review by path, and the paths that the
     // rules left out. A review that cannot be submitted has no patches.
@@ -861,7 +856,7 @@ export function createContributionAdapter({ resolveRequest, runGithubCommand, wa
       const saved = savedReview(proposal);
       if (!saved || saved.review.findings.length) throw staleReview();
       const { request, context } = saved;
-      const options = { kind: request.kind, author: context.author, forceAdditions: forcesAdditions(saved), wait };
+      const options = { kind: request.kind, author: context.author, forceAdditions: forcesAdditions(saved), wait, env };
       return publishProposal({ ...proposal, review: saved.review }, runGithub, options);
     },
   };

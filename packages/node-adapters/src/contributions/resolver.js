@@ -534,7 +534,7 @@ function verifyManagedRecord(record, definition, index, resource) {
 async function installedRevision(ctx, { record, path }, resource) {
   if (record.sourceRef) return record.sourceRef.toLowerCase();
   const tree = record.installedSkillTrees?.[path] ?? record.checkedCatalogTrees?.[path];
-  const revision = tree && (await ctx.sourceFor(resource).skillRevision(resource, tree));
+  const revision = tree && (await ctx.sourceFor(resource, ctx.env).skillRevision(resource, tree));
   if (revision) return revision;
   throw new Error(
     `The installed revision of ${resource.kind} ${resource.id} is not known. Back up your edits, reinstall it from the catalog, then reapply them.`,
@@ -542,7 +542,7 @@ async function installedRevision(ctx, { record, path }, resource) {
 }
 
 async function inspectManagedBaseline(ctx, resource, selected, scopeRoot) {
-  const sourcePort = ctx.sourceFor(resource);
+  const sourcePort = ctx.sourceFor(resource, ctx.env);
   if (!sourcePort?.inspect) throw new Error('Pinned source inspection is unavailable for this installation');
   const inspected = await sourcePort.inspect(resource, resource.sourceRef);
   if (inspected.audit?.complete !== true || inspected.ref !== resource.sourceRef)
@@ -556,7 +556,7 @@ async function inspectManagedBaseline(ctx, resource, selected, scopeRoot) {
   return verifySkillBaseline(selected, inspected, resource, localArtifactRoot, baseline);
 }
 
-async function selectVerifiedCopy(entries, options, scopeRoot, request, verify) {
+async function selectVerifiedCopy(entries, options, scopeRoot, request, { verify, env }) {
   if (request.kind !== 'skill' || options.copy !== undefined || entries.length <= 1) {
     return verify(await selectManagedEntry(entries, options, scopeRoot, request));
   }
@@ -569,6 +569,7 @@ async function selectVerifiedCopy(entries, options, scopeRoot, request, verify) 
         dirname(copy.selected.entry),
         copy.verified,
         native && ((bytes) => normalizeNativeSkillEntry(bytes, native)),
+        env,
       )
     ) {
       changed.push(copy);
@@ -593,7 +594,8 @@ async function resolveInstalledSelection(request, options, ctx, scopeRoot, recor
     const resource = { ...existing, path: sourceDirectory(existing), ref: sourceRef, sourceRef };
     return { selected, resource, verified: await inspectManagedBaseline(ctx, resource, selected, scopeRoot) };
   };
-  const { selected, resource, verified } = await selectVerifiedCopy(entries, options, scopeRoot, request, verify);
+  const ports = { verify, env: ctx.env };
+  const { selected, resource, verified } = await selectVerifiedCopy(entries, options, scopeRoot, request, ports);
   request.installation = { verified: true, changed: true };
   return {
     entry: selected.entry,
@@ -650,7 +652,7 @@ function selectionRemotePath(request, selection) {
 
 async function managedUpstream({ resource }, base, ctx) {
   if (!resource || base === resource.sourceRef) return;
-  const inspected = await ctx.sourceFor(resource).inspect(resource, base);
+  const inspected = await ctx.sourceFor(resource, ctx.env).inspect(resource, base);
   if (inspected.ref !== base)
     throw new Error(`Cannot verify the current upstream ${resource.kind}; refresh the source catalog and review again`);
   if (resource.kind === 'skill') return sourceFilesUnder(resource.path, inspected);
@@ -1005,7 +1007,7 @@ async function inspectOverGit({ kind, url, packagePath, ref }, ctx) {
   try {
     if (ctx.runGitCommand) await ctx.runGitCommand(args, options);
     else await exec('git', args, { ...options, timeout: 45_000 });
-    return await createSourceInspection({ repositoryRoot }).inspect({ kind, packagePath }, ref);
+    return await createSourceInspection({ repositoryRoot, env: ctx.env }).inspect({ kind, packagePath }, ref);
   } catch (error) {
     throw new Error('Current marketplace package source could not be read', { cause: error });
   } finally {
@@ -1014,7 +1016,7 @@ async function inspectOverGit({ kind, url, packagePath, ref }, ctx) {
 }
 
 async function pluginBaseline(action, resource, ctx) {
-  const sourcePort = ctx.sourceFor(resource);
+  const sourcePort = ctx.sourceFor(resource, ctx.env);
   if (!sourcePort?.inspect) throw new Error('Native package source inspection is unavailable');
   if (action !== 'update') return {};
   const read = await sourcePort.inspect(resource, resource.ref);
@@ -1089,10 +1091,10 @@ async function unmanagedOptions({ kind, id, scope }, root, ctx) {
   return { catalogs: definitions.map(({ name, url }) => ({ name, repository: url })), copies: [...new Set(paths)] };
 }
 
-async function hasLocalChanges({ kind }, { entry, nativeEntry, baseline, historical }) {
+async function hasLocalChanges({ kind }, { entry, nativeEntry, baseline, historical }, env) {
   if (kind !== 'skill') return true;
   const restore = nativeEntry && ((bytes) => normalizeNativeSkillEntry(bytes, nativeEntry));
-  return managedSkillHasChanges(dirname(entry), { baseline, historical }, restore);
+  return managedSkillHasChanges(dirname(entry), { baseline, historical }, restore, env);
 }
 
 // The copies of an installed artifact with changes to propose. One that cannot be verified does not hide the others.
@@ -1111,7 +1113,7 @@ async function installedOptions(request, root, ctx) {
   const problems = [];
   const inspect = async ({ path }) => {
     const copy = await resolveInstalledSelection({ ...request }, { copy: path }, ctx, root, records, existing);
-    if (await hasLocalChanges(request, copy)) copies.push(path);
+    if (await hasLocalChanges(request, copy, ctx.env)) copies.push(path);
   };
   for (const entry of entries.filter(({ record }) => request.kind === 'skill' || record.status !== 'current')) {
     await inspect(entry).catch(({ message }) => problems.push(`${entry.path}: ${message}`));

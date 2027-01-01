@@ -118,7 +118,7 @@ export function createDashboardWorkspace({
   const workspace = createCatalogWorkspace(configDir);
   const controller = new AbortController();
   const resolveRoot = (scope) => scopeRoot(roots, scope);
-  const sourceFor = (resource) => createCatalogSourceResolver(workspace)(resource);
+  const sourceFor = (...args) => createCatalogSourceResolver(workspace)(...args);
   const resources = createDashboardResources({ workspace, resolveRoot, sourceFor });
   const { installed, indexed, installedForSource, ...reads } = resources;
   const maintenance = createDashboardMaintenance({ ...roots, env, entry, version, fetch });

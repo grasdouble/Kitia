@@ -10,7 +10,7 @@ function configuredSource(catalogDefinitions, resource) {
   });
 }
 
-function sourceForResource(repositories, resource) {
+function sourceForResource(repositories, resource, env) {
   let definition;
   const getDefinition = () => (definition ??= configuredSource(repositories.definitions(), resource));
   const external = resource.url || resource.gitSubdir;
@@ -18,14 +18,14 @@ function sourceForResource(repositories, resource) {
   async function getPort() {
     if (external) return (port ??= createSourceInspection({}));
     return (port ??= getDefinition().then(async (configured) => {
-      const repositoryRoot = await repositories.open(configured, resource.ref ?? resource.sourceRef);
-      return createSourceInspection({ repositoryRoot });
+      const repositoryRoot = await repositories.open(configured, resource.ref ?? resource.sourceRef, env);
+      return createSourceInspection({ repositoryRoot, env });
     }));
   }
   return {
     async inspect(input, ref, report) {
       if (!external && /^[\da-f]{40,64}$/i.test(ref ?? '') && ref !== resource.ref) {
-        await repositories.open(await getDefinition(), ref);
+        await repositories.open(await getDefinition(), ref, env);
       }
       return (await getPort()).inspect(input, ref, report);
     },
@@ -35,16 +35,16 @@ function sourceForResource(repositories, resource) {
       if (catalogRepositoryId(definition.url).toLowerCase() !== sourceRepository.toLowerCase())
         throw new Error(`Catalog ${definition.name} is no longer ${sourceRepository}`);
       const read = async (ref) => {
-        const repositoryRoot = await repositories.open(definition, ref);
-        return createSourceInspection({ repositoryRoot }).skillFiles(revision);
+        const repositoryRoot = await repositories.open(definition, ref, env);
+        return createSourceInspection({ repositoryRoot, env }).skillFiles(revision);
       };
       // The clone usually has the tree, also when the recorded commit was rewritten.
       if (revision.tree) return read().catch(() => read(revision.ref));
       return read(revision.ref);
     },
     async skillRevision(...args) {
-      const repositoryRoot = await repositories.open(await getDefinition());
-      return createSourceInspection({ repositoryRoot }).skillRevision(...args);
+      const repositoryRoot = await repositories.open(await getDefinition(), undefined, env);
+      return createSourceInspection({ repositoryRoot, env }).skillRevision(...args);
     },
     async list(...args) {
       return (await getPort()).list(...args);
@@ -56,7 +56,7 @@ function sourceForResource(repositories, resource) {
       return (await getPort()).listPluginRevisions(...args);
     },
     async latest() {
-      return repositories.latest(await getDefinition());
+      return repositories.latest(await getDefinition(), env);
     },
   };
 }
@@ -66,15 +66,16 @@ function oncePerKey(pending, key, read) {
   return pending.get(key);
 }
 
+// Returns `sourceFor(resource, env)`: `env` is the environment of Git, the one of the process by default.
 export function createCatalogSourceResolver({ catalogDefinitions, readCatalogRepository }) {
   let definitions;
   const opened = new Map();
   const latest = new Map();
   const repositories = {
     definitions: () => (definitions ??= catalogDefinitions.list()),
-    open: (definition, ref) =>
-      oncePerKey(opened, `${definition.id}:${ref ?? ''}`, () => readCatalogRepository.open(definition, ref)),
-    latest: (definition) => oncePerKey(latest, definition.id, () => readCatalogRepository.latest(definition)),
+    open: (definition, ref, env) =>
+      oncePerKey(opened, `${definition.id}:${ref ?? ''}`, () => readCatalogRepository.open(definition, ref, env)),
+    latest: (definition, env) => oncePerKey(latest, definition.id, () => readCatalogRepository.latest(definition, env)),
   };
-  return (resource) => sourceForResource(repositories, resource);
+  return (resource, env) => sourceForResource(repositories, resource, env);
 }

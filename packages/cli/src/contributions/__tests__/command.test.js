@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -39,21 +39,15 @@ function streams() {
   };
 }
 
-// The checkout of a review comes from the local repository.
-const settings = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
-const previous = settings.map((name) => process.env[name]);
-afterEach(() => {
-  for (const [index, name] of settings.entries())
-    if (previous[index] === undefined) delete process.env[name];
-    else process.env[name] = previous[index];
-});
-
 async function catalogContext(fixture, streamsForTest) {
-  Object.assign(process.env, {
+  // The checkout of a review comes from the local repository, which only the environment of the command reaches.
+  const env = {
+    ...process.env,
+    GIT_ALLOW_PROTOCOL: 'file',
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: `url.${pathToFileURL(fixture.remote).href}.insteadOf`,
     GIT_CONFIG_VALUE_0: 'https://github.com/acme/repo.git',
-  });
+  };
   const definition = { id: 'basics', name: 'Basics', url: 'https://github.com/acme/repo', setup: 'basic' };
   const indexFile = join(fixture.root, 'index.json');
   await writeFile(
@@ -70,7 +64,7 @@ async function catalogContext(fixture, streamsForTest) {
     cwd: fixture.root,
     home: fixture.root,
     ...streamsForTest,
-    env: process.env,
+    env,
     catalogDefinitions: { list: async () => [definition] },
     catalogIndex: { read: async () => ({ resources: [], unavailable: [], empty: [] }) },
     indexFileFor: () => indexFile,
