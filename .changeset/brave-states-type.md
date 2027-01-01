@@ -1,5 +1,0 @@
----
-{}
----
-
-Add package architecture guardrails

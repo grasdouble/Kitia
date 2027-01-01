@@ -2,70 +2,31 @@
 "@grasdouble/kitia": major
 ---
 
-Ship the new Kitia CLI, terminal dashboard, and local Web interface in one package
+Rebuild Kitia around one dashboard for the terminal and the browser, with safer installs and updates
   - **User-Facing**
-    - The terminal dashboard requires at least 140 columns and 50 rows. Below either size it shows only a "Terminal too small" screen and ignores input other than quitting; resizing restores your screen, filters, selection, and open dialog.
-    - Use `kitia inspect` to audit a specific local skill, agent, or instruction and optionally preview one file without changing the installation.
-    - Run `kitia --version` to print the running version without opening a dashboard or checking for updates.
-    - Find installed-copy inspection and inventory migration in top-level help; use `preview` to inspect pinned catalog source.
-    - Skill lifecycle dry runs now report concrete file actions instead of delegated GitHub CLI commands. Scripts matching `delegate_install`, `delegate_update`, or GitHub CLI errors must use the reviewed-file results instead. The version-1 JSON envelope is unchanged.
-    - Standalone checks use saved catalog content, so unrelated repository commits do not appear as available updates.
-    - Keep installing standalone artifacts from scripts with `install --non-interactive`. Replacing a tracked copy still requires terminal confirmation, and the option does not apply to native plugins.
-    - `kitia web` now shows the terminal dashboard in your browser, with the same screens, keys, and mouse, instead of a separate interface. A reload keeps the screen, and the latest page takes over from the previous one. It needs a window that holds 140 columns and 50 rows, and shrinks its font to fit; phones, screen readers, and installing a plugin in several clients at once are no longer supported there.
-    - In the browser, `F5` and `Ctrl+R` reload the page, and a link asks before it opens, showing its full address.
-    - Review local catalog and marketplace changes from the dashboard, in the terminal or in the browser. Unmanaged file removal requires two confirmations.
-    - Adding or editing a catalog in the dashboard indexes its repository before saving it, so its resources are listed at once; a repository that cannot be read leaves your catalogs unchanged.
-    - Removing a catalog, from the CLI or the dashboard, also deletes its saved index and local copy of the repository, so the name can be used for another repository; installed resources stay.
-    - Exchange catalog configurations between the CLI and the dashboard in one format. Imports say why each ignored catalog was skipped, and the dashboard also lists what was added, refreshed, or failed.
-    - A catalog configuration larger than 2 MiB is no longer imported, from a file or pasted in the dashboard, as was already the case for resource collections.
-    - The dashboard still shows the license of an installed resource after its catalog is removed. Resources installed without a recorded license show it once they are updated.
-    - Catalogs keep working when Git rewrites repository URLs with `url.<base>.insteadOf`.
-    - See whether a configured catalog is current or behind upstream in the dashboard without changing the saved index.
-    - Manage Catalog in the terminal lists your catalogs at once, then checks each repository; an unreachable one keeps its resource count.
-    - Catalog presets are saved as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, and `blender-skills`.
-    - Resources from a custom catalog are labelled `name[folder]` in the terminal inventory.
-    - Update all in the terminal starts at once, without a review. It skips a skill with a local change or a blocked audit and says why above the list.
-    - Choosing a commit for an installed resource in the terminal inventory goes straight to the update confirmation.
-    - Sort catalogs by indexed resources or tracked installations across Project and User in the dashboard. Unreadable installation inventories make counts partial or unavailable without blocking catalog management.
-    - Inspect source and audit results in a full-screen terminal view, then return to the same selection. Use the source, audit, and file-tree shortcuts to switch panes; page long source files with the arrow or page keys. Review and confirmation dialogs keep the workspace visible behind them.
-    - See local descriptions, installation clients, and paths for unmanaged copies. The terminal mascot winks, grooms, and scratches while the dashboard is idle.
-    - Switch between the Catalog and Marketplace tabs by keyboard or mouse; use the shortcut panel to reopen the guide or quit. The terminal dashboard shows framed controls, inventory tallies, and a color-coded resource table.
-    - Follow the guide through inventory, Add, and catalog management. Search and sort installed native plugins, and use filters and actions above joined result tables and detail panes in Add and Marketplace. In Add, choose a standalone revision before selecting its installation scope. Previews show the source tree and audit next to the numbered source.
-    - Marketplace search in the terminal distinguishes no matching plugins from an empty installation scope and keeps native client errors visible.
-    - Inspect verified native marketplace packages without executing them, including on Windows, and choose the client and scope before installing a grouped offer.
-    - Installing a catalog plugin whose marketplace is not registered asks you to confirm both the installation and the registration before anything changes. Canceling either one leaves that client untouched; previously, canceling the installation left the marketplace registered.
-    - A Claude Code, GitHub Copilot CLI, or Oh My Pi command stopped after 45 seconds now says so and asks you to check the client's state before trying again.
-    - JSON install previews report `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN` when a new destination would use a different revision from the tracked copies.
-    - Review and submit standalone contributions to configured GitHub catalogs; a local edit after review requires a fresh review. Without write access, a personal fork is created only after you confirm the pull request.
-    - A possible secret in the title or description of a pull request blocks it, as in the files. Contributions always go to github.com, and their commit carries your GitHub name and its `noreply` address instead of your local Git identity, hooks, and signature.
-    - Files that contain web addresses can be contributed from the CLI and the dashboard. A possible secret still blocks the proposal, and so does a password in a URL (`https://user:password@host`), also in the title or description of the pull request; placeholders such as `<password>` or `${PASSWORD}` do not.
-    - Managed skill proposals honor the skill's own ignore rules, keep new hidden files local, and can remove a shipped ignore file from an older installation when its source is verified.
-    - Marketplaces registered in several clients share one row, and so do their offers, also for Copilot sources reported as `GitHub: owner/name`. Marketplace offers also list plugins that are installed but no longer offered, and say which clients cannot be read.
-    - Declaring a Copilot plugin for a project writes its marketplace in the format that Copilot reads, so the plugin loads in the next session and a second plugin of the same marketplace can be declared.
-    - A command that Claude asks to approve from the terminal dashboard is shown in full; you read a long one to its last page before you can approve it, and no longer type its digest.
-    - Declaring a Copilot plugin for a project, installing a catalog plugin in Copilot, and contributing a plugin to a marketplace work with every form of GitHub source that a client reports, including `owner/name`.
-    - In the terminal dashboard, Enter no longer approves a plugin change, a pull request for a plugin, a catalog removal, or a marketplace registration, refresh, or removal by itself: Cancel is selected first, so press Y, or an arrow and Enter. Tab and Space accept nothing when you uninstall, update, or overwrite a resource. A key pressed with Alt, or right after Escape, no longer answers a question or starts an action.
-    - In the dashboard, a key or a click sent before a question is shown no longer answers it, also in the browser and over a slow connection. There are two exceptions: inside a terminal multiplexer on a remote machine, such as tmux, it still can, as far as we know; and a terminal that never reports the position of its cursor gets its first question answered after about 5 seconds, and the next ones as soon as they are drawn. A key that you still hold once a question is shown answers it. A double click on Remove, on Install, or on Review no longer accepts the next question too; one on a commit in the list of revisions still can. The update to a commit that you chose starts on Cancel.
-    - Uninstalling a Claude plugin warns that its saved data can be deleted, and declaring a Copilot plugin for a project names the settings file it changes, in the CLI and the dashboard.
-    - Registering a marketplace in the terminal dashboard shows the result for every selected client, including why it failed.
-    - Contribution pull requests describe their change by default instead of having an empty body, and those that update a resource or plugin are titled `fix(...)` instead of `feat(...)`.
-    - `update` and `uninstall` never delete a file that the catalog did not ship. Files of yours that Kitia 5.3.2 or older recorded with a skill are kept and named in the review.
-    - `update` restores missing files, repairs older inventories, and names the resources that left their catalog, with exit code 1.
-    - `update` names a file that it cannot prove it installed instead of replacing it, never drops a skill whose new revision has no `SKILL.md`, and follows renamed files, also when only the case or the Unicode form of a name changes. An update that fails restores the files and their names.
-    - Skills, agents, and instructions with accents or other scripts in their file names can be installed.
-    - Removing an unmanaged artifact from the dashboard never removes a tracked skill, the directory of every skill, or files behind a symbolic link. It checks the files before the first question and again after the second answer, and removes nothing if they differ.
-    - A symbolic link in a client directory no longer prevents `update` and `uninstall` of the resources that Kitia manages.
-    - A pasted text only goes into text fields of the dashboard, in the browser and in terminals with bracketed paste. It does not answer a question or press a shortcut, except for what comes after a stop of 10 seconds, after Esc or Ctrl+C, or after one of these characters or an end-of-paste sequence that the terminal leaves in the copied text and delivers apart from the rest. An end of a paste that is itself cut by a pause after its first byte is read as Esc and some keys.
-    - An inventory that names files outside a resource's own destinations is refused, and installing the same identifier from a second catalog too.
-    - A client directory can be a symbolic link to another directory of the same project or home directory, but not into a `.git` directory.
-    - A catalog configuration that is a symbolic link stays one, and a change is refused when the file it leads to is missing.
-    - Catalog refreshes follow a changed default branch, repair a damaged local copy, and never wait for Git credentials. Line endings set by Git no longer cause a false "update available". A file that makes a refresh fail is named by its path in the repository.
-    - Importing a collection is refused when it holds a catalog that you already configured.
-    - An audited install says which rule, file, and line blocks it.
-    - Skills installed by an earlier Kitia through the GitHub CLI can be contributed, and a proposal that would make its catalog unreadable is blocked.
-    - Installing an agent or instruction again succeeds when it is identical, so a setup script can be repeated. `install --force` replaces a different file, for skills, agents, and instructions.
-    - A dry run of an audited install fails when the audit would block it. `--dry-run` works without `--json` and prints the plan as text.
-    - Contributions no longer stop on obvious placeholders such as `your-api-key-goes-here` or on references to variables such as `process.env.API_KEY`. Other unquoted values of a password, token, secret, or key now block, as quoted ones do.
-    - `show` and `preview` keep printing the source path and the upstream address, and the CLI keeps warning about proprietary resources and those without a license.
-  - **Technical**
-    - The npm tarball includes the executable and local browser assets; it does not require the Kitia workspace or its private packages.
+    - Breaking: `install`, `update`, and `uninstall` show a review and ask for confirmation in a terminal. In scripts, add `--yes` or `-y` to accept the change; without a terminal and without it, they change nothing and fail. Local conflicts, ownership, and requested audits still stop them, and `--force` is still needed to replace a different file.
+    - Breaking: `--non-interactive` is removed from every command. Use `--yes` to accept a change, and pipe the dashboard, for example `kitia dashboard | cat`, to print the inventory.
+    - Breaking: `install`, `update`, and `uninstall` refuse an ambiguous identifier instead of opening a selector. Add its kind or `--catalog`.
+    - Breaking: `kitia web` shows the terminal dashboard in your browser, with the same screens, keys, and mouse, instead of a separate interface. A reload keeps the screen, and a link asks before it opens. Phones and screen readers are no longer supported.
+    - Breaking: the dashboard needs at least 140 columns and 50 rows. Below that, it only shows "Terminal too small" until you enlarge the terminal. In the browser, the font shrinks to fit.
+    - Breaking: the dashboard has two tabs, Catalog (`I`) for installed resources and Marketplace (`M`) for native plugins. From Catalog, press `A` to browse and add resources (previously `B`) and `G` to manage catalogs (previously `M`).
+    - Breaking: JSON dry runs of skills list the files to change instead of GitHub CLI commands. Update scripts that match `delegate_install`, `delegate_update`, or GitHub CLI errors. The version 1 report format is the same.
+    - Breaking: a JSON dry run that adds a copy of an agent or instruction at another revision than the tracked ones reports `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN`.
+    - Breaking: a catalog configuration larger than 2 MiB is not imported, and a client directory that links into a `.git` directory is refused.
+    - Teams: Kitia 5.3.3 cannot update or uninstall a skill that this version installed or updated, so upgrade together. Agents and instructions are not affected.
+    - Skills are previewed, installed, and updated with Git, without the GitHub CLI. Only contributions and `doctor` still use it.
+    - Use `kitia inspect` to audit one installed skill, agent, or instruction, and `kitia --version` to print the running version.
+    - In the dashboard, sort installed and available resources, and filter available ones by tag and status.
+    - `update` and `uninstall` keep files that the catalog did not ship, also those that Kitia 5.3.2 or older recorded with a skill, and name them in the review. Updating such a skill can ask for `--force` when its installed revision can no longer be read.
+    - `update` restores missing skill files, including `SKILL.md`. An install or update that fails puts the previous files back.
+    - `update` without a name continues when a resource has left its catalog or the catalog cannot be read: it names the resource and exits with 1.
+    - `install --force` also replaces a different agent or instruction, not only a skill.
+    - The dashboard audits updates as well as installations, and refuses one with findings.
+    - In the dashboard, a key or a click sent before a question is shown no longer answers it, and a double click no longer confirms a permanent removal. Early input can still answer in tmux on a remote machine or in a terminal that does not report its cursor position.
+    - Removing a catalog and replacing a resource with a chosen commit start on Cancel, so Enter alone does not accept them. Keys pressed with Alt answer no question, and pasted text goes to text fields instead of acting as shortcuts in terminals with bracketed paste.
+    - Removing an unmanaged resource stops if its files changed after you were asked.
+    - Kitia keeps a local clone of each catalog repository in its configuration directory. Removing the catalog deletes it.
+    - A skill whose folder name Kitia cannot install no longer makes its whole catalog fail. Refresh errors name the file by its path in the repository.
+    - A catalog configuration file that is a symbolic link stays one, and simultaneous catalog changes no longer overwrite each other.
+    - The dashboard still shows the license of an installed skill after its catalog is removed. Skills installed earlier show it once they are updated.
+    - Contributions also block passwords in URLs and unquoted values that look like secrets in files. Obvious placeholders such as `your-api-key-goes-here` no longer block.

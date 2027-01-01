@@ -1,5 +1,0 @@
----
-{}
----
-
-Add internal inventory foundation
