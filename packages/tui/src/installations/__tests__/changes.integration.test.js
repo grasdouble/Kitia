@@ -420,6 +420,43 @@ test('update all starts at once, skips a skill with a local change or a blocked 
   assert.doesNotMatch(lastFrame(io), /user: Updated/);
 });
 
+// On a disk that distinguishes the names, both files are installed.
+test('two files of a skill that the disk cannot both hold are refused, and update all goes on', async (t) => {
+  const [first, second] = ['README.md', 'Readme.md'];
+  const pair = { [`skills/skill-03/${first}`]: 'First\n', [`skills/skill-03/${second}`]: 'Second\n' };
+  const files = { ...repository, 'skills/skill-03/SKILL.md': skillFile('skill-03') };
+  const sourceRef = await serveFixtureRepository(t, files, [], pair);
+  const tree = { source_tree: 'c'.repeat(40) };
+  const skills = ['skill-01', 'skill-03'].map((id) => resource(id, 'skill', `skills/${id}`, tree));
+  const io = await openDashboard(t, 160, 50, { resources: skills, sourceRef });
+  const inSkill = (id, name) => join(io.root, 'user', '.agents', 'skills', id, name);
+  await writeFile(join(io.root, 'user', 'probe'), '');
+  const isOnePlace = await exists(join(io.root, 'user', 'PROBE'));
+  await installOlder(io, ['skill-01', 'skill-03']);
+  await waitFor(io, /│ Update all \(2\) │/);
+  await send(io, 'U');
+  await waitFor(io, /user: Updated Fixture catalog skill: skill-01/);
+  assert.equal(await readFile(inSkill('skill-01', 'SKILL.md'), 'utf8'), repository['skills/skill-01/SKILL.md']);
+  if (!isOnePlace) {
+    await waitFor(io, /Updated Fixture catalog skill: skill-03/);
+    assert.equal(await readFile(inSkill('skill-03', first), 'utf8'), 'First\n');
+    assert.equal(await readFile(inSkill('skill-03', second), 'utf8'), 'Second\n');
+    return;
+  }
+  const refusal = /This disk cannot hold both \S+\/skill-03\/README\.md and \S+\/skill-03\/Readme\.md/;
+  await waitFor(io, refusal);
+  assert.equal(await readFile(inSkill('skill-03', 'SKILL.md'), 'utf8'), older('skill-03'));
+  assert.equal(await exists(inSkill('skill-03', first)), false);
+
+  // Forcing it is not offered, as it could not keep both files either.
+  await press(io, down, 1);
+  await send(io, 'u');
+  await waitFor(io, /┌─ CONFIRM UPDATE ─/);
+  await sendUntil(io, 'y', /┌─ UPDATE FAILED ─/);
+  assert.match(text(io, 'UPDATE FAILED'), /This disk cannot hold both/);
+  assert.doesNotMatch(lastFrame(io), /--force/);
+});
+
 test('Enter keeps the local change of a conflict', async (t) => {
   const { io, file } = await openConflict(t);
   await send(io, enter);

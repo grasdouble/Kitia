@@ -668,6 +668,32 @@ make room, even with `--force`. When the new revision has no `SKILL.md` any more
 update is refused and the skill stays: refresh the catalog, which then reports it as
 removed.
 
+A skill can hold two files that are one on your disk: names that only differ by
+their case, such as `README.md` and `Readme.md`, or by their Unicode form, or a file
+in the place of a directory, such as `Ref` and `ref/x.md`. `install` and `update`
+then refuse the skill, name both paths, and write none of its files; `--dry-run` fails
+in the same way, and `--force` changes nothing, as it could not keep both either. In
+JSON, the code is `CATALOG_ERROR`. Directories that merge without losing a file, such
+as `Docs/a.md` and `docs/b.md`, are accepted. An agent or an instruction is a single
+file, so it cannot hold such a pair. A skill that an earlier version installed with one
+can be removed, and updated once its catalog keeps one of the names, without `--force`;
+until then, `check` reports it as modified.
+
+The disk of the destination decides, not the operating system: one that holds both
+files installs both. When a skill has such names, and only then, the review tries them
+in a directory of their own, `.kitia-names-<random>`, in the nearest existing directory
+of the destination, also for `--dry-run`, and removes it. When nothing can be written
+there, the review fails and says what it could not check. The directory exists for a
+moment only. It can stay when Kitia is interrupted or killed in that moment, and is then
+safe to delete. Three cases are not detected:
+
+- a name that is also the short name that Windows gives to another file, such as
+  `README~1.MD`;
+- a directory inside an installed skill that treats the case in another way than the
+  skill;
+- on an exFAT or FAT32 disk of macOS, a skill that ships both `A` and `._A`: macOS keeps
+  its own data about `A` in `._A`, so one of the two can be lost.
+
 A resource identifier has at most 64 lower-case letters, digits, and single dashes,
 as the inventory of every version requires. A skill whose directory has another name
 is listed, and its installation is refused.

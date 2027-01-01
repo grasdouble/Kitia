@@ -13,6 +13,7 @@ import { prepareInstruction } from './instructions.js';
 import { LOCK_PATH, readInstallationLock } from './lock.js';
 import { OPERATION_LOCK, withOperationLock } from './operation-lock.js';
 import { diskPath, excludeEachOther, existingFile, managedPath, missing, statOrMissing } from './paths.js';
+import { findSharedPlace } from './shared-place.js';
 import { ownedSkillFiles } from './skill-files.js';
 
 function safeRemovalPath(path) {
@@ -661,6 +662,9 @@ async function removeVerifiedTargets(root, expected) {
 export function createInstallationFiles() {
   return {
     digest: (contents) => createHash('sha256').update(contents).digest('hex'),
+    findSharedPlace,
+    // For a file that is there: the disk can find it under both names.
+    isSameFile: async (root, left, right) => (await diskPath(root, left)) === (await diskPath(root, right)),
     async fingerprint(root, paths) {
       return Object.fromEntries(
         await Promise.all(

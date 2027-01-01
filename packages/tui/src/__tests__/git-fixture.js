@@ -8,9 +8,9 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 
 // A repository that Git reads instead of the one of the Fixture catalog. Git gets no other configuration, so nothing
-// reaches the network. `later` holds the message and the files of the commits after the first one. Returns the reference
-// of the last commit.
-export async function serveFixtureRepository(t, files, later = []) {
+// reaches the network. `later` holds the message and the files of the commits after the first one. `inGitOnly` are files
+// whose names the disk may not keep apart. Returns the reference of the last commit.
+export async function serveFixtureRepository(t, files, later = [], inGitOnly = {}) {
   const root = await mkdtemp(join(tmpdir(), 'kitia-tui-source-'));
   const repository = join(root, 'team-tools');
   const configuration = join(root, 'gitconfig');
@@ -50,6 +50,16 @@ export async function serveFixtureRepository(t, files, later = []) {
   for (const [message, changed] of later) {
     await store(changed);
     await commit(message);
+  }
+  if (Object.keys(inGitOnly).length) {
+    await git('config', 'core.ignorecase', 'false');
+    await git('config', 'core.precomposeunicode', 'false');
+    for (const [path, contents] of Object.entries(inGitOnly)) {
+      await writeFile(join(root, 'blob'), contents);
+      const blob = (await git('hash-object', '-w', join(root, 'blob'))).trim();
+      await git('update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+    }
+    await git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '--message=Names');
   }
   return (await git('rev-parse', 'HEAD')).trim();
 }

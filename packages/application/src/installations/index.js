@@ -1,6 +1,7 @@
 import {
   installationDestinations,
   localConflict,
+  possiblySharedPaths,
   standaloneInstallPaths,
   validateInstallationTarget,
 } from '@grasdouble/kitia-domain/installations';
@@ -377,12 +378,13 @@ async function reviewOperation(operation, request, { lock, recorded }, { source,
   const { record: previous, ...ownership } = await recordFor(operation, request, recorded, { source, files });
   if (operation === 'install') validateSharedPin(previous, payload.sourceRef);
   const replacements = payload?.replacements;
+  await validateDistinctPlaces(request.root, replacements, files);
   const paths = ownedPaths(operation, replacements, previous);
   const reviewPaths = lifecycleReviewPaths(operation, paths, replacements);
   const expected = await files.fingerprint(request.root, reviewPaths);
   const expectedExecutable = files.executable ? await files.executable(request.root, reviewPaths) : {};
-  const modified = verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous, request.force);
   const state = { previous, replacements, expected, expectedExecutable, unproven: ownership.unproven };
+  const modified = await verifyReviewOwnership(operation, paths, state, request, files);
   const { identical, occupied } = reviewDestinations(operation, request, state, files);
   modified.push(...occupied);
   return createLifecycleReview(
@@ -465,9 +467,36 @@ function lifecycleReviewPaths(operation, paths, replacements) {
   return operation === 'update' ? [...new Set([...paths, ...Object.keys(replacements)])] : paths;
 }
 
-function verifyReviewOwnership(operation, paths, expected, expectedExecutable, previous, force) {
+// Two files of the catalog that the disk gives one place: one of them would be lost. This is not a local conflict, as
+// `--force` could not keep both either.
+async function validateDistinctPlaces(root, replacements, files) {
+  const candidates = possiblySharedPaths(Object.keys(replacements ?? {}));
+  const pair = candidates.length ? await files.findSharedPlace(root, candidates) : undefined;
+  if (!pair) return;
+  const [first, second] = pair;
+  const sameText = first.normalize() === second.normalize() ? ' Their names only differ by their Unicode form.' : '';
+  throw new Error(
+    `This disk cannot hold both ${first} and ${second}: one would replace the other.${sameText} The catalog has to rename one of them.`,
+  );
+}
+
+// Earlier versions installed such names: the file then has the content that was recorded for the other one.
+async function isInstalledTwin(root, path, { previous, expected, expectedExecutable }, files) {
+  const holdsIt = ([other, { sha256, executable }]) =>
+    other !== path &&
+    sha256 === expected[path] &&
+    [undefined, executable].includes(expectedExecutable[path]) &&
+    possiblySharedPaths([path, other]).length > 0;
+  for (const [other] of Object.entries(previous.files).filter(holdsIt))
+    if (await files.isSameFile(root, path, other)) return true;
+  return false;
+}
+
+async function verifyReviewOwnership(operation, paths, state, { root, force }, files) {
   if (operation === 'install') return [];
-  const modified = modifiedFiles(paths, expected, expectedExecutable, previous);
+  const modified = [];
+  for (const path of modifiedFiles(paths, state.expected, state.expectedExecutable, state.previous))
+    if (!(await isInstalledTwin(root, path, state, files))) modified.push(path);
   if (modified.length && !force) {
     throw localConflict(`Installed file was modified: ${modified[0]}`, { reviewConflict: true, paths: modified });
   }
