@@ -85,11 +85,13 @@ test('update of an older installation keeps the files that the catalog did not s
 
 test('uninstall of an older installation removes what the catalog shipped and names what it keeps', async (t) => {
   const context = await workspace(t);
-  const { project, succeeds, answers, lock } = context;
+  const { project, execute, answers, lock } = context;
   await forcedUpdateOf531(context);
   await put(project, `${skill}/notes.md`, 'edited since\n');
   assert.ok((await answers('n', 'uninstall', 'skill', 'review')).out.includes(`Keep ${skill}/notes.md`));
-  await succeeds('uninstall', 'skill', 'review');
+  const removed = await execute(['uninstall', 'skill', 'review', '-y']);
+  assert.equal(removed.status, 0, removed.err);
+  assert.ok(removed.out.includes(`Keep ${skill}/notes.md`), removed.out);
   for (const path of own) assert.equal(await exists(project, `${skill}/${path}`), true, path);
   for (const path of ['SKILL.md', '.hidden', 'scripts'])
     assert.equal(await exists(project, `${skill}/${path}`), false, path);

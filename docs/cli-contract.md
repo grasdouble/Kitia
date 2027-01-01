@@ -139,7 +139,7 @@ Press `?` in the dashboard to reopen the getting-started guide.
 |---|---|
 | `list`, `search` | Discover resources; support `--catalog`, `--kind`, `--tag`, `--status`, and `--license`; `--json` retains its existing array format |
 | `show`, `preview` | Human-readable inspection, with the source path at its commit and its address on GitHub; an omitted kind uses the normal ambiguity rules |
-| `install`, `update`, `uninstall` | Review the change, then ask for [confirmation](#confirmation-and-scripts) unless `--yes` or `-y` is passed; `--dry-run` prints the plan and changes nothing, and `--json` makes it machine-readable |
+| `install`, `update`, `uninstall` | Review the change, then ask for [confirmation](#confirmation-and-scripts) unless `--yes` or `-y` is passed, which still prints the review; `--dry-run` prints the plan and changes nothing, and `--json` makes it machine-readable |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
 | `dashboard` | Interactive Catalog and Marketplace tabs, or a list of the inventory when standard input or output is not a terminal; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
@@ -1144,14 +1144,17 @@ reinterpreted as another kind.
 ### Confirmation and scripts
 
 For a skill, an agent, or an instruction, `install`, `update`, and `uninstall` print a
-review and ask for confirmation. `--yes`, or `-y`, accepts the change without printing
-the review or asking, also when `install --ref` replaces a tracked copy. It does not
+review and ask for confirmation. The review names the target root, the source revision,
+the files to change, the files that Kitia keeps, and the local changes that `--force`
+replaces. `--yes`, or `-y`, prints the same review to standard output and applies the
+change without asking, also when `install --ref` replaces a tracked copy. It does not
 replace `--force`: a local conflict, files of another resource, or a requested audit
-that blocks still stop the command.
+that blocks still stop the command, before any review is printed.
 
 A question needs a terminal on both standard input and standard output. Without one and
 without `--yes`, the command changes nothing, names `--yes` in its error, and exits
-with `1`. A `--dry-run`, and a command with nothing to change, ask nothing.
+with `1`. A `--dry-run`, and a command with nothing to change, print no review and ask
+nothing.
 
 `-y` is the only short option besides `-h`. Native plugins, marketplaces, and
 contributions refuse both forms: they always ask in a terminal.

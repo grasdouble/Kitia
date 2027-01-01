@@ -368,6 +368,7 @@ test('packaged scripted install protects audit, local files, and tracked replace
   const replacement = run(...baseArgs, '--ref', ref, '-y');
   assert.equal(replacement.status, 0, replacement.stderr);
   assert.equal(readFileSync(entry, 'utf8'), '# Updated review\n');
+  assert.match(replacement.stdout, /^Review install in .+:\nupdate skill review \(Team Tools\) at [\da-f]{40}:\n/);
   const removed = run('uninstall', 'skill', 'review', '--yes');
   assert.equal(removed.status, 0, removed.stderr);
   assert.equal(existsSync(entry), false);

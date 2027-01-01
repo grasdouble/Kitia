@@ -26,7 +26,7 @@ Inventory: check --scope <project|user> [--target <dir>] [--json]
 Diagnostics: doctor [--network] [--json]; validate [--catalog <name>]
 Lifecycle: --scope, --target, --ref, --dry-run, --json
 Install: --destination <standard|copilot|claude|mistral> (repeat for multiple copies)
-Consent: install, update, uninstall -y, --yes (skip the confirmation; not for native plugins)
+Consent: install, update, uninstall -y, --yes (show the review, do not ask; not for native plugins)
 Use --target only with Project scope. Use --audit for pinned source or a new installation.
 
   --version                      Print the running Kitia version

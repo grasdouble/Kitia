@@ -40,7 +40,7 @@ const usage = `Usage:
   kitia update --available-skills [--scope <project|user>] [--yes]
   --force is not supported with --available-skills.
   kitia uninstall <skill|agent|instruction> <id> [--catalog <name>] [--scope <project|user>] [--target <dir>] [--force] [--yes]
-  Each asks for confirmation in a terminal. -y or --yes accepts the change without asking, as a script needs; local conflicts, ownership and audits still stop it.
+  Each shows a review and asks for confirmation in a terminal. -y or --yes prints the review and applies the change without asking, as a script needs; local conflicts, ownership and audits still stop it.
   --force also lets install replace a different file in its destinations.
   Add --dry-run to print the plan and change nothing, and --json for a machine-readable one.`;
 
@@ -627,7 +627,9 @@ function printPlan(command, reviewed, stdout) {
 async function changeResources(command, root, options, reviewed, ctx) {
   const actionable = reviewed.filter(({ unchanged }) => !unchanged);
   if (!actionable.length) return [];
-  if (!(await consents(options, ctx, reviewPrompt(command, root, actionable)))) return { cancelled: true };
+  const review = reviewPrompt(command, root, actionable);
+  if (options.yes) ctx.stdout.write(`${review}\n`);
+  if (!(await consents(options, ctx, review))) return { cancelled: true };
   return applyReviewedEntries(actionable);
 }
 

@@ -4,7 +4,7 @@
 
 Rebuild Kitia around one dashboard for the terminal and the browser, with safer installs and updates
   - **User-Facing**
-    - Breaking: `install`, `update`, and `uninstall` show a review and ask for confirmation in a terminal. In scripts, add `--yes` or `-y` to accept the change; without a terminal and without it, they change nothing and fail. Local conflicts, ownership, and requested audits still stop them, and `--force` is still needed to replace a different file.
+    - Breaking: `install`, `update`, and `uninstall` show a review and ask for confirmation in a terminal. In scripts, add `--yes` or `-y`: the same review is printed, and the change is applied without asking. Without a terminal and without it, they change nothing and fail. Local conflicts, ownership, and requested audits still stop them, and `--force` is still needed to replace a different file.
     - Breaking: `--non-interactive` is removed from every command. Use `--yes` to accept a change, and pipe the dashboard, for example `kitia dashboard | cat`, to print the inventory.
     - Breaking: `install`, `update`, and `uninstall` refuse an ambiguous identifier instead of opening a selector. Add its kind or `--catalog`.
     - Breaking: `kitia web` shows the terminal dashboard in your browser, with the same screens, keys, and mouse, instead of a separate interface. A reload keeps the screen, and a link asks before it opens. Phones and screen readers are no longer supported.

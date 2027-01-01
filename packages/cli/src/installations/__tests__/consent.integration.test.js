@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -29,7 +29,7 @@ async function catalog(t) {
   const files = async () => {
     const entries = await readdir(project, { recursive: true, withFileTypes: true });
     const paths = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
-    return Promise.all(paths.sort().map(async (path) => [path, await read('/', path)]));
+    return Promise.all(paths.sort().map(async (path) => [path, await readFile(path, 'utf8')]));
   };
   return { ...context, publish, files };
 }
@@ -117,6 +117,47 @@ test('in a terminal --yes asks nothing, and without it a refusal changes nothing
   assert.equal(applied.status, 0, applied.err);
   assert.doesNotMatch(applied.out, /\[y\/N\]/);
   assert.equal(await exists(project, skill), true);
+});
+
+test('--yes shows the review of the question before it applies the change', async (t) => {
+  const { publish, execute, answers, project, succeeds } = await catalog(t);
+  const shows = async (expected, ...args) => {
+    const asked = await answers('n', ...args);
+    assert.match(asked.out, /Cancelled\./, args.join(' '));
+    for (const flag of ['--yes', '-y']) {
+      // A dry run asks nothing and changes nothing, so it keeps its own plan.
+      const planned = await execute([...args, '--dry-run', flag]);
+      assert.doesNotMatch(planned.out, /^Review /m);
+    }
+    const { status, out, err } = await execute([...args, '-y']);
+    assert.equal(status, 0, err);
+    const [, review, result] = out.match(/^([\s\S]+)\n(.+)\n$/) ?? [];
+    assert.ok(asked.out.includes(`${review} [y/N]`), `${asked.out}\n---\n${out}`);
+    assert.match(result, new RegExp(`^${args[0]}: `));
+    for (const text of [`Review ${args[0]} in ${project}:`, ...expected]) assert.ok(review.includes(text), out);
+  };
+  const first = await publish('first');
+  await succeeds('catalog', 'refresh', 'Team');
+  await put(project, agent, 'mine');
+  await shows([`install agent bot (Team) at ${first}:`, `Force change ${agent}`], 'install', 'agent', 'bot', '--force');
+  await shows([`install skill review (Team) at ${first}:`, skill], 'install', 'skill', 'review');
+
+  const second = await publish('second');
+  await shows([`update agent bot (Team) at ${second}:`, agent], 'install', 'agent', 'bot', '--ref', second);
+  await put(project, skill, 'edited');
+  await shows([`update skill review (Team) at ${second}:`, `Force change ${skill}`], 'update', '--force');
+  await shows(['uninstall skill review (Team)', skill], 'uninstall', 'skill', 'review');
+});
+
+test('--yes shows no review when nothing changes or when the change is refused', async (t) => {
+  const { execute, succeeds, project } = await catalog(t);
+  await put(project, agent, 'mine');
+  const refused = await execute(['install', 'agent', 'bot', '--yes']);
+  assert.deepEqual([refused.status, refused.out], [1, '']);
+  await succeeds('install', 'skill', 'review');
+  const asked = await execute(['update', 'skill', 'review']);
+  assert.equal(asked.status, 0, asked.err);
+  assert.deepEqual(await execute(['update', 'skill', 'review', '--yes']), asked);
 });
 
 test('--yes replaces no local file, no modified copy, and nothing that an audit blocks', async (t) => {
