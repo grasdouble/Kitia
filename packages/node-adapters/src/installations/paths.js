@@ -1,6 +1,8 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
+import { possiblySharedPaths } from '@grasdouble/kitia-domain/installations';
+
 function notFound(error) {
   if (error.code === 'ENOENT') return null;
   throw error;
@@ -16,7 +18,8 @@ function isWithin(root, path) {
   return fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
 }
 
-function pathParts(path) {
+/** The names of a path of the root. Refuses one that could lead elsewhere, on any system. */
+export function pathParts(path) {
   const parts = typeof path === 'string' && !/[\\:\0]/.test(path) ? path.split('/') : [];
   if (!parts.length || parts.some((part) => !part || part === '.' || part === '..')) {
     throw new Error(`Unsafe installation path: ${path}`);
@@ -105,13 +108,14 @@ async function someOther(root, path, paths, matches) {
   return false;
 }
 
-// Whether a file is only there under the name of another of the paths.
+// Whether a file counts as another of the paths: the one that has its name or, when none has it, the first that finds it.
 async function hasOtherName(root, target, path, paths) {
   const existing = await realpath(target);
   if (existing === target) return false;
   for (const other of paths)
     if (other !== path && (await managedPath(root, other).catch(() => null)) === existing) return true;
-  return false;
+  const [first] = possiblySharedPaths(paths).filter((other) => possiblySharedPaths([path, other]).length);
+  return first !== undefined && first !== path && (await diskPath(root, first).catch(() => null)) === existing;
 }
 
 /**

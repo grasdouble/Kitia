@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs, { link, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -68,11 +69,25 @@ async function withFailureAt(position, operation) {
   return count >= position;
 }
 
+// As an installation writes it, and as earlier versions did also for names that are one file on this disk.
+function recordShipped(root, shipped) {
+  const recorded = { sha256: createHash('sha256').update('one').digest('hex'), executable: false };
+  const record = {
+    source_repository: resource.sourceRepository,
+    source_path: resource.path,
+    source_ref: resource.sourceRef,
+    verified_skill_copies: [`${skill}/SKILL.md`],
+    files: Object.fromEntries(['SKILL.md', ...shipped].map((path) => [`${skill}/${path}`, recorded])),
+  };
+  const sources = { Team: { skills: { review: record } } };
+  return put(root, lockPath, JSON.stringify({ lock_version: 1, catalog: 'grasdouble/Kitia', sources }));
+}
+
 async function prepare(root, operation, { shipped, disk, links = [] }) {
-  if (operation === 'update')
-    await installations('1'.repeat(40), shipped, 'one').install({ root, scope: 'project', resource });
-  // With their directories, which would keep their name.
-  for (const path of shipped) await rm(join(root, skill, path.split('/')[0]), { recursive: true, force: true });
+  if (operation === 'update') {
+    await put(root, `${skill}/SKILL.md`, 'one');
+    await recordShipped(root, shipped);
+  }
   for (const path of disk) await put(root, `${skill}/${path}`, `MY ${path}`);
   for (const [from, to] of links) await link(join(root, skill, from), join(root, skill, to));
 }
@@ -115,12 +130,11 @@ const aliases = {
 
 for (const [name, shipped] of Object.entries(aliases)) {
   const [first, between, second, , third] = shipped;
-  for (const operation of ['update', 'install']) {
-    test(`${operation} loses nothing, wherever it fails, when names only differ by the ${name}`, async () => {
-      for (const disk of [first, second, third])
-        await failsEverywhere(operation, { shipped, next: shipped, disk: [disk, between] });
-    });
-  }
+  test(`install loses nothing, wherever it fails, when a name only differs by the ${name}`, async () => {
+    for (const disk of [first, second, third])
+      for (const next of [first, third])
+        await failsEverywhere('install', { shipped, next: [next, between], disk: [disk, between] });
+  });
 
   test(`update loses nothing, wherever it fails, when it drops names that only differ by the ${name}`, async () => {
     for (const disk of [first, second, third])

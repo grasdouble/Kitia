@@ -36,6 +36,41 @@ export function isResourceId(id) {
   return typeof id === 'string' && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
 }
 
+// Joins the names that only differ by their case, their Unicode form, characters that are not shown, or the dots and
+// spaces at their end. Disks join fewer of them, so a pair that no disk joins costs a check and nothing else.
+function looseName(path) {
+  return (
+    path
+      .normalize('NFKD')
+      // First: only the small form of `ẞ` has `SS` as its capitals.
+      .toLowerCase()
+      .toUpperCase()
+      .toLowerCase()
+      // HFS+ still pairs the oldest Georgian capitals with the letters that have others since.
+      .replace(/[\u2d00-\u2d25]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) - 0x2d00 + 0x10d0))
+      .normalize('NFKD')
+      .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+      .replace(/[. ]+(?=\/|$)/g, '')
+  );
+}
+
+function parentsOf(path) {
+  const parts = path.split('/');
+  return parts.slice(1).map((_part, index) => parts.slice(0, index + 1).join('/'));
+}
+
+/**
+ * The paths that some disk could give the same place as another one: the same file, or a file in the place of a
+ * directory. Only the disk can tell whether it does. Directories that merge lose no file, so they do not count.
+ */
+export function possiblySharedPaths(paths) {
+  const files = Map.groupBy(paths, looseName);
+  const inPlaceOf = (name) => parentsOf(name).flatMap((parent) => files.get(parent) ?? []);
+  const groups = [...files].map(([name, same]) => [...same, ...inPlaceOf(name)]);
+  const shared = new Set(groups.filter(({ length }) => length > 1).flat());
+  return paths.filter((path) => shared.has(path));
+}
+
 function safeResourceSegment(value) {
   return (
     typeof value === 'string' &&

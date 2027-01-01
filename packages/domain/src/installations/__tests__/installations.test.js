@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { installationDestinations, standaloneInstallPaths, validateInstallationTarget } from '../index.js';
+import {
+  installationDestinations,
+  possiblySharedPaths,
+  standaloneInstallPaths,
+  validateInstallationTarget,
+} from '../index.js';
+
+test('only the paths that some disk could give one place are candidates', () => {
+  for (const together of [
+    ['README.md', 'Readme.md'],
+    ['caf\u00e9.md', 'cafe\u0301.md', 'CAFE\u0301.md'],
+    ['Docs/a.md', 'docs/A.md'],
+    ['Ref', 'ref/deep/x.md'],
+    ['Ref/x.md', 'ref'],
+    ['stra\u00dfe.md', 'STRASSE.md', 'STRA\u1e9eE.md'],
+    // HFS+ joins the two oldest Georgian alphabets.
+    ['\u10a0.md', '\u10d0.md', '\u1c90.md', '\u2d00.md'],
+    ['a.md', 'a.md.'],
+    ['a\u200d.md', 'a.md'],
+  ])
+    assert.deepEqual(possiblySharedPaths(['SKILL.md', ...together, 'z.md']), together);
+  assert.deepEqual(possiblySharedPaths(['Docs/a.md', 'docs/b.md', 'a.md', 'cafe.md', 'caf\u00e9.md']), []);
+});
 
 test('standalone scopes allow Project and User for skills and agents but only Project for instructions', () => {
   for (const kind of ['skill', 'agent']) {

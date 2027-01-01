@@ -44,10 +44,13 @@ const namesIn = async (directory, keep = () => true) =>
     )
     .sort();
 
-// Whether two names that only differ by their case are one file here.
-async function ignoresCase(project) {
-  await put(project, 'case-probe', '');
-  return exists(project, 'CASE-PROBE');
+// Whether two names are one file here, or a file in the place of a directory.
+async function areOnePlace(root, left, right) {
+  const probe = join(root, 'probe');
+  await put(probe, left, '');
+  const isOne = await exists(probe, right.split('/')[0]);
+  await rm(probe, { recursive: true });
+  return isOne;
 }
 
 test('update refuses a revision that has no skill any more, and keeps the skill and the inventory', async (t) => {
@@ -233,9 +236,62 @@ for (const [name, from, to] of [
   });
 }
 
+// On a disk that distinguishes the names, both files are installed.
+for (const [difference, first, second] of [
+  ['case of a file', 'README.md', 'Readme.md'],
+  ['Unicode form of a file', 'caf\u00e9.md', 'cafe\u0301.md'],
+  ['capital of a sharp s', 'stra\u00dfe.md', 'stra\u1e9ee.md'],
+  ['case of a file and of a directory', 'Ref', 'ref/x.md'],
+]) {
+  test(`two files whose names only differ by the ${difference} are refused, unless the disk holds both`, async (t) => {
+    const context = await catalog(t, { 'skills/review/SKILL.md': entry });
+    const { project, install, run, succeeds, lock } = context;
+    const names = [first, second];
+    const shipsBoth = async () => {
+      for (const name of names) await moveInGit(context, null, `skills/review/${name}`, `${name}\n`);
+      await succeeds('catalog', 'refresh', '--all');
+    };
+
+    if (!(await areOnePlace(project, first, second))) {
+      await shipsBoth();
+      await install('skill', 'review');
+      for (const name of names) assert.equal(await read(project, `${skill}/${name}`), `${name}\n`);
+      await succeeds('check');
+      await succeeds('uninstall', 'skill', 'review');
+      assert.equal(await exists(project, skill), false);
+      return;
+    }
+
+    const refuses = async (...args) => {
+      const refused = await run(...args);
+      assert.equal(refused.status, 1, args.join(' '));
+      const message = args.includes('--json') ? JSON.parse(refused.out).errors[0].message : refused.err;
+      for (const name of names) assert.ok(message.includes(`${skill}/${name}`), message);
+    };
+    const refusesEveryForm = async (operation) => {
+      for (const force of [[], ['--force']])
+        for (const form of [['--yes'], ['--dry-run'], ['--dry-run', '--json']])
+          await refuses(operation, 'skill', 'review', ...form, ...force);
+    };
+
+    await install('skill', 'review');
+    const before = [await namesIn(project), await lock()];
+    await shipsBoth();
+    await refusesEveryForm('update');
+    await refuses('update', '--yes');
+    assert.deepEqual([await namesIn(project), await lock()], before);
+
+    await succeeds('uninstall', 'skill', 'review');
+    const empty = [await namesIn(project), await lock()];
+    await refusesEveryForm('install');
+    assert.deepEqual([await namesIn(project), await lock()], empty);
+  });
+}
+
 test('update refuses a file of the user whose name differs by its case from a new one', async (t) => {
   const { project, release, install, run } = await catalog(t, { 'skills/review/SKILL.md': entry });
-  if (!(await ignoresCase(project))) return t.skip('This disk tells names apart by their case.');
+  if (!(await areOnePlace(project, 'notes.md', 'NOTES.md')))
+    return t.skip('This disk tells names apart by their case.');
   await install('skill', 'review');
   await put(project, `${skill}/notes.md`, 'mine\n');
   await release({ 'skills/review/NOTES.md': 'theirs\n' });
@@ -555,10 +611,19 @@ for (const [name, from, to] of renames) {
   });
 
   test(`update follows a catalog that had both names and drops one, for the ${name}`, async (t) => {
-    const { project, publishNames, run, succeeds, names } = await shipsNames(t, [from, to]);
+    const { project, publishNames, run, succeeds, names, lock, writeLock } = await shipsNames(t, [from]);
+    // Earlier versions installed both, also where they are one file.
+    const { sources } = await lock();
+    const { files } = sources.Team.skills.review;
+    files[`${skill}/${to}`] = files[`${skill}/${from}`];
+    await writeLock(sources);
+    await put(project, `${skill}/${to}`, 'one\n');
     const before = await names();
     await publishNames(
-      [from, to, 'z/a.md'].map((path) => [path, path, 'two\n']),
+      [
+        [from, to, 'two\n'],
+        ['z/a.md', 'z/a.md', 'two\n'],
+      ],
       { dropsOld: true },
     );
     await failsHalfway({ project, run }, async () => {
@@ -566,9 +631,8 @@ for (const [name, from, to] of renames) {
       assert.equal(await read(project, `${skill}/${from}`), 'one\n');
       assert.equal(await read(project, `${skill}/${to}`), 'one\n');
     });
-    await publishNames([[from, to, 'one\n']]);
     await succeeds('update', 'skill', 'review');
-    assert.equal(await read(project, `${skill}/${to}`), 'one\n');
+    assert.equal(await read(project, `${skill}/${to}`), 'two\n');
     await succeeds('check');
     await succeeds('uninstall', 'skill', 'review');
     assert.equal(await exists(project, skill), false);
