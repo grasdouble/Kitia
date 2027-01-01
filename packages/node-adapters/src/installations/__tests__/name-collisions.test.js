@@ -4,7 +4,7 @@ import fsSync, { readdirSync } from 'node:fs';
 import fs, { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import test from 'node:test';
 
 import { createStandaloneInstallations } from '../index.js';
@@ -32,7 +32,7 @@ function namesIn(directory) {
 const disks = {
   ignoring: (root, path) =>
     path
-      .split('/')
+      .split(/[\\/]/)
       .reduce(
         (directory, part) =>
           join(directory, namesIn(directory).find((name) => part && folded(name) === folded(part)) ?? part),
@@ -89,7 +89,7 @@ async function snapshot(root) {
   const state = {};
   for (const item of await readdir(root, { recursive: true, withFileTypes: true })) {
     const path = join(item.parentPath, item.name);
-    state[path.slice(root.length)] = item.isFile() ? await readFile(path, 'utf8') : 'directory';
+    state[path.slice(root.length).replaceAll(sep, '/')] = item.isFile() ? await readFile(path, 'utf8') : 'directory';
   }
   return state;
 }
