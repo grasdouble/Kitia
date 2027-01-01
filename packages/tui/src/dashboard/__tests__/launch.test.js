@@ -7,7 +7,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { cursorReports, keysCount } from '../../__tests__/cursor-reports.js';
-import { quiet } from '../../__tests__/quiet.js';
+import { quiet, stillTitle } from '../../__tests__/quiet.js';
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 
 const previousCi = process.env.CI;
@@ -36,8 +36,7 @@ async function waitForClosed(io, dialog) {
 }
 
 async function sendKey(io, key) {
-  // Ink paints before React's passive input subscriptions settle. The title never stops moving, and under coverage a
-  // slow machine has no idle time: a few frames are enough.
+  // Ink paints before React's passive input subscriptions settle.
   await quiet(() => io.output().split('\x1b[?2026h').length);
   await keysCount(io);
   io.stdin.write(key);
@@ -92,6 +91,7 @@ async function dashboardFixture(t, { firstRun = false, projectAgent, userAgent }
     user,
     env: { KITIA_CONFIG_DIR: config },
     version: '1.0.0',
+    titleInterval: stillTitle,
     fetch: async () => ({
       ok: true,
       async json() {

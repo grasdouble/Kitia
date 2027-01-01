@@ -19,7 +19,7 @@ test('a page is never drawn without its rows when it opens', async (t) => {
     ['g', 'CONNECTED CATALOGS', /› +Fixture /],
     ['i', 'INSTALLED RESOURCES', /› +tidy /],
   ];
-  // The moving title can hide one bare frame, not all of them.
+  // Another drawing can hide one bare frame, not all of them.
   for (const [key, title, row] of [...pages, ...pages, ...pages]) {
     const start = io.chunks.length;
     await send(io, key);

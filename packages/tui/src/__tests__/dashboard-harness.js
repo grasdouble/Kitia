@@ -7,7 +7,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay, setImmediate as yieldToInput } from 'node:timers/promises';
 
 import { cursorReports, keysCount } from './cursor-reports.js';
-import { quiet } from './quiet.js';
+import { quiet, stillTitle } from './quiet.js';
 
 const previousCi = process.env.CI;
 delete process.env.CI;
@@ -100,7 +100,7 @@ export function screen(io) {
 
 export async function settle(io) {
   let seen;
-  // The title keeps changing color, so only the text tells whether the screen has settled.
+  // Only the text tells whether the screen has settled: a scenario can ask for a title that moves.
   while (seen !== lastFrame(io)) {
     seen = lastFrame(io);
     // Ink reads the input on the next tick. Its timers must start first, or a slow machine can fire this one before a
@@ -303,6 +303,7 @@ export async function openDashboard(
     env: { ...env, KITIA_CONFIG_DIR: config },
     version: '1.0.0',
     fetch,
+    titleInterval: stillTitle,
     ...session,
   });
   io.completion = completion;

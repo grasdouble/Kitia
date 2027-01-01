@@ -6,6 +6,11 @@ const step = 20;
 const redrawn = 3;
 const limit = 10_000;
 
+// The `titleInterval` of a dashboard whose title does not move: the longest one that a timer takes. The whole page is
+// drawn again for each color of the title. That can take all the time of a slow machine, and without colors nothing that
+// `quiet` could count is then written.
+export const stillTitle = 2 ** 31 - 1;
+
 // Waits until what was asked for is drawn: this process was idle long enough to draw it, or it has drawn several times
 // since. On a busy machine, or under coverage, the work itself can use up a fixed wait, and two animated dashboards may
 // leave no idle time at all. A process that the machine does not run is idle too, with its timers late: they get as many
