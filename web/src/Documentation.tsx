@@ -32,7 +32,7 @@ const groups = [
     id: 'discovery',
     title: 'Find and inspect resources',
     intro:
-      'List and search support --catalog, --kind, --tag, --status, --license, and --json. Resource kinds are skill, agent, and instruction.',
+      'List and search support --catalog, --kind, --tag, --status, --license, and --json. Resource kinds are skill, agent, instruction, and plugin.',
     commands: [
       ['kitia list --kind skill', 'List available skills, without a search query.'],
       [
@@ -57,7 +57,7 @@ const groups = [
     id: 'resources',
     title: 'Install, update, and uninstall',
     intro:
-      'Run these commands from the project you want to manage. Select another project with --target <dir>, or use --scope user for skills and agents. Instructions are project-only.',
+      'Run these commands from the project you want to manage. Select another project with --target <dir>, or use --scope user for skills and agents. Instructions are project-only. In a terminal, each command shows a review and asks for confirmation. Use --yes or -y to print the review and apply the change without asking; a script without a terminal needs it. Native plugins do not accept it: their changes are always confirmed in a terminal.',
     commands: [
       [
         'kitia install skill create-readme --catalog ai-kit',
@@ -164,8 +164,8 @@ export function Documentation() {
             <code>--help</code> with your command.
           </p>
           <p>
-            For source skill previews and installs, install <a href="https://cli.github.com/">GitHub CLI</a> and sign in
-            with <code>gh auth login</code>.
+            Kitia reads catalogs and resources with Git. To contribute to a catalog, also install{' '}
+            <a href="https://cli.github.com/">GitHub CLI</a> and sign in with <code>gh auth login</code>.
           </p>
         </section>
         <section id="quick-start" aria-labelledby="quick-start-title">
@@ -185,8 +185,9 @@ export function Documentation() {
             </code>
           </pre>
           <p>
-            Remove <code>--dry-run</code> when ready. To explore interactively, run <code>kitia</code> for the terminal
-            dashboard or <code>kitia web</code> for the same dashboard in your browser.
+            Remove <code>--dry-run</code> when ready: Kitia shows a review and asks before it installs. To explore
+            interactively, run <code>kitia</code> for the terminal dashboard or <code>kitia web</code> for the same
+            dashboard in your browser.
           </p>
         </section>
         <section id="cli" aria-labelledby="cli-title">
