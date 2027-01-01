@@ -44,7 +44,6 @@ export function browserInkPlugins(): Plugin[] {
           ],
         },
         define: {
-          'process.env.KITIA_INSTALLED_VERSION': JSON.stringify('unknown'),
           'process.env.DEV': JSON.stringify('false'),
           __KITIA_NODE_BUILTINS__: JSON.stringify(builtinModules),
         },
@@ -61,7 +60,11 @@ export function browserInkPlugins(): Plugin[] {
         // Inject after prebundling so the process shim does not initialize
         // before its dependencies.
         const plugin = inject({
-          include: ['**/app/src/**', '**/node_modules/**', new RegExp(`^${RegExp.escape(normalizePath(cacheDir))}/`)],
+          include: [
+            '**/packages/*/src/**',
+            '**/node_modules/**',
+            new RegExp(`^${RegExp.escape(normalizePath(cacheDir))}/`),
+          ],
           exclude: ['**/terminalRuntime/**'],
           process: [globals, 'process'],
           Buffer: [globals, 'Buffer'],

@@ -1,0 +1,22 @@
+{
+  "name": "@grasdouble/kitia-react-ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./dashboard": "./src/dashboard/index.js",
+    "./catalogs": "./src/catalogs/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./installations": "./src/installations/index.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
+  "dependencies": {
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1",
+    "react-dom": "19.3.1"
+  }
+}

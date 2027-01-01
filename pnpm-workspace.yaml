@@ -1,8 +1,12 @@
 packages:
-  - app
   - web
+  - packages/*
 
 hoist: false
+overrides:
+  "test-exclude>glob": 15.0.20
+  "test-exclude>minimatch": 11.0.31
+  "minimatch@^11.0.0": 11.0.31
 
 allowBuilds:
   esbuild: true

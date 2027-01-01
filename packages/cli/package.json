@@ -1,0 +1,21 @@
+{
+  "name": "@grasdouble/kitia-cli",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./command-line": "./src/command-line/index.js",
+    "./source-inspection": "./src/source-inspection/index.js",
+    "./diagnostics": "./src/diagnostics/index.js",
+    "./collections": "./src/collections/index.js",
+    "./contributions": "./src/contributions/index.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
+  "dependencies": {
+    "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-domain": "workspace:*",
+    "@grasdouble/kitia-node-adapters": "workspace:*"
+  }
+}

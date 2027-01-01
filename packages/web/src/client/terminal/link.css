@@ -1,0 +1,5 @@
+.link { box-sizing: border-box; width: min(40rem, 100% - 2rem); padding: 1rem; border: 1px solid #8a8f98; background: #282c34; color: #fff; }
+.link p { margin: 0 0 1rem; }
+.link .address { max-height: 40vh; overflow: auto; overflow-wrap: anywhere; font-family: monospace; }
+.link a, .link button { display: inline-block; box-sizing: border-box; margin-right: .5rem; padding: .4rem 1rem; border: 1px solid #8a8f98; border-radius: 4px; background: #16181d; color: #fff; font: inherit; text-decoration: none; }
+.link :focus-visible { outline: 2px solid #8bbeb7; }

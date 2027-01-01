@@ -1,7 +1,5 @@
 ---
-"@grasdouble/kitia-web": patch
+{}
 ---
 
-Refresh the public dashboard demo
-  - **User-Facing**
-    - Show Catalog and Marketplace tabs and indicate that native marketplace management is unavailable in the demo.
+The public website and the private workspace packages need no release of their own. The published Kitia package is covered by the other changesets.

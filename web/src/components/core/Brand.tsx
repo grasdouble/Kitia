@@ -1,6 +1,7 @@
-import { AnimatedMascot } from '@grasdouble/kitia/src/presentation/animated-mascot.js';
 import { Link } from '@tanstack/react-router';
 import React from 'react';
+
+import { AnimatedMascot } from './AnimatedMascot';
 
 import styles from './Brand.module.css';
 
@@ -13,7 +14,7 @@ export function Brand({ footer = false }: { footer?: boolean }) {
       aria-label="Kitia home"
       data-ga-event={footer ? 'footer_home' : 'header_home'}
     >
-      <AnimatedMascot src="/kitia-mascot.svg" />
+      <AnimatedMascot />
       <span className={styles.wordmark}>
         kitia<span className={styles.period}>.</span>
       </span>

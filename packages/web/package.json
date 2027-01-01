@@ -1,0 +1,22 @@
+{
+  "name": "@grasdouble/kitia-local-web",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server/terminal/launch.js",
+    "./terminal": "./src/client/terminal/terminal.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
+  "dependencies": {
+    "@grasdouble/kitia-node-adapters": "workspace:*",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-unicode-graphemes": "0.4.0",
+    "@xterm/xterm": "6.0.0"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

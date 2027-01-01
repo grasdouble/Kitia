@@ -1,0 +1,28 @@
+{
+  "name": "@grasdouble/kitia-node-adapters",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./inventory": "./src/inventory/index.js",
+    "./dashboard": "./src/dashboard/index.js",
+    "./catalog-management": "./src/catalog-management/index.js",
+    "./catalogs": "./src/catalogs/index.js",
+    "./source-inspection": "./src/source-inspection/index.js",
+    "./plugins": "./src/plugins/index.js",
+    "./clipboard": "./src/clipboard/index.js",
+    "./installations": "./src/installations/index.js",
+    "./diagnostics": "./src/diagnostics/index.js",
+    "./maintenance": "./src/maintenance/index.js",
+    "./collections": "./src/collections/index.js",
+    "./contributions": "./src/contributions/index.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
+  "dependencies": {
+    "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-domain": "workspace:*",
+    "yaml": "2.9.1"
+  }
+}

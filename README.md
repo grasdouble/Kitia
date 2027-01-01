@@ -2,7 +2,7 @@
 
 Your AI toolkit, in good hands.
 
-Kitia helps you discover and manage skills, agents, instructions, and native plugins. Use the terminal dashboard or local browser interface for interactive workflows; the CLI supports automation and scripted workflows. Install skills in the shared `.agents/skills/` directory or in dedicated locations for GitHub Copilot, Claude Code, and Mistral Vibe. Catalog metadata stays on your machine; resource content remains in its upstream repository.
+Kitia helps you discover and manage skills, agents, instructions, and native plugins. Use the dashboard, in a terminal or in your browser, for interactive workflows; the CLI supports automation and scripted workflows. Install skills in the shared `.agents/skills/` directory or in dedicated locations for GitHub Copilot, Claude Code, and Mistral Vibe. Catalog metadata stays on your machine; resource content remains in its upstream repository.
 
 **[Project website](https://grasdouble.github.io/Kitia/)** · **[CLI contract](docs/cli-contract.md)**
 
@@ -18,13 +18,13 @@ kitia preview skill create-readme --catalog ai-kit
 kitia install skill create-readme --catalog ai-kit --destination standard --destination claude --dry-run
 ```
 
-After the dry run, remove `--dry-run` to install. Global installation adds the `kitia` command; if your shell cannot find it, add npm's global executable directory to `PATH`. To run Kitia without a global install, use `npx --yes @grasdouble/kitia <command>` instead.
+After the dry run, remove `--dry-run` to install. `install`, `update`, and `uninstall` ask for confirmation in a terminal; in a script, add `--yes` (or `-y`) to print the review and apply the change without asking. Global installation adds the `kitia` command; if your shell cannot find it, add npm's global executable directory to `PATH`. To run Kitia without a global install, use `npx --yes @grasdouble/kitia <command>` instead.
 
 Kitia installs into the current project by default. Skills default to `standard`; agents and instructions default to `copilot`. Repeat `--destination` to install to multiple locations. Skills and agents also support `--scope user`; instructions remain project-only.
 
 ## Update Kitia
 
-If you installed Kitia globally with npm or pnpm, run `kitia self-update` and confirm, or use the update notification in the terminal dashboard or local browser session. Interactive updates close the current session and reopen the same interface after success. Check the launch terminal for errors or for the new private Web URL.
+If you installed Kitia globally with npm or pnpm, run `kitia self-update` and confirm, or use the update notification in the dashboard. Interactive updates close the current session and reopen the same interface after success. Check the launch terminal for errors or for the new private Web URL.
 
 For one-off runs, use `npx --yes @grasdouble/kitia@latest` or `pnpm dlx @grasdouble/kitia@latest` instead. For other installations, update Kitia with the tool you used to install it.
 
@@ -32,13 +32,13 @@ For one-off runs, use `npx --yes @grasdouble/kitia@latest` or `pnpm dlx @grasdou
 
 Run `kitia dashboard` to manage installed resources, native plugins, and marketplace offers. Its tabs are **Catalog** (`I`) and **Marketplace** (`M`). Catalog shows installed resources; Marketplace shows installed native plugins, with **Add** opening registered marketplace offers and **Manage Marketplace** on this main screen opening marketplace registrations. In Catalog, **Add** opens discovery from configured catalogs, and **Manage Catalog** manages catalog sources (`G`). Without a global install, run `npx --yes @grasdouble/kitia dashboard` instead.
 
-Run `kitia web` from your project to search and filter the project and user inventories, inspect installation details, and preview and audit installed files. If the browser does not open automatically, use the private URL printed in the terminal. Press `Ctrl+C` to stop.
+Run `kitia web` from your project to use the same dashboard in your browser, with the same keys and mouse. If the browser does not open automatically, use the private URL printed in the terminal. Leave the dashboard, or press `Ctrl+C` in the terminal, to stop. To copy text, select it with Shift held, or Option on macOS, then press `Ctrl+C`. The page needs a computer screen: phones and screen readers are not supported.
 
-Use **Getting started** to reopen the browser guide. If an inventory needs migration, stop the session, follow the command shown in the notice, and relaunch it.
+Press `?` to reopen the guide. If an inventory needs migration, stop the session, follow the command shown in the notice, and relaunch it.
 
-In dashboard **Catalog**, manage installed resources: ordinary skill updates follow the upstream version selected by `gh skill update`, independently of the catalog pin; agents and instructions update to the catalog pin. Use **Revisions** to select a commit for an explicit replacement, uninstall tracked resources, or explicitly remove unmanaged files. Choose **Add** to search configured Kitia catalogs, preview indexed sources, inspect revisions, and install a plugin package or standalone resource. Local Web keeps **Browse resources** and **Inventory** as separate sections. Dashboard **Marketplace** combines installed native plugins with native marketplace offers; **Add** opens offers and **Manage Marketplace** manages registrations. Offers are not app extensions. Use client and marketplace selectors to scope offers and contextual actions to install or manage registrations. Review the scope and affected paths before confirming any plugin action. Use the dashboard or CLI to override local conflicts.
+In dashboard **Catalog**, manage installed resources: ordinary skill updates install the latest commit on the default branch of the catalog's repository, even when the catalog pin is older; agents and instructions update to the catalog pin. Use **Revisions** to select a commit for an explicit replacement, uninstall tracked resources, or explicitly remove unmanaged files. Choose **Add** to search configured Kitia catalogs, preview indexed sources, inspect revisions, and install a plugin package or standalone resource. **Marketplace** combines installed native plugins with native marketplace offers; **Add** opens offers and **Manage Marketplace** manages registrations. Offers are not app extensions. Use client and marketplace selectors to scope offers and contextual actions to install or manage registrations. Review the scope and affected paths before confirming any plugin action. Use the dashboard or CLI to override local conflicts.
 
-In dashboard **Catalog → Manage Catalog**, add a GitHub repository or start from a preset, edit its discovery rules, and import or export catalog definitions as JSON. Local Web keeps its **Catalogs** section. Use **Refresh** on a catalog or **Refresh all** in the toolbar to rebuild indexes without changing installed files. Removing a catalog keeps its installed files.
+In dashboard **Catalog → Manage Catalog**, add a GitHub repository or start from a preset, edit its discovery rules, and import or export catalog definitions as JSON. Use **Refresh** on a catalog or **Refresh all** in the toolbar to rebuild indexes without changing installed files. Removing a catalog keeps its installed files.
 
 - **Basic** discovers skills recursively under `skills/**/SKILL.md`.
 - **Custom** maps selected repository-relative paths for skills, agents, and instructions. Multiple paths can be registered in one catalog.

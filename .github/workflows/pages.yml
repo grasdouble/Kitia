@@ -29,12 +29,10 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Generate dashboard screenshots
-        run: pnpm web:screenshots:update:termless
-      - name: Install Chromium for local web capture
+      - name: Install Chromium for the screenshots
         run: pnpm --filter @grasdouble/kitia-web exec playwright install --with-deps --only-shell chromium
-      - name: Generate local web screenshot
-        run: pnpm --filter @grasdouble/kitia-web run screenshots:update:local-web
+      - name: Generate the screenshots
+        run: pnpm web:screenshots:update
       - run: pnpm --filter @grasdouble/kitia-web run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

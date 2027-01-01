@@ -2,7 +2,7 @@
 
 For standalone skills, agents, and instructions, `kitia preview <kind> <id> --audit` and `kitia install <kind> <id> --audit` opt in to deterministic checks of pinned text before preview or installation. Native plugins have a [separate, read-only audit workflow](#catalog-plugins). The checks are local pattern matches; the audit does not execute resource content, contact a scanning service, or make an exhaustive security assessment.
 
-For skills, the audited text is the resource's `SKILL.md` entrypoint. For agents and instructions, it is the pinned Markdown resource file. Auxiliary skill files are not included in this initial audit. Findings identify a rule, file and line, and are warnings rather than a claim that malicious intent has been proven. Any finding blocks an audited install. Incomplete coverage also blocks installation; preview reports findings and coverage without blocking the preview.
+For skills, the audited text is the resource's `SKILL.md` entrypoint. For agents and instructions, it is the pinned Markdown resource file. Auxiliary skill files are not included in this initial audit. Findings identify a rule, file and line, and are warnings rather than a claim that malicious intent has been proven. The CLI writes each one as `WARNING <file>:<line> [<rule>] <message>`, in the review, in the preview, and before the error of a blocked install. Any finding blocks an audited install. Incomplete coverage also blocks installation; preview reports findings and coverage without blocking the preview.
 
 The same gate applies to replacing an already tracked installation with `kitia install … --ref … --audit`: Kitia audits the selected revision before writing any runtime destination or updating the inventory. The native dashboard requests an audit for installs and previews, including selected-revision replacements. A collection signature identifies a signer and verifies integrity; it does not attest to the safety of upstream content or replace this audit.
 
@@ -37,8 +37,7 @@ Unlike an audited standalone installation, native plugin installation is
 not gated by a preview report: the selected client controls installation
 and may use a different revision. Marketplace overrides and external files
 are not part of this package audit. The dashboard requests the audit when
-previewing a plugin from Add or Marketplace; local Web requests it from Browse
-resources.
+previewing a plugin from Add or Marketplace.
 
 See the [native plugin guide](native-plugins.md#preview-versions-and-installation-are-separate)
 for what the indexed commit, version label, and native offer each control.

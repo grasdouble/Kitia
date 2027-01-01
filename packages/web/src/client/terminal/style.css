@@ -1,0 +1,6 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+html, body, #terminal { height: 100%; margin: 0; overflow: hidden; }
+body { background: #16181d; color: #fff; }
+.notice { position: fixed; inset: 0; z-index: 10; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1rem; text-align: center; background: rgb(22 24 29 / 88%); }
+.notice p { margin: 0; max-width: 40rem; }
+.notice button { font: inherit; padding: .4rem 1rem; }

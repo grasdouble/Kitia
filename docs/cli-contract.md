@@ -5,14 +5,122 @@ catalog's resource content and the CLI's internal JavaScript organization.
 Report version 1 identifies the JSON wire format and is independent of the
 package version.
 
+## CLI contract for the new package
+
+The I9 package includes `inspect` and top-level `--version` and groups command
+families in top-level help. It retains the documented command families and
+version-1 report envelope, with the compatibility decisions below:
+
+- No arguments still select `dashboard`, and `web --no-open` is retained. Update
+  notices remain interactive only.
+- `--non-interactive` is removed from every command and is an unknown option. Scripts
+  accept a change with `--yes`. Selectors and the dashboard only open when standard
+  input and standard output are both terminals.
+- `migrate` remains an explicit maintenance command, including dry run and apply;
+  it is now listed in top-level help. There are no historical migrations to apply.
+- `preview` still inspects pinned catalog source; `versions` still reports catalog
+  history. Native marketplace-offer previews stay in the dashboard. Installed
+  plugins are inspected through native client inventory, not as arbitrary files.
+- `--json` uses the existing command-specific formats. Discovery returns an array
+  with standalone source fields in snake case and native plugin fields in their
+  existing casing; JSON warnings go to stderr. Standalone `check`, `doctor`, and
+  lifecycle dry runs use report v1. The immediate-directory inventory slice does
+  not become a second public inventory command; `check` remains the inventory
+  command.
+- Standalone `versions` prints at most 500 entries with commit identifiers,
+  committer dates, and subjects. It reads the pinned Git repository rather than
+  calling `gh api`; it may need to fetch a missing checkout or object. It does
+  not change the shared history limits or the native plugin history format.
+- Standalone skills use the shared reviewed-file lifecycle instead of delegating
+  to `gh skill`. Installs use the catalog pin. Ordinary updates use the upstream
+  HEAD, including companion-only changes, without refreshing the catalog index.
+  Dry runs now report the actual installed, overwritten or removed paths, not
+  `delegate_install`/`delegate_update` commands. The v1 schema still applies, but
+  automation that matched delegated actions or GitHub CLI errors must migrate.
+  The Changeset requests a major bump for that behavioral change at cutover;
+  `inspect` and `--version` by themselves are additive.
+- Standalone `install`, `update`, and `uninstall` ask for
+  [confirmation](#confirmation-and-scripts), which scripts give with `--yes`.
+- Standalone `check` reports managed installations only, as the shipped command
+  does. Pipe the dashboard, for example `kitia dashboard | cat`, to see unmanaged
+  copies in both scopes;
+  their presence does not affect the exit status. Catalog refresh saves skill
+  trees and destination-specific agent and instruction fingerprints; `check`
+  compares those with the installation record without fetching from a remote.
+  A different commit with no comparable fingerprint is unknown, not available.
+  There is no standalone runtime probe in `check`; native plugin checks remain
+  delegated to their client.
+
+The table maps public commands to package capabilities. Without a terminal, the
+dashboard prints the inventory of both scopes. Internal handler records are not public
+CLI output contracts.
+
+| Shipped CLI commands retained | Private capability modules from I4–I7 |
+|---|---|
+| `dashboard` (default), `web`, `self-update`, `migrate` | Launchers and package maintenance remain host concerns; no I8 change |
+| `check` | `inventory` lists immediate directories in one root; it is not the installed-inventory report. Native inventory uses the application plugin use cases. |
+| `list`, `search`, `show` | `catalogs` filters configured catalog indexes, including per-client native offers |
+| `preview`, `versions`, including catalog `plugin` variants | `source-inspection` handles pinned preview, audit, and revisions. The combined private helper is not the shipped history limit or output contract. |
+| `install`, `update`, `uninstall`, including native variants; `enable plugin`, `disable plugin` | `installations` supplies reviewed standalone lifecycle; `plugins/lifecycle` supplies reviewed native lifecycle. Its consent and result records are not the public lifecycle dry-run report. |
+| `catalog list/add/remove/refresh/import/export`, including preset additions | `catalog-management` calls the application registry use cases; edit and freshness helpers do not add public CLI subcommands |
+| `plugin list`, `plugin marketplace list/browse/add/update/remove`, `plugin install/update/uninstall/enable/disable` | `plugins` wraps marketplace discovery, browsing and registration operations; the native application also supplies inventory and lifecycle operations |
+| `contribute`, `plugin contribute add/update` | `contributions` supplies preview, review and confirmed submission for standalone and native requests |
+| `doctor`, `validate` | `diagnostics` supplies diagnostics reports and human rendering; the host owns compatibility with the shipped report envelope and exit codes |
+| `collection import/export` | `collections` supplies pinned collection file operations; existing signing and trust options are unchanged |
+
+### Running version and help
+
+`kitia --version` prints just the running package version and a newline to
+stdout, exits 0, and does not start a dashboard, load configuration, or contact
+the registry. It must appear alone; extra arguments produce a stderr diagnostic,
+empty stdout, and exit 1. It has no short form. Top-level
+`--help` and `-h` still work without loading configuration and describe the new
+commands. The dashboard still displays the current version and check for
+new releases in their normal interactive flows.
+
+### Inspecting an installed copy
+
+```sh
+kitia inspect skill .agents/skills/review/SKILL.md
+kitia inspect agent .claude/agents/review.md --scope user --file .claude/agents/review.md
+kitia inspect instruction .github/instructions/review.instructions.md --target ../project
+```
+
+`inspect <skill|agent|instruction> <entry-path>` audits the current local bytes
+without configuration, catalog access, or writes. It accepts both managed and
+unmanaged copies. Unlike the file trees of the dashboard, CLI inspection
+requires the exact entry path to identify one copy without an interactive
+selector. Paths use forward slashes and are relative to the selected root. A
+skill entry must be `<directory>/SKILL.md`; agents and instructions are Markdown
+files. Skills audit the containing directory, including companion files; agents
+and instructions audit only the selected entry.
+
+Project scope defaults to the current directory and accepts `--target <dir>`.
+`--scope user` uses the home directory and cannot be combined with `--target`.
+Skills and agents support both scopes. Instructions are Project-only. Native
+plugins are not supported by this command. Paths may not traverse outside the
+root, and symlinked entries and directories are rejected. Local audit shares the
+interactive inspection read limits, skip reasons, and findings. An audit is not
+a safety guarantee.
+
+The human-readable report on stdout shows audit coverage, findings and skips,
+then the inspected file paths. `--file <path>` appends the preview of exactly
+one listed root-relative path; without it, no source contents are printed. Exit
+0 means complete coverage with no findings, 2 means findings or incomplete
+coverage, and 1 means invalid arguments or an inspection failure (diagnostic on
+stderr, empty stdout). No `--json`, catalog, revision, or contribution options
+are accepted. `kitia inspect --help` prints usage and exits 0 without inspecting
+anything. Use `preview` for pinned source and `contribute --installed` to propose
+local changes; neither command changes meaning.
+
 ## Public surface and defaults
 
 The public surface consists of the `kitia` command, documented options and
 defaults, and the machine-readable output described below. In a repository
-checkout, the executable is `app/dist/kitia.js`; in the published package
+checkout, the executable is `packages/kitia/dist/kitia.js`; in the published package
 archive it is `dist/kitia.js`. From a checkout, run
 `pnpm --filter @grasdouble/kitia run build` before using
-the executable. The other JavaScript modules in `app/dist/` are implementation
+the executable. The other JavaScript modules in `packages/kitia/dist/` are implementation
 details, not a supported JavaScript SDK.
 Human-readable messages, terminal colors, spacing and interactive layouts are
 not machine interfaces.
@@ -24,19 +132,19 @@ release is announced in a separate modal; failed checks are silent. On matching
 global npm or pnpm installations, choose **Update** to close the dashboard and
 run the package manager. The dashboard reopens in the same terminal after a
 successful update. Choose **Later** to keep using the installed version.
-Other commands and non-interactive dashboard launches skip the notice.
+Other commands, and a dashboard launched without a terminal, skip the notice.
 Press `?` in the dashboard to reopen the getting-started guide.
 
 | Command family | Contract |
 |---|---|
 | `list`, `search` | Discover resources; support `--catalog`, `--kind`, `--tag`, `--status`, and `--license`; `--json` retains its existing array format |
-| `show`, `preview` | Human-readable inspection; an omitted kind uses the normal ambiguity rules |
-| `install`, `update`, `uninstall` | Mutate only when requested; `--dry-run --json` returns a plan, not an executed operation |
+| `show`, `preview` | Human-readable inspection, with the source path at its commit and its address on GitHub; an omitted kind uses the normal ambiguity rules |
+| `install`, `update`, `uninstall` | Review the change, then ask for [confirmation](#confirmation-and-scripts) unless `--yes` or `-y` is passed, which still prints the review; `--dry-run` prints the plan and changes nothing, and `--json` makes it machine-readable |
 | `versions <kind> <id>` | List up to 500 newest GitHub commits affecting a skill entrypoint or an agent/instruction Markdown file, with abbreviated SHA, committer date and commit subject; supports `--catalog` |
 | `contribute <kind> <id>` | Review and propose an unmanaged artifact, or use `--installed` to propose local changes to its original GitHub catalog; `--preview-only` never sends files |
-| `dashboard` | Interactive Catalog and Marketplace tabs; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
-| `web [--no-open]` | Start a local browser session to search and inspect inventories and catalog resources |
-| `self-update [--yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` is passed |
+| `dashboard` | Interactive Catalog and Marketplace tabs, or a list of the inventory when standard input or output is not a terminal; `A` opens catalog or marketplace discovery, `G` manages source catalogs or native marketplaces; `U`/Delete request confirmed update/uninstall actions |
+| `web [--no-open]` | Show the terminal dashboard in a browser, from a private local session |
+| `self-update [-y \| --yes]` | Install the latest Kitia release using the package manager that owns the running global npm or pnpm installation; confirm first unless `--yes` or `-y` is passed |
 | `check` | Report installation state; `--json` returns a versioned report |
 | `doctor` | Read-only diagnostics; network probes require `--network` |
 | `validate` | Strict validation of all catalog sources |
@@ -53,25 +161,54 @@ strict across the complete configured set.
 ### Proposing an unmanaged artifact
 
 Run `kitia contribute <skill|agent|instruction> <id>` with the identifier from
-`kitia check`, or select the unmanaged artifact in the dashboard or local web
+`kitia check`, or select the unmanaged artifact in the dashboard
 inventory. The CLI defaults to project scope; use `--scope user` for the home
 inventory or `--target <dir>` for a different project. Use `--catalog <name>`,
 `--copy <path>`, and `--destination <dir>` to select a configured catalog, a
 detected local entry file, and a catalog discovery directory. Repeat
-`--exclude <path>` to omit optional skill files. `--preview-only` can run without
+`--exclude <path>` to omit optional skill files; a path that is not in the copy is
+refused. `--preview-only` can run without
 a terminal when these selections are supplied explicitly. `--title` and
-`--body` can set PR text; the CLI has no non-interactive submission option.
+`--body` can set PR text; the CLI cannot submit without a confirmation in a terminal.
 The pull request title defaults to `feat(<kind>): add <id>`. It also serves as
 the commit subject. Custom titles must follow Conventional Commits, for example
-`feat(skill): add review`.
+`feat(skill): add review`, on one line of at most 256 characters; the description
+takes at most 65,536. A possible secret in either one is refused, as in the
+files. The commit carries the name and the `noreply` address of your GitHub
+account, not your local Git identity, and runs no local hook or signature.
+Contributions use github.com, whatever host `GH_HOST` names, and Git logs in with
+your `gh` account only.
 
 Kitia proposes one new artifact at a time. An agent or instruction contributes
 one Markdown file; a skill includes its required `SKILL.md` and reviewed
 companions. Git-ignored companions, Git metadata, and common caches are
 excluded by default. Review the exact paths and text, or the size and digest
-for binary files. Links and detected secrets block submission; secret scanning
-does not guarantee that no secrets are present. Each file is limited to 2 MiB,
+for binary files. Detected secrets block submission; web addresses do not, unless
+they contain a password (`scheme://user:password@host`). A placeholder such as
+`password`, `<password>`, `${PASSWORD}`, `***`, or `xxx` is not a password. Secret
+scanning does not guarantee that no secrets are present.
+
+In a file, a value given to a name such as `password`, `token`, `secret`, or
+`api_key` also blocks, with or without quotes, from 12 characters on. These do not:
+
+- **A placeholder:** the forms above, `[REDACTED]`, and a phrase that only has the
+  words of one, such as `your-api-key-goes-here` or `changeme-please`. One other word
+  or digit is enough to block, as in `your-api-key-9f8Ab27cQe`.
+- **A reference to a variable:** `$NAME`, `${NAME}`, `%NAME%`, `process.env.NAME`,
+  `os.environ['NAME']`, `os.getenv('NAME')`, and the like. A default value beside it,
+  as in `process.env.NAME || '...'` or `${NAME:-...}`, is checked like any other, also
+  on the next lines. An expression too long to be read whole blocks.
+
+Each file is limited to 2 MiB,
 with an 8 MiB total and at most 512 entries per skill.
+
+In the dashboard, the form lists the configured catalogs, the local copies, and
+the directories where the chosen catalog finds new artifacts; `R` reads them
+again. The review has three pages, which `Tab` goes through: the files with their
+tree, the title and description of the pull request (`T`, `B`), and the excluded
+files. `/` finds a file and `Space` leaves it out or takes it back. `S` checks
+the files and the repository once more before the last question; if anything
+changed, it shows the new proposal instead.
 
 The catalog must already discover the selected directory or use the Basic
 layout. Kitia does not change Custom mappings or replace cataloged artifacts.
@@ -79,7 +216,12 @@ The review shows the published identifier, the base branch and commit, and the
 push repository, its visibility, and any planned fork. GitHub CLI authentication
 is required. Confirm after reviewing: Kitia creates a ready-for-review pull
 request from a dedicated branch in the target repository or a personal fork.
-Artifacts are visible in the push repository as soon as GitHub receives them,
+Without write access, Kitia uses your existing fork of the catalog, also a renamed
+one, or plans a new one; the review says which. It creates that fork only after
+you confirm the pull request, never for a review or `--preview-only`. A catalog
+that forbids forks, or an internal one, needs write access or a fork that you
+already have. If the pull request then fails, the next review reuses the fork and
+its branch. Artifacts are visible in the push repository as soon as GitHub receives them,
 even if opening the pull request fails. Changes to the proposal require a new
 review. Retry the same proposal if a branch was created but the pull request
 could not be confirmed. Kitia never merges the PR or changes the local copy;
@@ -88,11 +230,12 @@ it remains unmanaged after merge.
 ### Proposing changes to an installed artifact
 
 Run `kitia contribute <skill|agent|instruction> <id> --installed`, or select
-**Propose local changes** in the dashboard or local web inventory. Use
+**Propose local changes** in the dashboard inventory. Use
 `--scope user` for user skills and agents and `--catalog <name>` to disambiguate
 recorded installations. Kitia selects the only changed copy automatically. If
 multiple copies have eligible changes, or one copy cannot be verified,
-explicitly choose a verified changed copy. A non-interactive preview lists
+explicitly choose a verified changed copy. In the dashboard, files of a skill can
+also be left out of the proposal. Without a terminal, a preview lists
 those choices and requires `--copy <path>`; it also accepts `--copy` to inspect
 a specific recorded copy without inspecting the others. If nothing eligible
 changed, Kitia stops without publishing.
@@ -101,6 +244,10 @@ Add `--preview-only` to review without sending anything. The installation lock
 fixes the repository and artifact path; `--destination` cannot override them.
 The original GitHub catalog must still be configured with the same repository
 and artifact mapping.
+
+The result is indexed as a refresh would do before it can be sent. A proposal
+that would make the catalog unreadable, or change which other artifacts it
+offers, is blocked with the reason.
 
 Review the exact additions, modifications and deletions before confirmation.
 Kitia records all safely installed regular files from the exact catalog skill
@@ -135,41 +282,52 @@ installed copy and project working tree are not changed.
 private, per-launch session URL and attempts to open it in the default browser
 unless `--no-open` is supplied. Keep the URL private. The project is fixed to
 the working directory at launch, and the user scope is the user's home
-directory. Press `Ctrl+C` to stop. The browser inventory supports search,
-kind/catalog/license filters, installation details, and read-only preview and
-audit of installed skills, agents, and instructions. Unmanaged resources are
-hidden by default in both scopes. Select **Show unmanaged resources** to include
-them in the list and search results without changing inventory totals.
-**Browse resources**
-searches the configured catalog indexes and opens the pinned source files,
-their entry-file audit, and the GitHub commit history. Catalog previews require
-access to the configured source; skill previews and revision history use the
-GitHub CLI. Browser installation uses the catalog pin by default; choose a
-commit from **Revisions** to install another revision. Skills and agents default
-to user scope; instructions only support project scope. **Inventory** also
-supports ordinary skill updates using the upstream version selected by
-`gh skill update`, independently of the catalog pin; agents and instructions
-update to the catalog pin. **Revisions** lets you select a commit for an
-explicit replacement. Changing a tracked revision preserves that scope's
-destinations. Review the scope, paths, and revision
-before confirming. Removing unmanaged files requires a second confirmation.
-Install and inventory operations show their progress and refresh the inventory
-after partial results. Retrying a local update conflict requires separate
-consent for the listed files; changed files or mismatched provenance block
-the retry. A GitHub CLI overwrite requires separate consent for the reported
-destination. The **Catalogs** section supports presets and Basic/Custom
-discovery, editing and removing definitions, checking and refreshing indexes,
-and importing or exporting version 1 catalog JSON. Review and select imports
-before writing; duplicates are reported and failed index refreshes leave the
-new definitions configured. Removing a catalog does not uninstall resources.
+directory.
+
+The page shows the terminal dashboard, drawn by the running command: the same
+screens, keys, and mouse as `kitia dashboard`, described below. Everything this
+document says of the dashboard applies to it. What differs is around it:
+
+- **Session:** the dashboard starts with the first page that opens the URL.
+  Reloading or closing the page keeps it running with the same screen. One page
+  shows it at a time: the latest one takes over, and the previous one says so.
+- **End:** leaving the dashboard, with `Q` for example, stops the command. So does
+  `Ctrl+C` in the launch terminal. The page says why it ended.
+- **Reload:** `F5` and `Ctrl+R` reload the page, on every system. The dashboard uses
+  neither.
+- **Links:** a link asks before it opens in a new page. The question names the site
+  and shows the full address, and only `http` and `https` addresses open.
+- **Size:** the font shrinks to keep 140 columns and 50 rows. In a window that is
+  still too small, the dashboard says so, as in a terminal.
+- **Copy and paste:** hold Shift, or Option on macOS, to select text with the
+  mouse. `Ctrl+C` copies the selected text; without a selection it goes to the
+  dashboard, which it leaves. Paste as usual in the browser. A large text is sent
+  in parts, and the dashboard receives all of it, as in a terminal. If the command
+  does not take what was typed or pasted, the page says so. In the browser and in a
+  terminal with bracketed paste, which almost all have, a pasted text only goes into
+  a text field: it does not answer a question or press a shortcut. When a paste stops
+  before its end for 5 seconds, its text is dropped, and so is what comes next, until
+  the end of the paste or 5 more seconds without input. `Esc` and `Ctrl+C` act at
+  once, and end the paste. A pasted text, or the rest of it, is still read as keys:
+  - in a terminal without bracketed paste;
+  - when it comes after those 10 seconds without input;
+  - when it comes after an `Esc` or a `Ctrl+C` that arrives on its own. Kitia cannot
+    tell the key from the same character inside the copied text, when the terminal
+    delivers that character apart from the rest and, for a plain `Esc`, nothing
+    follows for 25 ms;
+  - when it comes after the sequence that ends a paste (`ESC [201~`) inside the copied
+    text, delivered apart from the real end.
+
+  When the real end of a paste is cut after its first byte and the rest takes more than
+  25 ms, Kitia reads an `Esc`, drops the text, and reads the rest of that sequence as
+  keys. The browser page removes these characters from a copied text, and so do many
+  terminals.
+- **Clipboard export:** uses the clipboard of the machine that runs the command.
+- **Not supported:** phones, screen readers, and a layout that follows the window.
+
 The local HTTP API is internal and not part of the public CLI compatibility
 contract.
 
-The browser shows the running Kitia version and checks for a newer release.
-The **Getting started** guide can be reopened and shares its first-run marker
-with the dashboard. When inventory migration is required, the browser names
-affected scopes and shows the command to run from the launch project; it
-does not migrate on its own. The update notice links to the release notes.
 For an eligible global installation, confirming an update closes the local
 session before invoking the owning package manager. A successful update starts a
 new session in the same project with a fresh private URL. Kitia opens the new URL
@@ -179,7 +337,7 @@ installations get manual update instructions.
 
 `kitia self-update` leaves local dependencies, one-off caches, linked
 checkouts, and installations of unknown or ambiguous origin untouched.
-Confirmation is required; pass `--yes` when no terminal is attached. If you
+Confirmation is required; pass `--yes` or `-y` when no terminal is attached. If you
 run Kitia without installing it, use `npx --yes @grasdouble/kitia@latest` or
 `pnpm dlx @grasdouble/kitia@latest` instead. Restart Kitia after updating.
 This command updates Kitia itself, not installed skills, agents, or instructions.
@@ -197,7 +355,7 @@ Preview a catalog plugin at its indexed commit with
 A package shared by several clients needs no client selection. If a name refers
 to different packages in the same catalog, select the repository-relative
 package directory with `--path`. The optional `--client` filter is still accepted.
-In the dashboard's **Catalog** tab and local Web's **Browse resources**, select
+In the dashboard's **Catalog** tab, open **Add**, select
 a plugin and choose **Preview / audit** directly. Choose the client only when installing.
 The preview reads the verified package directory, not the native installation
 or a floating branch. Choose **Revisions** from Catalog (`V` in the dashboard)
@@ -224,17 +382,21 @@ configuration and code to review; binary or oversized files, symlinks, and
 submodules can limit coverage. This report does not certify safety or attest
 to the version a native client will install.
 
-In the terminal dashboard, **Install** from **Add** opens the
-standard **Install Options** dialog. Use `Tab` to move between controls and
-`Enter` or `Space` to activate them. Select one client and, where available,
-a native scope. **Validate** opens a review without making changes. If the
-marketplace is not registered, confirm registration before reviewing and
-confirming installation separately.
+In the terminal dashboard, **Install plugin** from **Add** opens **INSTALL
+OPTIONS**: choose one client and one of its scopes, then **Validate**. If the
+marketplace is not registered in that client, a first confirmation shows its name
+and source; the confirmation of the installation follows. Nothing changes until
+you accept both, and `Esc` returns to the options. While a native operation is
+running, the dashboard says so and ignores every key and click until it ends or
+asks for a confirmation; `Ctrl+C` still quits. A command that Claude asks to
+approve is shown in full, page by page when it is long, and can only be approved
+from its last page. Kitia stops a client
+command that does not finish within 45 seconds and reports it as an error.
 
 Kitia catalogs discover supported native marketplace manifests alongside
 standalone skills, agents, and instructions. Catalog add and refresh only
 index metadata. The CLI lists each native offer separately so that scripts can
-select its client and marketplace. The dashboard Add and local Web Browse views group offers that resolve to the same package path and name in the same catalog
+select its client and marketplace. The dashboard's Add view groups offers that resolve to the same package path and name in the same catalog
 revision. The details show each client's installation state, scope, and
 activation, or report that the native inventory is unavailable. Choose a client
 before reviewing an install. Identical names alone do not group packages.
@@ -248,13 +410,23 @@ kitia check --kind plugin --client claude
 ```
 
 For a native installation, if the selected client has not registered the
-marketplace, Kitia first asks to register its GitHub repository, then separately
-reviews the selected package installation. Canceling the second step leaves
-the confirmed registration in place. Copilot Project activation uses
+marketplace, Kitia asks to confirm the installation, then separately to register
+its GitHub repository. Both confirmations come before any change: canceling
+either one leaves that client untouched. A confirmed registration stays in place
+if the installation then fails, or if you decline a command that Claude asks to
+approve. Copilot Project activation uses
 [repository settings](#copilot-repository-activation) instead. Kitia refuses
-to reuse a same-named marketplace pointing elsewhere. The index describes
+to reuse a same-named marketplace pointing elsewhere, and to install when it
+cannot read the client's registrations. The index describes
 the catalog revision; the native client selects and installs the package
 version.
+
+For Claude Code and Oh My Pi, `--scope` is required: each scope is another
+installation, and Kitia does not choose one. Without it, `install`, `update`,
+`uninstall`, `enable`, and `disable` name the scopes to choose from and stop before
+any question. Only a Claude plugin that has no scope, such as a synced one, needs
+none. For Copilot, `install` uses `user` by default, and the other actions take no
+scope.
 
 From the installed inventory, use the native plugin's client and scope with
 `update plugin`, `uninstall plugin`, `enable plugin`, or `disable plugin`.
@@ -293,7 +465,10 @@ kitia plugin install review-tools@team-tools --client claude --scope project
 clients and includes marketplaces detected in configured catalog indexes, even
 before registration. With `--json`, these groups are in `groups`; the existing
 `marketplaces` array still represents native registrations. The option is not
-combined with `--client`.
+combined with `--client`. A marketplace that a client reports as built in shares
+a group only when a configured catalog declares its source. In `marketplaces`,
+`unsupportedContributionSource` marks a Claude registration that reads a custom
+path, a sparse checkout, one commit, or a direct URL.
 
 Registration requires an existing native marketplace manifest at the selected
 source. `.agents` is a possible source directory, never a package install
@@ -306,9 +481,8 @@ provided. Repeat `--client` with `marketplace add` to confirm one source for all
 selected clients. Registrations run independently, with one result per client.
 The command exits with status 1 if any selected client could not be registered;
 successful registrations are not rolled back. In the dashboard, manage installed
-packages from **Marketplace**; in local Web, use **Inventory**. Use the dashboard's
-**Marketplace** tab and **Manage Marketplace** subview to manage registrations
-and browse offers. The dashboard and local Web group recognized registrations
+packages from the **Marketplace** tab, and use its **Manage Marketplace** subview to manage registrations
+and browse offers. The dashboard groups recognized registrations
 by source and offers by plugin name within each source. **Add to clients…**
 reuses the source and confirms the whole selection once, with a separate result
 for each client. Other native mutations still target one client at a time.
@@ -342,7 +516,7 @@ policy. Kitia does not run a global install or change an existing user
 activation. A project declaration does not create a separate installed copy or
 pin a version. Repeat the action from each project that needs the plugin.
 
-This works from dashboard Add and local Web Browse. The native
+This works from dashboard Add. The native
 marketplace install route also supports Project for a registered GitHub
 marketplace. To remove a repository activation, remove its `enabledPlugins`
 entry; native uninstall is a separate action on the shared installation.
@@ -364,6 +538,8 @@ confirmation. Kitia does not bypass policy refusals. Removing the last
 Claude marketplace declaration can uninstall its plugins and delete their
 saved data; removing an Oh My Pi marketplace retains installed plugins.
 Copilot CLI can refuse removal while plugins from that marketplace remain.
+Kitia shows the consequence for the selected client before confirmation, and
+refuses to remove a marketplace that the client reports as built in.
 Native sessions may need a reload or restart to apply changes.
 
 ### Contribute a plugin to a marketplace
@@ -402,17 +578,24 @@ match the package version. Unrelated entries are left untouched. If another
 client uses that same package directory, its manifest is not edited. Binary
 files are identified by their size and SHA-256. Symlinks, unsafe paths,
 Git-ignored files, installed dependencies, and empty directories must be
-resolved locally instead of omitting parts of a package. A detected potential
-secret blocks submission; review is not an exhaustive audit.
+resolved locally instead of omitting parts of a package. A package has the limits
+of a skill: 2 MiB per file, 8 MiB in total, and 512 files and directories. A
+detected potential secret blocks submission; review is not an exhaustive audit.
 
 An authenticated `gh` session is required even for preview. `--preview-only`
 does not create remote state. Omit it in an interactive terminal to review
 and explicitly confirm the pull request. In the dashboard, open the **Marketplace**
 tab (`M`), then press `G` for **Manage Marketplace** and `C` on the selected marketplace.
-In local Web, select **Contribute plugin** for the marketplace. The dashboard
-uses the displayed suggested PR title and description; the CLI and Web let
+Choose the registration, a new plugin or an update, the editable directory, and
+the package path or plugin name. The review then shows the changes as patches,
+and offers the pull request on its last page.
+The dashboard
+uses the displayed suggested PR title and description; the CLI lets
 you edit them. A stale package, target, or base requires a new review. Kitia
-opens a pull request using the catalog repository or a verified fork; it never
+opens a pull request using the catalog repository or a verified fork, which it
+creates only after you confirm. The marketplace manifest keeps its layout: a new
+plugin adds one entry with its source and version, and an update changes only the
+version that the entry already declares. Kitia never
 merges, installs, updates, or activates a native plugin as part of this flow.
 
 ## Resource installation
@@ -423,7 +606,7 @@ where Kitia writes an artifact, not which clients can discover it. Skills
 default to `standard`; agents and instructions default to `copilot`.
 
 | Destination | Skills: project / user | Agents: project / user | Instructions: project only |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `standard` | `.agents/skills/` / `~/.agents/skills/` | — | — |
 | `copilot` | `.github/skills/` / `~/.copilot/skills/` | `.github/agents/<id>.agent.md` / `~/.copilot/agents/<id>.agent.md` | `.github/instructions/<id>.instructions.md` |
 | `claude` | `.claude/skills/` / `~/.claude/skills/` | `.claude/agents/<id>.md` / `~/.claude/agents/<id>.md` | `.claude/rules/<id>.md` |
@@ -445,27 +628,80 @@ and instructions, use `--destination copilot` or
 scope. Updating does not add destinations or silently remove resources absent
 from the catalog. `--force` remains explicit and does not bypass path safety,
 operation locks, or unsupported inventory formats.
-JSON maintenance previews imply non-interactive behavior. For an ordinary skill
-update, Kitia uses `gh skill update` for the named skill in each tracked
-destination. GitHub CLI chooses the upstream version independently of the
-catalog snapshot. Kitia passes `--unpin` only to
-copies that are pinned; the pin is released when GitHub CLI applies an update.
-New installs are still pinned. Without `--force`, ordinary skill updates do not
-re-download an already-current skill. If the installed `SKILL.md` is missing
-or no longer has matching source metadata, reinstall or replace it with an
-explicit revision. Agents and instructions still update to the catalog pin.
+
+`install` can be repeated, for example by a setup script with `--yes`. An agent or instruction
+that is already in its destination exactly as the catalog has it is recorded, and
+the command succeeds. A missing tracked file is restored. A different file is
+refused with `LOCAL_CONFLICT`; `--force` replaces it. For a skill, any existing file
+of it is refused without `--force`, which replaces the files that the catalog ships
+and leaves the others in the directory. The review names those that an older Kitia
+recorded, and they leave the lock. `--force` never writes outside the chosen
+destinations. Installing every tracked copy again after a catalog refresh brings
+them to the new revision, for a skill with `--force` only; a choice that leaves a
+tracked copy out is refused.
+
+`install` warns on standard error about a resource that is marked Proprietary or
+that declares no license. In a JSON plan, the warning is in `warnings`, with the
+code `WARNING`, and the status stays `ok`.
+
+`--dry-run` prints what `install`, `update`, or `uninstall` would do, one line per
+resource and per removed file, and asks nothing. It fails as the operation would,
+for example on a conflict or on an audit that blocks.
+
+Neither `update` nor `uninstall` deletes a file that the catalog did not ship. Kitia up to 5.3.2
+could record files that it found next to a skill. For a copy that such a version
+wrote, Kitia compares the lock with the installed Git revision: other files stay
+on disk, leave the lock, and are listed in the review as kept. When that revision
+can no longer be read, `uninstall` only removes the skill's `SKILL.md`, and
+`update` treats the other files as yours. The revision of one copy never stands for
+another one: this also applies to a copy without a recorded revision of its own, next
+to a copy that has one. An update restores a missing
+file. It reports a file of yours, at a path the new revision
+needs, as a conflict, which `--force` replaces. `uninstall` ignores missing files
+and removes the directories of the skill that it leaves empty.
+
+An update follows a file that becomes a directory, a directory that becomes a file,
+and a name that only changes its case or its Unicode form, also on a disk that does
+not tell those names apart. When it fails, the files and their names are as before.
+A directory that holds other files is never removed to
+make room, even with `--force`. When the new revision has no `SKILL.md` any more, the
+update is refused and the skill stays: refresh the catalog, which then reports it as
+removed.
+
+A resource identifier has at most 64 lower-case letters, digits, and single dashes,
+as the inventory of every version requires. A skill whose directory has another name
+is listed, and its installation is refused.
+
+`update` without a name updates what it can. It then names each resource that
+left its catalog, or whose catalog cannot be read, and exits with `1`. The same
+identifier cannot be installed from two catalogs.
+
+The inventory in `.agents/kitia-lock.json` can come from a cloned project, so
+Kitia refuses the whole file, and changes nothing, when it holds an unknown field
+or a path outside the destinations of its resource. An inventory of a newer
+version asks for a compatible version of Kitia. It names the repository with the
+case that the catalog uses, as Kitia 5 needs, and is compared without it.
+
+A client directory such as `~/.claude` can be a symbolic link to another
+directory of the same root. A link that leaves the root or that leads into a `.git`
+directory, the directory of a skill that is a link, and an installed file that is a
+link are refused. `update` and `uninstall`
+only look at the paths of the resources that Kitia manages, so another link in a
+client directory does not prevent them.
+
+JSON maintenance previews do not write files. Ordinary skill updates review the
+upstream HEAD independently of the catalog snapshot. New installs use the
+catalog pin; ordinary agent and instruction updates also use that pin.
 
 Explicit `uninstall --catalog` resolves its selector against the selected
 target's installed inventory, including catalogs no longer registered; other
 catalog selectors remain limited to registered sources.
 
 `kitia versions <kind> <id> [--catalog <name>]` supports skills, agents, and
-instructions. It uses `gh api` against the GitHub commits endpoint, filtered
-to `<source_path>/SKILL.md` for skills and the exact Markdown file path for
-agents and instructions. History covers commits affecting that file only;
-supporting files are not listed. Results are newest first and bounded to five
-pages of 100 commits; displayed dates are commit committer dates. GitHub CLI
-authentication and network access are required.
+instructions. It reads pinned Git history for `<source_path>/SKILL.md` for skills
+and the exact Markdown file for agents and instructions. Supporting files are not
+listed. Results are newest first, show committer dates, and are limited to 500
+entries. A missing checkout or object may require a fetch.
 `kitia install <kind> <id> --ref <sha-or-prefix>` and the corresponding
 targeted `kitia update <kind> <id> --ref <sha-or-prefix>` use that commit for
 this operation without changing the catalog index pin. This is an explicit
@@ -479,12 +715,15 @@ rejected. Full 40-character commit SHAs remain accepted.
 `check`, interactive inventory and skill update plans compare installations
 with the last saved catalog indexes, without GitHub requests. A catalog
 refresh records the full skill tree SHA and the expected installed-file
-fingerprints for agents and instructions. Unrelated commits do not count as
+fingerprints for agents and instructions, as the commit holds them, whatever
+the line endings of the local copy. It follows the default branch of the
+repository and makes a damaged local copy again. Git never asks for credentials.
+Unrelated commits do not count as
 updates; changes to a skill's supporting files do. If an older index or
 installation lacks the data for comparison, Kitia reports an unknown update
 status instead of guessing. Refresh older catalogs to populate the fingerprints.
-After a native skill update, the inventory shows its tree SHA and does not
-offer the same catalog tree again if GitHub CLI installed a different version.
+After a skill update, the inventory stores the reviewed source tree and does
+not offer the same catalog tree again when it has already been checked.
 An audited `install --ref` replacement of a tracked resource audits the selected
 revision before any destination or inventory write. If the audit blocks, every
 tracked destination in the chosen scope remains unchanged.
@@ -517,9 +756,8 @@ coverage limits.
 generic commands with `--catalog <source-name>`.
 Omitting scope preserves project defaults. User scope supports skills and
 agents, resolves the target with Node.js `os.homedir()`, and rejects `--target`.
-Skill delegation specifies `--dir` explicitly at both scopes so upstream
-defaults cannot change managed locations. Existing `.agents/skills/` installs
-are recognized as Standard without moving files or rewriting their inventory.
+Existing `.agents/skills/` installs are recognized as Standard without moving
+files or rewriting their inventory.
 Inventories and operation locks are target-local, so the two scopes are
 managed independently. Inventory format upgrades are explicit; see
 the [inventory migration guide](inventory-migrations.md).
@@ -549,19 +787,22 @@ while list or contextual-action focus is active; Search, filter menus, and modal
 retain their own keyboard input. The footer and panel hint show the paging
 shortcut only while the details pager can receive it.
 Preview uses a dedicated screen below the dashboard header and opens directly
-on source-file content, not an initial tree page. With enough terminal width
-and height, source files occupy the main pane on the left; the right sidebar
-stacks `AUDIT REPORT` above `SOURCE TREE`. On narrow or short terminals, one
-focused pane fills the available content area instead. Press `S`, `A`, or `T`
-to focus source, audit, or tree; `Tab` cycles those panes and `Shift+Tab` cycles
-backward. Left/Right or PageUp/PageDown navigate only the focused pane. Each
-pane retains its own page when focus changes, and pagination adapts to the
-available pane width and height. Enter or Esc closes Preview.
+on source-file content, not an initial tree page. A left sidebar stacks
+`SOURCE TREE` above `AUDIT REPORT`, and source files occupy the main pane on the
+right. Press `S`, `A`, or `T` to focus source, audit, or tree; `Tab` cycles
+source, audit, tree, and then the commits when they are listed, and `Shift+Tab`
+cycles backward. Left/Right or PageUp/PageDown navigate only the focused pane.
+Each pane retains its own page when focus
+changes, and pagination adapts to the available pane width and height. Enter or
+Esc closes Preview. `/` searches the files: `Enter` keeps the filter, while
+`Esc` abandons the search, lists every file again, and returns focus to the
+previous pane; the next `Esc` closes Preview. A preview that is still loading
+when it is closed never replaces the screen or dialog opened after it.
 The source pane groups its title, page counter, and filename into a distinct
 header above a theme-colored divider. The audit and tree panes likewise separate
 their existing title and page counter from the body with one divider row; they
 do not gain filename rows. Header rows are reserved separately from each pane's
-body pagination, including in narrow and short-terminal layouts.
+body pagination.
 Preview preserves Markdown source bodies, including tables, rules, frontmatter,
 and fenced examples. Source-only syntax colors distinguish Markdown headings,
 emphasis, links and code, plus comments, keywords, strings and other supported
@@ -612,30 +853,38 @@ installed native plugins by default; its **Add** action opens offers from native
 marketplace registrations, and **Manage Marketplace** opens registration
 management. Native marketplace offers are separate from app extensions. The selected
 tab has a thin underline. Catalog and Marketplace have separate management
-subviews. In Catalog, the Project and User cards report managed and unmanaged
-counts; Updates reports its count plus current and warning totals.
+subviews. In Catalog and Add, the Project and User cards report managed and
+unmanaged counts; Updates counts the pending updates of managed resources in both
+scopes, with their current and warning totals.
 Catalog and Add combine a bordered Search field with outlined Kind,
 Catalog, and License selectors, in that visual order. Rounded outlined action
 buttons use semantic primary, danger, and neutral emphasis. Keyboard navigation
-follows the visible control order. Below 40 terminal rows, these controls use
-compact single-row fields with side borders and no top or bottom borders; at
-shorter heights, dashboard summaries also switch to a compact presentation.
-These are terminal-rendering conventions, not pixel-identical browser controls.
+follows the visible control order, except in installed Catalog (see below). These
+are terminal-rendering conventions.
 
 Catalog and Add use joined list/details workspaces. Installed Catalog columns are
 `RESOURCE`, `KIND`, and `STATUS`; Add columns are `RESOURCE`, `KIND`, `CATALOG`,
 and `INSTALLED`. The User/Project switch is separate from the table; there is no
-scope column. On wide terminals, the list and selection details share a divider;
-on narrow terminals, they stack. Installed Catalog details include the catalog
-label, license, status, full revision, paths, source location, and resource
-metadata. Add details include description, catalog, license, installed scopes,
+scope column. The list and selection details share a divider. Installed Catalog
+details list the catalog, license, seven-character installed revision,
+installation destinations, installed paths, issues, the unmanaged removal note,
+and the source repository and path, with the resource actions below them. Add
+details include description, catalog, license, installed scopes,
 and pinned source. Long values wrap instead of being silently truncated;
 PageUp/PageDown paginate clipped details without changing selection.
 
-Manage Catalog uses a searchable, sortable table. Search matches catalog names
-and repository URLs; `Sort by` cycles through Default, Name, Status, Resources,
-and Installed. The selected catalog contains its details and Edit, Refresh, and
-Remove actions; Add and Presets remain above the table. Marketplace shows
+Manage Catalog uses a searchable, sortable table under the installation cards.
+Search matches catalog names and repository URLs, and `Escape` clears it.
+`Sort by` cycles through Default (the order in which catalogs were added), Name,
+Status, Resources, and Installed. The list appears at once with the cached
+resource counts and shows each catalog's state (`CHECKING` while its repository
+is read, then `UP TO DATE`, `OUTDATED`, or `UNKNOWN` when it cannot be reached).
+Details for the selected catalog, which `D` hides, hold its Edit, Refresh, and
+Remove actions; Back to Catalog, Add catalog, Presets, Refresh all, Import, and
+Export remain above the table. `Tab` goes through the section tabs, search,
+sort, actions, and the list, and the selection, search, sort, and details
+visibility stay while other pages are visited. A search selects its first match.
+Only `Delete` opens the removal, not `Backspace`. Marketplace shows
 installed native plugins; Add opens native offers,
 and Manage Marketplace handles registrations, refresh, removal, and contribution.
 
@@ -647,19 +896,37 @@ or the proprietary-license Add warning color. CLI text tables retain their
 existing format.
 
 The dashboard groups keyboard hints into Actions, Filters, Display, and
-Navigation in the bordered `SHORTCUTS` panel. Short or narrow terminals pack
-groups onto the same line when there is room. Search shows its own filtering hints,
-and modals keep their context-specific shortcut panels.
+Navigation in the bordered `SHORTCUTS` panel. Search shows its own filtering
+hints, and modals keep their context-specific shortcut panels.
 Use `I` for Catalog and `M` for Marketplace from any dashboard section. In Catalog, `A` opens Add and `G` opens Manage Catalog.
 In Marketplace, `A` opens marketplace offers and `G` opens Manage Marketplace. Press `Esc` from Add or a
 management subview to return to its parent list. Use `Q` to quit the dashboard.
-In Manage Catalog, use `Shift+I` to import catalog configuration. These
-dashboard navigation changes do not alter CLI commands or local Web navigation.
+Letters also work with Shift or Caps Lock, except where the capital has its own
+command: `Shift+U` updates every skill, `Shift+R` refreshes every catalog or
+reloads the marketplaces, and `Shift+I` imports catalogs in Manage Catalog.
+In Manage Marketplace, `A` registers a source, `+` adds the selected one to other
+clients, `R` refreshes it, `Delete` removes it, and `C` proposes a plugin to it. These
+dashboard navigation changes do not alter CLI commands.
+`↑`/`↓` wrap from one end of a list to the other in installed Catalog, Add,
+installed plugins, Manage Catalog, and the revision chooser; they stop at the
+ends in Manage Marketplace and marketplace offers. They also move the selection
+while a list's search field is being edited. The mouse wheel moves the selection
+one row per notch and stops at the ends, except in Manage Catalog, where it
+wraps. In Manage Marketplace and marketplace offers, `PgUp`/`PgDn` scroll the
+details when they do not fit their pane; otherwise they move the selection by the
+number of rows shown and stop at the ends. `Tab` stops only at the rows a list
+currently shows, in list order; the installed Catalog list is a single stop.
+
+The dashboard needs at least 140 columns and 50 rows. Below either size it shows
+only **Terminal too small** with the current and required dimensions and, when
+they fit, how to quit. Keys, clicks, and the wheel are discarded and never
+replayed; `q` or `Ctrl+C` quits. Growing the terminal back restores the screen,
+filters, selection, and any open dialog or editor. Longer lists and details
+scroll. `kitia web` shrinks its font to keep this size.
+
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
 controls. The panel reserves its full height before pane pagination is sized.
-Below 12 terminal rows, the shortcut frame temporarily occupies the screen;
-pane contents and independent page state return when the terminal is resized.
 These presentation changes do not change CLI command syntax, options, output
 contracts, or audit semantics.
 Human-readable CLI tables also adapt to terminal width; piped output retains
@@ -683,7 +950,19 @@ Catalog shows unmanaged artifacts by default. Use the **Hide unmanaged** /
 **Show unmanaged** button beside the scope switch or press `H` to toggle them.
 The setting applies to all kinds and scopes and combines with the other Catalog
 filters. It changes only the result list and selection, not inventory totals,
-installed files, or non-interactive CLI output.
+installed files, or the output of the CLI.
+
+In installed Catalog, `Tab` starts at the tab bar, where `←`/`→` change section,
+then visits the scope switch, **Hide unmanaged**, the search and filters, the
+toolbar, the actions of the selection, and the list as one stop. `D` hides or
+shows the details, `K`, `C`, and `L` cycle the Kind, Catalog, and License
+filters, `U` updates the selection, and `Delete` uninstalls it or removes an
+unmanaged copy; `Backspace` does too once the search query is empty. The default
+order lists unmanaged copies first, then tracked resources by catalog, kind, and
+ID; **Sort by** also offers Name and Kind. Search, filters, sort, selection,
+details, and unmanaged visibility are kept while you visit other pages.
+Switching between User and Project clears the search, filters, sort, and
+selection.
 
 In the dashboard, new skill and agent installs default to **User**. Open
 **Scope** to see **User** first and choose **Project** if needed. If the
@@ -703,23 +982,58 @@ originating Catalog or Add view. These buttons also work with `Tab` and `Enter`
 or `Space`; `Esc` cancels when no menu is open. Validate and Replace do not
 execute anything until confirmed. After installing, Catalog keeps
 the active filters and selected resource.
-Update and uninstall confirmations show the tracked destination paths.
+A key pressed with Alt answers no question of the dashboard and starts no action, such as
+updating every resource. Terminals send `Escape`
+followed at once by another key in the same way, so that key is ignored too.
+Before you can see a question, a key or a click does not answer it; only `Escape` and
+`Ctrl+C` act, and leave it. For that, the dashboard asks the terminal for a cursor position
+report after it draws the question, and takes no answer until the report comes. This also
+holds in the browser, and when a slow connection separates your terminal from the
+dashboard, with two exceptions:
+
+- **A terminal multiplexer on the remote machine**, such as tmux or GNU Screen, sends the
+  report itself as far as we know, before your own terminal shows the question. What you
+  type ahead over a slow connection can then still answer it. This was reproduced with a
+  stand-in that answers in this way, not with a real multiplexer.
+- **A terminal that never sends a report** gets its first question answered after about
+  5 seconds. From then on, a key counts as soon as the question is drawn.
+
+What you send once a question is shown is an answer, however soon, and so is a key that you
+still hold. A double click does not accept two dialogs in a row where the second one removes
+files for good, approves a command of Claude Code, uninstalls a plugin, or imports catalogs:
+its button is not where the previous one was. A double click on a commit in the list of
+revisions is not covered: it can choose the commit and accept its update. The update to a
+chosen commit starts on **Cancel**, which `Enter` then takes.
+Update and uninstall confirmations show the tracked destination paths. The final
+review of the dashboard also names the source catalog, resource,
+and repository, the source revision (marked as selected, with the catalog pin
+unchanged, when it was chosen from history), and the target root.
 Instructions remain project-scoped. In Add, `F` enters
-search mode; while searching, all typed characters—including `T`, `S`, and `L`—
-are query text, and `Enter` applies the query. Outside search mode, `F` starts
-search, `C`/`K` cycle catalog/kind, and `L` cycles license within the active
-Catalog/Kind scope. Search and all three filters intersect when selecting visible
-resources. A stale license value advances to the first available value rather
-than appearing unchanged. Changing catalog or kind resets License to `ALL`.
-`Esc` while searching clears the query and License filter while preserving
-Catalog and Kind; opening Add with `A` likewise clears query and License while
-preserving Catalog and Kind. Tag and status remain resource
-metadata, but do not have Catalog browser filter controls.
-In installed Catalog, `L` cycles license within the active Catalog/Kind scope;
-license and text filters intersect, while `C`/`K` retain their paired cycling
-behavior. `Esc` from Catalog search clears only the text query; it preserves
-Catalog, Kind, License, and unmanaged visibility. While search is active, `L` and `H`
-are query text.
+search mode; while searching, all typed characters—including `T`, `S`, `L`, `Q`,
+`I`, `M`, and `?`—are query text, and no page shortcut acts. `↑`/`↓` still move
+the selection, while `PgUp`/`PgDn` do not scroll the details. `Enter`, `Tab`, or a
+click on a control ends the search and keeps the query. `Esc` while searching
+clears the query and License filter, preserves Catalog and Kind, and stays in
+Add. Outside search mode, `F` starts search, `C`/`K`/`L`/`T`/`S` cycle catalog,
+kind, license, tag, and status, and `O` cycles the sort order. Search and all
+filters intersect when selecting visible resources, and changing the query or a
+filter selects the first result. License matches as `--license` does: `MIT` also
+lists `MIT OR Apache-2.0`. It offers the values that can match the active Catalog
+and Kind, and changing either one resets License to `ALL`. Each
+filter also opens a menu under its control with a click, or with `Enter` or
+`Space` once it has `Tab` focus: arrows move, `Enter` or `Space` chooses, `Esc`
+or an outside click closes it without a change, and `Tab` closes it and moves to
+the next control. Reopening Add restores the query, filters, sort, and selection
+for as long as the dashboard runs.
+Installed Catalog search matches every
+space-separated term, in any order and ignoring case, against the scope,
+catalog, kind, ID, name, status, description, and issue codes and paths.
+Each installed Catalog filter menu offers only the values that the other filters
+leave listed. `K` and `L` cycle through the same values as their menus; `C`
+cycles the catalogs of the selected kind. All filters intersect with the search
+text. `Esc` from Catalog search clears only the text query; it preserves Catalog,
+Kind, License, and unmanaged visibility. While search is active, `L` and `H` are
+query text.
 `V` on a skill opens its pinned commit history.
 Choosing a commit in Add applies that full SHA to this install only; choosing
 one in installed Catalog applies it to the confirmed update. Neither
@@ -736,7 +1050,11 @@ are warnings, not a safety guarantee. These interactive presentation changes do
 not change CLI command syntax, options, output contracts, or audit semantics.
 Selected-resource details expose license status and, when source provenance is
 available, the pinned repository/path/commit. Missing license metadata is shown
-as undeclared; incomplete pin metadata may show as unknown.
+as undeclared; incomplete pin metadata may show as unknown. An installation
+records the license in its lock as `license_status`, and each update refreshes it.
+Installed Catalog shows the license that the catalog tells, or the recorded one
+once the catalog no longer lists the resource. A lock written without a license
+stays valid. The License filter of installed Catalog matches as in Add.
 
 In installed Catalog, `INSTALLED FOR` lists the destinations matching the selected
 artifact's recorded or detected paths, including unmanaged copies in recognized
@@ -751,26 +1069,30 @@ and managed records without a source association display `-`.
 
 In Catalog, use **Refresh inventory** (`R` in the dashboard) to rescan both
 project and user installations without changing their files or refreshing catalog indexes.
-The CLI equivalent is a fresh `kitia dashboard --non-interactive` invocation.
+The CLI equivalent is a dashboard whose output is piped, for example
+`kitia dashboard | cat`, which prints the inventory.
 **Update all** below the filters updates only managed skills marked **Update
 available**, regardless of display filters. It covers both scopes in the
-dashboard (`Shift+U`) and the active scope in local web. It does not override
+dashboard (`Shift+U`). It does not override
 local conflicts or refresh catalog indexes. Use `kitia update --available-skills`
 for the CLI equivalent in the project scope, or pass `--scope user` for the
-user scope. `--dry-run --json` produces a plan; `--force` is not supported
+user scope, with `--yes` in a script. `--dry-run` prints a plan; `--force` is not supported
 with this selector. Plain `kitia update` also updates managed agents and
 instructions.
-From installed Catalog, `U` updates the selection and `Delete` uninstalls it.
-Use `A` to open Add from Catalog and `G` to open Manage Catalog. There, `A`
-adds a catalog, `P` opens the preset picker for Matt Pocock, Anthropics, or GitHub
-Awesome Copilot, `Delete`
+From installed Catalog, `U` updates the selection and `Delete` uninstalls it or
+removes an unmanaged copy. Use `A` to open Add from Catalog and `G` to open Manage Catalog. There, `A`
+adds a catalog, `P` opens the preset picker for Anthropics, Matt Pocock, GitHub
+Awesome Copilot, or Blender Skills, `Delete`
 removes the selected catalog, `E` edits its name, repository, setup mode and
 custom paths, `R` refreshes the selected catalog, `Shift+R` refreshes all catalogs,
 `Shift+I` opens a multi-line JSON text area for import, and `X` copies the
-current configuration to the system clipboard.
-In the preset picker, use `↑`/`↓` to choose a catalog, `Enter` to add it, and
-`Esc` to cancel.
-Paste a complete JSON object and press `Ctrl+S` to review its catalog list.
+current configuration to the system clipboard. Removal preselects the selected
+catalog and asks for confirmation. A refresh shows a working dialog and then the
+number of resources indexed; `S` shows the failures.
+In the preset picker, which shows each repository, use `↑`/`↓` to choose a
+catalog, `Enter` to add it, and `Esc` to cancel.
+Paste a complete JSON object in the version-1 registry format (`catalog_version`,
+`sources`) and press `Ctrl+S` to review its catalog list.
 Use `↑`/`↓` to navigate, `Space` or `Enter` to toggle a catalog, then press
 `Ctrl+S` again to import the selected entries. Existing names or repositories
 are marked and excluded from the selection; use `Esc` to return to the pasted
@@ -778,8 +1100,10 @@ configuration or cancel.
 Clipboard export requires the platform clipboard utility (`pbcopy`, `clip`,
 `wl-copy`, or `xclip`).
 The management screen compares each local index's commit with its repository's
-default-branch HEAD; unreachable repositories show `UNKNOWN`. Refresh updates
-metadata indexes only; use `U` in installed Catalog to update installed resources.
+default-branch HEAD; unreachable repositories keep their cached resource
+count, and show `UNKNOWN`.
+Refresh updates metadata indexes only; use `U` in installed Catalog to update
+installed resources.
 
 The edit dialog is prefilled from the selected catalog. In custom mode, use
 `↑`/`↓` to select a path, `Delete` to remove it, `A` to add a file or directory,
@@ -817,12 +1141,38 @@ reinterpreted as another kind.
 
 
 
+### Confirmation and scripts
+
+For a skill, an agent, or an instruction, `install`, `update`, and `uninstall` print a
+review and ask for confirmation. The review names the target root, the source revision,
+the files to change, the files that Kitia keeps, and the local changes that `--force`
+replaces. `--yes`, or `-y`, prints the same review to standard output and applies the
+change without asking, also when `install --ref` replaces a tracked copy. It does not
+replace `--force`: a local conflict, files of another resource, or a requested audit
+that blocks still stop the command, before any review is printed.
+
+A question needs a terminal on both standard input and standard output. Without one and
+without `--yes`, the command changes nothing, names `--yes` in its error, and exits
+with `1`. A `--dry-run`, and a command with nothing to change, print no review and ask
+nothing.
+
+`-y` is the only short option besides `-h`. Native plugins, marketplaces, and
+contributions refuse both forms: they always ask in a terminal.
+
 ## User-registered catalogs
 
-The interactive dashboard adds a user catalog with `N`, then asks for a name,
-HTTPS GitHub URL, and setup mode. Press `R` to choose a user catalog to remove;
-its repository URL appears beside its name. Confirm before Kitia deletes its
-local definition and index. Installed artifacts from that source stay in place.
+In Manage Catalog, `A` adds a user catalog by asking for a name, an HTTPS GitHub
+URL, and a setup mode (chosen with `←`/`→`), then, for Custom, a list of kind
+and path entries; each step is checked before the next one. `Delete` removes the
+selected catalog after confirmation. A preset is saved, from the CLI or the
+dashboard, as `Anthropics`, `matt-pocock`, `github-awesome-copilot`, or
+`blender-skills`.
+The dashboard indexes the repository before saving an added
+or edited catalog, including one added from a preset, and saves nothing when that
+fails; it reports the number of resources indexed. A rename
+drops the index and clone kept under the former name. Removal in a dashboard
+deletes the definition, the index, and Kitia's clone of the repository. Installed
+artifacts from that source stay in place.
 
 - **Basic** discovers nested `skills/**/SKILL.md` entries and Markdown resources
   in `agents/`, `.agents/agents/`, `.claude/agents/`, `.github/agents/`,
@@ -836,29 +1186,55 @@ local definition and index. Installed artifacts from that source stay in place.
   an explicit kind and repository-relative path. Skills use the directory
   containing `SKILL.md`; agents and instructions use a Markdown file. IDs come
   from the basename.
+- **Frontmatter** that is not strict YAML, such as `description: Use when: it breaks`,
+  does not exclude a skill or an agent: its `name`, `description`, and `license` are
+  read line by line, and nothing else. Without a `name` and a `description`, the
+  refresh of the whole catalog fails and keeps the previous index. The frontmatter
+  of an instruction must be strict YAML, because it decides where the instruction
+  applies; otherwise the refresh fails too. Preview, audit, and installation use the
+  file as it is.
 
 The dashboard inventory scans the project and user installation locations
 listed above, plus `.agents/agents/` and `.agents/instructions/` for unmanaged
 discovery only. Files without a Kitia installation record appear with catalog
 `-` and status `unmanaged`; Kitia does not update or uninstall them as managed
-resources. Their detected paths appear in the description.
+resources. Their detected paths appear in the description. A `SKILL.md` directly in
+a skills directory is not a skill. The dashboard refuses to remove an unmanaged copy
+through a symbolic link, or a directory that holds a file tracked by Kitia, whatever
+the case of its name. It reads the files before the first of its two questions, and
+again after the second answer: it removes nothing if they differ.
 
 `kitia catalog add <name> <https-github-url>` performs Basic setup without the
-dashboard. Both paths clone the repository temporarily, pin the index to its
-current commit, then store only metadata and user path mappings under
-`~/.config/kitia/` (or `$KITIA_CONFIG_DIR`). Artifact bodies remain upstream.
+dashboard. Both paths clone the repository into `source-catalogs/repositories/`
+under `~/.config/kitia/` (or `$KITIA_CONFIG_DIR`) and pin the index to its
+current commit. The registry and indexes hold only metadata and user path
+mappings; artifact bodies stay in the repository and its clone. Kitia reuses a
+clone only when its stored origin is exactly the configured repository URL: a Git
+`url.<base>.insteadOf` rule still applies to network access without affecting
+that check, while a clone with another or an additional origin URL is refused
+with `origin does not match`.
 Each source is independent; `catalog list` displays user-managed sources, and
-`catalog remove <name>` removes only a user source definition/index. It does
-not remove already-installed artifacts; tracked installations can still be
-removed with `uninstall <kind> <id> --catalog <name>`.
+`catalog remove <name>` removes a user source definition, its index, and Kitia's
+clone of the repository, so the name can be registered again for another
+repository. It does not remove already-installed artifacts; tracked
+installations can still be removed with `uninstall <kind> <id> --catalog <name>`.
+`catalog add` and `catalog import` also replace any clone left under the name of
+the catalog they register.
 
-`kitia catalog export <file>` writes the version-1 catalog registry, including
-Basic/Custom modes and path mappings, without repository contents.
-`kitia catalog import <file>` validates the complete file and merges its
+`kitia catalog export <file>` writes the version-1 catalog registry
+(`catalog_version`, `sources`), including Basic/Custom modes and path mappings,
+without repository contents. The dashboards export and import the same format;
+other shapes, including `{version, catalogs}`, are refused.
+`kitia catalog import <file>` refuses a file larger than 2 MiB, and the dashboard
+refuses a larger pasted text. It validates the complete file and merges its
 definitions into the current registry. Entries that conflict with an existing
 catalog name or repository are skipped individually; non-conflicting entries
-are imported. CLI output and the dashboard import summary identify added and
-ignored catalogs, including the reason each entry was skipped. The import
+are imported. Changes of the registry made at the same time wait for each other, and
+a registry that is a symbolic link stays one; when the file it leads to is missing,
+the change is refused. Repositories compare without case, a trailing slash, or `.git`.
+CLI output and the dashboard import summary identify added and ignored catalogs,
+including the reason each entry was skipped; the dashboard summary also lists
+refreshed catalogs with their resource counts. The import
 refreshes newly added sources automatically. Refresh failures do not roll back
 the saved definitions; they appear in the CLI/dashboard summary, and the CLI
 exits nonzero if any new index could not be fetched. Retry with
@@ -875,9 +1251,10 @@ and metadata. The manifest contains no upstream resource content. The optional
 `--signing-key` reads an Ed25519 private PEM file and signs the canonical
 version-1 manifest before writing it.
 
-`kitia collection import <file> [--trusted-key <public-pem>]` validates the
-entire manifest and all catalog conflicts before publishing any files. The
-optional public PEM file is the importer's out-of-band approved key; the
+`kitia collection import <file> [--trusted-key <public-pem>]` refuses a file
+larger than 2 MiB or that is not valid JSON. It validates the entire manifest and
+all catalog conflicts before publishing any files. The optional public PEM file
+is the importer's out-of-band approved key; the
 manifest's `key_id` is its `sha256:` fingerprint (SHA-256 of DER/SPKI public
 key bytes), not a key or trust assertion. Signed imports fail closed without
 that key, on fingerprint mismatch, or after any signed-content alteration.
@@ -896,7 +1273,7 @@ later refresh may advance the index. Import does not fetch or install resources.
 [resource collections guide](resource-collections.md).
 
 
-In the dashboard and local web interface, **Refresh** starts a refresh for the
+In the dashboard, **Refresh** starts a refresh for the
 catalog it belongs to, and **Refresh all** is a separate toolbar action.
 `kitia catalog refresh <name>` refreshes one source, and
 `kitia catalog refresh --all` refreshes every user source. A refresh fetches the
@@ -906,8 +1283,8 @@ unchanged. The next inventory reads those fingerprints locally. Bulk refresh con
 individual failures and exits nonzero if any source failed.
 
 Discovery reads user indexes locally. Source resources resolve to the pinned
-upstream commit: skills delegate to `gh skill`, while agents and instructions
-are fetched and installed through Kitia's managed-file inventory. Multi-file
+upstream commit: skills, agents, and instructions are fetched and installed
+through Kitia's reviewed managed-file inventory. Multi-file
 installs and updates stage all replacements before publication and roll back on
 a write failure.
 
@@ -916,8 +1293,8 @@ a write failure.
 
 Machine-readable schemas ship with the package:
 
-- [Discovery arrays](../app/schemas/cli-discovery-v1.schema.json)
-- [Reports, version 1](../app/schemas/cli-report-v1.schema.json)
+- [Discovery arrays](../packages/kitia/schemas/cli-discovery-v1.schema.json)
+- [Reports, version 1](../packages/kitia/schemas/cli-report-v1.schema.json)
 - [Installation inventory formats and migrations](inventory-migrations.md)
 
 Discovery schema versions are identified by the schema filename; the public
@@ -928,7 +1305,7 @@ version in `schema_version`.
 Reports and discovery keep their version-1 envelopes and arrays. Source-backed
 resource identities include their configured catalog. External-resource
 previews include source identity; unknown inventory versions and resource kinds
-fail before any delegation.
+fail before any file operation.
 
 `list --json` and `search --json` emit a single JSON array on stdout, including
 an empty array when there are no results. Aggregate discovery entries include
@@ -947,8 +1324,9 @@ internally whitespace-normalized. A value that is not a valid single SPDX
 identifier or expression matches the upstream `license_status` exactly against
 the trimmed filter. Indexing preserves non-empty upstream `license_status`,
 uses `not-declared` when the upstream value is missing or blank, and adds
-normalized `license_spdx` only for a valid SPDX expression. Kitia never infers
-a missing license.
+normalized `license_spdx` only for a valid SPDX expression. An index or a
+resource collection saved without `license_spdx` gets it from `license_status`
+when it is read, without a refresh. Kitia never infers a missing license.
 
 
 `check --json`, `doctor --json`, and `install/update/uninstall --dry-run --json`
@@ -957,7 +1335,7 @@ emit one object with these required fields:
 | Field | Meaning |
 |---|---|
 | `schema_version` | `1` |
-| `command` | Requested operation; a delegated source plan uses `install` or `uninstall` |
+| `command` | Requested operation; a source plan uses `install` or `uninstall` |
 | `dry_run` | Whether this is an operation preview |
 | `status` | `ok`, `attention`, or `error` |
 | `resources` | Identities (`kind`, `id`, and `catalog` when source-backed), with `current`, `attention`, or `planned` status |
@@ -967,18 +1345,20 @@ emit one object with these required fields:
 | `errors` | Diagnostics containing a `code` and human-readable `message` |
 
 Check resource records include `issues` with `code` and affected `paths`.
-Current issue codes are `LEGACY_INSTALLATION`, `MISSING_FILES`,
+Current issue codes are `MISSING_FILES`,
 `LOCAL_MODIFICATIONS`, `REMOVED_FROM_CATALOG`, `DEPRECATED`,
-`UNSUPPORTED_RUNTIME`, `UPDATE_STATUS_UNKNOWN` and `UPDATE_AVAILABLE`.
+`UPDATE_STATUS_UNKNOWN` and `UPDATE_AVAILABLE`.
 Doctor reports additionally include `checks` with `id`, `status`
-(`ok`, `warning`, `error`, `skipped`) and `message`.
+(`ok`, `warning`, `error`, `skipped`) and `message`. Older releases also
+reported a `gh-skill` check; skills use Git, so it no longer exists.
 Reports for an explicit `--scope` additionally include `scope` and the absolute
 `target` root. Action paths remain relative to that root on every platform.
-Delegation actions include `command.program` and `command.args`; source previews
-do not claim to enumerate auxiliary files managed by `gh skill`.
-Current planned actions are `install`, `overwrite`, `unchanged`, `remove`,
-`forget`, `delegate_install` and `delegate_update`. `forget` removes tracking
-for an already missing entry point and has a null path.
+Older releases used `delegate_install` and `delegate_update` actions with
+`command.program` and `command.args`. Standalone reviewed-file plans no longer
+use those actions.
+Standalone planned actions are `install`, `overwrite`, `unchanged`, `remove`
+and `forget`. `forget` removes tracking for an already missing entry point and
+has a null path.
 
 Argument and execution errors in JSON mode also use the versioned report
 envelope. Partial discovery is different by design: stdout remains an array,
@@ -994,33 +1374,48 @@ so its ownership, conflict and path checks remain in force.
 ## Exit codes and errors
 
 | Operation | Success | Attention required | Execution/argument failure |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Human-readable `check` and `doctor` | `0` | `1` | `1` |
 | JSON `check` and `doctor` | `0` | `2` | `1` |
-| JSON lifecycle preview | `0` | N/A | `1` |
+| Lifecycle preview, as text or JSON | `0` | N/A | `1` |
 | Discovery | `0` | `1` for incomplete sources | `1` |
-| Other commands | `0` | N/A | Nonzero; other delegated `gh` failures may retain its exit code |
+| Other commands | `0` | N/A | Nonzero |
 
-For source-skill installation, a nonzero GitHub CLI result is reported as
-`GH_INSTALL_FAILED` and exits with status `1`; it does not reuse the delegated
-process status as the Kitia command's exit code. A failure to launch `gh` is
-reported as `GH_SPAWN_FAILED` and also exits with status `1`. The source-skill
-`preview` command may retain the delegated process status.
-If GitHub CLI refuses an install because the destination already exists,
-Kitia reports the conflict without automatically overwriting the folder.
+If an install finds another file in its destination, Kitia reports the conflict
+and does not overwrite it without `--force`.
 
 A doctor finding such as an unavailable executable is a diagnostic result
 requiring attention, not necessarily a failure to execute doctor itself.
 
 Defined codes include `INVALID_ARGUMENT`, `RESOURCE_NOT_FOUND`,
-`AMBIGUOUS_RESOURCE`, `LOCAL_CONFLICT`, `UNSUPPORTED_RUNTIME`,
-`CATALOG_UNAVAILABLE`, `OPERATION_LOCKED`, `STALE_OPERATION_LOCK`,
-`OPERATION_LOCK_CHANGED`, `UNSUPPORTED_INVENTORY_VERSION`,
-`INVENTORY_MIGRATION_REQUIRED`, `UNSUPPORTED_CATALOG_VERSION` and
+`AMBIGUOUS_RESOURCE`, `LOCAL_CONFLICT`, `AUDIT_BLOCKED`, `CATALOG_UNAVAILABLE`,
+`OPERATION_LOCKED`, `STALE_OPERATION_LOCK`, `OPERATION_LOCK_CHANGED`,
+`UNSUPPORTED_INVENTORY_VERSION`, `UNSUPPORTED_CATALOG_VERSION` and
 `UNSUPPORTED_RESOURCE_KIND`.
 Other catalog failures use `CATALOG_ERROR`; system failures can retain their
 system code. Consumers must handle unknown error codes as errors, without
 depending on the wording of `message`.
+
+Commands that write files have no JSON mode, so a refused or interrupted
+operation reports its lock failure as text and exits with `1`. `doctor --json`
+reports a lock left on the target as an `OPERATION_LOCKED` warning, or
+`STALE_OPERATION_LOCK` when the process that created it has exited.
+`OPERATION_LOCK_CHANGED` means that the lock was replaced while an operation
+ran: its files are written, and it appears only as a text error.
+
+A targeted lifecycle preview fails when the catalog it needs cannot be read.
+`check`, discovery and bulk updates warn with the same code instead:
+`CATALOG_UNAVAILABLE`, `UNSUPPORTED_CATALOG_VERSION` or
+`UNSUPPORTED_RESOURCE_KIND`. Lifecycle previews
+can also warn with `WARNING` (a license to check), `LOCAL_MODIFICATIONS` (`--force` would replace or remove local changes) and
+`CATALOG_RESOURCE_MISSING` (a bulk update skips a resource that left its
+catalog). An audited install that would be refused is an `AUDIT_BLOCKED` error, with
+exit code `1` and the findings in `messages`.
+
+`doctor --json` repeats its failed checks in `warnings` and `errors`. Their
+codes include `NODE_UNSUPPORTED`, `GH_UNAVAILABLE`, `MISSING_FILES`,
+`LOCAL_MODIFICATIONS`, `INSTALLATION_LOCK_INVALID` for an unreadable inventory,
+and the unsupported inventory codes above.
 
 ## Compatibility rules
 
@@ -1043,12 +1438,13 @@ Within report version 1:
 
 The schema version covers the wire format; the package version covers the
 implementation. Pin a full Git commit when callers need a reproducible CLI version.
+
 ## Catalog and inventory compatibility
 
 Inventory schema and migration details are documented in the
 [inventory migration guide](inventory-migrations.md). This contract only
 defines the CLI-visible behavior: unsupported inventory versions require
-explicit migration; unsupported resource kinds fail before delegation.
+explicit migration; unsupported resource kinds fail before any file operation.
 Unsupported catalog versions are reported explicitly.
 Discovery can preserve other available sources with a nonzero exit status;
 operations requiring an unsupported source fail. Use a compatible CLI instead

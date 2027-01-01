@@ -1,0 +1,22 @@
+{
+  "name": "@grasdouble/kitia-tui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./dashboard": "./src/dashboard/launch.js",
+    "./dashboard-session": "./src/dashboard/session.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 80 --branches 70 node --test"
+  },
+  "dependencies": {
+    "@grasdouble/kitia-application": "workspace:*",
+    "@grasdouble/kitia-domain": "workspace:*",
+    "@grasdouble/kitia-node-adapters": "workspace:*",
+    "@grasdouble/kitia-react-ui": "workspace:*",
+    "ink": "8.0.0",
+    "prismjs": "1.30.0",
+    "react": "19.3.1"
+  }
+}
