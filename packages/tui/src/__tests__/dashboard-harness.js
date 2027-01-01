@@ -7,6 +7,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay, setImmediate as yieldToInput } from 'node:timers/promises';
 
 import { cursorReports, keysCount } from './cursor-reports.js';
+import { fakeClients } from './fake-clients.js';
 import { quiet, stillTitle } from './quiet.js';
 
 const previousCi = process.env.CI;
@@ -236,6 +237,8 @@ async function quit(io, completion) {
   }
 }
 
+// Without the `env` of its own fake clients, a scenario runs where no client is installed: an environment without a PATH
+// would reach the ones of the system.
 export async function openDashboard(
   t,
   columns,
@@ -246,7 +249,7 @@ export async function openDashboard(
     plugins = [],
     otherCatalogs = [],
     custom,
-    env = {},
+    env,
     sourceRef = 'a'.repeat(40),
     ready = /Add (?:\(a\) )?│/,
     onboarded = true,
@@ -300,7 +303,7 @@ export async function openDashboard(
     ...io,
     project: join(root, 'project'),
     user: join(root, 'user'),
-    env: { ...env, KITIA_CONFIG_DIR: config },
+    env: { ...(env ?? (await fakeClients(t, {}))), KITIA_CONFIG_DIR: config },
     version: '1.0.0',
     fetch,
     titleInterval: stillTitle,

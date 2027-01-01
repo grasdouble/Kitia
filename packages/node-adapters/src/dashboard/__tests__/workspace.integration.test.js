@@ -328,7 +328,7 @@ test('a dashboard update runs the package manager from home, whatever the projec
   await writeFile(join(bin, 'npm'), npm, { mode: 0o755 });
   const { actions, takeUpdate } = create({
     entry,
-    env: { PATH: `${bin}:/bin`, KITIA_CONFIG_DIR: join(root, 'config') },
+    env: { PATH: bin, KITIA_CONFIG_DIR: join(root, 'config') },
     fetch: async () => ({ ok: true, json: async () => ({ version: '5.4.0' }) }),
   });
   assert.equal((await actions.checkVersion()).manager, 'npm');

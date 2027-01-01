@@ -7,6 +7,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { cursorReports, keysCount } from '../../__tests__/cursor-reports.js';
+import { fakeClients } from '../../__tests__/fake-clients.js';
 import { quiet, stillTitle } from '../../__tests__/quiet.js';
 import { waitForOutput } from '../../__tests__/wait-for-output.js';
 
@@ -89,7 +90,7 @@ async function dashboardFixture(t, { firstRun = false, projectAgent, userAgent }
     ...io,
     project,
     user,
-    env: { KITIA_CONFIG_DIR: config },
+    env: { ...(await fakeClients(t, {})), KITIA_CONFIG_DIR: config },
     version: '1.0.0',
     titleInterval: stillTitle,
     fetch: async () => ({

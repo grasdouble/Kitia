@@ -130,6 +130,11 @@ before(() => {
     if (windows) put(clients, `${client}.cmd`, '@exit /b 1\r\n');
     else unavailableClient(join(clients, client), clientMisuse);
   }
+  // Opening a contribution runs `gh`, and the notice of a new version runs the package managers.
+  for (const command of ['gh', 'npm', 'pnpm']) {
+    if (windows) put(clients, `${command}.cmd`, '@exit /b 1\r\n');
+    else chmodSync(put(clients, command, '#!/bin/sh\nexit 1\n'), 0o755);
+  }
   writeFileSync(join(consumer, 'package.json'), '{"private":true}\n');
   execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', archive], {
     cwd: consumer,

@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import test from 'node:test';
 
+import { fakeClients } from '../../__tests__/fake-clients.js';
+
 // Runs a dashboard on a real terminal, which only Python opens without another dependency. It ends the dashboard with a
 // signal, then tells how that left the terminal: whether what is typed is shown, edited by line, and can interrupt.
 const driver = String.raw`
@@ -49,14 +51,14 @@ wait_until(lambda: child.poll() is not None, 'still running')
 print(json.dumps({'before': before, 'during': during, 'after': modes(), 'code': child.wait()}))
 `;
 
-const host = (root, launch) => `
+const host = (root, launch, clients) => `
 import { homedir } from 'node:os';
 if (homedir() !== ${JSON.stringify(root)}) throw new Error('This is not the home of the test: ' + homedir());
 const { runDashboard } = await import(${JSON.stringify(launch)});
 process.exitCode = await runDashboard({
   project: ${JSON.stringify(join(root, 'project'))},
   user: ${JSON.stringify(root)},
-  env: { KITIA_CONFIG_DIR: ${JSON.stringify(join(root, 'config'))} },
+  env: ${JSON.stringify({ ...clients, KITIA_CONFIG_DIR: join(root, 'config') })},
   version: '1.0.0',
   fetch: async () => ({ ok: true, json: async () => ({ version: '1.0.0' }) }),
 });
@@ -71,7 +73,7 @@ async function endWith(t, signal, leaving = 'open') {
   await writeFile(join(root, 'config', 'onboarding-complete'), '1\n');
   await writeFile(join(skill, 'SKILL.md'), '---\nname: local-01\ndescription: Local.\n---\n');
   const script = join(root, 'dashboard.mjs');
-  await writeFile(script, host(root, new URL('../launch.js', import.meta.url).href));
+  await writeFile(script, host(root, new URL('../launch.js', import.meta.url).href, await fakeClients(t, {})));
   const { CI: _ci, ...environment } = process.env;
   const env = { ...environment, HOME: root, USERPROFILE: root };
   const python = spawn('python3', ['-c', driver, process.execPath, script, signal, leaving], { env });

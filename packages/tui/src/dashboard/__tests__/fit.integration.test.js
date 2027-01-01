@@ -232,7 +232,7 @@ test('Add shows every filter value in full at 140 × 50', async (t) => {
 
 test('the contribution form fits 140 × 50 with every field and its actions', async (t) => {
   // Without the GitHub CLI, the form says so.
-  const io = await open(t, { userSkills: ids('local', 2), env: await fakeClients(t, {}) });
+  const io = await open(t, { userSkills: ids('local', 2) });
   await waitFor(io, /›  local-01/);
   await click(io, 'Contribute');
   await waitFor(io, /Choose what to publish/);

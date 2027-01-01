@@ -6,6 +6,8 @@ import { PassThrough, Writable } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { fakeClients } from '../../__tests__/fake-clients.js';
+
 // Without colors, the title that changes color would draw nothing new.
 const { FORCE_COLOR } = process.env;
 process.env.FORCE_COLOR = '3';
@@ -32,7 +34,7 @@ async function session(t, options) {
     stdout,
     project: join(root, 'project'),
     user: join(root, 'user'),
-    env: { KITIA_CONFIG_DIR: join(root, 'config') },
+    env: { ...(await fakeClients(t, {})), KITIA_CONFIG_DIR: join(root, 'config') },
     version: '1.0.0',
     fetch: async () => ({ ok: true, json: async () => ({ version: '1.0.0' }) }),
     ...options,
