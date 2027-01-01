@@ -15,7 +15,7 @@
 ## Safe tests and probes
 
 - Never run `screen`, or anything else that resets the environment, such as `login` or `su`, for a test or a probe. On macOS, `screen` set `HOME` back to the real home, and a probe then deleted real files of the user.
-- Run the dashboard, and any other interactive probe, only with a temporary home and fake native clients (`claude`, `copilot`, `omp`). Before it starts, check from inside the child process that `os.homedir()` is that temporary home, and stop if it is not. Never read, write, or delete in the real home.
+- Run the dashboard, and any other interactive probe, only with a temporary home and fake native clients (`claude`, `copilot`, `omp`), and with `gh` and `npm install --global` faked or shadowed as well (`gh` can open a public PR or fork; the dashboard's new-version offer runs `npm install --global`, which would update Kitia on the user's machine). The temporary home contains neither. Before it starts, check from inside the child process that `os.homedir()` is that temporary home, and stop if it is not. Never read, write, or delete in the real home.
 - This applies to the director session and every worker; include it in worker briefs.
 
 ## New package architecture
