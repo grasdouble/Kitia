@@ -1,5 +1,76 @@
 # Changelog
 
+## 6.0.0
+
+### Major Changes
+
+- b768424: Rebuild Kitia around one dashboard for the terminal and the browser, with safer installs and updates
+  - **User-Facing**
+    - Breaking: `install`, `update`, and `uninstall` show a review and ask for confirmation in a terminal. In scripts, add `--yes` or `-y`: the same review is printed, and the change is applied without asking. Without a terminal and without it, they change nothing and fail. Local conflicts, ownership, and requested audits still stop them, and `--force` is still needed to replace a different file.
+    - Breaking: `--non-interactive` is removed from every command. Use `--yes` to accept a change, and pipe the dashboard, for example `kitia dashboard | cat`, to print the inventory.
+    - Breaking: `install`, `update`, and `uninstall` refuse an ambiguous identifier instead of opening a selector. Add its kind or `--catalog`.
+    - Breaking: `kitia web` shows the terminal dashboard in your browser, with the same screens, keys, and mouse, instead of a separate interface. A reload keeps the screen, and a link asks before it opens. Phones and screen readers are no longer supported.
+    - Breaking: the dashboard needs at least 140 columns and 50 rows. Below that, it only shows "Terminal too small" until you enlarge the terminal. In the browser, the font shrinks to fit.
+    - Breaking: the dashboard has two tabs, Catalog (`I`) for installed resources and Marketplace (`M`) for native plugins. From Catalog, press `A` to browse and add resources (previously `B`) and `G` to manage catalogs (previously `M`).
+    - Breaking: JSON dry runs of skills list the files to change instead of GitHub CLI commands. Update scripts that match `delegate_install`, `delegate_update`, or GitHub CLI errors. The version 1 report format is the same.
+    - Breaking: a JSON dry run that adds a copy of an agent or instruction at another revision than the tracked ones reports `CATALOG_ERROR` instead of `SHARED_SOURCE_PIN`.
+    - Breaking: a catalog configuration larger than 2 MiB is not imported, and a client directory that links into a `.git` directory is refused.
+    - Teams: Kitia 5.3.3 cannot update or uninstall a skill that this version installed or updated, so upgrade together. Agents and instructions are not affected.
+    - Skills are previewed, installed, and updated with Git, without the GitHub CLI. Only contributions and `doctor` still use it, and `doctor` no longer reports the `gh-skill` check.
+    - Use `kitia inspect` to audit one installed skill, agent, or instruction, and `kitia --version` to print the running version.
+    - In the dashboard, sort installed and available resources, and filter available ones by tag and status.
+    - `update` and `uninstall` keep files that the catalog did not ship, also those that Kitia 5.3.2 or older recorded with a skill, and name them in the review. Updating such a skill can ask for `--force` when its installed revision can no longer be read.
+    - `update` restores missing skill files, including `SKILL.md`. An install or update that fails puts the previous files back.
+    - `update` without a name continues when a resource has left its catalog or the catalog cannot be read: it names the resource and exits with 1.
+    - `install --force` also replaces a different agent or instruction, not only a skill.
+    - The dashboard audits updates as well as installations, and refuses one with findings.
+    - In the dashboard, a key or a click sent before a question is shown no longer answers it, and a double click no longer confirms a permanent removal. Early input can still answer in tmux on a remote machine or in a terminal that does not report its cursor position.
+    - Removing a catalog and replacing a resource with a chosen commit start on Cancel, so Enter alone does not accept them. Keys pressed with Alt answer no question, and pasted text goes to text fields instead of acting as shortcuts in terminals with bracketed paste.
+    - Removing an unmanaged resource stops if its files changed after you were asked.
+    - Kitia keeps a local clone of each catalog repository in its configuration directory. Removing the catalog deletes it.
+    - A skill whose folder name Kitia cannot install no longer makes its whole catalog fail. Refresh errors name the file by its path in the repository.
+    - A catalog configuration file that is a symbolic link stays one, and simultaneous catalog changes no longer overwrite each other.
+    - The dashboard still shows the license of an installed skill after its catalog is removed. Skills installed earlier show it once they are updated.
+    - Contributions also block passwords in URLs and unquoted values that look like secrets in files. Obvious placeholders such as `your-api-key-goes-here` no longer block.
+
+### Minor Changes
+
+- 9d1a397: Manage Catalog can search and sort configured catalogs
+  - **User-Facing**
+    - Search catalog names and repository URLs, and sort by name, freshness status, resource count, or installed count across Project and User.
+- 9d1a397: Manage native plugins and marketplaces across Kitia
+  - **User-Facing**
+    - Browse and manage native plugins from Claude Code, GitHub Copilot CLI, and Oh My Pi in the CLI and the dashboard, using User or Project scope where supported. Changes always ask for confirmation in a terminal.
+    - Discover marketplaces from configured catalogs, register them across selected clients with per-client results, and browse shared offers grouped by marketplace and client.
+    - Review provenance and exact targets before installing, updating, or enabling plugins. Preview and audit packages, including pinned commits and repository subdirectories, without installing or running them.
+    - Installing a plugin whose marketplace is not registered asks you to confirm both before anything changes. Commands that Claude Code asks to approve are shown in full.
+    - Activate Copilot plugins for one Git repository without changing user activation or other projects.
+    - Propose plugin package changes to configured GitHub marketplaces by reviewing exact file changes before creating a pull request.
+    - Change marketplace registrations without changing plugin scopes; Kitia edits only Claude user registrations and leaves project and local registrations untouched.
+    - Before you uninstall a Claude Code plugin, Kitia warns that its saved data can be deleted.
+    - Use an available native executable when an asdf shim cannot resolve a version, without changing project settings.
+- 9d1a397: Show unmanaged artifacts by default in Catalog
+  - **User-Facing**
+    - Show unmanaged artifacts by default in Catalog, in the terminal and in the browser, with a button to hide them.
+
+### Patch Changes
+
+- 9d1a397: Clarify resource updates and revision choices
+  - **User-Facing**
+    - Switch the installed Catalog between User and Project with a single control. Update all applies only to the selected scope.
+    - Choose User or Project directly in install and revision options, with the target path shown; instructions remain Project-only.
+- ba49221: Refuse a skill with two files that your disk cannot both hold, instead of losing one of them
+  - **User-Facing**
+    - `install` and `update` refuse a skill with files such as `README.md` and `Readme.md` when they are one file on your disk, and name both. No file of the skill is written, and `--dry-run` fails in the same way. This also applies to names that only differ by their Unicode form, and to a file in the place of a directory.
+    - `--force` does not accept such a skill, as it could not keep both files. In the dashboard, Update all skips it and says why.
+    - A disk that distinguishes these names still installs both files. To know it, the review of such a skill tries the names in a temporary directory of the destination, also with `--dry-run`.
+    - A skill that was installed with such names can be removed, and updated once its catalog keeps one of them, without `--force`.
+- 9d1a397: Keep dashboard screens in place behind dialogs
+  - **User-Facing**
+    - Keep lists, details, and shortcut hints in place while a dialog is open, including during loading.
+    - Scroll long dialogs with Shift+Up/Down or the mouse wheel without moving the screen behind them.
+    - Keep contribution actions visible but inactive while a proposal is validated or submitted.
+
 ## 5.3.3
 
 ### Patch Changes
