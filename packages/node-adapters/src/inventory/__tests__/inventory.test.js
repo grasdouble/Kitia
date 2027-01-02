@@ -178,3 +178,77 @@ test('inventory root resolution selects only the requested project or user root'
   assert.equal(resolveInventoryRoot('project', { cwd: '/workspace', home: '/users/alex' }), '/workspace');
   assert.equal(resolveInventoryRoot('user', { cwd: '/workspace', home: '/users/alex' }), '/users/alex');
 });
+
+test('the hidden directories of a client are not listed, in either scope and for every kind', async (t) => {
+  const visible = {
+    project: ['.claude/skills/mine/SKILL.md', '.claude/skills/group/other/SKILL.md', '.claude/agents/team/helper.md'],
+    user: ['.claude/skills/mine/SKILL.md', '.copilot/agents/helper.agent.md'],
+  };
+  const hidden = {
+    project: [
+      '.claude/skills/.trash/batch-1/mine/SKILL.md',
+      '.claude/skills/.staging/next/SKILL.md',
+      '.claude/skills/.hidden-looking/SKILL.md',
+      '.claude/skills/group/.trash/old/SKILL.md',
+      '.agents/skills/.system/creator/SKILL.md',
+      '.github/skills/.trash/old/SKILL.md',
+      '.vibe/skills/.trash/old/SKILL.md',
+      '.claude/agents/.trash/old.md',
+      '.claude/agents/team/.trash/old.md',
+      '.claude/rules/.trash/old.md',
+      '.github/instructions/.trash/old.instructions.md',
+    ],
+    user: [
+      '.claude/skills/.trash/batch-1/mine/SKILL.md',
+      '.claude/skills/.staging/next/SKILL.md',
+      '.agents/skills/.system/creator/SKILL.md',
+      '.copilot/skills/.trash/old/SKILL.md',
+      '.vibe/skills/.trash/old/SKILL.md',
+      '.copilot/agents/.trash/old.agent.md',
+    ],
+  };
+  for (const scope of ['project', 'user']) {
+    const root = await mkdtemp(join(tmpdir(), `kitia-hidden-${scope}-`));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    for (const path of [...visible[scope], ...hidden[scope]]) await put(root, path, '# Copy');
+    const resources = await createInstalledInventoryReader().inspect({ scope, root });
+    assert.deepEqual(resources.flatMap(({ paths }) => paths).sort(), visible[scope].sort());
+  }
+});
+
+test(
+  'a hidden link to a directory is ignored and never followed, and the other links are still refused',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const inspect = (scope, root) => createInstalledInventoryReader().inspect({ scope, root });
+    for (const [scope, directory] of [
+      ['project', '.claude/agents'],
+      ['project', '.claude/rules'],
+      ['user', '.claude/agents'],
+    ]) {
+      const root = await mkdtemp(join(tmpdir(), 'kitia-hidden-link-'));
+      const outside = await mkdtemp(join(tmpdir(), 'kitia-hidden-link-target-'));
+      t.after(() => Promise.all([root, outside].map((path) => rm(path, { recursive: true, force: true }))));
+      await put(outside, 'old.md', '# Old');
+      await put(root, `${directory}/team/helper.md`, '# Helper');
+      await symlink(outside, join(root, directory, '.trash'));
+      await symlink(outside, join(root, directory, 'team/.trash'));
+      const resources = await inspect(scope, root);
+      assert.deepEqual(
+        resources.flatMap(({ paths }) => paths),
+        [`${directory}/team/helper.md`],
+      );
+
+      for (const [name, target] of [
+        ['visible', outside],
+        ['.old.md', join(outside, 'old.md')],
+      ]) {
+        const link = join(root, directory, name);
+        await symlink(target, link);
+        await assert.rejects(inspect(scope, root), /Unsafe inventory path/, name);
+        await rm(link);
+      }
+      assert.equal(await readFile(join(outside, 'old.md'), 'utf8'), '# Old');
+    }
+  },
+);

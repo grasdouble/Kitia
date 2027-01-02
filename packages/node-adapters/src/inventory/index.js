@@ -2,6 +2,8 @@ import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { posix, resolve } from 'node:path';
 
+import { isClientInternalDirectory } from '@grasdouble/kitia-domain/inventory';
+
 import { createInstallationResourceInspector } from '../diagnostics/index.js';
 import { diskPath, managedPath, statOrMissing } from '../installations/paths.js';
 
@@ -44,9 +46,23 @@ const artifactLocations = {
   ],
 };
 
+// Only the type of what a link leads to is read: nothing behind it is.
+async function isDirectoryOrLinkToOne(target, entry) {
+  if (!entry.isSymbolicLink()) return entry.isDirectory();
+  const info = await stat(resolve(target, entry.name)).catch(() => null);
+  return Boolean(info?.isDirectory());
+}
+
+async function isClientInternalEntry(target, directory, entry) {
+  return isClientInternalDirectory(posix.join(directory, entry.name)) && isDirectoryOrLinkToOne(target, entry);
+}
+
 async function directoryEntries(root, directory, linkedDirectory) {
   const target = await managedPath(root, directory, { linkedDirectory });
-  return (await statOrMissing(target)) ? readdir(target, { withFileTypes: true }) : [];
+  if (!(await statOrMissing(target))) return [];
+  const entries = await readdir(target, { withFileTypes: true });
+  const internal = await Promise.all(entries.map((entry) => isClientInternalEntry(target, directory, entry)));
+  return entries.filter((_entry, index) => !internal[index]);
 }
 
 async function isRegularFile(root, path) {

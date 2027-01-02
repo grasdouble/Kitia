@@ -4,6 +4,18 @@ export function isInventoryScope(scope) {
   return scope === 'project' || scope === 'user';
 }
 
+const isHiddenName = (name) => name.startsWith('.');
+
+/**
+ * Whether a directory belongs to a client and not to the user: it is hidden, or in a hidden one, below the folder where
+ * the client finds its resources, as `.claude/skills/.trash`. No identifier that Kitia installs starts with a dot.
+ */
+export function isClientInternalDirectory(path) {
+  const names = path.split('/');
+  const resources = names.findIndex((name) => !isHiddenName(name));
+  return names.slice(resources + 1).some(isHiddenName);
+}
+
 const collections = new Set(['skills', 'agents', 'instructions']);
 
 // `lockIssue` says what is not supported, for a client that words it itself.

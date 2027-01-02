@@ -424,3 +424,20 @@ test('a plugin update reads its baseline over Git when the public API does not s
   ])
     await assert.rejects(resolver.select({ ...request, sourceDirectory }), message);
 });
+
+test('a copy in a hidden directory of a client cannot be proposed', async (t) => {
+  const { put, adapter } = await fixture(t);
+  const text = '---\nname: demo\ndescription: Old copy\n---\n';
+  for (const [kind, id, copy] of [
+    ['skill', '.demo', '.claude/skills/.demo/SKILL.md'],
+    ['agent', 'demo', '.claude/agents/.trash/demo.md'],
+    ['agent', 'demo', 'agents/.trash/demo.md'],
+    ['instruction', 'demo', '.claude/rules/.trash/demo.md'],
+  ]) {
+    await put(copy, text);
+    const request = { kind, scope: 'project', mode: 'unmanaged', id };
+    await assert.rejects(adapter().inspect({ ...request, copy }), /hidden directory/);
+    // The identifier alone only finds the one of a skill.
+    if (kind === 'skill') await assert.rejects(adapter().inspect(request), /hidden directory/);
+  }
+});

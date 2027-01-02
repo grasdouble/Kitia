@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { promisify } from 'node:util';
 
 import { scanInstalledInventory } from '@grasdouble/kitia-application/inventory';
+import { isClientInternalDirectory } from '@grasdouble/kitia-domain/inventory';
 import { githubMarketplaceRepository } from '@grasdouble/kitia-domain/plugins';
 import { createInstalledInventoryReader } from '@grasdouble/kitia-node-adapters/inventory';
 import { createNativeMarketplaceClients } from '@grasdouble/kitia-node-adapters/plugins';
@@ -254,6 +255,7 @@ function assertCopyAllowed(copy, entry, kind, scope, id) {
 async function safeCopyPath(copy, root, kind, scope, id) {
   const entry = copyPath(copy, root);
   assertCopyAllowed(copy, entry, kind, scope, id);
+  assertNotClientInternal(copy);
   await assertNoSymlinkPath(root, entry);
   return entry;
 }
@@ -286,10 +288,16 @@ function uniqueDetectedCopy(found) {
   );
 }
 
+function assertNotClientInternal(path) {
+  if (isClientInternalDirectory(posix.dirname(path)))
+    throw invalidArgument(`A copy in a hidden directory of a client cannot be proposed: ${path}`);
+}
+
 async function findStandaloneCopy(kind, id, scope, scopeRoot, copy) {
   if (copy !== undefined) return safeCopyPath(copy, scopeRoot, kind, scope, id);
   const found = await existingCandidates(copyCandidates(kind, id, scope), scopeRoot);
   const selected = uniqueDetectedCopy(found);
+  assertNotClientInternal(relative(scopeRoot, selected).split(sep).join('/'));
   await assertNoSymlinkPath(scopeRoot, selected);
   return selected;
 }
