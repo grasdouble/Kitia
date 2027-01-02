@@ -1,5 +1,19 @@
 # Changelog
 
+## 6.0.1
+
+### Patch Changes
+
+- 09cff42: Leave the hidden folders of AI clients out of the inventory
+  - **User-Facing**
+    - The dashboard, in the terminal and in the browser, no longer lists or offers to remove the copies that a client keeps in a hidden folder, such as `.claude/skills/.trash/` or `.staging/`. This applies to skills, agents, and instructions.
+    - A hidden link to a folder among agents or instructions is ignored instead of making the inventory fail.
+    - `contribute` refuses a copy from such a folder.
+    - A skill, agent, or instruction that you put in a folder whose name starts with a dot is no longer listed either. Rename the folder without the dot to see it again.
+- 09cff42: Stop the animated dashboard title when nobody uses the dashboard
+  - **User-Facing**
+    - The title of `kitia dashboard` and `kitia web` stops changing color 5 seconds after the last key, paste, or click, and moves again with the next one. An idle dashboard now uses almost no CPU instead of about a fifth of a core.
+
 ## 6.0.0
 
 ### Major Changes
