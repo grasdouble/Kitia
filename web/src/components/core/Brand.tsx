@@ -12,7 +12,6 @@ export function Brand({ footer = false }: { footer?: boolean }) {
       to="/"
       hash="top"
       aria-label="Kitia home"
-      data-ga-event={footer ? 'footer_home' : 'header_home'}
     >
       <AnimatedMascot />
       <span className={styles.wordmark}>

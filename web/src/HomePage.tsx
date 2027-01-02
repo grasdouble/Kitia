@@ -12,11 +12,11 @@ import { scrollToSection } from './sectionScrolling';
 import styles from './HomePage.module.css';
 
 const sections = [
-  ['approach', 'How it works', 'nav_approach'],
-  ['dashboard', 'Terminal', 'nav_dashboard'],
-  ['local-web', 'Local web', 'nav_local_web'],
-  ['commands', 'CLI', 'nav_automation'],
-  ['workflow', 'Get started', 'nav_workflow'],
+  ['approach', 'How it works'],
+  ['dashboard', 'Terminal'],
+  ['local-web', 'Local web'],
+  ['commands', 'CLI'],
+  ['workflow', 'Get started'],
 ] as const;
 
 export function HomePage() {
@@ -109,12 +109,11 @@ export function HomePage() {
       <nav ref={navigation} className={styles.sectionNav} aria-label="On this page">
         <p>On this page</p>
         <ol>
-          {sections.map(([id, label, event]) => (
+          {sections.map(([id, label]) => (
             <li key={id}>
               <a
                 href={`#${id}`}
                 aria-current={activeSection === id ? 'location' : undefined}
-                data-ga-event={event}
                 onClick={(click) => navigateToSection(click, id)}
               >
                 {label}

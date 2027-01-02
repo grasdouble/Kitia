@@ -34,7 +34,6 @@ export function LocalWeb() {
           target="_blank"
           rel="noopener"
           aria-label="Open the full-size screenshot of the dashboard in a browser"
-          data-ga-event="local_web_screenshot_open"
         >
           <img
             src={pageScreenshot}

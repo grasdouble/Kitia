@@ -6,7 +6,7 @@
     "build": "vite build",
     "dev": "vite",
     "preview": "vite preview",
-    "test": "node --conditions=development --test src/analytics.test.mjs src/HomePage.test.mjs src/sectionScrolling.test.mjs src/components/core/Header.test.mjs src/components/core/mascot.test.mjs src/components/sections/Changelog.test.mjs src/components/demo/TuiDemo.test.mjs src/components/demo/demoHost.test.mjs test/browser-ink-dev.test.mjs test/demo-bundle.test.mjs test/website-screenshots.test.mjs",
+    "test": "node --conditions=development --test src/HomePage.test.mjs src/sectionScrolling.test.mjs src/components/core/Header.test.mjs src/components/core/mascot.test.mjs src/components/sections/Changelog.test.mjs src/components/demo/TuiDemo.test.mjs src/components/demo/demoHost.test.mjs test/browser-ink-dev.test.mjs test/demo-bundle.test.mjs test/website-screenshots.test.mjs",
     "test:site": "vite build && node --test test/site.test.mjs",
     "screenshots:update": "pnpm --filter @grasdouble/kitia run build && node scripts/screenshots-generator/update-site-screenshots.mjs"
   },

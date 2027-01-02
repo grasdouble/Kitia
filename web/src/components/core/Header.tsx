@@ -7,10 +7,10 @@ import { repo } from './siteConstants';
 import styles from './Header.module.css';
 
 const links = [
-  ['Home', '/', 'nav_home', 'Go to the home page'],
-  ['Try demo', '/demo', 'nav_demo', 'Try the interactive dashboard demo'],
-  ['Docs', '/docs', 'nav_docs', 'Read the Kitia documentation'],
-  ['Changelog', '/changelog', 'nav_changelog', 'Read the Kitia changelog'],
+  ['Home', '/', 'Go to the home page'],
+  ['Try demo', '/demo', 'Try the interactive dashboard demo'],
+  ['Docs', '/docs', 'Read the Kitia documentation'],
+  ['Changelog', '/changelog', 'Read the Kitia changelog'],
 ] as const;
 
 export function Header() {
@@ -23,21 +23,20 @@ export function Header() {
       <nav className={`shell ${styles.nav}`} aria-label="Main navigation">
         <Brand />
         <div className={`${styles.links}${menuOpen ? ` ${styles.open}` : ''}`} id="primary-navigation">
-          {links.map(([label, href, event, description]) => (
+          {links.map(([label, href, description]) => (
             <Link
-              key={event}
+              key={href}
               to={href}
               activeOptions={{ exact: true }}
               aria-label={description}
               aria-current={href === currentPath ? 'page' : undefined}
-              data-ga-event={event}
               onClick={() => setMenuOpen(false)}
             >
               {label}
             </Link>
           ))}
         </div>
-        <a className={styles.github} href={repo} aria-label="Visit Kitia on GitHub" data-ga-event="header_github">
+        <a className={styles.github} href={repo} aria-label="Visit Kitia on GitHub">
           GitHub <span aria-hidden="true">↗</span>
         </a>
         <button
