@@ -1,5 +1,5 @@
 ---
-'@grasdouble/kitia': patch
+'@grasdouble/kitia-web': patch
 ---
 
 Measure the audience of the Kitia website without a consent banner.
