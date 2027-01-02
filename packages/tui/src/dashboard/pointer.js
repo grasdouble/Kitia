@@ -158,13 +158,17 @@ function createPasteReader(onPaste) {
   };
 }
 
-function inputDecoder({ onReport, onCursor, hidden, turns }) {
+function inputDecoder({ onReport, onCursor, onKey, hidden, turns }) {
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let timer;
   let output;
   const reset = () => clearTimeout(timer);
-  const push = (text) => turns.add(() => output.push(text));
+  const push = (text) =>
+    turns.add(() => {
+      onKey();
+      output.push(text);
+    });
   const emit = (text) => keysFor(text, hidden()).match(keyPresses)?.forEach(push);
   const point = (...gesture) => turns.add(() => onReport(...gesture));
   // It goes on between its marks: Ink reads it apart from the keys. The escape sequences of a copied text would end it.
@@ -245,6 +249,8 @@ function inputDecoder({ onReport, onCursor, hidden, turns }) {
   });
 }
 
+const isWheel = (button) => button >= 64;
+
 // A click is taken when the button is released. `drop` leaves out the ones that have begun, if any: some terminals do not
 // tell that a button is pressed.
 function createPress() {
@@ -254,7 +260,7 @@ function createPress() {
     drop: () => held.forEach((button) => dropped.add(button)),
     // Whether a report of the mouse is to be read: the wheel, or the end of a click.
     takes(button, end) {
-      if (button >= 64) return true;
+      if (isWheel(button)) return true;
       if (end === 'M') {
         held.add(button);
         dropped.delete(button);
@@ -266,19 +272,21 @@ function createPress() {
   };
 }
 
-// `onCursor` gets the column of each report of the cursor.
-export function createTerminalPointer(stdin, stdout, frame, onCursor = () => {}) {
+// `onCursor` gets the column of each report of the cursor. `onActivity` is told of each key, paste and click that is not
+// dropped because the dashboard is hidden, whether or not something takes it. The wheel is not one of them.
+export function createTerminalPointer(stdin, stdout, frame, onCursor = () => {}, onActivity = () => {}) {
   const turns = createTurns();
   const regions = { layers: new Set(), controls: new Set() };
   const hidden = () => isTooSmall(stdout);
   const press = createPress();
   const onReport = (button, column, row, end) => {
+    if (!isWheel(button) && !hidden()) onActivity();
     if (!press.takes(button, end)) return;
     if (!frame.current || hidden()) return;
     const overflow = Math.max(0, measureElement(frame.current).height - (stdout.rows || 24));
     dispatch(regions, button, column, row + overflow, end);
   };
-  const transport = inputDecoder({ onReport, onCursor, hidden, turns });
+  const transport = inputDecoder({ onReport, onCursor, onKey: onActivity, hidden, turns });
   const input = new PassThrough();
   input.isTTY = true;
   input.setRawMode = (mode) => stdin.setRawMode(mode);

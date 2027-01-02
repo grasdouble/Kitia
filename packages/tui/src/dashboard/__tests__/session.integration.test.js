@@ -100,7 +100,8 @@ test('a host slows the title down', async (t) => {
     await completion;
     return count;
   };
-  const usual = await frames();
+  // On a slow machine, the title could stop before the frames are counted.
+  const usual = await frames({ titleRest: 60_000 });
   const slow = await frames({ titleInterval: 10_000 });
   // The mascot can move once or twice meanwhile.
   assert.ok(usual >= 5 && slow <= 3, `${usual} frames, then ${slow}`);

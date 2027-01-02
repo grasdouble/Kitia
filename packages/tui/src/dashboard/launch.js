@@ -37,12 +37,13 @@ function holdTerminal(stdin) {
 // of the process, and applies the update itself: returns the one the user asked for, if any, once nothing is left open.
 export async function runDashboardSession(options) {
   const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr } = options;
-  const { signal, titleInterval, reportsCursor } = options;
+  const { signal, titleInterval, titleRest, reportsCursor } = options;
   const allowGitPrompt = silenceGitPrompt();
   const workspace = createDashboardWorkspace(options);
   const { actions, context } = workspace;
   // What the process logs only lands over the dashboard when both use the terminal of the process.
-  const io = { stdin, stdout, stderr, signal, titleInterval, reportsCursor, patchConsole: stdout === process.stdout };
+  const patchConsole = stdout === process.stdout;
+  const io = { stdin, stdout, stderr, signal, titleInterval, titleRest, reportsCursor, patchConsole };
   if (stdin === process.stdin) io.holdInput = holdTerminal(stdin);
   try {
     await drawDashboard(io, {

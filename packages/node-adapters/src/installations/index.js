@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 
 import {
   applyReviewedCatalogResourceLifecycle,
   reviewCatalogResourceLifecycle,
 } from '@grasdouble/kitia-application/installations';
 import { installationDestinations, localConflict } from '@grasdouble/kitia-domain/installations';
+import { isClientInternalDirectory } from '@grasdouble/kitia-domain/inventory';
 
 import { createInstalledInventoryReader } from '../inventory/index.js';
 import { prepareInstruction } from './instructions.js';
@@ -42,6 +43,8 @@ function removalPaths(kind, artifact) {
   if (kind !== artifact.kind || !Array.isArray(artifact.paths)) return [];
   const paths = artifact.paths.map((path) => {
     if (!safeRemovalPath(path)) throw new Error(`Unsafe unmanaged artifact path: ${path}`);
+    if (isClientInternalDirectory(posix.dirname(path)))
+      throw new Error(`Refusing to remove what a client keeps in a hidden directory: ${path}`);
     if (kind === 'skill') return skillDirectoryOf(path);
     if (!path.endsWith('.md')) throw new Error(`Unexpected unmanaged artifact file: ${path}`);
     return path;

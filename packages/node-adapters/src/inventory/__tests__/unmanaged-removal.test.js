@@ -332,3 +332,52 @@ test('skills behind a client directory linked to another one are listed once', p
   await removeUnmanaged(context, 'mine');
   assert.deepEqual(await removable(context), []);
 });
+
+test('nothing in a hidden directory of a client is removed, and a visible skill beside it still is', async (t) => {
+  const { project, user, installedInventory, unmanagedArtifacts } = await setup();
+  const ports = { installedInventory, unmanagedArtifacts };
+  t.after(() => Promise.all([project, user].map((path) => rm(path, { recursive: true, force: true }))));
+  const trash = '.claude/skills/.trash/batch-1/mine';
+  const staging = '.claude/skills/.staging/next';
+  const agent = '.claude/agents/.trash/old.md';
+  for (const [scope, root] of Object.entries({ project, user })) {
+    for (const path of ['.claude/skills/mine/SKILL.md', `${trash}/SKILL.md`, `${staging}/SKILL.md`, agent])
+      await put(root, path, '# Copy');
+
+    for (const [kind, id, path, target] of [
+      ['skill', '.trash/batch-1/mine', `${trash}/SKILL.md`, trash],
+      ['skill', '.staging/next', `${staging}/SKILL.md`, staging],
+      ['agent', '.trash/old', agent, agent],
+    ]) {
+      const request = { scope, root, kind, id };
+      await assert.rejects(reviewUnmanagedArtifactRemoval(request, ports), /no longer available/);
+      // Also when an inventory reports it.
+      const reported = reporting([{ kind, id, status: 'unmanaged', managed: false, paths: [path] }]);
+      await assert.rejects(reviewUnmanagedArtifactRemoval(request, reported), /hidden directory/);
+      const review = { request: { ...request, paths: [target] }, targets: [{ path: target, fingerprint: 'any' }] };
+      await assert.rejects(reported.unmanagedArtifacts.removeUnmanaged(review), /hidden directory/);
+    }
+
+    const review = await reviewUnmanagedArtifactRemoval({ scope, root, kind: 'skill', id: 'mine' }, ports);
+    assert.deepEqual(review.paths, ['.claude/skills/mine']);
+    await applyReviewedUnmanagedArtifactRemoval(review, ports);
+    await assert.rejects(readFile(join(root, '.claude/skills/mine/SKILL.md')), { code: 'ENOENT' });
+    for (const path of [`${trash}/SKILL.md`, `${staging}/SKILL.md`, agent])
+      assert.equal(await readFile(join(root, path), 'utf8'), '# Copy');
+  }
+});
+
+test('a tracked skill that ships a hidden directory is listed as before', async (t) => {
+  const context = await setup();
+  const { project, user } = context;
+  t.after(() => Promise.all([project, user].map((path) => rm(path, { recursive: true, force: true }))));
+  for (const path of ['SKILL.md', '.templates/note/SKILL.md']) await put(project, `.agents/skills/review/${path}`, '#');
+  await track(project, 'review', ['SKILL.md', '.templates/note/SKILL.md']);
+  const [resource, ...others] = await context.installedInventory.inspect({ scope: 'project', root: project });
+  assert.deepEqual(others, []);
+  assert.equal(resource.managed, true);
+  assert.deepEqual(resource.paths.toSorted(), [
+    '.agents/skills/review/.templates/note/SKILL.md',
+    '.agents/skills/review/SKILL.md',
+  ]);
+});

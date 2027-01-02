@@ -167,7 +167,8 @@ inventory or `--target <dir>` for a different project. Use `--catalog <name>`,
 `--copy <path>`, and `--destination <dir>` to select a configured catalog, a
 detected local entry file, and a catalog discovery directory. Repeat
 `--exclude <path>` to omit optional skill files; a path that is not in the copy is
-refused. `--preview-only` can run without
+refused. A copy in a [hidden directory of a client](#user-registered-catalogs) is refused too.
+`--preview-only` can run without
 a terminal when these selections are supplied explicitly. `--title` and
 `--body` can set PR text; the CLI cannot submit without a confirmation in a terminal.
 The pull request title defaults to `feat(<kind>): add <id>`. It also serves as
@@ -950,6 +951,11 @@ replayed; `q` or `Ctrl+C` quits. Growing the terminal back restores the screen,
 filters, selection, and any open dialog or editor. Longer lists and details
 scroll. `kitia web` shrinks its font to keep this size.
 
+The colors of the title move when the dashboard starts, and stop after 5 seconds
+without a key, a paste, or a click, so that an idle dashboard uses almost no CPU. The
+next one moves them again, wherever the click is. The wheel, a resize, and a reload of
+the page in `kitia web` do not.
+
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
 controls. The panel reserves its full height before pane pagination is sized.
@@ -1225,7 +1231,19 @@ listed above, plus `.agents/agents/` and `.agents/instructions/` for unmanaged
 discovery only. Files without a Kitia installation record appear with catalog
 `-` and status `unmanaged`; Kitia does not update or uninstall them as managed
 resources. Their detected paths appear in the description. A `SKILL.md` directly in
-a skills directory is not a skill. The dashboard refuses to remove an unmanaged copy
+a skills directory is not a skill. A directory whose name starts with a dot, at any
+depth below one of these locations, belongs to the client, such as `.trash`,
+`.staging`, or `.system` in a skills directory. Kitia does not list, remove, or
+propose the skills, agents, and instructions in it, also when you gave the directory
+its name: rename it without the dot to manage its content. A hidden link to a directory
+is ignored in the same way, and never followed. The rule covers directories, not files:
+a hidden Markdown file directly in an agents or instructions directory, such as
+`.draft.md`, is still listed. Any other symbolic link in an agents or instructions
+directory stops the inventory with an error. A resource that Kitia
+installed is not affected, as no identifier it installs starts with a dot, and neither
+are the hidden files of a visible skill, which are removed with it. Catalog
+repositories are read in full, hidden directories included: their authors publish
+skills there, as in `skills/.curated/`. The dashboard refuses to remove an unmanaged copy
 through a symbolic link, or a directory that holds a file tracked by Kitia, whatever
 the case of its name. It reads the files before the first of its two questions, and
 again after the second answer: it removes nothing if they differ.

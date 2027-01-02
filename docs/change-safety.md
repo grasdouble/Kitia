@@ -49,6 +49,8 @@ Coverage is a per-package CI gate, not a repository-wide average. Measure both l
 | `tui` | 80% | 70% |
 | `web` | 80% | 70% |
 
+The root `.c8rc.json` holds the settings that all packages share, including the pattern of the source files. Each `coverage` script holds only its thresholds, without shell quotes, because `cmd.exe` does not read single quotes as quotes. After c8, `scripts/check-coverage-files.mjs` fails the step when no source file was measured: c8 alone passes its thresholds in that case. Before c8, the same script with `--reset` deletes the summary of the previous run, so an old result is never accepted.
+
 Coverage is evidence of exercised code, not proof of correct assertions. Do not add trivial tests solely to raise a percentage; test consumer-visible behavior and meaningful edge cases.
 
 ## High-risk regression scenarios

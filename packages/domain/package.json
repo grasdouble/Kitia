@@ -15,7 +15,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "coverage": "c8 --all --include 'src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}' --check-coverage --lines 90 --branches 85 node --test"
+    "coverage": "node ../../scripts/check-coverage-files.mjs --reset && c8 --lines 90 --branches 85 node --test && node ../../scripts/check-coverage-files.mjs"
   },
   "dependencies": {
     "spdx-expression-parse": "^5.0.0"
