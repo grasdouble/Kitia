@@ -25,7 +25,8 @@ import { useSettledFrames } from './settled-frames.js';
 import { createShownFrames, ShownFrames } from './shown-frames.js';
 import { SizeGate } from './size-gate.js';
 import { HostStatements } from './statements.js';
-import { Brand, TitleInterval } from './workspace.js';
+import { createTitleMotion, TitleMotion } from './title-motion.js';
+import { Brand } from './workspace.js';
 
 function Screen({ frame, children }) {
   useSettledFrames(frame);
@@ -57,11 +58,12 @@ function untilAborted(signal, stop) {
 // Draws the dashboard on `io` until the user leaves or `signal` aborts. This module does no I/O of its own, so that a
 // browser can run it too: `host` supplies the `actions` of the workspace, the `marketplace` ports of the plugin clients,
 // and the `contributions`. Its `statements` replace those of Kitia where it does not do what they say. `titleInterval` is
-// the time between two colors of the title, in milliseconds. `reportsCursor` tells that the terminal is known to report the
-// place of its cursor: no question is then answered before it does, however long that takes. `holdInput` keeps what the
-// terminal still sends once Ink has given it back from the screen, and then gives it back again.
+// the time between two colors of the title, and `titleRest` how long the title moves after the last key or click, in
+// milliseconds. `reportsCursor` tells that the terminal is known to report the place of its cursor: no question is then
+// answered before it does, however long that takes. `holdInput` keeps what the terminal still sends once Ink has given it
+// back from the screen, and then gives it back again.
 export async function drawDashboard(io, host) {
-  const { stdin, stdout, stderr, signal, titleInterval, reportsCursor, patchConsole = false } = io;
+  const { stdin, stdout, stderr, signal, titleInterval, titleRest, reportsCursor, patchConsole = false } = io;
   const { holdInput = (held) => stdin.setRawMode(held) } = io;
   const { actions, marketplace, contributions, statements } = host;
   const Dashboard = createDashboard({
@@ -90,8 +92,9 @@ export async function drawDashboard(io, host) {
   });
   const terminal = stdin.isTTY === true && stdout.isTTY === true;
   const frame = { current: null };
+  const title = createTitleMotion({ interval: titleInterval, rest: titleRest });
   const pointer = terminal
-    ? createTerminalPointer(stdin, stdout, frame, (column) => frames.reported(column))
+    ? createTerminalPointer(stdin, stdout, frame, (column) => frames.reported(column), title.wake)
     : undefined;
   const frames = createShownFrames({
     write: (text) => stdout.write(text),
@@ -107,6 +110,7 @@ export async function drawDashboard(io, host) {
   let ui;
   let release;
   try {
+    title.wake();
     ui = render(
       h(
         PointerProvider,
@@ -118,8 +122,8 @@ export async function drawDashboard(io, host) {
             Screen,
             { frame },
             h(
-              TitleInterval,
-              { value: titleInterval },
+              TitleMotion,
+              { value: title },
               statements ? h(HostStatements, { value: statements }, dashboard) : dashboard,
             ),
           ),
@@ -143,5 +147,6 @@ export async function drawDashboard(io, host) {
     release?.();
     await frames.close(holdInput);
     pointer?.close();
+    title.stop();
   }
 }

@@ -951,6 +951,11 @@ replayed; `q` or `Ctrl+C` quits. Growing the terminal back restores the screen,
 filters, selection, and any open dialog or editor. Longer lists and details
 scroll. `kitia web` shrinks its font to keep this size.
 
+The colors of the title move when the dashboard starts, and stop after 5 seconds
+without a key, a paste, or a click, so that an idle dashboard uses almost no CPU. The
+next one moves them again, wherever the click is. The wheel, a resize, and a reload of
+the page in `kitia web` do not.
+
 Preview uses the same panel: `Display` lists source, audit,
 and tree controls; `Navigation` lists pane focus, pagination, and close
 controls. The panel reserves its full height before pane pagination is sized.

@@ -20,6 +20,7 @@ import {
 } from './primitives.js';
 import { useTerminalSize } from './size-gate.js';
 import { DASHBOARD_THEME } from './theme.js';
+import { TitleMotion } from './title-motion.js';
 
 const { semantic, titleGradientStops } = DASHBOARD_THEME;
 const wordmark = [
@@ -29,8 +30,6 @@ const wordmark = [
   '▀▀  ▀▀  ▀▀▀▀    ▀▀    ▀▀▀▀  ▀▀  ▀▀',
 ];
 const mascotWidth = 18;
-// Milliseconds between two colors of the title.
-export const TitleInterval = createContext();
 const JoinedPanels = createContext(false);
 const DetailsBounds = createContext(null);
 // Columns available to the panels; zero until measured or outside a workspace.
@@ -69,12 +68,9 @@ function brandLines(lines, phase, bold) {
 
 export function Brand({ label }) {
   const pose = useMascot();
-  const interval = useContext(TitleInterval) ?? 60;
+  const motion = useContext(TitleMotion);
   const [phase, setPhase] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setPhase((value) => (value + 1) % titleColors.length), interval);
-    return () => clearInterval(timer);
-  }, [interval]);
+  useEffect(() => motion.follow(() => setPhase((value) => (value + 1) % titleColors.length)), [motion]);
   return h(
     Box,
     { gap: 1, flexShrink: 0 },
