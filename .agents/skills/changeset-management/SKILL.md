@@ -11,7 +11,7 @@ Use this skill when a user requests a Changeset or when repository work requires
 
 1. Identify the current work and whether it changes the published `@grasdouble/kitia` package.
 2. For user-facing package changes, create a release Changeset with the smallest appropriate bump: `patch` for fixes, `minor` for backward-compatible features, or `major` for breaking changes.
-3. For repository-only work that does not need a package release (CI, tests, contributor skills, or documentation), create an empty no-bump Changeset using `pnpm exec changeset add --empty` and optionally `--message "..."`.
+3. For work that does not need a package release (the website, CI, tests, contributor skills, or documentation), create an empty no-bump Changeset using `pnpm exec changeset add --empty` and optionally `--message "..."`. Never name a private package such as `@grasdouble/kitia-web`, alone or with `@grasdouble/kitia`: it blocks the next release, and `pnpm changeset:format` rejects it.
 4. Before creating a file, inspect `.changeset/` for a Changeset already associated with this work. Update that file when continuing the same work; do not create one file per iteration. Do not merge unrelated work into an existing Changeset.
 
 ## Write the repository format
