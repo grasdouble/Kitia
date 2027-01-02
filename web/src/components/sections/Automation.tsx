@@ -53,7 +53,7 @@ export function Automation() {
         <code>kitia catalog import catalogs.json</code>. Run validation before your project checks, and make sure the
         runner can access any private catalog repositories.
       </p>
-      <Link className={styles.contract} to="/docs" hash="cli" data-ga-event="automation_cli_reference">
+      <Link className={styles.contract} to="/docs" hash="cli">
         Read the CLI reference <span aria-hidden="true">→</span>
       </Link>
     </section>

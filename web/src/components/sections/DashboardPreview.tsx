@@ -17,7 +17,7 @@ export function DashboardPreview() {
           <kbd>G</kbd> manages your sources. It needs 140 columns by 50 rows. Try it here with sample data and no
           install.
         </p>
-        <Link className={styles.demoLink} to="/demo" data-ga-event="dashboard_try_demo">
+        <Link className={styles.demoLink} to="/demo">
           Try the terminal demo <span aria-hidden="true">→</span>
         </Link>
       </div>
@@ -32,7 +32,6 @@ export function DashboardPreview() {
           target="_blank"
           rel="noopener"
           aria-label="Open the full-size screenshot of the Add page"
-          data-ga-event="catalog_screenshot_open"
         >
           <img
             src={catalogScreenshot}

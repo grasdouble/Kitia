@@ -10,7 +10,7 @@ import { preview } from 'vite';
 const require = createRequire(import.meta.url);
 const { launchBrowser, openTerminal } = require('@grasdouble/kitia/scripts/browser-terminal.js');
 
-const analytics = 'www.googletagmanager.com';
+const measurement = 'patoune.grasdouble.fr';
 const server = await preview({
   configFile: fileURLToPath(new URL('../vite.config.mts', import.meta.url)),
   logLevel: 'silent',
@@ -19,7 +19,8 @@ const server = await preview({
 after(() => server.close());
 const address = (path) => new URL(path, server.resolvedUrls.local[0]);
 
-// A browser that reaches nothing but the site. `requests` lists what was asked elsewhere, except for the analytics.
+// A browser that reaches nothing but the site. `requests` lists what was asked elsewhere, except for the audience
+// measurement script.
 async function visitor(t) {
   const context = await launchBrowser(t);
   const requests = [];
@@ -27,12 +28,25 @@ async function visitor(t) {
     ({ hostname }) => hostname !== '127.0.0.1',
     (route) => {
       const { hostname, href } = new URL(route.request().url());
-      if (hostname !== analytics) requests.push(href);
+      if (hostname !== measurement) requests.push(href);
       return route.fulfill({ body: '' });
     },
   );
   return { context, requests };
 }
+
+test('every page loads the audience measurement and offers its privacy window', async (t) => {
+  const { context, requests } = await visitor(t);
+  for (const path of ['/', '/changelog/', '/demo', '/docs/']) {
+    const page = await context.newPage();
+    await page.goto(address(path).href);
+    await page.locator('footer [data-patoune-privacy]').waitFor({ timeout: 5000 });
+    const script = page.locator('script[src="https://patoune.grasdouble.fr/patoune.js"]');
+    assert.equal(await script.getAttribute('data-site'), 'kitia', path);
+    await page.close();
+  }
+  assert.deepEqual(requests, [], 'nothing else is asked outside the site');
+});
 
 async function demo(t) {
   const { context, requests } = await visitor(t);
