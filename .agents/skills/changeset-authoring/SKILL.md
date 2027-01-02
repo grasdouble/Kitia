@@ -15,7 +15,7 @@ Create a Changeset for user-facing package changes. Follow the repository's vers
    - `patch` for compatible fixes and small improvements.
    - `minor` for backwards-compatible functionality.
    - `major` for breaking changes to the public CLI, package, or documented contract.
-4. For repository-only changes that do not need a package release, use the repository's empty no-bump Changeset process instead of inventing a package summary.
+4. For changes that do not need a package release, such as repository-only or website-only changes, use the repository's empty no-bump Changeset process instead of inventing a package summary. Never name a private package such as `@grasdouble/kitia-web`: it blocks the next release.
 
 ## Required format
 

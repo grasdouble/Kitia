@@ -87,6 +87,8 @@ Short description
 
 CI checks this writing format, validates Changesets metadata and package references with `pnpm exec changeset status`, and uses Lufa's `check-changesets` action in `workspace` mode to verify pull-request coverage for changed child packages. A non-empty Changeset must name the published package. The private workspace root and private website package are not versioned or tagged by Changesets. For repository-only changes or private-workspace changes that do not need a package release, create an empty no-bump Changeset with `pnpm exec changeset add --empty`; an optional `--message "..."` is allowed and exempt from the body format. The empty Changeset explicitly covers changed package files without requesting a release.
 
+Never name a private package in a Changeset, not even beside `@grasdouble/kitia`: `changeset version` never removes a Changeset that names only private packages, and fails on one that mixes both, so the release workflow cannot publish. `pnpm changeset:format` rejects both. A website-only change therefore takes an empty Changeset; the site is deployed with the next release, or by running **Deploy GitHub Pages** manually.
+
 On pushes to `main`, the pinned Changesets release workflow opens or updates a version pull request. Merging it updates the package version and changelog, publishes to npm with provenance, pushes the matching version tag, and creates a GitHub Release. Use pnpm for repository dependencies and scripts; publishing remains through npm.
 
 ### Dependabot
