@@ -177,7 +177,7 @@ export function TuiDemo() {
           <h1>Try the real interface.</h1>
           <p>This is the dashboard that kitia opens in a terminal, with the same screens, keys, and mouse.</p>
         </div>
-        <Link to="/" hash="commands" data-ga-event="demo_install_cli">
+        <Link to="/" hash="commands">
           Get the CLI <span aria-hidden="true">↗</span>
         </Link>
       </div>

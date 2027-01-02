@@ -12,18 +12,22 @@ export function Footer() {
       <Brand footer />
       <p>Interactive dashboard with CLI automation.</p>
       <div className={styles.links}>
-        <a href="https://grasdouble.fr" aria-label="Visit grasdouble.fr" data-ga-event="footer_grasdouble">
+        <a href="https://grasdouble.fr" aria-label="Visit grasdouble.fr">
           grasdouble.fr
         </a>
-        <a href={repo} aria-label="Visit the Kitia GitHub repository" data-ga-event="footer_repository">
+        <a href={repo} aria-label="Visit the Kitia GitHub repository">
           Repository
         </a>
-        <Link to="/docs" aria-label="Read the Kitia documentation" data-ga-event="footer_docs">
+        <Link to="/docs" aria-label="Read the Kitia documentation">
           Documentation
         </Link>
-        <Link to="/changelog" aria-label="Read the Kitia changelog" data-ga-event="footer_changelog">
+        <Link to="/changelog" aria-label="Read the Kitia changelog">
           Changelog
         </Link>
+        {/* The measurement script opens its privacy window from this attribute. */}
+        <a href="#" data-patoune-privacy>
+          Audience measurement
+        </a>
       </div>
       <span className={styles.copyright}>© {new Date().getFullYear()} Kitia</span>
     </footer>

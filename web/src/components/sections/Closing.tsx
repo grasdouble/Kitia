@@ -17,7 +17,7 @@ export function Closing() {
         </div>
         <div className={styles.actions}>
           <code className={styles.install}>npm install --global @grasdouble/kitia</code>
-          <Link className={styles.button} to="/docs" hash="install" data-ga-event="closing_get_started">
+          <Link className={styles.button} to="/docs" hash="install">
             Read the setup guide <span aria-hidden="true">→</span>
           </Link>
         </div>

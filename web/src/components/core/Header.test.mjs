@@ -75,17 +75,11 @@ test('mobile navigation follows router state, closes on selection, and preserves
     assert.equal(currentLink(), '/demo');
     assert.equal(nav.querySelectorAll('a[aria-current="page"]').length, 1);
 
-    for (const [href, event] of [
-      ['/', 'nav_home'],
-      ['/demo', 'nav_demo'],
-      ['/docs', 'nav_docs'],
-      ['/changelog', 'nav_changelog'],
-    ]) {
+    for (const href of ['/', '/demo', '/docs', '/changelog']) {
       await click(button);
       assert.equal(button.getAttribute('aria-expanded'), 'true');
       assert.equal(button.getAttribute('aria-label'), 'Close navigation menu');
       const link = nav.querySelector(`a[href="${href}"]`);
-      assert.equal(link.getAttribute('data-ga-event'), event);
       await click(link);
       assert.equal(router.state.location.pathname, href);
       assert.equal(currentLink(), href);
@@ -118,7 +112,7 @@ test('mobile navigation follows router state, closes on selection, and preserves
       assert.equal(router.state.location.hash, 'top');
     }
     assert.equal(
-      container.querySelector('a[data-ga-event="header_github"]').getAttribute('href'),
+      container.querySelector('a[aria-label="Visit Kitia on GitHub"]').getAttribute('href'),
       'https://github.com/grasdouble/Kitia',
     );
   } finally {

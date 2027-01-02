@@ -21,10 +21,10 @@ export function Hero() {
           choose for tools like Claude Code and GitHub Copilot.
         </p>
         <div className={styles.actions}>
-          <Link className={styles.primary} to="/demo" data-ga-event="hero_try_demo">
+          <Link className={styles.primary} to="/demo">
             Try the terminal demo <span aria-hidden="true">→</span>
           </Link>
-          <Link className={styles.textLink} to="/" hash="workflow" data-ga-event="hero_get_started">
+          <Link className={styles.textLink} to="/" hash="workflow">
             Get started <span aria-hidden="true">↓</span>
           </Link>
         </div>
@@ -43,7 +43,6 @@ export function Hero() {
           target="_blank"
           rel="noopener"
           aria-label="Open the full-size screenshot of the installed resources"
-          data-ga-event="workspace_screenshot_open"
         >
           <img
             src={workspaceScreenshot}
