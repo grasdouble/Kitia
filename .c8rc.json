@@ -1,0 +1,6 @@
+{
+  "all": true,
+  "include": ["src/**/*.{js,jsx,mjs,cjs,mts,cts,ts,tsx}"],
+  "check-coverage": true,
+  "reporter": ["text", "json-summary"]
+}
